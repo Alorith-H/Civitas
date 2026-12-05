@@ -212,6 +212,26 @@ public final class CitizenGoal extends Goal {
             }
         }
 
+        if (level.isRainingAt(citizen.blockPosition()) && citizen.energy() < 70) {
+            BuildingInstance cover = citizen.homeId() == null ? null : town.findBuilding(citizen.homeId());
+            if (cover == null || cover.status != BuildingStatus.COMPLETE) {
+                cover = town.townHall();
+            }
+            if (cover != null) {
+                if (citizen.blockPosition().closerThan(cover.corePos(), 5.0D)) {
+                    citizen.getNavigation().stop();
+                    state = State.IDLE;
+                    decisionCooldown = 100;
+                    citizen.setActivity("在屋内躲雨");
+                    return;
+                }
+                if (startTravel(level, cover.corePos(), State.MOVING_WANDER)) {
+                    citizen.setActivity("进屋躲雨");
+                    return;
+                }
+            }
+        }
+
         if (isNight(level.getDayTime()) || citizen.energy() < 18) {
             BuildingInstance home = citizen.homeId() == null ? null : town.findBuilding(citizen.homeId());
             if (home == null || home.status != BuildingStatus.COMPLETE) {
