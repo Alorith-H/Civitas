@@ -204,7 +204,12 @@ public final class CitizenEntity extends PathfinderMob {
             JobType type = CivitasData.jobOrNull(jobId);
             job = type == null ? jobId : type.name();
         }
-        setCustomName(Component.literal(citizenName + " §7[" + job + "]"));
+        String label = citizenName + " §7[" + job + "]";
+        if (activity != null && !activity.isBlank() && !"刚迁入".equals(activity)) {
+            String shortAct = activity.length() > 12 ? activity.substring(0, 12) + "…" : activity;
+            label = label + " §8" + shortAct;
+        }
+        setCustomName(Component.literal(label));
         setCustomNameVisible(true);
     }
 
@@ -218,6 +223,7 @@ public final class CitizenEntity extends PathfinderMob {
 
     public void setActivity(String activity) {
         this.activity = activity;
+        updateDisplayName();
     }
 
     public String activity() {
