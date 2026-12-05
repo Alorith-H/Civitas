@@ -146,7 +146,7 @@ public final class TownManager {
         spawned += spawnCitizen(level, town, "civitas:lumberjack", "初始伐木工") != null ? 1 : 0;
         spawned += spawnCitizen(level, town, "civitas:merchant", "初始商人") != null ? 1 : 0;
 
-        town.lastWageDay = level.getDayTime() / 24000L;
+        town.lastWageDay = Banknotes.wageSlot(level.getDayTime());
         town.lastMigrationTick = level.getGameTime();
         town.lastPlanTick = level.getGameTime() - rules.planIntervalTicks();
         town.nextCitizenVariant = spawned;
@@ -188,7 +188,6 @@ public final class TownManager {
         stock.put("minecraft:wheat", 16);
         stock.put("minecraft:carrot", 16);
         stock.put("minecraft:torch", 24);
-        stock.put("civitas:coin", 64);
         stock.put("minecraft:coal", 16);
         stock.put("minecraft:iron_ingot", 8);
         stock.put("minecraft:oak_sapling", 8);
@@ -209,6 +208,7 @@ public final class TownManager {
                         new ItemStack(item, leftover)));
             }
         }
+        Banknotes.pour(warehouse, 64);
         // Market stock is real too: take food out of the warehouse and put it in market barrels.
         Map<String, Integer> marketSeed = new LinkedHashMap<>();
         marketSeed.put("minecraft:bread", 4);
@@ -227,6 +227,12 @@ public final class TownManager {
             if (leftover > 0) {
                 TownStorage.insert(warehouse, goods.copyWithCount(leftover));
             }
+        }
+        Banknotes.Cash floatCash = Banknotes.take(warehouse, 20);
+        if (floatCash != null) {
+            List<ItemStack> unfitted = Banknotes.put(marketContainers, floatCash.paid());
+            Banknotes.put(warehouse, unfitted);
+            Banknotes.put(warehouse, floatCash.looseChange());
         }
         town.stockMigrated = true;
         Civitas.LOGGER.info("Seeded real starter barrels for town {} ({} warehouse slots, {} market slots)",
@@ -478,11 +484,20 @@ public final class TownManager {
         net.minecraft.world.phys.AABB area = new net.minecraft.world.phys.AABB(
                 town.center.getX() - town.radius, town.center.getY() - 32, town.center.getZ() - town.radius,
                 town.center.getX() + town.radius, town.center.getY() + 32, town.center.getZ() + town.radius);
+        int parade = 0;
         for (var entity : level.getEntitiesOfClass(com.civitas.entity.CitizenEntity.class, area)) {
-            if (town.id.equals(entity.townId())) {
-                java.util.UUID home = town.findFreeHouse();
-                entity.setHomeId(home);
+            if (!town.id.equals(entity.townId())) {
+                continue;
             }
+            java.util.UUID home = town.findFreeHouse();
+            entity.setHomeId(home);
+            // The rebuild can leave someone inside a new wall. Put them back on
+            // open ground here. CitizenGoal.fail() still never teleports.
+            BlockPos spot = findParadeSpot(level, town, parade++);
+            entity.getNavigation().stop();
+            entity.moveTo(spot.getX() + 0.5D, spot.getY(), spot.getZ() + 0.5D, entity.getYRot(), 0.0F);
+            entity.setActivity("重排后站在路面上");
+            Civitas.LOGGER.info("Relayout parked {} on the street at {}", entity.citizenName(), spot);
         }
         markDirty(level);
         msg(player, "§a已按新的村庄布局重排建筑：地板与路面齐平，房屋互不重叠，住宅里有床，台地边缘坡向周围地形。箱内存货已转移到仓库。");
@@ -551,11 +566,16 @@ public final class TownManager {
         town.citizens.put(record.entityId, record);
         // Opening deposit: move a few coins from the treasury into the new
         // citizen's personal account so they can buy food before the first payday.
-        ItemStack opening = TownStorage.extract(TownStorage.warehouseContainers(level, town),
-                MarketManager.currency(), 4);
-        if (!opening.isEmpty()) {
-            entity.addSavings(opening.getCount());
+        Banknotes.Cash opening = Banknotes.take(TownStorage.warehouseContainers(level, town), 4);
+        if (opening != null) {
+            entity.addSavings(opening.paidYuan());
             record.savings = entity.savings();
+            for (ItemStack loose : opening.looseChange()) {
+                ItemStack left = entity.addItem(loose);
+                if (!left.isEmpty()) {
+                    net.minecraft.world.level.block.Block.popResource(level, entity.blockPosition(), left);
+                }
+            }
         }
         entity.setActivity(record.activity);
         markDirty(level);
@@ -580,6 +600,45 @@ public final class TownManager {
             }
         }
         return Optional.empty();
+    }
+
+    /** An open street cell outside every building footprint. */
+    private static BlockPos findParadeSpot(ServerLevel level, Town town, int slot) {
+        for (int radius = 8; radius <= 22; radius++) {
+            int steps = Math.max(8, radius * 6);
+            for (int i = 0; i < steps; i++) {
+                double angle = (i + slot * 5) * Math.PI * 2.0D / steps;
+                int x = town.center.getX() + (int) Math.round(Math.cos(angle) * radius);
+                int z = town.center.getZ() + (int) Math.round(Math.sin(angle) * radius);
+                if (!level.hasChunkAt(new BlockPos(x, town.center.getY(), z))) {
+                    continue;
+                }
+                int y = TownStructures.surfaceY(level, x, z);
+                BlockPos pos = new BlockPos(x, y, z);
+                if (!level.getBlockState(pos).isAir() || !level.getBlockState(pos.above()).isAir()) {
+                    continue;
+                }
+                BlockState below = level.getBlockState(pos.below());
+                if (below.isAir() || !below.getFluidState().isEmpty()) {
+                    continue;
+                }
+                if (coveredByBuilding(town, pos)) {
+                    continue;
+                }
+                return pos;
+            }
+        }
+        return new BlockPos(town.center.getX(), TownStructures.surfaceY(level, town.center.getX(), town.center.getZ()),
+                town.center.getZ());
+    }
+
+    private static boolean coveredByBuilding(Town town, BlockPos pos) {
+        for (BuildingInstance building : town.buildings.values()) {
+            if (building.contains(pos) || building.contains(pos.below())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static BlockPos findSpawnPos(ServerLevel level, Town town) {
@@ -709,7 +768,8 @@ public final class TownManager {
     // ------------------------------------------------------------------
 
     public static void tick(MinecraftServer server) {
-        if (server.getTickCount() % 20 != 0) {
+        int stride = Math.max(1, 20 / Civitas.DEV_SPEED);
+        if (server.getTickCount() % stride != 0) {
             return;
         }
         TownSavedData data = TownSavedData.get(server);
@@ -753,13 +813,13 @@ public final class TownManager {
         PlanningRules rules = CivitasData.rules();
         if (town.autoApprove) {
             for (Proposal proposal : town.proposalList()) {
-                if (now - proposal.createdTick >= rules.autoApproveDelayTicks()) {
+                if (now - proposal.createdTick >= Math.max(1, rules.autoApproveDelayTicks() / Civitas.DEV_SPEED)) {
                     approveProposal(town, proposal.id, null, true, level);
                 }
             }
         }
 
-        if (now - town.lastPlanTick >= rules.planIntervalTicks()) {
+        if (now - town.lastPlanTick >= Math.max(1L, rules.planIntervalTicks() / Civitas.DEV_SPEED)) {
             town.lastPlanTick = now;
             maybePlan(level, town);
             markDirty(level);
@@ -903,12 +963,11 @@ public final class TownManager {
      * is empty, nobody is paid.
      */
     private static void distributeWages(ServerLevel level, Town town) {
-        long day = level.getDayTime() / 24000L;
+        long day = Banknotes.wageSlot(level.getDayTime());
         if (town.lastWageDay == day) {
             return;
         }
         town.lastWageDay = day;
-        String currency = MarketManager.currency();
         int wage = CivitasData.rules().wageAmount();
         int paid = 0;
         int due = 0;
@@ -921,23 +980,29 @@ public final class TownManager {
             }
             due++;
             CitizenEntity citizen = getCitizen(level, record.entityId);
-            ItemStack money = TownStorage.extract(TownStorage.warehouseContainers(level, town), currency, wage);
-            if (!money.isEmpty()) {
-                // Prefer the loaded entity as the live account; record is synced after.
-                // If the citizen is currently unloaded, credit the record so the
-                // coins are not lost and get applied when the entity loads.
+            List<Container> treasury = TownStorage.warehouseContainers(level, town);
+            Banknotes.Cash money = Banknotes.take(treasury, wage);
+            if (money != null) {
+                int yuan = money.paidYuan();
                 if (citizen != null) {
-                    citizen.addSavings(money.getCount());
+                    citizen.addSavings(yuan);
                     record.savings = citizen.savings();
+                    for (ItemStack loose : money.looseChange()) {
+                        ItemStack left = citizen.addItem(loose);
+                        if (!left.isEmpty()) {
+                            net.minecraft.world.level.block.Block.popResource(level, citizen.blockPosition(), left);
+                        }
+                    }
                 } else {
-                    record.savings = Math.max(0, record.savings) + money.getCount();
+                    record.savings = Math.max(0, record.savings) + yuan;
+                    Banknotes.put(treasury, money.looseChange());
                 }
                 record.satisfaction = Math.min(100, record.satisfaction + 2);
-                record.activity = "领到工资 " + money.getCount() + " " + MarketManager.currencyName() + "，已存入存款";
+                record.activity = "领到工资 " + yuan + " 元，已存入存款";
                 paid++;
             } else {
                 record.satisfaction = Math.max(0, record.satisfaction - 8);
-                record.activity = "未领到工资：仓库没有" + MarketManager.currencyName();
+                record.activity = "未领到工资：仓库没有钞票";
             }
         }
         for (Member member : town.members.values()) {
@@ -949,10 +1014,17 @@ public final class TownManager {
             if (player == null) {
                 continue;
             }
-            ItemStack money = TownStorage.extract(TownStorage.warehouseContainers(level, town), currency, wage);
-            if (!money.isEmpty()) {
-                if (!player.getInventory().add(money)) {
-                    player.drop(money, false);
+            Banknotes.Cash money = Banknotes.take(TownStorage.warehouseContainers(level, town), wage);
+            if (money != null) {
+                for (ItemStack stack : money.paid()) {
+                    if (!player.getInventory().add(stack)) {
+                        player.drop(stack, false);
+                    }
+                }
+                for (ItemStack stack : money.looseChange()) {
+                    if (!player.getInventory().add(stack)) {
+                        player.drop(stack, false);
+                    }
                 }
                 paid++;
             }
@@ -1536,7 +1608,7 @@ public final class TownManager {
                 int moved = MarketManager.restockFromWarehouse(level, town, 2);
                 int banked = MarketManager.bankMarketCurrency(level, town, 16);
                 contribution = moved + banked;
-                msg(player, "§a你给市场补了 " + moved + " 件商品，并把 " + banked + " 个货币送回仓库。");
+                msg(player, "§a你给市场补了 " + moved + " 件商品，并把 " + banked + " 元钞票送回仓库。");
             }
         }
         if (contribution > 0) {
@@ -1823,7 +1895,7 @@ public final class TownManager {
         addStockToTown(level, town, "minecraft:stick", 32);
         addStockToTown(level, town, "minecraft:bread", 16);
         addStockToTown(level, town, "minecraft:wheat", 16);
-        addStockToTown(level, town, "civitas:coin", 32);
+        Banknotes.pour(TownStorage.warehouseContainers(level, town), 32);
         addStockToTown(level, town, "minecraft:coal", 16);
         addStockToTown(level, town, "minecraft:iron_ingot", 8);
         addStockToTown(level, town, "minecraft:torch", 16);
@@ -2002,7 +2074,8 @@ public final class TownManager {
         tag.putInt("averageSatisfaction", averageSatisfaction(town));
         tag.putString("currency", MarketManager.currency());
         tag.putString("currencyName", MarketManager.currencyName());
-        tag.putInt("playerCurrency", MarketManager.countIn(player.getInventory(), MarketManager.currency()));
+        tag.putInt("playerCurrency", Banknotes.valueIn(List.of(player.getInventory())));
+        tag.putInt("treasuryYuan", Banknotes.valueIn(warehouse));
 
         tag.put("stock", itemList(TownStorage.aggregate(warehouse)));
 

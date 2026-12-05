@@ -34,7 +34,7 @@ public final class CitizenEntity extends PathfinderMob {
     private int hunger = 80;
     private int energy = 80;
     private int satisfaction = 60;
-    /** Personal bank balance in civitas:coin. Wages and market income go here. */
+    /** Personal bank balance in yuan. Wages and market income go here, not into the backpack. */
     private int savings;
     private int variant;
     private String activity = "刚迁入";
@@ -66,8 +66,16 @@ public final class CitizenEntity extends PathfinderMob {
     @Override
     public void tick() {
         super.tick();
-        if (!level().isClientSide && tickCount % 20 == 0) {
-            TownManager.syncCitizen(this);
+        if (!level().isClientSide) {
+            // Follow the current path DEV_SPEED times per game tick. This is still
+            // walking the path; CitizenGoal.fail() does not teleport.
+            var navigation = getNavigation();
+            for (int step = 1; step < com.civitas.Civitas.DEV_SPEED && !navigation.isDone(); step++) {
+                navigation.tick();
+            }
+            if (tickCount % 20 == 0) {
+                TownManager.syncCitizen(this);
+            }
         }
     }
 
@@ -109,6 +117,26 @@ public final class CitizenEntity extends PathfinderMob {
         return true;
     }
 
+    /**
+     * Citizens share narrow doorways. They do not shove each other, so a crowd
+     * can walk through a corner instead of locking into one block. This is not
+     * a teleport: each citizen still follows a path on foot.
+     */
+    @Override
+    public boolean isPushable() {
+        return false;
+    }
+
+    @Override
+    public boolean canBeCollidedWith() {
+        return false;
+    }
+
+    @Override
+    public boolean canCollideWith(net.minecraft.world.entity.Entity entity) {
+        return false;
+    }
+
     @Override
     public void addAdditionalSaveData(CompoundTag tag) {
         super.addAdditionalSaveData(tag);
@@ -146,6 +174,7 @@ public final class CitizenEntity extends PathfinderMob {
         variant = tag.getInt("variant");
         activity = tag.getString("activity");
         inventory.fromTag(tag.getList("inventory", 10), registryAccess());
+        com.civitas.town.Banknotes.migrate(inventory);
         // Older prototype saves kept a numeric cargo map. Convert it to real ItemStacks
         // once instead of silently discarding the cargo.
         CompoundTag carriedTag = tag.getCompound("carried");
@@ -335,11 +364,6 @@ public final class CitizenEntity extends PathfinderMob {
         hash *= 0xff51afd7ed558ccdL;
         hash ^= hash >>> 33;
         return (hash & 1L) == 0L;
-    }
-
-    @Override
-    public boolean canBeCollidedWith() {
-        return true;
     }
 
     public static CitizenEntity create(ServerLevel level, UUID townId, String name, int variant,

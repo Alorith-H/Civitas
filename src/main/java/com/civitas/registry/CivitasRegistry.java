@@ -5,6 +5,7 @@ import com.civitas.block.BlueprintMarkerBlock;
 import com.civitas.block.TownCoreBlock;
 import com.civitas.entity.CitizenEntity;
 import com.civitas.item.CoinItem;
+import com.civitas.item.NoteItem;
 import com.civitas.item.TownCharterItem;
 import com.civitas.item.TownLedgerItem;
 import net.minecraft.core.registries.Registries;
@@ -55,6 +56,15 @@ public final class CivitasRegistry {
 
     public static final DeferredItem<CoinItem> COIN = ITEMS.register("coin",
             () -> new CoinItem(new Item.Properties().stacksTo(64)));
+    public static final DeferredItem<NoteItem> NOTE_1 = note("note_1", 1);
+    public static final DeferredItem<NoteItem> NOTE_5 = note("note_5", 5);
+    public static final DeferredItem<NoteItem> NOTE_10 = note("note_10", 10);
+    public static final DeferredItem<NoteItem> NOTE_20 = note("note_20", 20);
+    public static final DeferredItem<NoteItem> NOTE_100 = note("note_100", 100);
+
+    private static DeferredItem<NoteItem> note(String name, int yuan) {
+        return ITEMS.register(name, () -> new NoteItem(yuan, new Item.Properties().stacksTo(64)));
+    }
     public static final DeferredItem<net.minecraft.world.item.BlockItem> TOWN_CORE_ITEM =
             ITEMS.registerSimpleBlockItem("town_core", TOWN_CORE, new Item.Properties());
 
@@ -73,7 +83,11 @@ public final class CivitasRegistry {
                     .displayItems((parameters, output) -> {
                         output.accept(TOWN_CHARTER.get());
                         output.accept(TOWN_LEDGER.get());
-                        output.accept(COIN.get());
+                        output.accept(NOTE_1.get());
+                        output.accept(NOTE_5.get());
+                        output.accept(NOTE_10.get());
+                        output.accept(NOTE_20.get());
+                        output.accept(NOTE_100.get());
                         output.accept(TOWN_CORE_ITEM.get());
                     })
                     .build());

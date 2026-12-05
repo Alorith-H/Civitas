@@ -8,7 +8,7 @@
   "housing_buffer": 1,
   "food_reserve_per_citizen": 3,
   "auto_approve_delay_ticks": 100,
-  "currency_item": "civitas:coin",
+  "currency_item": "civitas:note_1",
   "wage_amount": 2,
   "market_target_stock": 16,
   "market_price_range": 0.7,

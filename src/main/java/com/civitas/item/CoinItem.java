@@ -16,7 +16,7 @@ public final class CoinItem extends Item {
     @Override
     public void appendHoverText(ItemStack stack, TooltipContext context, List<Component> tooltip,
                                 TooltipFlag flag) {
-        tooltip.add(Component.literal("§7Civitas 城镇货币，不用绿宝石。"));
-        tooltip.add(Component.literal("§7市民的工资和买卖记入各自的存款。"));
+        tooltip.add(Component.literal("§7旧市民币，面值 1 元。"));
+        tooltip.add(Component.literal("§7收付时会换成 1 元钞票。请改用 1/5/10/20/100 元钞票。"));
     }
 }

@@ -11,6 +11,7 @@ import com.civitas.town.TownManager;
 import com.civitas.town.TownStorage;
 import com.civitas.town.TownStructures;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
@@ -19,9 +20,12 @@ import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
@@ -80,6 +84,7 @@ public final class CitizenGoal extends Goal {
     private int stuckTicks;
     private int workCooldown;
     private int tripCount;
+    private boolean triedSidestep;
     private Vec3 lastPosition = Vec3.ZERO;
 
     public CitizenGoal(CitizenEntity citizen) {
@@ -128,6 +133,7 @@ public final class CitizenGoal extends Goal {
             return;
         }
         citizen.setNoActionTime(0);
+        openBlockingDoors(level);
         maintainNeeds();
 
         if (state == State.SLEEPING) {
@@ -135,14 +141,14 @@ public final class CitizenGoal extends Goal {
             return;
         }
         if (state == State.EATING) {
-            if (--actionTicks <= 0) {
+            if ((actionTicks = burn(actionTicks)) <= 0) {
                 state = State.IDLE;
                 decisionCooldown = 30;
             }
             return;
         }
         if (state == State.STUCK) {
-            if (--actionTicks <= 0) {
+            if ((actionTicks = burn(actionTicks)) <= 0) {
                 state = State.IDLE;
                 decisionCooldown = 20;
                 citizen.setActivity("重新尝试");
@@ -150,7 +156,7 @@ public final class CitizenGoal extends Goal {
             return;
         }
         if (state == State.WANDERING) {
-            if (--actionTicks <= 0) {
+            if ((actionTicks = burn(actionTicks)) <= 0) {
                 state = State.IDLE;
                 decisionCooldown = 40;
             }
@@ -165,7 +171,7 @@ public final class CitizenGoal extends Goal {
             return;
         }
 
-        if (--decisionCooldown > 0) {
+        if ((decisionCooldown = burn(decisionCooldown)) > 0) {
             return;
         }
         chooseNext(level, town);
@@ -526,8 +532,9 @@ public final class CitizenGoal extends Goal {
         if (!citizen.getNavigation().moveTo(stand.getX() + 0.5D, stand.getY(),
                 stand.getZ() + 0.5D, 0.65D)) {
             fail("无法规划通往放置点的路线");
-            return false;
+            return isMoving();
         }
+        triedSidestep = false;
         citizen.setActivity("搬运 " + shortName(next.itemId()) + " 前往 " + next.pos().toShortString());
         return true;
     }
@@ -752,7 +759,7 @@ public final class CitizenGoal extends Goal {
         }
         if (!citizen.inventory().isEmpty()) {
             // Continue the current leg according to cargo.
-            if (hasCargo(com.civitas.town.MarketManager.currency())) {
+            if (com.civitas.town.Banknotes.valueIn(List.of(citizen.inventory())) > 0) {
                 if (startTravel(level, warehouse.corePos(), State.MOVING_MERCHANT_BANK)) {
                     citizen.setActivity("把货款送回仓库");
                     return true;
@@ -790,8 +797,9 @@ public final class CitizenGoal extends Goal {
         if (!citizen.getNavigation().moveTo(stand.getX() + 0.5D, stand.getY(),
                 stand.getZ() + 0.5D, 0.65D)) {
             fail("无法规划通往目标方块的路线");
-            return false;
+            return isMoving();
         }
+        triedSidestep = false;
         citizen.setActivity(activity);
         return true;
     }
@@ -815,8 +823,9 @@ public final class CitizenGoal extends Goal {
                 stand.getZ() + 0.5D, 0.65D);
         if (!ok) {
             fail("无法规划通往目标的路线");
-            return false;
+            return isMoving();
         }
+        triedSidestep = false;
         return true;
     }
 
@@ -1115,9 +1124,10 @@ public final class CitizenGoal extends Goal {
                 }
             }
             case MOVING_MERCHANT_BANK -> {
-                int total = depositInventory(level, town, town.warehouse());
+                int total = com.civitas.town.Banknotes.moveStacks(List.of(citizen.inventory()),
+                        TownStorage.warehouseContainers(level, town), 8);
                 TownManager.addContribution(town, citizen, total);
-                citizen.setActivity("货款已入库 " + total + " 件");
+                citizen.setActivity("货款已入库 " + total + " 元");
                 TownManager.markDirty(level);
                 state = State.IDLE;
                 decisionCooldown = 40;
@@ -1153,16 +1163,12 @@ public final class CitizenGoal extends Goal {
     }
 
     private int merchantPickupMoney(ServerLevel level, Town town) {
-        ItemStack money = TownStorage.extract(TownStorage.marketContainers(level, town),
-                com.civitas.town.MarketManager.currency(), 16);
-        if (money.isEmpty()) {
-            return 0;
-        }
-        ItemStack leftover = citizen.addItem(money);
-        if (!leftover.isEmpty()) {
-            TownStorage.insert(TownStorage.marketContainers(level, town), leftover);
-        }
-        return money.getCount() - leftover.getCount();
+        return com.civitas.town.Banknotes.moveStacks(TownStorage.marketContainers(level, town),
+                List.of(citizen.inventory()), 4);
+    }
+
+    private static int burn(int ticks) {
+        return Math.max(0, ticks - com.civitas.Civitas.DEV_SPEED);
     }
 
     private int depositInventory(ServerLevel level, Town town, BuildingInstance building) {
@@ -1238,7 +1244,7 @@ public final class CitizenGoal extends Goal {
 
     private void farmWork(ServerLevel level, Town town, JobType job) {
         if (workCooldown > 0) {
-            workCooldown--;
+            workCooldown = burn(workCooldown);
             return;
         }
         BuildingType type = targetBuilding.type();
@@ -1318,6 +1324,7 @@ public final class CitizenGoal extends Goal {
             lastPosition = citizen.position();
             if (citizen.getNavigation().moveTo(stand.getX() + 0.5D, stand.getY(),
                     stand.getZ() + 0.5D, 0.55D)) {
+                triedSidestep = false;
                 citizen.setActivity("在城镇内散步");
                 return true;
             }
@@ -1326,62 +1333,135 @@ public final class CitizenGoal extends Goal {
     }
 
     private BlockPos findStandNear(ServerLevel level, BlockPos center) {
-        for (int radius = 1; radius <= 4; radius++) {
-            for (int dx = -radius; dx <= radius; dx++) {
-                for (int dz = -radius; dz <= radius; dz++) {
-                    if (Math.abs(dx) != radius && Math.abs(dz) != radius) {
-                        continue;
-                    }
-                    for (int dy = 1; dy >= -2; dy--) {
-                        BlockPos pos = center.offset(dx, dy, dz);
-                        if (!level.isLoaded(pos)) {
-                            continue;
-                        }
-                        if (level.getBlockState(pos).isAir() && level.getBlockState(pos.above()).isAir()
-                                && !level.getBlockState(pos.below()).isAir()
-                                && level.getBlockState(pos.below()).getFluidState().isEmpty()
-                                && !level.getBlockState(pos.below()).is(net.minecraft.tags.BlockTags.LEAVES)
-                                && !level.getBlockState(pos.below()).is(net.minecraft.tags.BlockTags.LOGS)
-                                && !level.getBlockState(pos.below()).is(net.minecraft.world.level.block.Blocks.CACTUS)) {
-                            return pos;
-                        }
-                    }
-                }
-            }
-        }
-        return null;
+        return findStand(level, center, 1, -2, false);
     }
 
     private BlockPos findStandNearBlock(ServerLevel level, BlockPos block) {
+        return findStand(level, block, 3, -3, true);
+    }
+
+    /**
+     * Pick a walkable cell near the destination. The scan starts at a stable
+     * offset of this citizen's UUID so a crowd does not all claim the same tile.
+     * Occupied tiles are skipped when another free tile exists.
+     */
+    private BlockPos findStand(ServerLevel level, BlockPos center, int maxDy, int minDy, boolean avoidExact) {
+        List<BlockPos> columns = new ArrayList<>();
         for (int radius = 1; radius <= 4; radius++) {
             for (int dx = -radius; dx <= radius; dx++) {
                 for (int dz = -radius; dz <= radius; dz++) {
                     if (Math.abs(dx) != radius && Math.abs(dz) != radius) {
                         continue;
                     }
-                    for (int dy = 3; dy >= -3; dy--) {
-                        BlockPos pos = block.offset(dx, dy, dz);
-                        if (!level.isLoaded(pos) || pos.equals(block) || pos.equals(block.above())) {
-                            continue;
-                        }
-                        if (level.getBlockState(pos).isAir() && level.getBlockState(pos.above()).isAir()
-                                && !level.getBlockState(pos.below()).isAir()
-                                && level.getBlockState(pos.below()).getFluidState().isEmpty()
-                                && !level.getBlockState(pos.below()).is(net.minecraft.tags.BlockTags.LEAVES)
-                                && !level.getBlockState(pos.below()).is(net.minecraft.tags.BlockTags.LOGS)
-                                && !level.getBlockState(pos.below()).is(net.minecraft.world.level.block.Blocks.CACTUS)) {
-                            return pos;
-                        }
-                    }
+                    columns.add(new BlockPos(dx, 0, dz));
                 }
             }
         }
-        return null;
+        if (columns.isEmpty()) {
+            return null;
+        }
+        int bias = Math.floorMod(citizen.getUUID().hashCode(), columns.size());
+        BlockPos fallback = null;
+        for (int i = 0; i < columns.size(); i++) {
+            BlockPos delta = columns.get((i + bias) % columns.size());
+            for (int dy = maxDy; dy >= minDy; dy--) {
+                BlockPos pos = center.offset(delta.getX(), dy, delta.getZ());
+                if (avoidExact && (pos.equals(center) || pos.equals(center.above()))) {
+                    continue;
+                }
+                if (!canStand(level, pos)) {
+                    continue;
+                }
+                if (fallback == null) {
+                    fallback = pos;
+                }
+                if (!occupiedByOther(level, pos)) {
+                    return pos;
+                }
+            }
+        }
+        return fallback;
+    }
+
+    private boolean canStand(ServerLevel level, BlockPos pos) {
+        if (!level.isLoaded(pos)) {
+            return false;
+        }
+        return level.getBlockState(pos).isAir()
+                && level.getBlockState(pos.above()).isAir()
+                && !level.getBlockState(pos.below()).isAir()
+                && level.getBlockState(pos.below()).getFluidState().isEmpty()
+                && !level.getBlockState(pos.below()).is(net.minecraft.tags.BlockTags.LEAVES)
+                && !level.getBlockState(pos.below()).is(net.minecraft.tags.BlockTags.LOGS)
+                && !level.getBlockState(pos.below()).is(Blocks.CACTUS);
+    }
+
+    private boolean occupiedByOther(ServerLevel level, BlockPos pos) {
+        AABB box = new AABB(pos).inflate(0.2D);
+        for (CitizenEntity other : level.getEntitiesOfClass(CitizenEntity.class, box, entity -> entity != citizen)) {
+            if (other.blockPosition().equals(pos)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Open doors the citizen is about to walk through. Path nodes treat a door as passable; the body still has to open it. */
+    private void openBlockingDoors(ServerLevel level) {
+        BlockPos feet = citizen.blockPosition();
+        for (int dy = 0; dy <= 1; dy++) {
+            for (int dx = -2; dx <= 2; dx++) {
+                for (int dz = -2; dz <= 2; dz++) {
+                    if (Math.abs(dx) + Math.abs(dz) > 2) {
+                        continue;
+                    }
+                    tryOpenDoor(level, feet.offset(dx, dy, dz));
+                }
+            }
+        }
+    }
+
+    private void tryOpenDoor(ServerLevel level, BlockPos pos) {
+        BlockState state = level.getBlockState(pos);
+        if (state.getBlock() instanceof DoorBlock door && !door.isOpen(state)) {
+            door.setOpen(citizen, level, state, pos, true);
+        }
+    }
+
+    /**
+     * Step onto a free neighbouring tile and keep the original destination.
+     * This is a walk, not a teleport.
+     */
+    private boolean trySidestep(ServerLevel level) {
+        BlockPos here = citizen.blockPosition();
+        int bias = Math.floorMod(citizen.getUUID().hashCode(), 4);
+        for (int i = 0; i < 4; i++) {
+            Direction direction = Direction.from2DDataValue((bias + i) & 3);
+            BlockPos pos = here.relative(direction);
+            if (!canStand(level, pos) || occupiedByOther(level, pos)) {
+                continue;
+            }
+            if (citizen.getNavigation().moveTo(pos.getX() + 0.5D, pos.getY(), pos.getZ() + 0.5D, 0.65D)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void fail(String reason) {
+        if (!triedSidestep && citizen.level() instanceof ServerLevel level && trySidestep(level)) {
+            triedSidestep = true;
+            stuckTicks = 0;
+            travelTicks = 0;
+            lastPosition = citizen.position();
+            citizen.setActivity("让开一步，再走路");
+            Civitas.LOGGER.info("Citizen {} sidestep at {} after: {} (target={})",
+                    citizen.citizenName(), citizen.blockPosition(), reason, target);
+            return;
+        }
         citizen.getNavigation().stop();
         // Never teleport. If a path cannot be finished, wait and try again on foot.
+        triedSidestep = false;
         state = State.STUCK;
         actionTicks = 60;
         travelTicks = 0;

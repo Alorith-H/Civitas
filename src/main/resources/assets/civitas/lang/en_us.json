@@ -4,7 +4,12 @@
   "block.civitas.blueprint_marker": "Planning Marker",
   "item.civitas.town_charter": "Foundation Charter",
   "item.civitas.town_ledger": "Town Ledger",
-  "item.civitas.coin": "Civitas Coin",
+  "item.civitas.coin": "Old Civitas Coin",
+  "item.civitas.note_1": "1 Yuan Note",
+  "item.civitas.note_5": "5 Yuan Note",
+  "item.civitas.note_10": "10 Yuan Note",
+  "item.civitas.note_20": "20 Yuan Note",
+  "item.civitas.note_100": "100 Yuan Note",
   "item.civitas.town_core": "Town Core",
   "entity.civitas.citizen": "Citizen"
 }

@@ -62,8 +62,9 @@ public final class CivitasCommands {
                                     + "  床位：" + town.bedsUsed() + "/" + town.housingCapacity()));
                             player.sendSystemMessage(Component.literal("§7食物：" + TownManager.foodCount(player.serverLevel(), town)
                                     + "  仓库实体物品：" + TownManager.stockTotal(player.serverLevel(), town)
-                                    + "  货币：" + TownManager.warehouseCount(player.serverLevel(), town,
-                                    com.civitas.town.MarketManager.currency())
+                                    + "  货币：" + com.civitas.town.Banknotes.valueIn(
+                                    com.civitas.town.TownStorage.warehouseContainers(player.serverLevel(), town))
+                                    + "元"
                                     + "  自动审批：" + (town.autoApprove ? "开" : "关")));
                             player.sendSystemMessage(Component.literal("§7建筑：" + town.buildings.size()
                                     + "  待审批：" + town.proposals.size() + "  规划：" + town.plannerStatus));

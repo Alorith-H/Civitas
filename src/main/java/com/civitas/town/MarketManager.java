@@ -19,7 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** A real item market: market barrels hold goods, civitas coins are money, prices float with stock. */
+/** A real item market: barrels hold goods and yuan notes, prices float with stock. */
 public final class MarketManager {
     private MarketManager() {
     }
@@ -34,44 +34,46 @@ public final class MarketManager {
         return id == null ? null : BuiltInRegistries.ITEM.get(id);
     }
 
-    /** Personal savings plus any currency still carried in the backpack. */
+    /** Personal savings plus the face value of notes still in the backpack. */
     public static int funds(CitizenEntity citizen) {
-        return Math.max(0, citizen.savings()) + citizen.countItem(currency());
+        return Math.max(0, citizen.savings()) + Banknotes.valueIn(List.of(citizen.inventory()));
     }
 
     /**
-     * Pay {@code amount} of currency: debit personal savings first, then coins
-     * in the backpack. Returns the physical coins so they can be placed into
-     * a market barrel (money is not created from thin air).
+     * Pay {@code amount} yuan. Savings are spent first and turned back into notes.
+     * Pocket notes make up the rest. The returned notes are what must be placed
+     * into the market; loose change that did not fit the backpack is included in
+     * the cash record so the caller can drop it instead of deleting yuan.
      */
-    public static ItemStack withdrawPayment(CitizenEntity citizen, int amount) {
+    public static Banknotes.Cash withdrawPayment(CitizenEntity citizen, int amount) {
         if (amount <= 0) {
-            return ItemStack.EMPTY;
-        }
-        Item item = currencyItem();
-        if (item == null) {
-            return ItemStack.EMPTY;
+            return null;
         }
         int fromSavings = Math.min(amount, Math.max(0, citizen.savings()));
-        citizen.addSavings(-fromSavings);
         int stillNeeded = amount - fromSavings;
-        ItemStack fromPocket = stillNeeded > 0
-                ? citizen.removeItem(currency(), stillNeeded)
-                : ItemStack.EMPTY;
-        int total = fromSavings + fromPocket.getCount();
-        if (total <= 0) {
-            return ItemStack.EMPTY;
+        Banknotes.Cash pocket = stillNeeded > 0
+                ? Banknotes.take(List.of(citizen.inventory()), stillNeeded)
+                : new Banknotes.Cash(List.of(), List.of());
+        if (stillNeeded > 0 && pocket == null) {
+            return null;
         }
-        return new ItemStack(item, total);
+        citizen.addSavings(-fromSavings);
+        List<ItemStack> paid = new ArrayList<>();
+        paid.addAll(Banknotes.compose(fromSavings));
+        if (pocket != null) {
+            paid.addAll(pocket.paid());
+        }
+        List<ItemStack> loose = pocket == null ? List.of() : pocket.looseChange();
+        return new Banknotes.Cash(paid, loose);
     }
 
-    /** Credit a citizen's personal savings with real coins taken from a container. */
-    public static void depositToSavings(CitizenEntity citizen, ItemStack coins) {
-        if (coins == null || coins.isEmpty()) {
+    /** Credit savings with the face value of notes, then clear those stacks. */
+    public static void depositToSavings(CitizenEntity citizen, ItemStack notes) {
+        if (notes == null || notes.isEmpty()) {
             return;
         }
-        citizen.addSavings(coins.getCount());
-        coins.setCount(0);
+        citizen.addSavings(Banknotes.valueOf(notes));
+        notes.setCount(0);
     }
 
     public static List<String> goods() {
@@ -132,10 +134,9 @@ public final class MarketManager {
         }
         int unit = price(level, town, itemId);
         int total = unit * amount;
-        String currency = currency();
-        int paid = countIn(player.getInventory(), currency);
+        int paid = Banknotes.valueIn(List.of(player.getInventory()));
         if (paid < total) {
-            TownManager.msg(player, "§c需要 " + total + " 个" + currencyName() + "，你只有 " + paid + " 个。");
+            TownManager.msg(player, "§c需要 " + total + " 元，你只有 " + paid + " 元。");
             return false;
         }
         ItemStack goods = TownStorage.extract(TownStorage.marketContainers(level, town), itemId, amount);
@@ -143,19 +144,19 @@ public final class MarketManager {
             TownManager.msg(player, "§c市场货物刚刚被买走了。");
             return false;
         }
-        ItemStack money = TownStorage.extract(List.of(player.getInventory()), currency, total);
-        if (money.isEmpty()) {
-            // Put the goods back rather than creating or destroying items.
+        Banknotes.Cash money = Banknotes.take(List.of(player.getInventory()), total);
+        if (money == null) {
             TownStorage.insert(TownStorage.marketContainers(level, town), goods);
-            TownManager.msg(player, "§c货币不足，交易取消。");
+            TownManager.msg(player, "§c钞票不足，交易取消。");
             return false;
         }
-        TownStorage.insert(TownStorage.marketContainers(level, town), money);
+        List<ItemStack> unfitted = Banknotes.put(TownStorage.marketContainers(level, town), money.paid());
+        giveAll(player, unfitted);
+        giveAll(player, money.looseChange());
         String goodsName = goods.getHoverName().getString();
-        ItemStack delivered = goods.copy();
-        give(player, delivered);
+        give(player, goods.copy());
         TownManager.msg(player, "§a买入 " + goods.getCount() + " × " + goodsName
-                + "，花费 " + total + " " + currencyName() + "（单价 " + unit + "）。");
+                + "，花费 " + total + " 元（单价 " + unit + "）。");
         TownManager.markDirty(level);
         return true;
     }
@@ -174,23 +175,22 @@ public final class MarketManager {
         }
         int unit = price(level, town, itemId);
         int total = unit * amount;
-        ItemStack payment = TownStorage.extract(TownStorage.marketContainers(level, town), currency(), total);
-        if (payment.isEmpty() || payment.getCount() < total) {
-            if (!payment.isEmpty()) {
-                TownStorage.insert(TownStorage.marketContainers(level, town), payment);
-            }
-            TownManager.msg(player, "§c市场没有足够的" + currencyName() + "支付货款。");
+        Banknotes.Cash payment = Banknotes.take(TownStorage.marketContainers(level, town), total);
+        if (payment == null) {
+            TownManager.msg(player, "§c市场没有足够的钞票支付货款。");
             return false;
         }
         ItemStack goods = TownStorage.extract(List.of(player.getInventory()), itemId, amount);
         if (goods.isEmpty()) {
-            TownStorage.insert(TownStorage.marketContainers(level, town), payment);
+            Banknotes.put(TownStorage.marketContainers(level, town), payment.paid());
+            Banknotes.put(TownStorage.marketContainers(level, town), payment.looseChange());
             return false;
         }
         TownStorage.insert(TownStorage.marketContainers(level, town), goods);
-        give(player, payment);
+        giveAll(player, payment.paid());
+        Banknotes.put(TownStorage.marketContainers(level, town), payment.looseChange());
         TownManager.msg(player, "§a卖出 " + amount + " × " + goods.getHoverName().getString()
-                + "，得到 " + total + " " + currencyName() + "（单价 " + unit + "）。");
+                + "，得到 " + total + " 元（单价 " + unit + "）。");
         TownManager.markDirty(level);
         return true;
     }
@@ -209,15 +209,29 @@ public final class MarketManager {
         if (goods.isEmpty()) {
             return false;
         }
-        ItemStack money = withdrawPayment(citizen, total);
-        if (money.isEmpty() || money.getCount() < total) {
+        Banknotes.Cash money = withdrawPayment(citizen, total);
+        if (money == null || money.paidYuan() < total) {
             TownStorage.insert(TownStorage.marketContainers(level, town), goods);
-            if (!money.isEmpty()) {
-                depositToSavings(citizen, money);
+            if (money != null) {
+                for (ItemStack stack : money.paid()) {
+                    depositToSavings(citizen, stack);
+                }
             }
             return false;
         }
-        TownStorage.insert(TownStorage.marketContainers(level, town), money);
+        List<ItemStack> unfitted = Banknotes.put(TownStorage.marketContainers(level, town), money.paid());
+        for (ItemStack stack : unfitted) {
+            ItemStack back = citizen.addItem(stack);
+            if (!back.isEmpty()) {
+                net.minecraft.world.level.block.Block.popResource(level, citizen.blockPosition(), back);
+            }
+        }
+        for (ItemStack stack : money.looseChange()) {
+            ItemStack back = citizen.addItem(stack);
+            if (!back.isEmpty()) {
+                net.minecraft.world.level.block.Block.popResource(level, citizen.blockPosition(), back);
+            }
+        }
         ItemStack leftover = citizen.addItem(goods);
         if (!leftover.isEmpty()) {
             net.minecraft.world.level.block.Block.popResource(level, citizen.blockPosition(), leftover);
@@ -251,17 +265,10 @@ public final class MarketManager {
         return moved;
     }
 
-    /** Move market earnings back to the warehouse treasury as real civitas coins. */
-    public static int bankMarketCurrency(ServerLevel level, Town town, int max) {
-        ItemStack money = TownStorage.extract(TownStorage.marketContainers(level, town), currency(), max);
-        if (money.isEmpty()) {
-            return 0;
-        }
-        int leftover = TownStorage.insert(TownStorage.warehouseContainers(level, town), money);
-        if (leftover > 0) {
-            TownStorage.insert(TownStorage.marketContainers(level, town), money.copyWithCount(leftover));
-        }
-        return money.getCount() - leftover;
+    /** Move market notes back to the warehouse treasury. Returns yuan moved. */
+    public static int bankMarketCurrency(ServerLevel level, Town town, int maxStacks) {
+        return Banknotes.moveStacks(TownStorage.marketContainers(level, town),
+                TownStorage.warehouseContainers(level, town), maxStacks);
     }
 
     public static int countIn(Container container, String itemId) {
@@ -287,9 +294,13 @@ public final class MarketManager {
     }
 
     public static String currencyName() {
-        ResourceLocation id = ResourceLocation.tryParse(currency());
-        Item item = id == null ? null : BuiltInRegistries.ITEM.get(id);
-        return item == null ? "货币" : new ItemStack(item).getHoverName().getString();
+        return "元";
+    }
+
+    private static void giveAll(ServerPlayer player, List<ItemStack> stacks) {
+        for (ItemStack stack : stacks) {
+            give(player, stack.copy());
+        }
     }
 
     public static List<String> missingStock(ServerLevel level, Town town) {

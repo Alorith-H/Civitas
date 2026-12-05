@@ -76,7 +76,7 @@ public final class PlanningRules {
                 Set.of("minecraft:bread", "minecraft:wheat", "minecraft:carrot", "minecraft:potato",
                         "minecraft:apple", "minecraft:cooked_beef", "minecraft:cooked_porkchop",
                         "minecraft:cooked_chicken", "minecraft:cooked_mutton", "minecraft:baked_potato"),
-                100, 85, 55, 70, "civitas:coin", 2, 16, 0.7D, 8,
+                100, 85, 55, 70, "civitas:note_1", 2, 16, 0.7D, 8,
                 Collections.unmodifiableMap(goods));
     }
 
@@ -136,7 +136,7 @@ public final class PlanningRules {
                 Math.max(0, foodWeight),
                 Math.max(0, storageWeight),
                 Math.max(0, builderWeight),
-                currencyItem == null || currencyItem.isBlank() ? "civitas:coin" : currencyItem,
+                currencyItem == null || currencyItem.isBlank() ? "civitas:note_1" : currencyItem,
                 Math.max(0, wageAmount),
                 Math.max(1, marketTarget),
                 Math.max(0.05D, Math.min(3.0D, priceRange)),
