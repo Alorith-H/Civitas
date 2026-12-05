@@ -174,10 +174,21 @@ public final class TownManager {
         stock.put("minecraft:glass_pane", 64);
         stock.put("minecraft:red_bed", 8);
         stock.put("minecraft:cobblestone", 320);
-        stock.put("minecraft:spruce_planks", 32);
-        stock.put("minecraft:stone_bricks", 32);
+        stock.put("minecraft:spruce_planks", 96);
+        stock.put("minecraft:spruce_log", 64);
+        stock.put("minecraft:spruce_stairs", 80);
+        stock.put("minecraft:spruce_door", 4);
+        stock.put("minecraft:birch_planks", 64);
+        stock.put("minecraft:birch_log", 32);
+        stock.put("minecraft:birch_stairs", 48);
+        stock.put("minecraft:birch_door", 2);
+        stock.put("minecraft:stone_bricks", 48);
         stock.put("minecraft:smooth_stone", 32);
         stock.put("minecraft:glass", 16);
+        stock.put("minecraft:lantern", 16);
+        stock.put("minecraft:campfire", 8);
+        stock.put("minecraft:stonecutter", 2);
+        stock.put("minecraft:oak_fence", 16);
         stock.put("minecraft:wheat_seeds", 64);
         stock.put("minecraft:dirt", 192);
         stock.put("minecraft:water_bucket", 2);
@@ -208,7 +219,7 @@ public final class TownManager {
                         new ItemStack(item, leftover)));
             }
         }
-        Banknotes.pour(warehouse, 64);
+        Banknotes.pour(warehouse, 128);
         // Market stock is real too: take food out of the warehouse and put it in market barrels.
         Map<String, Integer> marketSeed = new LinkedHashMap<>();
         marketSeed.put("minecraft:bread", 4);

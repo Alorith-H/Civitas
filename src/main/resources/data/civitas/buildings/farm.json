@@ -1,10 +1,14 @@
 {
   "name": "农田",
-  "description": "北面麦田，南面可进的橡木田棚。棚内地板齐平，放木桶和工作台。田棚单独起人字坡，不跟整块地的中线搅在一起。",
+  "description": "北面麦田，南面可进的橡木田棚。棚内地板齐平，放木桶和工作台。田棚人字坡带小烟囱。",
   "category": "production",
   "priority": 80,
   "max_level": 3,
-  "size": [11, 5, 9],
+  "size": [
+    11,
+    6,
+    9
+  ],
   "palette": {
     "A": "minecraft:cobblestone",
     "D": "minecraft:dirt",
@@ -19,7 +23,8 @@
     "U": "minecraft:barrel",
     "K": "minecraft:crafting_table",
     "H": "minecraft:lantern",
-    "C": "civitas:town_core"
+    "C": "civitas:town_core",
+    "M": "minecraft:campfire"
   },
   "layers": [
     [
@@ -74,7 +79,18 @@
       "...........",
       "...........",
       "..SSSSSSS..",
-      "..SSSSSSS..",
+      "..SSSASSS..",
+      "..........."
+    ],
+    [
+      "...........",
+      "...........",
+      "...........",
+      "...........",
+      "...........",
+      "...........",
+      "...........",
+      ".....M.....",
       "..........."
     ]
   ],
@@ -90,7 +106,8 @@
     "minecraft:oak_door": 1,
     "minecraft:barrel": 2,
     "minecraft:crafting_table": 1,
-    "minecraft:lantern": 1
+    "minecraft:lantern": 1,
+    "minecraft:campfire": 1
   },
   "housing": 0,
   "storage": false,
