@@ -494,6 +494,103 @@ public final class TownStructures {
         }
     }
 
+    /** Lay a dirt-path strip from each door toward the town center. */
+    public static void paveRoadToCenter(ServerLevel level, Town town, BuildingInstance building) {
+        BuildingType type = building.type();
+        if (type == null || town == null || town.center == null) {
+            return;
+        }
+        for (BuildingType.BuildStep step : type.buildSteps()) {
+            if (!step.door()) {
+                continue;
+            }
+            BlockPos door = worldPos(building, step.x(), step.y(), step.z());
+            int x0 = door.getX();
+            int z0 = door.getZ();
+            int x1 = town.center.getX();
+            int z1 = town.center.getZ();
+            int dx = Math.abs(x1 - x0);
+            int dz = Math.abs(z1 - z0);
+            int sx = x0 < x1 ? 1 : -1;
+            int sz = z0 < z1 ? 1 : -1;
+            int err = dx - dz;
+            int x = x0;
+            int z = z0;
+            while (true) {
+                pavePathCell(level, town, x, z);
+                // Widen to a 3-wide path for nicer streets.
+                if (dx >= dz) {
+                    pavePathCell(level, town, x, z - 1);
+                    pavePathCell(level, town, x, z + 1);
+                } else {
+                    pavePathCell(level, town, x - 1, z);
+                    pavePathCell(level, town, x + 1, z);
+                }
+                if (x == x1 && z == z1) {
+                    break;
+                }
+                int e2 = 2 * err;
+                if (e2 > -dz) {
+                    err -= dz;
+                    x += sx;
+                }
+                if (e2 < dx) {
+                    err += dx;
+                    z += sz;
+                }
+            }
+        }
+    }
+
+    private static void pavePathCell(ServerLevel level, Town town, int x, int z) {
+        BlockPos probe = new BlockPos(x, town.center.getY(), z);
+        if (!level.hasChunkAt(probe)) {
+            return;
+        }
+        int surface = surfaceY(level, x, z);
+        BlockPos stand = new BlockPos(x, surface, z);
+        if (containsWorldPosAny(town, stand) || containsWorldPosAny(town, stand.below())) {
+            return;
+        }
+        BlockPos ground = stand.below();
+        BlockState below = level.getBlockState(ground);
+        if (below.isAir() || !below.getFluidState().isEmpty() || below.is(Blocks.LAVA)
+                || below.is(Blocks.WATER) || below.is(CivitasRegistry.TOWN_CORE.get())
+                || below.getBlock() instanceof DoorBlock || below.getBlock() instanceof BedBlock
+                || below.is(Blocks.BARREL) || below.is(Blocks.CHEST)) {
+            return;
+        }
+        if (below.is(Blocks.DIRT_PATH) || below.is(Blocks.FARMLAND)) {
+            return;
+        }
+        if (below.is(Blocks.GRASS_BLOCK) || below.is(Blocks.DIRT) || below.is(Blocks.COARSE_DIRT)
+                || below.is(Blocks.PODZOL) || below.is(Blocks.ROOTED_DIRT) || below.is(Blocks.SAND)) {
+            level.setBlock(ground, Blocks.DIRT_PATH.defaultBlockState(), 2);
+        }
+        BlockState air = level.getBlockState(stand);
+        if (!air.isAir() && (air.is(Blocks.SHORT_GRASS) || air.is(Blocks.TALL_GRASS)
+                || air.is(Blocks.FERN) || air.is(Blocks.DEAD_BUSH))) {
+            level.setBlock(stand, Blocks.AIR.defaultBlockState(), 2);
+        }
+    }
+
+    private static boolean containsWorldPosAny(Town town, BlockPos pos) {
+        for (BuildingInstance building : town.buildings.values()) {
+            if (containsWorldPos(building, pos)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static void paveTownRoads(ServerLevel level, Town town) {
+        for (BuildingInstance building : town.buildings.values()) {
+            if (building.status == BuildingStatus.COMPLETE) {
+                paveRoadToCenter(level, town, building);
+            }
+        }
+    }
+
     public static void ensureDoor(ServerLevel level, BuildingInstance building) {
         BuildingType type = building.type();
         if (type == null || building.status != BuildingStatus.COMPLETE) {

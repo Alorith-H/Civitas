@@ -137,6 +137,7 @@ public final class CitizenGoal extends Goal {
         }
         citizen.setNoActionTime(0);
         openBlockingDoors(level);
+        closeDistantDoors(level);
         maintainNeeds();
 
         if (state == State.SLEEPING) {
@@ -1453,6 +1454,34 @@ public final class CitizenGoal extends Goal {
         BlockState state = level.getBlockState(pos);
         if (state.getBlock() instanceof DoorBlock door && !door.isOpen(state)) {
             door.setOpen(citizen, level, state, pos, true);
+        }
+    }
+
+    /** Close doors the citizen has walked past, if nobody else is standing in them. */
+    private void closeDistantDoors(ServerLevel level) {
+        if (citizen.tickCount % 10 != 0) {
+            return;
+        }
+        BlockPos feet = citizen.blockPosition();
+        for (int dy = 0; dy <= 1; dy++) {
+            for (int dx = -4; dx <= 4; dx++) {
+                for (int dz = -4; dz <= 4; dz++) {
+                    int man = Math.abs(dx) + Math.abs(dz);
+                    if (man < 3 || man > 5) {
+                        continue;
+                    }
+                    BlockPos pos = feet.offset(dx, dy, dz);
+                    BlockState state = level.getBlockState(pos);
+                    if (!(state.getBlock() instanceof DoorBlock door) || !door.isOpen(state)) {
+                        continue;
+                    }
+                    AABB box = new AABB(pos).inflate(0.4D);
+                    if (!level.getEntitiesOfClass(CitizenEntity.class, box).isEmpty()) {
+                        continue;
+                    }
+                    door.setOpen(citizen, level, state, pos, false);
+                }
+            }
         }
     }
 

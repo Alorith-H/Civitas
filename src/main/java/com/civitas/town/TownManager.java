@@ -429,6 +429,7 @@ public final class TownManager {
                 Civitas.LOGGER.warn("Starter {} could not be placed", row[0]);
             }
         }
+        TownStructures.paveTownRoads(level, town);
         return town.townHall() != null;
     }
 
@@ -925,6 +926,12 @@ public final class TownManager {
         }
         Proposal proposal = Planner.propose(level, town, target, reason);
         if (proposal == null) {
+            // Core is full or outer ring is too rough: expand the flat pad and try once more.
+            int expand = Math.min(town.radius - 2, 48);
+            prepareTownSite(level, town.center, expand, town.center.getY());
+            proposal = Planner.propose(level, town, target, reason);
+        }
+        if (proposal == null) {
             town.plannerStatus = "找不到合法地块；请清理周边或扩大可用平地";
             Civitas.LOGGER.warn("Planner failed to find a site for {} in town {}", target.id(), town.name);
             return;
@@ -1201,6 +1208,8 @@ public final class TownManager {
         markDirty(level);
         notifyTown(level, town, "§a建筑完工：" + building.typeName() + "。岗位/容量已生效。");
         TownStorage.ensureContainers(level, town, building);
+        TownStructures.clearDoorPorch(level, building);
+        TownStructures.paveRoadToCenter(level, town, building);
         if (building.typeId.equals(id("mine"))) {
             TownStructures.prepareMine(level, town, building);
         } else if (building.typeId.equals(id("lumber_camp"))) {
