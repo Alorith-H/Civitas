@@ -1,23 +1,20 @@
 {
   "name": "矿场",
-  "description": "村庄矿工小屋。室内与地面齐平，开门可进。矿坑开在屋后，不会挡住门口。矿工只在矿场范围内开采，矿石先进入物品栏再放入木桶。",
+  "description": "石砖与云杉的矿工小屋。室内齐平可进，木桶收矿。屋后人字坡；矿坑开在屋后，不挡门口。",
   "category": "production",
   "priority": 75,
   "max_level": 3,
-  "size": [
-    7,
-    5,
-    7
-  ],
+  "size": [7, 6, 7],
   "palette": {
     "A": "minecraft:cobblestone",
-    "L": "minecraft:oak_log",
-    "B": "minecraft:oak_planks",
+    "L": "minecraft:spruce_log",
+    "B": "minecraft:spruce_planks",
     "P": "minecraft:glass_pane",
-    "S": "minecraft:oak_stairs",
-    "O": "minecraft:oak_door",
+    "S": "minecraft:spruce_stairs",
+    "O": "minecraft:spruce_door",
     "U": "minecraft:barrel",
     "K": "minecraft:crafting_table",
+    "H": "minecraft:lantern",
     "C": "civitas:town_core"
   },
   "layers": [
@@ -41,7 +38,7 @@
     ],
     [
       "LBBBBBL",
-      "B.....B",
+      "B..H..B",
       "BP...PB",
       "B.....B",
       "BP...PB",
@@ -50,32 +47,42 @@
     ],
     [
       "SSSSSSS",
-      "SBBBBBS",
-      "SBBBBBS",
-      "SBBBBBS",
-      "SBBBBBS",
-      "SBBBBBS",
+      "LBBBBBL",
+      "BBBBBBB",
+      "BBBBBBB",
+      "BBBBBBB",
+      "LBBBBBL",
       "SSSSSSS"
     ],
     [
       ".......",
       "SSSSSSS",
-      "SBBBBBS",
-      "SBBBBBS",
-      "SBBBBBS",
+      "LBBBBBL",
+      "BBBBBBB",
+      "LBBBBBL",
       "SSSSSSS",
+      "......."
+    ],
+    [
+      ".......",
+      ".......",
+      ".SSSSS.",
+      ".LBBBL.",
+      ".SSSSS.",
+      ".......",
       "......."
     ]
   ],
   "materials": {
     "minecraft:cobblestone": 24,
-    "minecraft:oak_log": 16,
-    "minecraft:oak_planks": 80,
+    "minecraft:spruce_log": 28,
+    "minecraft:spruce_planks": 60,
     "minecraft:glass_pane": 8,
-    "minecraft:oak_stairs": 40,
-    "minecraft:oak_door": 1,
+    "minecraft:spruce_stairs": 38,
+    "minecraft:spruce_door": 1,
     "minecraft:barrel": 2,
-    "minecraft:crafting_table": 1
+    "minecraft:crafting_table": 1,
+    "minecraft:lantern": 1
   },
   "housing": 0,
   "storage": false,

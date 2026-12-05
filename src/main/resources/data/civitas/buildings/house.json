@@ -1,15 +1,11 @@
 {
   "name": "住宅",
-  "description": "原版村庄风格的住宅。室内与地面齐平，开门即可走进去，放有两张床、工作台和可活动的空间。每升一级增加 1 个床位。",
+  "description": "平原村庄小屋。圆石地基、橡木墙柱、南门可进，北墙两张床。屋顶是东西走向的人字坡，楼梯只铺南北两坡。",
   "category": "housing",
   "priority": 90,
   "max_level": 3,
   "housing_per_level": 1,
-  "size": [
-    7,
-    5,
-    7
-  ],
+  "size": [7, 6, 7],
   "palette": {
     "A": "minecraft:cobblestone",
     "L": "minecraft:oak_log",
@@ -19,6 +15,7 @@
     "O": "minecraft:oak_door",
     "E": "minecraft:red_bed",
     "K": "minecraft:crafting_table",
+    "H": "minecraft:lantern",
     "C": "civitas:town_core"
   },
   "layers": [
@@ -33,16 +30,16 @@
     ],
     [
       "LBBBBBL",
-      "BE.B.EB",
+      "BBEBEBB",
       "B.....B",
-      "BK....B",
+      "B..K..B",
       "B.....B",
       "B.....B",
       "LBBOBBL"
     ],
     [
       "LBBBBBL",
-      "B.....B",
+      "B..H..B",
       "BP...PB",
       "B.....B",
       "BP...PB",
@@ -51,32 +48,42 @@
     ],
     [
       "SSSSSSS",
-      "SBBBBBS",
-      "SBBBBBS",
-      "SBBBBBS",
-      "SBBBBBS",
-      "SBBBBBS",
+      "LBBBBBL",
+      "BBBBBBB",
+      "BBBBBBB",
+      "BBBBBBB",
+      "LBBBBBL",
       "SSSSSSS"
     ],
     [
       ".......",
       "SSSSSSS",
-      "SBBBBBS",
-      "SBBBBBS",
-      "SBBBBBS",
+      "LBBBBBL",
+      "BBBBBBB",
+      "LBBBBBL",
       "SSSSSSS",
+      "......."
+    ],
+    [
+      ".......",
+      ".......",
+      ".SSSSS.",
+      ".LBBBL.",
+      ".SSSSS.",
+      ".......",
       "......."
     ]
   ],
   "materials": {
     "minecraft:cobblestone": 24,
-    "minecraft:oak_log": 16,
-    "minecraft:oak_planks": 80,
+    "minecraft:oak_log": 28,
+    "minecraft:oak_planks": 70,
     "minecraft:glass_pane": 8,
-    "minecraft:oak_stairs": 40,
+    "minecraft:oak_stairs": 38,
     "minecraft:oak_door": 1,
     "minecraft:red_bed": 2,
-    "minecraft:crafting_table": 1
+    "minecraft:crafting_table": 1,
+    "minecraft:lantern": 1
   },
   "housing": 2,
   "storage": false,

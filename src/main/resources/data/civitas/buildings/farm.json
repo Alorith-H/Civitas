@@ -1,14 +1,10 @@
 {
   "name": "农田",
-  "description": "田边是一座可进入的村庄小棚，棚内地板与地面齐平，放有木桶和工作台。农民把收获放进木桶。",
+  "description": "北面麦田，南面可进的橡木田棚。棚内地板齐平，放木桶和工作台。田棚单独起人字坡，不跟整块地的中线搅在一起。",
   "category": "production",
   "priority": 80,
   "max_level": 3,
-  "size": [
-    11,
-    4,
-    9
-  ],
+  "size": [11, 5, 9],
   "palette": {
     "A": "minecraft:cobblestone",
     "D": "minecraft:dirt",
@@ -22,6 +18,7 @@
     "O": "minecraft:oak_door",
     "U": "minecraft:barrel",
     "K": "minecraft:crafting_table",
+    "H": "minecraft:lantern",
     "C": "civitas:town_core"
   },
   "layers": [
@@ -54,7 +51,7 @@
       "...........",
       "...........",
       "..LBBBBBL..",
-      "..BP...PB..",
+      "..BP.H.PB..",
       "..B.....B..",
       "..LBP.PBL.."
     ],
@@ -65,9 +62,20 @@
       "...........",
       "...........",
       "..SSSSSSS..",
-      "..SBBBBBS..",
-      "..SBBBBBS..",
+      "..LBBBBBL..",
+      "..LBBBBBL..",
       "..SSSSSSS.."
+    ],
+    [
+      "...........",
+      "...........",
+      "...........",
+      "...........",
+      "...........",
+      "...........",
+      "..SSSSSSS..",
+      "..SSSSSSS..",
+      "..........."
     ]
   ],
   "materials": {
@@ -75,13 +83,14 @@
     "minecraft:water_bucket": 1,
     "minecraft:wheat_seeds": 20,
     "minecraft:cobblestone": 16,
-    "minecraft:oak_log": 8,
-    "minecraft:oak_planks": 30,
+    "minecraft:oak_log": 18,
+    "minecraft:oak_planks": 24,
     "minecraft:glass_pane": 4,
-    "minecraft:oak_stairs": 16,
+    "minecraft:oak_stairs": 28,
     "minecraft:oak_door": 1,
     "minecraft:barrel": 2,
-    "minecraft:crafting_table": 1
+    "minecraft:crafting_table": 1,
+    "minecraft:lantern": 1
   },
   "housing": 0,
   "storage": false,

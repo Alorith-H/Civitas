@@ -1,23 +1,20 @@
 {
   "name": "仓库",
-  "description": "村庄仓房。室内与地面齐平，中间留出通道，两侧是可打开的木桶，玩家和搬运工都能走进去存取。",
+  "description": "云杉仓房。中间留出通道，两侧木桶可打开存取。东西向人字坡屋顶，南门与地面齐平。",
   "category": "logistics",
   "priority": 95,
   "max_level": 3,
-  "size": [
-    9,
-    5,
-    7
-  ],
+  "size": [9, 6, 7],
   "palette": {
     "A": "minecraft:cobblestone",
-    "L": "minecraft:oak_log",
-    "B": "minecraft:oak_planks",
+    "L": "minecraft:spruce_log",
+    "B": "minecraft:spruce_planks",
     "P": "minecraft:glass_pane",
-    "S": "minecraft:oak_stairs",
-    "O": "minecraft:oak_door",
+    "S": "minecraft:spruce_stairs",
+    "O": "minecraft:spruce_door",
     "U": "minecraft:barrel",
     "K": "minecraft:crafting_table",
+    "H": "minecraft:lantern",
     "C": "civitas:town_core"
   },
   "layers": [
@@ -33,15 +30,15 @@
     [
       "LBBBBBBBL",
       "BUU...UUB",
-      "B.......B",
+      "BU.....UB",
       "BK.....UB",
-      "B.......B",
+      "BU.....UB",
       "B.......B",
       "LBBBOBBBL"
     ],
     [
       "LBBBBBBBL",
-      "B.......B",
+      "B...H...B",
       "BP.....PB",
       "B.......B",
       "BP.....PB",
@@ -50,32 +47,42 @@
     ],
     [
       "SSSSSSSSS",
-      "SBBBBBBBS",
-      "SBBBBBBBS",
-      "SBBBBBBBS",
-      "SBBBBBBBS",
-      "SBBBBBBBS",
+      "LBBBBBBBL",
+      "BBBBBBBBB",
+      "BBBBBBBBB",
+      "BBBBBBBBB",
+      "LBBBBBBBL",
       "SSSSSSSSS"
     ],
     [
       ".........",
       "SSSSSSSSS",
-      "SBBBBBBBS",
-      "SBBBBBBBS",
-      "SBBBBBBBS",
+      "LBBBBBBBL",
+      "BBBBBBBBB",
+      "LBBBBBBBL",
       "SSSSSSSSS",
+      "........."
+    ],
+    [
+      ".........",
+      ".........",
+      ".SSSSSSS.",
+      ".LBBBBBL.",
+      ".SSSSSSS.",
+      ".........",
       "........."
     ]
   ],
   "materials": {
     "minecraft:cobblestone": 28,
-    "minecraft:oak_log": 16,
-    "minecraft:oak_planks": 90,
+    "minecraft:spruce_log": 28,
+    "minecraft:spruce_planks": 80,
     "minecraft:glass_pane": 10,
-    "minecraft:oak_stairs": 48,
-    "minecraft:oak_door": 1,
-    "minecraft:barrel": 6,
-    "minecraft:crafting_table": 1
+    "minecraft:spruce_stairs": 42,
+    "minecraft:spruce_door": 1,
+    "minecraft:barrel": 8,
+    "minecraft:crafting_table": 1,
+    "minecraft:lantern": 1
   },
   "housing": 0,
   "storage": true,

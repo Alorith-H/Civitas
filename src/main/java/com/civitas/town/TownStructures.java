@@ -85,7 +85,7 @@ public final class TownStructures {
                     .setValue(BedBlock.FACING, head)
                     .setValue(BedBlock.PART, BedPart.FOOT);
         } else if (state.getBlock() instanceof StairBlock stairs) {
-            Direction outward = rotateLocal(localStairOutward(building.type(), step.x(), step.z()), building.facing);
+            Direction outward = rotateLocal(localStairOutward(building.type(), step.x(), step.y(), step.z()), building.facing);
             state = stairs.defaultBlockState()
                     .setValue(StairBlock.FACING, outward)
                     .setValue(StairBlock.HALF, Half.BOTTOM);
@@ -283,9 +283,11 @@ public final class TownStructures {
         int x = step.x();
         int y = step.y();
         int z = step.z();
-        int[] dx = {1, -1, 0, 0};
-        int[] dz = {0, 0, 1, -1};
-        Direction[] local = {Direction.EAST, Direction.WEST, Direction.SOUTH, Direction.NORTH};
+        // Prefer the open room (usually south of a north-wall bed) before sideways gaps,
+        // so two beds never claim the same head block.
+        int[] dx = {0, 0, 1, -1};
+        int[] dz = {1, -1, 0, 0};
+        Direction[] local = {Direction.SOUTH, Direction.NORTH, Direction.EAST, Direction.WEST};
         for (int i = 0; i < 4; i++) {
             if (type.stateAt(x + dx[i], y, z + dz[i]).isAir()) {
                 return rotateLocal(local[i], building.facing);
@@ -294,25 +296,8 @@ public final class TownStructures {
         return doorFacing(building.facing);
     }
 
-    private static Direction localStairOutward(BuildingType type, int x, int z) {
-        if (type == null) {
-            return Direction.NORTH;
-        }
-        int distN = z;
-        int distS = type.sizeZ() - 1 - z;
-        int distW = x;
-        int distE = type.sizeX() - 1 - x;
-        int min = Math.min(Math.min(distN, distS), Math.min(distW, distE));
-        if (min == distN) {
-            return Direction.NORTH;
-        }
-        if (min == distS) {
-            return Direction.SOUTH;
-        }
-        if (min == distW) {
-            return Direction.WEST;
-        }
-        return Direction.EAST;
+    private static Direction localStairOutward(BuildingType type, int x, int y, int z) {
+        return com.civitas.util.StairFacing.localOutward(type, x, y, z);
     }
 
     /** True if another building occupies the blocks immediately outside the door. */
@@ -349,6 +334,49 @@ public final class TownStructures {
         return pos.getX() >= building.originX && pos.getX() <= building.originX + size[0] - 1
                 && pos.getZ() >= building.originZ && pos.getZ() <= building.originZ + size[1] - 1
                 && pos.getY() >= building.originY && pos.getY() <= building.originY + type.sizeY() - 1;
+    }
+
+    /** Keep two blocks of open air outside each door so players and citizens can walk in. */
+    public static void clearDoorPorch(ServerLevel level, BuildingInstance building) {
+        BuildingType type = building.type();
+        if (type == null) {
+            return;
+        }
+        for (BuildingType.BuildStep step : type.buildSteps()) {
+            if (!step.door()) {
+                continue;
+            }
+            BlockPos door = worldPos(building, step.x(), step.y(), step.z());
+            Direction out = doorFacing(building.facing);
+            for (int i = 1; i <= 2; i++) {
+                BlockPos front = door.relative(out, i);
+                for (int dy = 0; dy <= 1; dy++) {
+                    BlockPos pos = front.above(dy);
+                    if (!level.isLoaded(pos)) {
+                        continue;
+                    }
+                    BlockState existing = level.getBlockState(pos);
+                    if (existing.is(CivitasRegistry.TOWN_CORE.get())
+                            || existing.is(Blocks.BARREL)
+                            || existing.is(Blocks.CHEST)
+                            || existing.getBlock() instanceof DoorBlock
+                            || existing.getBlock() instanceof BedBlock) {
+                        continue;
+                    }
+                    if (!existing.isAir()) {
+                        level.setBlock(pos, Blocks.AIR.defaultBlockState(), 2);
+                    }
+                }
+                BlockPos ground = front.below();
+                if (level.isLoaded(ground) && level.getBlockState(ground).isAir()) {
+                    level.setBlock(ground, Blocks.DIRT_PATH.defaultBlockState(), 2);
+                } else if (level.isLoaded(ground)
+                        && (level.getBlockState(ground).is(Blocks.GRASS_BLOCK)
+                        || level.getBlockState(ground).is(Blocks.DIRT))) {
+                    level.setBlock(ground, Blocks.DIRT_PATH.defaultBlockState(), 2);
+                }
+            }
+        }
     }
 
     public static void ensureDoor(ServerLevel level, BuildingInstance building) {
@@ -443,6 +471,7 @@ public final class TownStructures {
         for (BuildingType.BuildStep step : type.buildSteps()) {
             applyPlacedTarget(level, targetFor(building, step));
         }
+        clearDoorPorch(level, building);
         level.setBlockAndUpdate(building.corePos(),
                 CivitasRegistry.TOWN_CORE.get().defaultBlockState());
         building.placedSteps = building.totalSteps = type.buildSteps().size();
