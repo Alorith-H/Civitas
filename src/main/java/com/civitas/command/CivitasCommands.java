@@ -122,6 +122,18 @@ public final class CivitasCommands {
                             }
                             return TownManager.relayoutTown(player, town);
                         }))
+                .then(Commands.literal("roads")
+                        .requires(source -> source.hasPermission(2))
+                        .executes(ctx -> {
+                            ServerPlayer player = ctx.getSource().getPlayerOrException();
+                            Town town = ownedTown(player);
+                            if (town == null) {
+                                TownManager.msg(player, "§c附近没有你的城镇。");
+                                return 0;
+                            }
+                            TownManager.repaveRoads(player, town);
+                            return 1;
+                        }))
                 .then(Commands.literal("approve")
                         .requires(source -> source.hasPermission(2))
                         .executes(ctx -> {
@@ -316,6 +328,8 @@ public final class CivitasCommands {
                             player.sendSystemMessage(Component.literal("§f/civitas auto on|off §7开关自动审批"));
                             player.sendSystemMessage(Component.literal("§f/civitas plan §7立即刷新规划（权限 2）"));
                             player.sendSystemMessage(Component.literal("§f/civitas supplies §7发放调试物资（权限 2）"));
+                            player.sendSystemMessage(Component.literal("§f/civitas relayout §7重排整地并重建开局建筑（权限 2）"));
+                            player.sendSystemMessage(Component.literal("§f/civitas roads §7重铺门到中心的土径与路灯（权限 2）"));
                             player.sendSystemMessage(Component.literal("§f/civitas spawn [职业] §7生成一名调试市民（权限 2）"));
                             player.sendSystemMessage(Component.literal("§f/civitas approve|reject §7处理第一个提案（权限 2）"));
                             player.sendSystemMessage(Component.literal("§f/civitas save §7立即保存城镇数据（权限 2）"));

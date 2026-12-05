@@ -1325,7 +1325,7 @@ public final class CitizenGoal extends Goal {
         }
         if (citizen.tickCount % 20 == 0) {
             citizen.setEnergy(citizen.energy() + 4);
-            citizen.adjustSatisfaction(1);
+            citizen.adjustSatisfaction(citizen.isSleeping() ? 2 : 1);
         }
         if (citizen.energy() >= 100 && isNight(level.getDayTime())) {
             citizen.setActivity(citizen.isSleeping() ? "睡在床上" : "睡觉中");

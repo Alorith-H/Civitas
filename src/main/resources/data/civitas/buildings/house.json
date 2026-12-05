@@ -1,11 +1,11 @@
 {
   "name": "住宅",
-  "description": "平原村庄小屋。圆石地基、橡木墙柱、南门可进，北墙两张床。屋顶是东西走向的人字坡，楼梯只铺南北两坡。",
+  "description": "平原村庄小屋。圆石地基、橡木墙柱、南门可进，北墙两张床。东西向人字坡屋顶，脊上有圆石烟囱和营火。",
   "category": "housing",
   "priority": 90,
   "max_level": 3,
   "housing_per_level": 1,
-  "size": [7, 6, 7],
+  "size": [7, 8, 7],
   "palette": {
     "A": "minecraft:cobblestone",
     "L": "minecraft:oak_log",
@@ -16,6 +16,7 @@
     "E": "minecraft:red_bed",
     "K": "minecraft:crafting_table",
     "H": "minecraft:lantern",
+    "M": "minecraft:campfire",
     "C": "civitas:town_core"
   },
   "layers": [
@@ -68,22 +69,41 @@
       ".......",
       ".......",
       ".SSSSS.",
-      ".LBBBL.",
+      ".LBABL.",
       ".SSSSS.",
+      ".......",
+      "......."
+    ],
+    [
+      ".......",
+      ".......",
+      ".......",
+      "...A...",
+      ".......",
+      ".......",
+      "......."
+    ],
+    [
+      ".......",
+      ".......",
+      ".......",
+      "...M...",
+      ".......",
       ".......",
       "......."
     ]
   ],
   "materials": {
-    "minecraft:cobblestone": 24,
+    "minecraft:cobblestone": 28,
     "minecraft:oak_log": 28,
-    "minecraft:oak_planks": 70,
+    "minecraft:oak_planks": 68,
     "minecraft:glass_pane": 8,
     "minecraft:oak_stairs": 38,
     "minecraft:oak_door": 1,
     "minecraft:red_bed": 2,
     "minecraft:crafting_table": 1,
-    "minecraft:lantern": 1
+    "minecraft:lantern": 1,
+    "minecraft:campfire": 1
   },
   "housing": 2,
   "storage": false,

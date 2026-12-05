@@ -1,10 +1,10 @@
 {
   "name": "城镇大厅",
-  "description": "石砖与云杉木的会堂。室内宽敞、地板齐平，南门可进。屋顶是高大的东西向人字坡，用来审批提案和查看总览。",
+  "description": "石砖与云杉木的会堂。室内宽敞、地板齐平，南门可进。高大的东西向人字坡屋顶，脊上有石砖烟囱。",
   "category": "civic",
   "priority": 100,
   "max_level": 3,
-  "size": [9, 7, 9],
+  "size": [9, 9, 9],
   "palette": {
     "A": "minecraft:stone_bricks",
     "L": "minecraft:spruce_log",
@@ -14,6 +14,7 @@
     "O": "minecraft:spruce_door",
     "H": "minecraft:lantern",
     "K": "minecraft:crafting_table",
+    "M": "minecraft:campfire",
     "C": "civitas:town_core"
   },
   "layers": [
@@ -88,22 +89,45 @@
       ".........",
       ".SSSSSSS.",
       ".LBBBBBL.",
-      ".BBBBBBB.",
+      ".BBBABBB.",
       ".LBBBBBL.",
       ".SSSSSSS.",
+      ".........",
+      "........."
+    ],
+    [
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      "....A....",
+      ".........",
+      ".........",
+      ".........",
+      "........."
+    ],
+    [
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      "....M....",
+      ".........",
+      ".........",
       ".........",
       "........."
     ]
   ],
   "materials": {
-    "minecraft:stone_bricks": 32,
+    "minecraft:stone_bricks": 36,
     "minecraft:spruce_log": 32,
-    "minecraft:spruce_planks": 120,
+    "minecraft:spruce_planks": 115,
     "minecraft:glass_pane": 14,
     "minecraft:spruce_stairs": 50,
     "minecraft:spruce_door": 1,
     "minecraft:lantern": 2,
-    "minecraft:crafting_table": 1
+    "minecraft:crafting_table": 1,
+    "minecraft:campfire": 1
   },
   "housing": 0,
   "storage": false,

@@ -1200,6 +1200,13 @@ public final class TownManager {
         return true;
     }
 
+    public static void repaveRoads(ServerPlayer player, Town town) {
+        ServerLevel level = player.serverLevel();
+        TownStructures.paveTownRoads(level, town);
+        msg(player, "§a已从各建筑大门向中心重铺土径与路灯。");
+        markDirty(level);
+    }
+
     public static void onBuildingCompleted(ServerLevel level, Town town, BuildingInstance building,
                                            CitizenEntity builder) {
         if (building.status != BuildingStatus.COMPLETE) {
