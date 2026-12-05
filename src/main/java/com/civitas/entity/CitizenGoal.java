@@ -1332,9 +1332,16 @@ public final class CitizenGoal extends Goal {
         }
     }
 
+
+    private boolean preferStreet(ServerLevel level, BlockPos stand) {
+        BlockState below = level.getBlockState(stand.below());
+        return below.is(Blocks.DIRT_PATH) || below.is(Blocks.STONE_BRICKS)
+                || below.is(Blocks.STONE_BRICK_SLAB) || below.is(Blocks.COBBLESTONE);
+    }
+
     private boolean startWander(ServerLevel level, Town town) {
-        for (int attempt = 0; attempt < 6; attempt++) {
-            int radius = 8 + random.nextInt(14);
+        for (int attempt = 0; attempt < 10; attempt++) {
+            int radius = 4 + random.nextInt(16);
             double angle = random.nextDouble() * Math.PI * 2.0D;
             int x = town.center.getX() + (int) Math.round(Math.cos(angle) * radius);
             int z = town.center.getZ() + (int) Math.round(Math.sin(angle) * radius);
@@ -1346,6 +1353,10 @@ public final class CitizenGoal extends Goal {
             if (stand == null) {
                 continue;
             }
+            // Prefer paved streets / plaza for a lived-in town feel.
+            if (attempt < 6 && !preferStreet(level, stand) && random.nextBoolean()) {
+                continue;
+            }
             target = stand;
             state = State.MOVING_WANDER;
             travelTicks = 0;
@@ -1354,7 +1365,7 @@ public final class CitizenGoal extends Goal {
             if (citizen.getNavigation().moveTo(stand.getX() + 0.5D, stand.getY(),
                     stand.getZ() + 0.5D, 0.55D)) {
                 triedSidestep = false;
-                citizen.setActivity("在城镇内散步");
+                citizen.setActivity(preferStreet(level, stand) ? "沿街散步" : "在城镇内散步");
                 return true;
             }
         }
