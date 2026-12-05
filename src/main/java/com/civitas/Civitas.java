@@ -27,12 +27,8 @@ import org.slf4j.LoggerFactory;
 public final class Civitas {
     public static final String MODID = "civitas";
     public static final Logger LOGGER = LoggerFactory.getLogger("Civitas");
-    /**
-     * Test and development time scale. Waits, planning and wages use 1/100 of
-     * their normal duration, and a citizen following a path advances 100 steps
-     * per game tick. Path failure still never teleports.
-     */
-    public static final int DEV_SPEED = 100;
+    /** Time scale for waits, planning, wages and path steps. 1 is real-time. */
+    public static final int DEV_SPEED = 1;
 
     public static int pace(int ticks) {
         if (ticks <= 1) {
