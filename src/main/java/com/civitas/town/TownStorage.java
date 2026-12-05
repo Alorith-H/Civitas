@@ -1,0 +1,326 @@
+package com.civitas.town;
+
+import com.civitas.Civitas;
+import com.civitas.data.BuildingType;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.Container;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Every logistics operation goes through real block containers. There is deliberately no
+ * numeric town stock: a missing barrel means a missing item.
+ */
+public final class TownStorage {
+    private TownStorage() {
+    }
+
+    public static List<Container> containersOf(ServerLevel level, BuildingInstance building) {
+        BuildingType type = building.type();
+        List<Container> result = new ArrayList<>();
+        if (type == null) {
+            return result;
+        }
+        int[] size = type.rotateSize(building.facing);
+        for (int x = 0; x < size[0]; x++) {
+            for (int z = 0; z < size[1]; z++) {
+                for (int y = 0; y < type.sizeY(); y++) {
+                    BlockPos pos = new BlockPos(building.originX + x, building.originY + y, building.originZ + z);
+                    if (!level.isLoaded(pos)) {
+                        continue;
+                    }
+                    BlockEntity blockEntity = level.getBlockEntity(pos);
+                    if (blockEntity instanceof Container container) {
+                        result.add(container);
+                    }
+                }
+            }
+        }
+        return result;
+    }
+
+    public static List<Container> warehouseContainers(ServerLevel level, Town town) {
+        List<Container> result = new ArrayList<>();
+        for (BuildingInstance building : town.buildings.values()) {
+            BuildingType type = building.type();
+            if (building.status != BuildingStatus.COMPLETE || type == null || !type.storage()) {
+                continue;
+            }
+            result.addAll(containersOf(level, building));
+        }
+        return result;
+    }
+
+    public static List<Container> marketContainers(ServerLevel level, Town town) {
+        BuildingInstance market = town.market();
+        return market == null ? List.of() : containersOf(level, market);
+    }
+
+    public static List<Container> containersFor(ServerLevel level, BuildingInstance building) {
+        return building == null ? List.of() : containersOf(level, building);
+    }
+
+    /** Create the real barrels for a building. Existing containers are never replaced. */
+    public static void ensureContainers(ServerLevel level, Town town, BuildingInstance building) {
+        BuildingType type = building.type();
+        if (type == null || type.containerPositions().isEmpty()) {
+            building.containersReady = true;
+            return;
+        }
+        for (BlockPos local : type.containerPositions()) {
+            int[] rotated = type.rotate(local.getX(), local.getZ(), building.facing);
+            BlockPos pos = new BlockPos(building.originX + rotated[0],
+                    building.originY + local.getY(), building.originZ + rotated[1]);
+            if (!level.isLoaded(pos)) {
+                continue;
+            }
+            BlockState state = level.getBlockState(pos);
+            if (level.getBlockEntity(pos) instanceof Container) {
+                continue;
+            }
+            if (state.isAir() || state.canBeReplaced()) {
+                level.setBlockAndUpdate(pos, Blocks.BARREL.defaultBlockState());
+            }
+        }
+        if (containersOf(level, building).isEmpty()) {
+            // Legacy saves may have crops or other blocks where the new blueprint puts a barrel.
+            // Find any accessible interior air cell and make one real barrel there.
+            int[] size = type.rotateSize(building.facing);
+            outer:
+            for (int y = 1; y < type.sizeY(); y++) {
+                for (int x = 1; x < size[0] - 1; x++) {
+                    for (int z = 1; z < size[1] - 1; z++) {
+                        BlockPos pos = new BlockPos(building.originX + x, building.originY + y, building.originZ + z);
+                        if (!level.isLoaded(pos)) {
+                            continue;
+                        }
+                        BlockState state = level.getBlockState(pos);
+                        if (state.isAir() && !level.getBlockState(pos.below()).isAir()) {
+                            level.setBlockAndUpdate(pos, Blocks.BARREL.defaultBlockState());
+                            break outer;
+                        }
+                    }
+                }
+            }
+        }
+        building.containersReady = true;
+        if (town != null) {
+            migrateLegacyStock(level, town);
+        }
+    }
+
+    public static void ensureTownContainers(ServerLevel level, Town town) {
+        for (BuildingInstance building : town.buildings.values()) {
+            if (building.status == BuildingStatus.COMPLETE && !building.containersReady) {
+                ensureContainers(level, town, building);
+            }
+        }
+        migrateLegacyStock(level, town);
+    }
+
+    /** One-way migration from the old numeric stock. It is inserted as real items and then erased. */
+    public static void migrateLegacyStock(ServerLevel level, Town town) {
+        if (town.stock.isEmpty()) {
+            return;
+        }
+        List<Container> containers = warehouseContainers(level, town);
+        if (containers.isEmpty()) {
+            return;
+        }
+        for (Map.Entry<String, Integer> entry : new ArrayList<>(town.stock.entrySet())) {
+            ResourceLocation id = ResourceLocation.tryParse(entry.getKey());
+            Item item = id == null ? null : BuiltInRegistries.ITEM.get(id);
+            if (item == null || item == Blocks.AIR.asItem() || entry.getValue() <= 0) {
+                town.stock.remove(entry.getKey());
+                continue;
+            }
+            int remaining = insert(containers, new ItemStack(item, entry.getValue()));
+            if (remaining > 0) {
+                // Never silently delete real items. Spill the remainder in front of the warehouse.
+                BuildingInstance warehouse = town.warehouse();
+                BlockPos drop = warehouse == null ? town.center.above(2) : warehouse.corePos().above(2);
+                int left = remaining;
+                while (left > 0) {
+                    int part = Math.min(64, left);
+                    net.minecraft.world.level.block.Block.popResource(level, drop, new ItemStack(item, part));
+                    left -= part;
+                }
+                Civitas.LOGGER.warn("Legacy stock {} remainder {} dropped at {}", item, remaining, drop);
+            }
+            town.stock.remove(entry.getKey());
+        }
+        town.stockMigrated = true;
+        TownManager.markDirty(level);
+        Civitas.LOGGER.info("Migrated legacy numeric stock into real warehouse barrels for town {}", town.name);
+    }
+
+    public static int count(List<Container> containers, String itemId) {
+        ResourceLocation id = ResourceLocation.tryParse(itemId);
+        Item item = id == null ? null : BuiltInRegistries.ITEM.get(id);
+        if (item == null) {
+            return 0;
+        }
+        int count = 0;
+        for (Container container : containers) {
+            for (int i = 0; i < container.getContainerSize(); i++) {
+                ItemStack stack = container.getItem(i);
+                if (!stack.isEmpty() && stack.is(item)) {
+                    count += stack.getCount();
+                }
+            }
+        }
+        return count;
+    }
+
+    public static int countWarehouse(ServerLevel level, Town town, String itemId) {
+        return count(warehouseContainers(level, town), itemId);
+    }
+
+    public static int countBuilding(ServerLevel level, BuildingInstance building, String itemId) {
+        return count(containersFor(level, building), itemId);
+    }
+
+    /** Insert as much of the stack as possible. Returns the number that did not fit. */
+    public static int insert(List<Container> containers, ItemStack input) {
+        if (input.isEmpty()) {
+            return 0;
+        }
+        int remaining = input.getCount();
+        int max = Math.min(64, input.getMaxStackSize());
+        // First merge into existing matching stacks.
+        for (Container container : containers) {
+            for (int i = 0; i < container.getContainerSize() && remaining > 0; i++) {
+                ItemStack slot = container.getItem(i);
+                if (slot.isEmpty() || !ItemStack.isSameItemSameComponents(slot, input)) {
+                    continue;
+                }
+                int room = Math.min(max, slot.getMaxStackSize()) - slot.getCount();
+                if (room <= 0) {
+                    continue;
+                }
+                int moved = Math.min(room, remaining);
+                slot.grow(moved);
+                container.setItem(i, slot);
+                container.setChanged();
+                remaining -= moved;
+            }
+            if (remaining <= 0) {
+                break;
+            }
+        }
+        // Then fill empty slots.
+        for (Container container : containers) {
+            for (int i = 0; i < container.getContainerSize() && remaining > 0; i++) {
+                if (!container.getItem(i).isEmpty()) {
+                    continue;
+                }
+                int moved = Math.min(max, remaining);
+                container.setItem(i, input.copyWithCount(moved));
+                container.setChanged();
+                remaining -= moved;
+            }
+            if (remaining <= 0) {
+                break;
+            }
+        }
+        return remaining;
+    }
+
+    public static ItemStack extract(List<Container> containers, String itemId, int requested) {
+        ResourceLocation id = ResourceLocation.tryParse(itemId);
+        Item item = id == null ? null : BuiltInRegistries.ITEM.get(id);
+        if (item == null || requested <= 0) {
+            return ItemStack.EMPTY;
+        }
+        int remaining = requested;
+        ItemStack prototype = new ItemStack(item);
+        for (Container container : containers) {
+            for (int i = 0; i < container.getContainerSize() && remaining > 0; i++) {
+                ItemStack slot = container.getItem(i);
+                if (slot.isEmpty() || !slot.is(item)) {
+                    continue;
+                }
+                int take = Math.min(remaining, slot.getCount());
+                ItemStack removed = container.removeItem(i, take);
+                if (!removed.isEmpty()) {
+                    prototype = removed.copy();
+                    remaining -= removed.getCount();
+                }
+                container.setChanged();
+            }
+            if (remaining <= 0) {
+                break;
+            }
+        }
+        if (remaining == requested) {
+            return ItemStack.EMPTY;
+        }
+        ItemStack result = prototype.copyWithCount(requested - remaining);
+        return result;
+    }
+
+    public static int withdrawToInventory(ServerLevel level, Town town, net.minecraft.world.Container inventory,
+                                          String itemId, int count) {
+        ItemStack extracted = extract(warehouseContainers(level, town), itemId, count);
+        if (extracted.isEmpty()) {
+            return 0;
+        }
+        int leftover = insertIntoInventory(inventory, extracted);
+        if (leftover > 0) {
+            insert(warehouseContainers(level, town), extracted.copyWithCount(leftover));
+        }
+        return extracted.getCount() - leftover;
+    }
+
+    public static int insertIntoInventory(net.minecraft.world.Container inventory, ItemStack stack) {
+        if (stack.isEmpty()) {
+            return 0;
+        }
+        List<Container> singleton = List.of(inventory);
+        return insert(singleton, stack);
+    }
+
+    public static Map<String, Integer> aggregate(List<Container> containers) {
+        Map<String, Integer> result = new LinkedHashMap<>();
+        for (Container container : containers) {
+            for (int i = 0; i < container.getContainerSize(); i++) {
+                ItemStack stack = container.getItem(i);
+                if (stack.isEmpty()) {
+                    continue;
+                }
+                ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+                if (id != null) {
+                    result.merge(id.toString(), stack.getCount(), Integer::sum);
+                }
+            }
+        }
+        return result;
+    }
+
+    public static List<Map.Entry<String, Integer>> sorted(Map<String, Integer> items) {
+        List<Map.Entry<String, Integer>> list = new ArrayList<>(items.entrySet());
+        list.sort(Map.Entry.<String, Integer>comparingByValue().reversed()
+                .thenComparing(Map.Entry.comparingByKey()));
+        return list;
+    }
+
+    public static int total(List<Container> containers) {
+        int total = 0;
+        for (int value : aggregate(containers).values()) {
+            total += value;
+        }
+        return total;
+    }
+}

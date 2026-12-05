@@ -1,0 +1,808 @@
+package com.civitas.town;
+
+import com.civitas.data.BuildingType;
+import com.civitas.data.CivitasData;
+import com.civitas.registry.CivitasRegistry;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.BedBlock;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.StairBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BedPart;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.level.block.state.properties.Half;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.util.RandomSource;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+/** Generic, original voxel construction and site inspection. No third-party structure assets. */
+public final class TownStructures {
+    private TownStructures() {
+    }
+
+    public static int surfaceY(ServerLevel level, int x, int z) {
+        return level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+    }
+
+    /** Y of the ground block a building floor should replace, flush with the path. */
+    public static int groundY(ServerLevel level, int x, int z) {
+        return Math.max(level.getMinBuildHeight() + 1, surfaceY(level, x, z) - 1);
+    }
+
+    public static Direction rotateLocal(Direction local, int facing) {
+        Direction dir = local;
+        for (int i = 0; i < (facing & 3); i++) {
+            dir = dir.getClockWise();
+        }
+        return dir;
+    }
+
+    public static int[] rotateSize(BuildingType type, int facing) {
+        return type.rotateSize(facing);
+    }
+
+    public static BlockPos worldPos(BuildingInstance building, int localX, int localY, int localZ) {
+        BuildingType type = building.type();
+        if (type == null) {
+            return new BlockPos(building.originX, building.originY, building.originZ);
+        }
+        int[] p = type.rotate(localX, localZ, building.facing);
+        return new BlockPos(building.originX + p[0], building.originY + localY, building.originZ + p[1]);
+    }
+
+    public static Direction doorFacing(int facing) {
+        return switch (facing & 3) {
+            case 1 -> Direction.EAST;
+            case 2 -> Direction.NORTH;
+            case 3 -> Direction.WEST;
+            default -> Direction.SOUTH;
+        };
+    }
+
+    /** A concrete world-space placement the builder must perform by hand. */
+    public record BuildTarget(BlockPos pos, BlockState state, String itemId, boolean doorLower) {
+    }
+
+    public static BuildTarget targetFor(BuildingInstance building, BuildingType.BuildStep step) {
+        BlockPos pos = worldPos(building, step.x(), step.y(), step.z());
+        BlockState state = step.state();
+        if (step.door() && state.getBlock() instanceof DoorBlock door) {
+            state = door.defaultBlockState()
+                    .setValue(DoorBlock.FACING, doorFacing(building.facing))
+                    .setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER)
+                    .setValue(DoorBlock.HINGE, net.minecraft.world.level.block.state.properties.DoorHingeSide.LEFT)
+                    .setValue(DoorBlock.OPEN, false)
+                    .setValue(DoorBlock.POWERED, false);
+        } else if (state.getBlock() instanceof BedBlock bed) {
+            Direction head = bedHeadDirection(building, step);
+            state = bed.defaultBlockState()
+                    .setValue(BedBlock.FACING, head)
+                    .setValue(BedBlock.PART, BedPart.FOOT);
+        } else if (state.getBlock() instanceof StairBlock stairs) {
+            Direction outward = rotateLocal(localStairOutward(building.type(), step.x(), step.z()), building.facing);
+            state = stairs.defaultBlockState()
+                    .setValue(StairBlock.FACING, outward)
+                    .setValue(StairBlock.HALF, Half.BOTTOM);
+        }
+        return new BuildTarget(pos, state, step.requiredItem(), step.door());
+    }
+
+    public static BuildTarget currentBuildTarget(BuildingInstance building) {
+        BuildingType type = building.type();
+        if (type == null) {
+            return null;
+        }
+        if (building.status == BuildingStatus.UPGRADING) {
+            List<BuildTarget> plan = upgradePlan(building, building.upgradeTarget);
+            if (building.upgradePlaced < 0 || building.upgradePlaced >= plan.size()) {
+                return null;
+            }
+            return plan.get(building.upgradePlaced);
+        }
+        List<BuildingType.BuildStep> steps = type.buildSteps();
+        if (building.placedSteps < 0 || building.placedSteps >= steps.size()) {
+            return null;
+        }
+        return targetFor(building, steps.get(building.placedSteps));
+    }
+
+    public static int totalSteps(BuildingInstance building) {
+        if (building.status == BuildingStatus.UPGRADING) {
+            return upgradePlan(building, building.upgradeTarget).size();
+        }
+        BuildingType type = building.type();
+        return type == null ? 0 : type.buildSteps().size();
+    }
+
+    public static int placedSteps(BuildingInstance building) {
+        return building.status == BuildingStatus.UPGRADING ? building.upgradePlaced : building.placedSteps;
+    }
+
+    /** Place exactly the target the builder is holding material for. */
+    public static boolean placeTarget(ServerLevel level, BuildingInstance building, BuildTarget target) {
+        BlockPos pos = target.pos();
+        BlockState existing = level.getBlockState(pos);
+        boolean sameBlock = existing.getBlock() == target.state().getBlock();
+        if (target.doorLower() || !sameBlock) {
+            applyPlacedTarget(level, target);
+        }
+        if (building.status == BuildingStatus.UPGRADING) {
+            building.upgradePlaced++;
+            if (building.upgradePlaced >= upgradePlan(building, building.upgradeTarget).size()) {
+                finish(level, building);
+                return true;
+            }
+        } else {
+            building.placedSteps++;
+            if (building.placedSteps >= totalSteps(building)) {
+                finish(level, building);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static boolean flatEnough(ServerLevel level, BuildingType type, int originX, int originY, int originZ,
+                                     int facing, int tolerance) {
+        int[] size = type.rotateSize(facing);
+        int min = Integer.MAX_VALUE;
+        int max = Integer.MIN_VALUE;
+        int[][] samples = {
+                {0, 0}, {size[0] - 1, 0}, {0, size[1] - 1}, {size[0] - 1, size[1] - 1},
+                {size[0] / 2, size[1] / 2}
+        };
+        for (int[] sample : samples) {
+            int x = originX + sample[0];
+            int z = originZ + sample[1];
+            if (!level.hasChunkAt(new BlockPos(x, originY, z))) {
+                return false;
+            }
+            int y = surfaceY(level, x, z);
+            min = Math.min(min, y);
+            max = Math.max(max, y);
+            if (Math.abs(y - originY) > tolerance + 1) {
+                return false;
+            }
+            BlockState ground = level.getBlockState(new BlockPos(x, y - 1, z));
+            if (ground.isAir() || !ground.getFluidState().isEmpty() || ground.is(Blocks.LAVA)
+                    || ground.is(Blocks.WATER)) {
+                return false;
+            }
+        }
+        return max - min <= tolerance;
+    }
+
+    public static boolean overlaps(Town town, BuildingType type, int originX, int originY, int originZ,
+                                   int facing, int padding, UUID ignoredProposal) {
+        int[] size = type.rotateSize(facing);
+        int minX = originX - padding;
+        int maxX = originX + size[0] - 1 + padding;
+        int minZ = originZ - padding;
+        int maxZ = originZ + size[1] - 1 + padding;
+        int minY = originY - 2;
+        int maxY = originY + type.sizeY() + 1;
+        for (BuildingInstance building : town.buildings.values()) {
+            BuildingType other = building.type();
+            if (other == null) {
+                continue;
+            }
+            int[] otherSize = other.rotateSize(building.facing);
+            int ox2 = building.originX + otherSize[0] - 1;
+            int oz2 = building.originZ + otherSize[1] - 1;
+            int oy2 = building.originY + other.sizeY() - 1;
+            if (maxX >= building.originX && minX <= ox2
+                    && maxZ >= building.originZ && minZ <= oz2
+                    && maxY >= building.originY && minY <= oy2) {
+                return true;
+            }
+        }
+        for (Proposal proposal : town.proposals.values()) {
+            if (ignoredProposal != null && proposal.id.equals(ignoredProposal)) {
+                continue;
+            }
+            BuildingType other = proposal.type();
+            if (other == null) {
+                continue;
+            }
+            int[] otherSize = other.rotateSize(proposal.facing);
+            int ox2 = proposal.originX + otherSize[0] - 1;
+            int oz2 = proposal.originZ + otherSize[1] - 1;
+            if (maxX >= proposal.originX && minX <= ox2 && maxZ >= proposal.originZ && minZ <= oz2) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static boolean insideTerritory(Town town, BuildingType type, int originX, int originZ, int facing) {
+        int[] size = type.rotateSize(facing);
+        int[][] corners = {{0, 0}, {size[0] - 1, 0}, {0, size[1] - 1}, {size[0] - 1, size[1] - 1}};
+        double radius = town.radius;
+        for (int[] corner : corners) {
+            double dx = town.center.getX() - (originX + corner[0]);
+            double dz = town.center.getZ() - (originZ + corner[1]);
+            if (dx * dx + dz * dz > radius * radius) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    public static boolean siteUsable(ServerLevel level, Town town, BuildingType type,
+                                     int originX, int originY, int originZ, int facing) {
+        if (!insideTerritory(town, type, originX, originZ, facing)) {
+            return false;
+        }
+        if (!flatEnough(level, type, originX, originY, originZ, facing,
+                CivitasData.rules().flatnessTolerance())) {
+            return false;
+        }
+        if (overlaps(town, type, originX, originY, originZ, facing,
+                CivitasData.rules().minDistanceBetweenBuildings(), null)) {
+            return false;
+        }
+        if (doorBlocked(town, type, originX, originY, originZ, facing)) {
+            return false;
+        }
+        double minDistance = CivitasData.rules().minDistanceFromHall();
+        double dx = originX + type.rotateSize(facing)[0] / 2.0 - town.center.getX();
+        double dz = originZ + type.rotateSize(facing)[1] / 2.0 - town.center.getZ();
+        return dx * dx + dz * dz >= minDistance * minDistance;
+    }
+
+
+    public static void applyPlacedTarget(ServerLevel level, BuildTarget target) {
+        BlockPos pos = target.pos();
+        level.setBlock(pos, target.state(), net.minecraft.world.level.block.Block.UPDATE_ALL);
+        if (target.doorLower() && target.state().getBlock() instanceof DoorBlock) {
+            BlockState upper = target.state()
+                    .setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER)
+                    .setValue(DoorBlock.OPEN, false)
+                    .setValue(DoorBlock.POWERED, false);
+            level.setBlock(pos.above(), upper, net.minecraft.world.level.block.Block.UPDATE_ALL);
+        }
+        if (target.state().getBlock() instanceof BedBlock
+                && target.state().getValue(BedBlock.PART) == BedPart.FOOT) {
+            Direction head = target.state().getValue(BedBlock.FACING);
+            level.setBlock(pos.relative(head), target.state().setValue(BedBlock.PART, BedPart.HEAD),
+                    net.minecraft.world.level.block.Block.UPDATE_ALL);
+        }
+    }
+
+    private static Direction bedHeadDirection(BuildingInstance building, BuildingType.BuildStep step) {
+        BuildingType type = building.type();
+        if (type == null) {
+            return doorFacing(building.facing);
+        }
+        int x = step.x();
+        int y = step.y();
+        int z = step.z();
+        int[] dx = {1, -1, 0, 0};
+        int[] dz = {0, 0, 1, -1};
+        Direction[] local = {Direction.EAST, Direction.WEST, Direction.SOUTH, Direction.NORTH};
+        for (int i = 0; i < 4; i++) {
+            if (type.stateAt(x + dx[i], y, z + dz[i]).isAir()) {
+                return rotateLocal(local[i], building.facing);
+            }
+        }
+        return doorFacing(building.facing);
+    }
+
+    private static Direction localStairOutward(BuildingType type, int x, int z) {
+        if (type == null) {
+            return Direction.NORTH;
+        }
+        int distN = z;
+        int distS = type.sizeZ() - 1 - z;
+        int distW = x;
+        int distE = type.sizeX() - 1 - x;
+        int min = Math.min(Math.min(distN, distS), Math.min(distW, distE));
+        if (min == distN) {
+            return Direction.NORTH;
+        }
+        if (min == distS) {
+            return Direction.SOUTH;
+        }
+        if (min == distW) {
+            return Direction.WEST;
+        }
+        return Direction.EAST;
+    }
+
+    /** True if another building occupies the blocks immediately outside the door. */
+    public static boolean doorBlocked(Town town, BuildingType type, int originX, int originY, int originZ, int facing) {
+        if (type == null) {
+            return false;
+        }
+        for (BuildingType.BuildStep step : type.buildSteps()) {
+            if (!step.door()) {
+                continue;
+            }
+            BuildingInstance temp = new BuildingInstance(java.util.UUID.randomUUID(), type.id(),
+                    originX, originY, originZ, facing, BuildingStatus.COMPLETE);
+            BlockPos door = worldPos(temp, step.x(), step.y(), step.z());
+            Direction out = doorFacing(facing);
+            for (int i = 1; i <= 3; i++) {
+                BlockPos front = door.relative(out, i);
+                for (BuildingInstance other : town.buildings.values()) {
+                    if (containsWorldPos(other, front)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    public static boolean containsWorldPos(BuildingInstance building, BlockPos pos) {
+        BuildingType type = building.type();
+        if (type == null) {
+            return false;
+        }
+        int[] size = type.rotateSize(building.facing);
+        return pos.getX() >= building.originX && pos.getX() <= building.originX + size[0] - 1
+                && pos.getZ() >= building.originZ && pos.getZ() <= building.originZ + size[1] - 1
+                && pos.getY() >= building.originY && pos.getY() <= building.originY + type.sizeY() - 1;
+    }
+
+    public static void ensureDoor(ServerLevel level, BuildingInstance building) {
+        BuildingType type = building.type();
+        if (type == null || building.status != BuildingStatus.COMPLETE) {
+            return;
+        }
+        for (BuildingType.BuildStep step : type.buildSteps()) {
+            if (!step.door()) {
+                continue;
+            }
+            BuildTarget target = targetFor(building, step);
+            if (level.getBlockState(target.pos()).getBlock() instanceof DoorBlock) {
+                continue;
+            }
+            BlockState existing = level.getBlockState(target.pos());
+            if (existing.isAir() || existing.canBeReplaced()) {
+                level.setBlock(target.pos(), target.state(), net.minecraft.world.level.block.Block.UPDATE_ALL);
+                level.setBlock(target.pos().above(),
+                        target.state().setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER),
+                        net.minecraft.world.level.block.Block.UPDATE_ALL);
+            }
+        }
+    }
+
+    public static void ensureTownDoors(ServerLevel level, Town town) {
+        for (BuildingInstance building : town.buildings.values()) {
+            if (building.status == BuildingStatus.COMPLETE) {
+                ensureDoor(level, building);
+            }
+        }
+    }
+
+    public static void placePreview(ServerLevel level, Proposal proposal) {
+        BlockState marker = CivitasRegistry.BLUEPRINT_MARKER.get().defaultBlockState();
+        for (BlockPos pos : proposal.previewPositions()) {
+            if (!level.isLoaded(pos)) {
+                continue;
+            }
+            BlockState existing = level.getBlockState(pos);
+            if (existing.isAir() || existing.canBeReplaced() || existing.is(CivitasRegistry.BLUEPRINT_MARKER.get())
+                    || existing.is(CivitasRegistry.TOWN_CORE.get())) {
+                if (!existing.is(CivitasRegistry.TOWN_CORE.get())) {
+                    level.setBlockAndUpdate(pos, marker);
+                }
+            }
+        }
+    }
+
+    public static void removePreview(ServerLevel level, Proposal proposal) {
+        if (level == null) {
+            return;
+        }
+        for (BlockPos pos : proposal.previewPositions()) {
+            if (level.isLoaded(pos) && level.getBlockState(pos).is(CivitasRegistry.BLUEPRINT_MARKER.get())) {
+                level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
+            }
+        }
+    }
+
+    public static void clearSite(ServerLevel level, BuildingInstance building) {
+        BuildingType type = building.type();
+        if (type == null) {
+            return;
+        }
+        int[] size = type.rotateSize(building.facing);
+        for (int x = 0; x < size[0]; x++) {
+            for (int z = 0; z < size[1]; z++) {
+                for (int y = 0; y < type.sizeY(); y++) {
+                    BlockPos pos = new BlockPos(building.originX + x, building.originY + y, building.originZ + z);
+                    if (!level.isLoaded(pos)) {
+                        continue;
+                    }
+                    BlockState state = level.getBlockState(pos);
+                    if (state.is(CivitasRegistry.TOWN_CORE.get())) {
+                        continue;
+                    }
+                    if (!state.isAir()) {
+                        level.setBlock(pos, Blocks.AIR.defaultBlockState(), net.minecraft.world.level.block.Block.UPDATE_ALL);
+                    }
+                }
+            }
+        }
+    }
+
+    public static void placeInstant(ServerLevel level, BuildingInstance building) {
+        BuildingType type = building.type();
+        if (type == null) {
+            return;
+        }
+        clearSite(level, building);
+        for (BuildingType.BuildStep step : type.buildSteps()) {
+            applyPlacedTarget(level, targetFor(building, step));
+        }
+        level.setBlockAndUpdate(building.corePos(),
+                CivitasRegistry.TOWN_CORE.get().defaultBlockState());
+        building.placedSteps = building.totalSteps = type.buildSteps().size();
+        building.status = BuildingStatus.COMPLETE;
+        building.containersReady = false;
+        TownStorage.ensureContainers(level, null, building);
+    }
+
+    public static void startConstruction(ServerLevel level, BuildingInstance building) {
+        BuildingType type = building.type();
+        if (type == null) {
+            building.status = BuildingStatus.COMPLETE;
+            return;
+        }
+        building.totalSteps = type.buildSteps().size();
+        building.placedSteps = 0;
+        building.status = BuildingStatus.CONSTRUCTION;
+        building.containersReady = false;
+        clearSite(level, building);
+        level.setBlockAndUpdate(coreMarkerPos(building), CivitasRegistry.BLUEPRINT_MARKER.get().defaultBlockState());
+        if (building.totalSteps == 0) {
+            finish(level, building);
+        }
+    }
+
+    public static void startUpgrade(ServerLevel level, BuildingInstance building, int targetLevel) {
+        BuildingType type = building.type();
+        if (type == null) {
+            return;
+        }
+        building.upgradeTarget = targetLevel;
+        building.upgradePlaced = 0;
+        building.upgradeTotal = upgradePlan(building, targetLevel).size();
+        building.status = BuildingStatus.UPGRADING;
+        // Keep the existing town core usable while the upgrade is under way.
+        BlockPos marker = coreMarkerPos(building).above(2);
+        if (level.isLoaded(marker) && level.getBlockState(marker).isAir()) {
+            level.setBlockAndUpdate(marker, CivitasRegistry.BLUEPRINT_MARKER.get().defaultBlockState());
+        }
+    }
+
+    public static BlockPos coreMarkerPos(BuildingInstance building) {
+        return building.corePos();
+    }
+
+    public static void finish(ServerLevel level, BuildingInstance building) {
+        if (building.status == BuildingStatus.UPGRADING && building.upgradeTarget > 0) {
+            building.level = building.upgradeTarget;
+            building.upgradeTarget = 0;
+            building.upgradePlaced = 0;
+            building.upgradeTotal = 0;
+        }
+        building.status = BuildingStatus.COMPLETE;
+        building.placedSteps = building.totalSteps;
+        building.containersReady = false;
+        level.setBlockAndUpdate(building.corePos(), CivitasRegistry.TOWN_CORE.get().defaultBlockState());
+        BlockPos marker = coreMarkerPos(building);
+        if (marker.equals(building.corePos())) {
+            level.setBlockAndUpdate(marker, CivitasRegistry.TOWN_CORE.get().defaultBlockState());
+        } else if (level.getBlockState(marker).is(CivitasRegistry.BLUEPRINT_MARKER.get())) {
+            level.setBlockAndUpdate(marker, Blocks.AIR.defaultBlockState());
+        }
+        TownStorage.ensureContainers(level, null, building);
+    }
+
+    public static void removeConstructionMarker(ServerLevel level, BuildingInstance building) {
+        BlockPos marker = coreMarkerPos(building);
+        if (level.isLoaded(marker) && level.getBlockState(marker).is(CivitasRegistry.BLUEPRINT_MARKER.get())) {
+            level.setBlockAndUpdate(marker, Blocks.AIR.defaultBlockState());
+        }
+    }
+
+    public static List<BlockPos> outlinePreview(Proposal proposal) {
+        return new ArrayList<>(proposal.previewPositions());
+    }
+
+    /**
+     * Original procedural upgrades. Level 2 adds a full parapet ring plus interior storage;
+     * level 3 adds a roof lantern/tower and more storage. Material bills are derived from
+     * the exact blocks, so the builder must physically carry every block.
+     */
+    public static List<BuildTarget> upgradePlan(BuildingInstance building, int targetLevel) {
+        BuildingType type = building.type();
+        List<BuildTarget> result = new ArrayList<>();
+        if (type == null) {
+            return result;
+        }
+        int[] size = type.rotateSize(building.facing);
+        int baseY = building.originY;
+        int roofY = baseY + type.sizeY();
+        BlockState trim = upgradeTrim(type);
+        if (targetLevel >= 2) {
+            for (int x = 0; x < size[0]; x++) {
+                for (int z = 0; z < size[1]; z++) {
+                    if (x != 0 && x != size[0] - 1 && z != 0 && z != size[1] - 1) {
+                        continue;
+                    }
+                    BlockPos pos = new BlockPos(building.originX + x, roofY, building.originZ + z);
+                    result.add(target(pos, trim));
+                }
+            }
+            // An extra barrel in a back interior corner. It is real storage.
+            BlockPos barrel = new BlockPos(building.originX + 1, baseY + 1, building.originZ + 1);
+            result.add(target(barrel, Blocks.BARREL.defaultBlockState()));
+        }
+        if (targetLevel >= 3) {
+            int cx = building.originX + size[0] / 2;
+            int cz = building.originZ + size[1] / 2;
+            for (int x = -1; x <= 1; x++) {
+                for (int z = -1; z <= 1; z++) {
+                    if (x == 0 && z == 0) {
+                        continue;
+                    }
+                    BlockPos pos = new BlockPos(cx + x, roofY + 1, cz + z);
+                    result.add(target(pos, trim));
+                }
+            }
+            result.add(target(new BlockPos(cx, roofY + 1, cz), Blocks.GLASS.defaultBlockState()));
+            result.add(target(new BlockPos(cx, roofY + 2, cz), Blocks.GLASS.defaultBlockState()));
+            BlockPos barrel2 = new BlockPos(building.originX + size[0] - 2, baseY + 1,
+                    building.originZ + size[1] - 2);
+            result.add(target(barrel2, Blocks.BARREL.defaultBlockState()));
+            BlockPos barrel3 = new BlockPos(building.originX + size[0] - 2, baseY + 1,
+                    building.originZ + 1);
+            result.add(target(barrel3, Blocks.BARREL.defaultBlockState()));
+        }
+        return result;
+    }
+
+    public static List<BuildTarget> upgradePlanWithItems(BuildingInstance building, int targetLevel) {
+        return upgradePlan(building, targetLevel);
+    }
+
+    public static java.util.Map<String, Integer> upgradeMaterials(BuildingInstance building, int targetLevel) {
+        java.util.Map<String, Integer> result = new java.util.LinkedHashMap<>();
+        for (BuildTarget target : upgradePlan(building, targetLevel)) {
+            if (target.itemId() != null && !target.itemId().isBlank()) {
+                result.merge(target.itemId(), 1, Integer::sum);
+            }
+        }
+        return result;
+    }
+
+    private static BuildTarget target(BlockPos pos, BlockState state) {
+        return new BuildTarget(pos, state, BuildingType.requiredItemFor(state), false);
+    }
+
+    private static BlockState upgradeTrim(BuildingType type) {
+        return switch (type.category()) {
+            case "housing" -> Blocks.OAK_PLANKS.defaultBlockState();
+            case "civic", "logistics", "commercial" -> Blocks.STONE_BRICKS.defaultBlockState();
+            case "construction" -> Blocks.SPRUCE_PLANKS.defaultBlockState();
+            default -> Blocks.COBBLESTONE.defaultBlockState();
+        };
+    }
+
+    /** Build a small original quarry with real ores inside the mine's claimed area. */
+    public static void prepareMine(ServerLevel level, Town town, BuildingInstance mine) {
+        if (mine == null) {
+            return;
+        }
+        BuildingType type = mine.type();
+        if (type == null) {
+            return;
+        }
+        int[] size = type.rotateSize(mine.facing);
+        Direction front = doorFacing(mine.facing).getOpposite();
+        int cx = mine.originX + size[0] / 2 + front.getStepX() * (size[0] / 2 + 3);
+        int cz = mine.originZ + size[1] / 2 + front.getStepZ() * (size[1] / 2 + 3);
+        int surface = surfaceY(level, cx, cz);
+        RandomSource random = level.getRandom();
+        for (int dx = -3; dx <= 3; dx++) {
+            for (int dz = -3; dz <= 3; dz++) {
+                if (dx * dx + dz * dz > 11) {
+                    continue;
+                }
+                for (int dy = 0; dy <= 2; dy++) {
+                    int x = cx + dx;
+                    int z = cz + dz;
+                    BlockPos pos = new BlockPos(x, surface + dy, z);
+                    if (!level.isLoaded(pos) || isProtectedMineBlock(level.getBlockState(pos))) {
+                        continue;
+                    }
+                    level.setBlock(pos, Blocks.AIR.defaultBlockState(), 2);
+                }
+                int floorY = surface - 1;
+                if (floorY < mine.originY - 6) {
+                    floorY = mine.originY - 6;
+                }
+                BlockPos floor = new BlockPos(cx + dx, floorY, cz + dz);
+                if (level.isLoaded(floor) && level.getBlockState(floor).isAir()) {
+                    level.setBlock(floor, Blocks.STONE.defaultBlockState(), 2);
+                }
+            }
+        }
+        // A walkable stair into the pit.
+        int stairX = mine.originX + size[0] / 2;
+        int stairZ = mine.originZ + size[1] / 2 + (front.getStepZ() != 0 ? front.getStepZ() * (size[1] / 2) : 0);
+        for (int i = 0; i < 4; i++) {
+            BlockPos step = new BlockPos(stairX + front.getStepX() * (i + 1), surface - i,
+                    stairZ + front.getStepZ() * (i + 1));
+            if (level.isLoaded(step) && !isProtectedMineBlock(level.getBlockState(step))) {
+                level.setBlock(step, Blocks.AIR.defaultBlockState(), 2);
+                level.setBlock(step.below(), Blocks.COBBLESTONE.defaultBlockState(), 2);
+            }
+        }
+        refillMineOres(level, town, mine, 12);
+        com.civitas.Civitas.LOGGER.info("Prepared mine quarry for {} at {}", mine.typeName(), mine.corePos());
+    }
+
+    public static boolean isProtectedMineBlock(BlockState state) {
+        return state.is(CivitasRegistry.TOWN_CORE.get())
+                || state.is(CivitasRegistry.BLUEPRINT_MARKER.get())
+                || state.getBlock() instanceof DoorBlock
+                || state.is(Blocks.BARREL)
+                || state.is(Blocks.CHEST);
+    }
+
+    public static int refillMineOres(ServerLevel level, Town town, BuildingInstance mine, int amount) {
+        if (mine == null) {
+            return 0;
+        }
+        BuildingType type = mine.type();
+        if (type == null) {
+            return 0;
+        }
+        int[] size = type.rotateSize(mine.facing);
+        Direction front = doorFacing(mine.facing).getOpposite();
+        int cx = mine.originX + size[0] / 2 + front.getStepX() * (size[0] / 2 + 3);
+        int cz = mine.originZ + size[1] / 2 + front.getStepZ() * (size[1] / 2 + 3);
+        int surface = surfaceY(level, cx, cz);
+        RandomSource random = level.getRandom();
+        int placed = 0;
+        for (int attempt = 0; attempt < amount * 8 && placed < amount; attempt++) {
+            int dx = random.nextInt(7) - 3;
+            int dz = random.nextInt(7) - 3;
+            if (dx * dx + dz * dz > 11) {
+                continue;
+            }
+            BlockPos pos = new BlockPos(cx + dx, surface, cz + dz);
+            if (!level.isLoaded(pos) || !level.getBlockState(pos).isAir()) {
+                continue;
+            }
+            BlockState ore = switch (random.nextInt(5)) {
+                case 0, 1 -> Blocks.COAL_ORE.defaultBlockState();
+                case 2 -> Blocks.IRON_ORE.defaultBlockState();
+                case 3 -> Blocks.COPPER_ORE.defaultBlockState();
+                default -> Blocks.STONE.defaultBlockState();
+            };
+            level.setBlock(pos.below(), Blocks.STONE.defaultBlockState(), 2);
+            level.setBlock(pos, ore, 2);
+            placed++;
+        }
+        return placed;
+    }
+
+    /** Plant an original small grove only when no natural trees remain nearby. */
+    public static int ensureLumberGrove(ServerLevel level, Town town, BuildingInstance camp) {
+        if (camp == null) {
+            return 0;
+        }
+        BuildingType type = camp.type();
+        if (type == null) {
+            return 0;
+        }
+        if (countNearbyLogs(level, camp, 28) >= 8) {
+            return 0;
+        }
+        int[] size = type.rotateSize(camp.facing);
+        RandomSource random = level.getRandom();
+        int planted = 0;
+        for (int attempt = 0; attempt < 80 && planted < 6; attempt++) {
+            int dx = random.nextInt(21) - 10;
+            int dz = random.nextInt(21) - 10;
+            int x = camp.originX + size[0] / 2 + dx;
+            int z = camp.originZ + size[1] / 2 + dz;
+            if (Math.abs(dx) < size[0] / 2 + 2 && Math.abs(dz) < size[1] / 2 + 2) {
+                continue;
+            }
+            if (!level.hasChunkAt(new BlockPos(x, camp.originY, z))) {
+                continue;
+            }
+            int y = surfaceY(level, x, z);
+            BlockPos base = new BlockPos(x, y, z);
+            if (!level.getBlockState(base).isAir() || !level.getBlockState(base.above()).isAir()
+                    || level.getBlockState(base.below()).isAir()
+                    || !level.getBlockState(base.below()).getFluidState().isEmpty()) {
+                continue;
+            }
+            if (town != null && townContainsProtected(town, base)) {
+                continue;
+            }
+            int height = 4 + random.nextInt(3);
+            net.minecraft.world.level.block.Block logBlock;
+            net.minecraft.world.level.block.Block leafBlock;
+            switch (random.nextInt(3)) {
+                case 1 -> {
+                    logBlock = Blocks.SPRUCE_LOG;
+                    leafBlock = Blocks.SPRUCE_LEAVES;
+                }
+                case 2 -> {
+                    logBlock = Blocks.BIRCH_LOG;
+                    leafBlock = Blocks.BIRCH_LEAVES;
+                }
+                default -> {
+                    logBlock = Blocks.OAK_LOG;
+                    leafBlock = Blocks.OAK_LEAVES;
+                }
+            }
+            for (int i = 0; i < height; i++) {
+                level.setBlock(base.above(i), logBlock.defaultBlockState(), 2);
+            }
+            for (int lx = -2; lx <= 2; lx++) {
+                for (int lz = -2; lz <= 2; lz++) {
+                    for (int ly = height - 2; ly <= height; ly++) {
+                        if (Math.abs(lx) + Math.abs(lz) + Math.abs(ly - height) > 3) {
+                            continue;
+                        }
+                        BlockPos leaf = base.offset(lx, ly, lz);
+                        if (level.getBlockState(leaf).isAir()) {
+                            level.setBlock(leaf, leafBlock.defaultBlockState(), 2);
+                        }
+                    }
+                }
+            }
+            planted++;
+        }
+        return planted;
+    }
+
+    private static int countNearbyLogs(ServerLevel level, BuildingInstance camp, int radius) {
+        int count = 0;
+        int y0 = camp.originY;
+        for (int dx = -radius; dx <= radius; dx += 2) {
+            for (int dz = -radius; dz <= radius; dz += 2) {
+                if (dx * dx + dz * dz > radius * radius) {
+                    continue;
+                }
+                int x = camp.originX + dx;
+                int z = camp.originZ + dz;
+                if (!level.hasChunkAt(new BlockPos(x, y0, z))) {
+                    continue;
+                }
+                for (int y = y0 - 2; y <= y0 + 16; y++) {
+                    if (level.getBlockState(new BlockPos(x, y, z)).is(net.minecraft.tags.BlockTags.LOGS)) {
+                        count++;
+                        break;
+                    }
+                }
+            }
+        }
+        return count;
+    }
+
+    private static boolean townContainsProtected(Town town, BlockPos pos) {
+        for (BuildingInstance building : town.buildings.values()) {
+            if (building.contains(pos) || building.contains(pos.above(2))) {
+                return true;
+            }
+        }
+        return false;
+    }
+}

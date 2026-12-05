@@ -1,0 +1,8 @@
+{
+  "name": "建筑工",
+  "description": "从仓库木桶取出下一块真实建材，握在手中，走到位置后一次放一块并消耗物品。",
+  "building": "civitas:builder_hut",
+  "action": "BUILD",
+  "work_interval": 10,
+  "produces": {}
+}

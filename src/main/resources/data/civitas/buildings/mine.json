@@ -1,0 +1,89 @@
+{
+  "name": "矿场",
+  "description": "村庄矿工小屋。室内与地面齐平，开门可进。矿坑开在屋后，不会挡住门口。矿工只在矿场范围内开采，矿石先进入物品栏再放入木桶。",
+  "category": "production",
+  "priority": 75,
+  "max_level": 3,
+  "size": [
+    7,
+    5,
+    7
+  ],
+  "palette": {
+    "A": "minecraft:cobblestone",
+    "L": "minecraft:oak_log",
+    "B": "minecraft:oak_planks",
+    "P": "minecraft:glass_pane",
+    "S": "minecraft:oak_stairs",
+    "O": "minecraft:oak_door",
+    "U": "minecraft:barrel",
+    "K": "minecraft:crafting_table",
+    "C": "civitas:town_core"
+  },
+  "layers": [
+    [
+      "AAAAAAA",
+      "ABBBBBA",
+      "ABBBBBA",
+      "ABBCBBA",
+      "ABBBBBA",
+      "ABBBBBA",
+      "AAAAAAA"
+    ],
+    [
+      "LBBBBBL",
+      "BU...UB",
+      "B.....B",
+      "B..K..B",
+      "B.....B",
+      "B.....B",
+      "LBBOBBL"
+    ],
+    [
+      "LBBBBBL",
+      "B.....B",
+      "BP...PB",
+      "B.....B",
+      "BP...PB",
+      "B.....B",
+      "LBP.PBL"
+    ],
+    [
+      "SSSSSSS",
+      "SBBBBBS",
+      "SBBBBBS",
+      "SBBBBBS",
+      "SBBBBBS",
+      "SBBBBBS",
+      "SSSSSSS"
+    ],
+    [
+      ".......",
+      "SSSSSSS",
+      "SBBBBBS",
+      "SBBBBBS",
+      "SBBBBBS",
+      "SSSSSSS",
+      "......."
+    ]
+  ],
+  "materials": {
+    "minecraft:cobblestone": 24,
+    "minecraft:oak_log": 16,
+    "minecraft:oak_planks": 80,
+    "minecraft:glass_pane": 8,
+    "minecraft:oak_stairs": 40,
+    "minecraft:oak_door": 1,
+    "minecraft:barrel": 2,
+    "minecraft:crafting_table": 1
+  },
+  "housing": 0,
+  "storage": false,
+  "food_source": false,
+  "jobs": {
+    "civitas:miner": 2
+  },
+  "job_bonus_per_level": {
+    "civitas:miner": 1
+  }
+}

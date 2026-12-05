@@ -1,0 +1,8 @@
+{
+  "name": "伐木工",
+  "description": "自己合成斧头，按城镇需要的木材种类寻找对应树木，限量砍伐并把原木运回仓库木桶。",
+  "building": "civitas:lumber_camp",
+  "action": "LUMBER",
+  "work_interval": 40,
+  "produces": {}
+}

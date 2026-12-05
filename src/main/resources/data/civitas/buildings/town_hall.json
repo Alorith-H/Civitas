@@ -1,0 +1,102 @@
+{
+  "name": "城镇大厅",
+  "description": "村庄会堂风格的管理大厅。室内与地面齐平，中央宽敞，开门即可进入，用来审批提案和查看总览。",
+  "category": "civic",
+  "priority": 100,
+  "max_level": 3,
+  "size": [
+    9,
+    6,
+    9
+  ],
+  "palette": {
+    "A": "minecraft:cobblestone",
+    "L": "minecraft:oak_log",
+    "B": "minecraft:oak_planks",
+    "P": "minecraft:glass_pane",
+    "S": "minecraft:oak_stairs",
+    "O": "minecraft:oak_door",
+    "C": "civitas:town_core"
+  },
+  "layers": [
+    [
+      "AAAAAAAAA",
+      "ABBBBBBBA",
+      "ABBBBBBBA",
+      "ABBBBBBBA",
+      "ABBBBCBBA",
+      "ABBBBBBBA",
+      "ABBBBBBBA",
+      "ABBBBBBBA",
+      "AAAAAAAAA"
+    ],
+    [
+      "LBBBBBBBL",
+      "B.......B",
+      "B.......B",
+      "B.......B",
+      "B.......B",
+      "B.......B",
+      "B.......B",
+      "B.......B",
+      "LBBBOBBBL"
+    ],
+    [
+      "LBBBBBBBL",
+      "B.......B",
+      "BP.....PB",
+      "B.......B",
+      "BP.....PB",
+      "B.......B",
+      "BP.....PB",
+      "B.......B",
+      "LBP.P.PBL"
+    ],
+    [
+      "LBBBBBBBL",
+      "B.......B",
+      "B.......B",
+      "B.......B",
+      "B.......B",
+      "B.......B",
+      "B.......B",
+      "B.......B",
+      "LBBBBBBBL"
+    ],
+    [
+      "SSSSSSSSS",
+      "SBBBBBBBS",
+      "SBBBBBBBS",
+      "SBBBBBBBS",
+      "SBBBBBBBS",
+      "SBBBBBBBS",
+      "SBBBBBBBS",
+      "SBBBBBBBS",
+      "SSSSSSSSS"
+    ],
+    [
+      ".........",
+      "SSSSSSSSS",
+      "SBBBBBBBS",
+      "SBBBBBBBS",
+      "SBBBBBBBS",
+      "SBBBBBBBS",
+      "SBBBBBBBS",
+      "SSSSSSSSS",
+      "........."
+    ]
+  ],
+  "materials": {
+    "minecraft:cobblestone": 32,
+    "minecraft:oak_log": 24,
+    "minecraft:oak_planks": 140,
+    "minecraft:glass_pane": 14,
+    "minecraft:oak_stairs": 60,
+    "minecraft:oak_door": 1
+  },
+  "housing": 0,
+  "storage": false,
+  "food_source": false,
+  "jobs": {},
+  "job_bonus_per_level": {}
+}

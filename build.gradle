@@ -1,0 +1,187 @@
+plugins {
+    id 'java'
+}
+
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+
+version = project.findProperty('mod_version') ?: '1.0.0'
+group = 'com.civitas'
+
+base {
+    archivesName = 'civitas'
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+    withSourcesJar()
+}
+
+def propOrEnv = { String name, String fallback ->
+    def value = project.findProperty(name)
+    if (!value && name == 'minecraft_home') {
+        value = System.getenv('CIVITAS_MC_HOME') ?: System.getenv('MINECRAFT_HOME')
+    }
+    if (!value) {
+        value = System.getenv(name.toUpperCase().replace('-', '_'))
+    }
+    return value ?: fallback
+}
+
+def mcHome = file(propOrEnv('minecraft_home', 'C:/Users/28351/Documents/File/游戏/PCL/.minecraft'))
+def mcVersion = project.findProperty('minecraft_version') ?: '1.21.1'
+def nfVersion = project.findProperty('neoforge_version') ?: '21.1.236'
+def srgJar = file("${mcHome}/libraries/net/minecraft/client/${mcVersion}-20240808.144430/client-${mcVersion}-20240808.144430-srg.jar")
+def nfUniversal = file("${mcHome}/libraries/net/neoforged/neoforge/${nfVersion}/neoforge-${nfVersion}-universal.jar")
+def nfClient = file("${mcHome}/libraries/net/neoforged/neoforge/${nfVersion}/neoforge-${nfVersion}-client.jar")
+
+def libraryFiles = []
+def libList = file('libs.list')
+if (libList.exists()) {
+    libraryFiles = libList.readLines()
+            .findAll { it && !it.startsWith('#') }
+            .collect { new File(mcHome, "libraries/${it}") }
+            .findAll { it.exists() }
+}
+
+def compileJars = ([srgJar, nfUniversal, nfClient] + libraryFiles).findAll { it.exists() }
+if (compileJars.size() < 10) {
+    logger.lifecycle("DEBUG mcHome=${mcHome} exists=${mcHome.exists()} libList=${libList} libListExists=${libList.exists()} listEntries=${libraryFiles.size()} srg=${srgJar.exists()} nfU=${nfUniversal.exists()} nfC=${nfClient.exists()}")
+    throw new GradleException("NeoForge 依赖不完整。请设置 CIVITAS_MC_HOME 指向一个包含 NeoForge ${nfVersion} + Minecraft ${mcVersion} 的 .minecraft 目录。")
+}
+
+dependencies {
+    compileOnly files(compileJars)
+    annotationProcessor files(compileJars)
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 21
+    options.compilerArgs += ['-parameters']
+}
+
+tasks.withType(ProcessResources).configureEach {
+    filesMatching(['META-INF/neoforge.mods.toml', 'pack.mcmeta']) {
+        expand(
+            mod_id: project.findProperty('mod_id') ?: 'civitas',
+            mod_version: project.version,
+            minecraft_version: mcVersion,
+            neoforge_version: nfVersion
+        )
+    }
+}
+
+tasks.named('jar', Jar) {
+    manifest {
+        attributes(
+            'Specification-Title': 'Civitas',
+            'Specification-Vendor': 'Civitas Team',
+            'Specification-Version': '1',
+            'Implementation-Title': project.name,
+            'Implementation-Version': project.version,
+            'Implementation-Vendor': 'Civitas Team'
+        )
+    }
+}
+
+// A deliberately small, offline-friendly development launcher.  It uses the
+// same NeoForge installation that supplies the compile classpath.  On a
+// normal network-connected MDK installation, replace this with ModDevGradle's
+// runClient task.
+tasks.register('prepareRunClient', Copy) {
+    dependsOn tasks.named('jar')
+    from tasks.named('jar').flatMap { it.archiveFile }
+    into layout.projectDirectory.dir('run/mods')
+    rename { 'civitas.jar' }
+}
+
+tasks.register('runClient', JavaExec) {
+    dependsOn tasks.named('prepareRunClient')
+    group = 'neoforge'
+    description = 'Launch the NeoForge 1.21.1 client with Civitas installed (offline dev launcher).'
+    workingDir = layout.projectDirectory.dir('run').asFile
+
+    def versionDir = file("${mcHome}/versions/1.21.1-NeoForge_${nfVersion}")
+    def versionJsonFile = file("${versionDir}/1.21.1-NeoForge_${nfVersion}.json")
+    if (!versionJsonFile.exists()) {
+        throw new GradleException("找不到版本 JSON: ${versionJsonFile}")
+    }
+    def vj = new groovy.json.JsonSlurper().parse(versionJsonFile)
+    def allLibs = []
+    vj.libraries.each { lib ->
+        if (lib.downloads?.artifact?.path) {
+            def f = new File(mcHome, "libraries/${lib.downloads.artifact.path}")
+            if (f.exists()) allLibs << f
+        }
+    }
+    allLibs << file("${versionDir}/1.21.1-NeoForge_${nfVersion}.jar")
+
+    // NeoForge deliberately loads its universal jar through FancyModLoader's
+    // PathBasedLocator. Adding it to the JVM classpath makes FML think the
+    // candidate was already seen and skips it, so keep it out of -cp.
+    // The production client provider supplies the transformed Minecraft client.
+
+    def loaderJars = [
+        file("${mcHome}/libraries/cpw/mods/bootstraplauncher/2.0.2/bootstraplauncher-2.0.2.jar"),
+        file("${mcHome}/libraries/cpw/mods/securejarhandler/3.0.8/securejarhandler-3.0.8.jar"),
+        file("${mcHome}/libraries/org/ow2/asm/asm-commons/9.8/asm-commons-9.8.jar"),
+        file("${mcHome}/libraries/org/ow2/asm/asm-util/9.8/asm-util-9.8.jar"),
+        file("${mcHome}/libraries/org/ow2/asm/asm-analysis/9.8/asm-analysis-9.8.jar"),
+        file("${mcHome}/libraries/org/ow2/asm/asm-tree/9.8/asm-tree-9.8.jar"),
+        file("${mcHome}/libraries/org/ow2/asm/asm/9.8/asm-9.8.jar"),
+        file("${mcHome}/libraries/net/neoforged/JarJarFileSystems/0.4.1/JarJarFileSystems-0.4.1.jar")
+    ]
+
+    classpath = files(allLibs.findAll { it.exists() })
+    mainClass = 'cpw.mods.bootstraplauncher.BootstrapLauncher'
+
+    def natives = file("${versionDir}/1.21.1-NeoForge_${nfVersion}-natives")
+    def assets = file("${mcHome}/assets")
+    jvmArgs(
+        "-Djava.library.path=${natives}",
+        "-Djna.tmpdir=${natives}",
+        "-Dorg.lwjgl.system.SharedLibraryExtractPath=${natives}",
+        "-Dio.netty.native.workdir=${natives}",
+        "-Dminecraft.launcher.brand=CivitasDev",
+        "-Dminecraft.launcher.version=1.0",
+        "-DignoreList=client-extra,1.21.1-NeoForge_${nfVersion}.jar",
+        "-DlibraryDirectory=${mcHome}/libraries",
+        "-Dfml.earlyWindowControl=false",
+        "-p", loaderJars.join(File.pathSeparator),
+        "--add-modules", "ALL-MODULE-PATH",
+        "--add-opens", "java.base/java.util.jar=cpw.mods.securejarhandler",
+        "--add-opens", "java.base/java.lang.invoke=cpw.mods.securejarhandler",
+        "--add-exports", "java.base/sun.security.util=cpw.mods.securejarhandler",
+        "--add-exports", "jdk.naming.dns/com.sun.jndi.dns=java.naming"
+    )
+    args(
+        '--username', 'Dev',
+        '--version', "1.21.1-NeoForge_${nfVersion}",
+        '--gameDir', layout.projectDirectory.dir('run').asFile.absolutePath,
+        '--assetsDir', assets.absolutePath,
+        '--assetIndex', '17',
+        '--uuid', '00000000000000000000000000000001',
+        '--accessToken', '0',
+        '--clientId', '0',
+        '--xuid', '0',
+        '--userType', 'legacy',
+        '--versionType', 'release',
+        '--fml.neoForgeVersion', nfVersion,
+        '--fml.fmlVersion', '4.0.43',
+        '--fml.mcVersion', mcVersion,
+        '--fml.neoFormVersion', '20240808.144430',
+        '--launchTarget', 'forgeclient'
+    )
+    def quickPlayFile = file('FORCE_QUICKPLAY_WORLD.txt')
+    def quickPlayWorld = quickPlayFile.exists() ? quickPlayFile.getText('UTF-8').trim() : (project.hasProperty('quickPlayWorld') ? project.property('quickPlayWorld').toString() : null)
+    if (quickPlayWorld) {
+        args('--quickPlaySingleplayer', quickPlayWorld)
+    }
+}
+
+tasks.named('build') {
+    dependsOn tasks.named('jar')
+}

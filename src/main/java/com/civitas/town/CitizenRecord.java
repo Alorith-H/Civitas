@@ -1,0 +1,61 @@
+package com.civitas.town;
+
+import net.minecraft.nbt.CompoundTag;
+
+import java.util.UUID;
+
+/** A persisted, lightweight copy of an NPC's state, independent of chunk loading. */
+public final class CitizenRecord {
+    public UUID entityId;
+    public String name;
+    public String jobId = "";
+    public UUID homeId;
+    public int hunger = 80;
+    public int energy = 80;
+    public int satisfaction = 60;
+    public String activity = "刚迁入";
+    public long contribution;
+    public boolean alive = true;
+    public int variant;
+    /** Personal savings, counted in civitas:coin. Not carried inventory. */
+    public int savings;
+
+    public CitizenRecord(UUID entityId, String name, int variant) {
+        this.entityId = entityId;
+        this.name = name;
+        this.variant = variant;
+    }
+
+    public CompoundTag save() {
+        CompoundTag tag = new CompoundTag();
+        tag.putUUID("entity", entityId);
+        tag.putString("name", name);
+        tag.putString("job", jobId == null ? "" : jobId);
+        if (homeId != null) {
+            tag.putUUID("home", homeId);
+        }
+        tag.putInt("hunger", hunger);
+        tag.putInt("energy", energy);
+        tag.putInt("satisfaction", satisfaction);
+        tag.putString("activity", activity == null ? "" : activity);
+        tag.putLong("contribution", contribution);
+        tag.putBoolean("alive", alive);
+        tag.putInt("variant", variant);
+        tag.putInt("savings", Math.max(0, savings));
+        return tag;
+    }
+
+    public static CitizenRecord load(CompoundTag tag) {
+        CitizenRecord record = new CitizenRecord(tag.getUUID("entity"), tag.getString("name"), tag.getInt("variant"));
+        record.jobId = tag.getString("job");
+        record.homeId = tag.contains("home") ? tag.getUUID("home") : null;
+        record.hunger = tag.getInt("hunger");
+        record.energy = tag.getInt("energy");
+        record.satisfaction = tag.getInt("satisfaction");
+        record.activity = tag.getString("activity");
+        record.contribution = tag.getLong("contribution");
+        record.alive = !tag.contains("alive") || tag.getBoolean("alive");
+        record.savings = tag.getInt("savings");
+        return record;
+    }
+}

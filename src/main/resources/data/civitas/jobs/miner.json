@@ -1,0 +1,8 @@
+{
+  "name": "矿工",
+  "description": "自己合成镐子，在矿场范围内的矿坑挖矿石，装进物品栏后送回矿场木桶或仓库。",
+  "building": "civitas:mine",
+  "action": "MINE",
+  "work_interval": 40,
+  "produces": {}
+}

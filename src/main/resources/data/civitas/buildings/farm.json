@@ -1,0 +1,95 @@
+{
+  "name": "农田",
+  "description": "田边是一座可进入的村庄小棚，棚内地板与地面齐平，放有木桶和工作台。农民把收获放进木桶。",
+  "category": "production",
+  "priority": 80,
+  "max_level": 3,
+  "size": [
+    11,
+    4,
+    9
+  ],
+  "palette": {
+    "A": "minecraft:cobblestone",
+    "D": "minecraft:dirt",
+    "F": "minecraft:farmland",
+    "W": "minecraft:water",
+    "w": "minecraft:wheat",
+    "L": "minecraft:oak_log",
+    "B": "minecraft:oak_planks",
+    "P": "minecraft:glass_pane",
+    "S": "minecraft:oak_stairs",
+    "O": "minecraft:oak_door",
+    "U": "minecraft:barrel",
+    "K": "minecraft:crafting_table",
+    "C": "civitas:town_core"
+  },
+  "layers": [
+    [
+      "DDDDDDDDDDD",
+      "DFFFFFFFFFD",
+      "DFFFFFFFFFD",
+      "DFFFWFFFFFD",
+      "DFFFFFFFFFD",
+      "DDAAAAAAADD",
+      "DDABBBBBADD",
+      "DDABBCBBADD",
+      "DDAAAAAAADD"
+    ],
+    [
+      "...........",
+      ".w.w.w.w.w.",
+      "w.w.w.w.w.w",
+      ".w.w.w.w.w.",
+      "w.w.w.w.w.w",
+      "..LBBBBBL..",
+      "..BU.K.UB..",
+      "..B.....B..",
+      "..LBBOBBL.."
+    ],
+    [
+      "...........",
+      "...........",
+      "...........",
+      "...........",
+      "...........",
+      "..LBBBBBL..",
+      "..BP...PB..",
+      "..B.....B..",
+      "..LBP.PBL.."
+    ],
+    [
+      "...........",
+      "...........",
+      "...........",
+      "...........",
+      "...........",
+      "..SSSSSSS..",
+      "..SBBBBBS..",
+      "..SBBBBBS..",
+      "..SSSSSSS.."
+    ]
+  ],
+  "materials": {
+    "minecraft:dirt": 40,
+    "minecraft:water_bucket": 1,
+    "minecraft:wheat_seeds": 20,
+    "minecraft:cobblestone": 16,
+    "minecraft:oak_log": 8,
+    "minecraft:oak_planks": 30,
+    "minecraft:glass_pane": 4,
+    "minecraft:oak_stairs": 16,
+    "minecraft:oak_door": 1,
+    "minecraft:barrel": 2,
+    "minecraft:crafting_table": 1
+  },
+  "housing": 0,
+  "storage": false,
+  "food_source": true,
+  "jobs": {
+    "civitas:farmer": 2
+  },
+  "job_bonus_per_level": {
+    "civitas:farmer": 1
+  }
+}

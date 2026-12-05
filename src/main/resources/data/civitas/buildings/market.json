@@ -1,0 +1,97 @@
+{
+  "name": "市场",
+  "description": "村庄市集小屋。室内与地面齐平，两侧木桶存放真实商品，玩家和市民都能走进去买卖。",
+  "category": "commercial",
+  "priority": 82,
+  "max_level": 3,
+  "size": [
+    9,
+    5,
+    9
+  ],
+  "palette": {
+    "A": "minecraft:cobblestone",
+    "L": "minecraft:oak_log",
+    "B": "minecraft:oak_planks",
+    "P": "minecraft:glass_pane",
+    "S": "minecraft:oak_stairs",
+    "O": "minecraft:oak_door",
+    "U": "minecraft:barrel",
+    "C": "civitas:town_core"
+  },
+  "layers": [
+    [
+      "AAAAAAAAA",
+      "ABBBBBBBA",
+      "ABBBBBBBA",
+      "ABBBBBBBA",
+      "ABBBBCBBA",
+      "ABBBBBBBA",
+      "ABBBBBBBA",
+      "ABBBBBBBA",
+      "AAAAAAAAA"
+    ],
+    [
+      "LBBBBBBBL",
+      "BUU...UUB",
+      "B.......B",
+      "B.......B",
+      "BU.....UB",
+      "B.......B",
+      "B.......B",
+      "B.......B",
+      "LBBBOBBBL"
+    ],
+    [
+      "LBBBBBBBL",
+      "B.......B",
+      "BP.....PB",
+      "B.......B",
+      "BP.....PB",
+      "B.......B",
+      "BP.....PB",
+      "B.......B",
+      "LBP.P.PBL"
+    ],
+    [
+      "SSSSSSSSS",
+      "SBBBBBBBS",
+      "SBBBBBBBS",
+      "SBBBBBBBS",
+      "SBBBBBBBS",
+      "SBBBBBBBS",
+      "SBBBBBBBS",
+      "SBBBBBBBS",
+      "SSSSSSSSS"
+    ],
+    [
+      ".........",
+      "SSSSSSSSS",
+      "SBBBBBBBS",
+      "SBBBBBBBS",
+      "SBBBBBBBS",
+      "SBBBBBBBS",
+      "SBBBBBBBS",
+      "SSSSSSSSS",
+      "........."
+    ]
+  ],
+  "materials": {
+    "minecraft:cobblestone": 32,
+    "minecraft:oak_log": 20,
+    "minecraft:oak_planks": 120,
+    "minecraft:glass_pane": 14,
+    "minecraft:oak_stairs": 56,
+    "minecraft:oak_door": 1,
+    "minecraft:barrel": 6
+  },
+  "housing": 0,
+  "storage": false,
+  "food_source": false,
+  "jobs": {
+    "civitas:merchant": 1
+  },
+  "job_bonus_per_level": {
+    "civitas:merchant": 1
+  }
+}

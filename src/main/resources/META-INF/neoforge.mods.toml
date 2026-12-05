@@ -1,0 +1,29 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="All Rights Reserved"
+issueTrackerURL="https://example.invalid/civitas"
+showAsResourcePack=false
+[[mods]]
+modId="${mod_id}"
+version="${mod_version}"
+displayName="Civitas / 市民城镇"
+description='''
+Civitas adds a tiny town simulation: citizens, data-driven buildings, planning,
+approval, construction, logistics and player jobs.
+'''
+authors="Civitas Team"
+logoFile=""
+
+[[dependencies.${mod_id}]]
+modId="neoforge"
+type="required"
+versionRange="[21.1.0,)"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.${mod_id}]]
+modId="minecraft"
+type="required"
+versionRange="[1.21.1,1.22)"
+ordering="NONE"
+side="BOTH"

@@ -1,0 +1,8 @@
+{
+  "name": "商人",
+  "description": "把仓库商品补到市场木桶，再把市场货款送回仓库，维持市民与玩家的交易。",
+  "building": "civitas:market",
+  "action": "MERCHANT",
+  "work_interval": 40,
+  "produces": {}
+}

@@ -1,0 +1,27 @@
+# Build output
+build/
+.gradle-home/
+.gradle/
+
+# Local dev client / server run directories (test worlds live here; not part of the mod)
+run/
+run-server/
+server-libs/
+
+# Logs, screenshots and transient test artifacts
+/*.log
+/*.png
+screen*.png
+window*.png
+.py-nbt/
+probe-classes/
+Probe.java
+empty-extra/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/

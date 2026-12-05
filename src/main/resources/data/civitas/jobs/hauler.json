@@ -1,0 +1,8 @@
+{
+  "name": "仓库管理员 / 搬运工",
+  "description": "用随身物品栏把产地木桶里的真实货物搬进仓库木桶。",
+  "building": "civitas:warehouse",
+  "action": "HAUL",
+  "work_interval": 40,
+  "produces": {}
+}

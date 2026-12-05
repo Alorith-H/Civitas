@@ -1,0 +1,10 @@
+{
+  "itemGroup.civitas": "Civitas / Citizens' Town",
+  "block.civitas.town_core": "Town Core",
+  "block.civitas.blueprint_marker": "Planning Marker",
+  "item.civitas.town_charter": "Foundation Charter",
+  "item.civitas.town_ledger": "Town Ledger",
+  "item.civitas.coin": "Civitas Coin",
+  "item.civitas.town_core": "Town Core",
+  "entity.civitas.citizen": "Citizen"
+}

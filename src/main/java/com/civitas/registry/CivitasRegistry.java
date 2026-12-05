@@ -1,0 +1,94 @@
+package com.civitas.registry;
+
+import com.civitas.Civitas;
+import com.civitas.block.BlueprintMarkerBlock;
+import com.civitas.block.TownCoreBlock;
+import com.civitas.entity.CitizenEntity;
+import com.civitas.item.CoinItem;
+import com.civitas.item.TownCharterItem;
+import com.civitas.item.TownLedgerItem;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.MobCategory;
+import net.minecraft.world.item.CreativeModeTab;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.SoundType;
+import net.minecraft.world.level.block.state.BlockBehaviour;
+import net.minecraft.world.level.material.MapColor;
+import net.neoforged.neoforge.registries.DeferredBlock;
+import net.neoforged.neoforge.registries.DeferredHolder;
+import net.neoforged.neoforge.registries.DeferredItem;
+import net.neoforged.neoforge.registries.DeferredRegister;
+
+public final class CivitasRegistry {
+    public static final DeferredRegister.Blocks BLOCKS = DeferredRegister.createBlocks(Civitas.MODID);
+    public static final DeferredRegister.Items ITEMS = DeferredRegister.createItems(Civitas.MODID);
+    public static final DeferredRegister<EntityType<?>> ENTITIES =
+            DeferredRegister.create(Registries.ENTITY_TYPE, Civitas.MODID);
+    public static final DeferredRegister<CreativeModeTab> TABS =
+            DeferredRegister.create(Registries.CREATIVE_MODE_TAB, Civitas.MODID);
+
+    public static final DeferredBlock<TownCoreBlock> TOWN_CORE = BLOCKS.register("town_core",
+            () -> new TownCoreBlock(BlockBehaviour.Properties.of()
+                    .mapColor(MapColor.GOLD)
+                    .strength(-1.0F, 3600000.0F)
+                    .sound(SoundType.METAL)
+                    .noLootTable()));
+
+    public static final DeferredBlock<BlueprintMarkerBlock> BLUEPRINT_MARKER = BLOCKS.register("blueprint_marker",
+            () -> new BlueprintMarkerBlock(BlockBehaviour.Properties.of()
+                    .mapColor(MapColor.COLOR_CYAN)
+                    .strength(0.1F)
+                    .sound(SoundType.GLASS)
+                    .lightLevel(state -> 7)
+                    .noCollission()
+                    .noOcclusion()
+                    .noLootTable()));
+
+    public static final DeferredItem<TownCharterItem> TOWN_CHARTER = ITEMS.register("town_charter",
+            () -> new TownCharterItem(new Item.Properties().stacksTo(1)));
+    public static final DeferredHolder<Item, TownLedgerItem> TOWN_LEDGER = ITEMS.register("town_ledger",
+            () -> new TownLedgerItem(new Item.Properties().stacksTo(1)));
+
+    public static final DeferredItem<CoinItem> COIN = ITEMS.register("coin",
+            () -> new CoinItem(new Item.Properties().stacksTo(64)));
+    public static final DeferredItem<net.minecraft.world.item.BlockItem> TOWN_CORE_ITEM =
+            ITEMS.registerSimpleBlockItem("town_core", TOWN_CORE, new Item.Properties());
+
+    public static final DeferredHolder<EntityType<?>, EntityType<CitizenEntity>> CITIZEN =
+            ENTITIES.register("citizen", () -> EntityType.Builder
+                    .of(CitizenEntity::new, MobCategory.CREATURE)
+                    .sized(0.6F, 1.95F)
+                    .clientTrackingRange(10)
+                    .updateInterval(3)
+                    .build("civitas:citizen"));
+
+    public static final DeferredHolder<CreativeModeTab, CreativeModeTab> TAB = TABS.register("civitas",
+            () -> CreativeModeTab.builder(CreativeModeTab.Row.TOP, 0)
+                    .title(Component.translatable("itemGroup.civitas"))
+                    .icon(() -> new ItemStack(TOWN_CHARTER.get()))
+                    .displayItems((parameters, output) -> {
+                        output.accept(TOWN_CHARTER.get());
+                        output.accept(TOWN_LEDGER.get());
+                        output.accept(COIN.get());
+                        output.accept(TOWN_CORE_ITEM.get());
+                    })
+                    .build());
+
+    private CivitasRegistry() {
+    }
+
+    public static Block townCoreBlock() {
+        return TOWN_CORE.get();
+    }
+
+    public static void register(net.neoforged.bus.api.IEventBus modBus) {
+        BLOCKS.register(modBus);
+        ITEMS.register(modBus);
+        ENTITIES.register(modBus);
+        TABS.register(modBus);
+    }
+}

@@ -1,0 +1,86 @@
+{
+  "name": "住宅",
+  "description": "原版村庄风格的住宅。室内与地面齐平，开门即可走进去，放有两张床、工作台和可活动的空间。每升一级增加 1 个床位。",
+  "category": "housing",
+  "priority": 90,
+  "max_level": 3,
+  "housing_per_level": 1,
+  "size": [
+    7,
+    5,
+    7
+  ],
+  "palette": {
+    "A": "minecraft:cobblestone",
+    "L": "minecraft:oak_log",
+    "B": "minecraft:oak_planks",
+    "P": "minecraft:glass_pane",
+    "S": "minecraft:oak_stairs",
+    "O": "minecraft:oak_door",
+    "E": "minecraft:red_bed",
+    "K": "minecraft:crafting_table",
+    "C": "civitas:town_core"
+  },
+  "layers": [
+    [
+      "AAAAAAA",
+      "ABBBBBA",
+      "ABBBBBA",
+      "ABBCBBA",
+      "ABBBBBA",
+      "ABBBBBA",
+      "AAAAAAA"
+    ],
+    [
+      "LBBBBBL",
+      "BE.B.EB",
+      "B.....B",
+      "BK....B",
+      "B.....B",
+      "B.....B",
+      "LBBOBBL"
+    ],
+    [
+      "LBBBBBL",
+      "B.....B",
+      "BP...PB",
+      "B.....B",
+      "BP...PB",
+      "B.....B",
+      "LBP.PBL"
+    ],
+    [
+      "SSSSSSS",
+      "SBBBBBS",
+      "SBBBBBS",
+      "SBBBBBS",
+      "SBBBBBS",
+      "SBBBBBS",
+      "SSSSSSS"
+    ],
+    [
+      ".......",
+      "SSSSSSS",
+      "SBBBBBS",
+      "SBBBBBS",
+      "SBBBBBS",
+      "SSSSSSS",
+      "......."
+    ]
+  ],
+  "materials": {
+    "minecraft:cobblestone": 24,
+    "minecraft:oak_log": 16,
+    "minecraft:oak_planks": 80,
+    "minecraft:glass_pane": 8,
+    "minecraft:oak_stairs": 40,
+    "minecraft:oak_door": 1,
+    "minecraft:red_bed": 2,
+    "minecraft:crafting_table": 1
+  },
+  "housing": 2,
+  "storage": false,
+  "food_source": false,
+  "jobs": {},
+  "job_bonus_per_level": {}
+}

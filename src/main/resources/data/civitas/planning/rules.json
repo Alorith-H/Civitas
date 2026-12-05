@@ -1,0 +1,39 @@
+{
+  "territory_radius": 64,
+  "min_distance_from_hall": 12,
+  "min_distance_between_buildings": 5,
+  "flatness_tolerance": 2,
+  "plan_interval_ticks": 400,
+  "max_pending_proposals": 3,
+  "housing_buffer": 1,
+  "food_reserve_per_citizen": 3,
+  "auto_approve_delay_ticks": 100,
+  "currency_item": "civitas:coin",
+  "wage_amount": 2,
+  "market_target_stock": 16,
+  "market_price_range": 0.7,
+  "max_logs_per_trip": 8,
+  "foods": [
+    "minecraft:bread",
+    "minecraft:wheat",
+    "minecraft:carrot",
+    "minecraft:potato",
+    "minecraft:apple",
+    "minecraft:cooked_beef",
+    "minecraft:cooked_porkchop",
+    "minecraft:cooked_chicken",
+    "minecraft:cooked_mutton",
+    "minecraft:baked_potato"
+  ],
+  "market_goods": {
+    "minecraft:bread": 2,
+    "minecraft:wheat": 1,
+    "minecraft:carrot": 1,
+    "minecraft:potato": 1,
+    "minecraft:apple": 2,
+    "minecraft:cooked_beef": 4,
+    "minecraft:oak_log": 2,
+    "minecraft:coal": 2,
+    "minecraft:iron_ingot": 5
+  }
+}

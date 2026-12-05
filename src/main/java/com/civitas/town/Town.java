@@ -1,0 +1,484 @@
+package com.civitas.town;
+
+import com.civitas.data.BuildingType;
+import com.civitas.data.CivitasData;
+import com.civitas.data.JobType;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.Level;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+public final class Town {
+    public UUID id;
+    public String name;
+    public UUID founder;
+    public ResourceKey<Level> dimension;
+    public BlockPos center;
+    public int radius;
+    public boolean autoApprove;
+    public String plannerStatus = "尚未规划";
+    public long lastPlanTick;
+    public long lastMigrationTick;
+    public long lastWageDay = -1;
+    public long wagesPaid;
+    public long totalContribution;
+    public int nextCitizenVariant;
+    public final Map<UUID, Member> members = new LinkedHashMap<>();
+    public final Map<UUID, CitizenRecord> citizens = new LinkedHashMap<>();
+    public final Map<UUID, BuildingInstance> buildings = new LinkedHashMap<>();
+    public final Map<UUID, Proposal> proposals = new LinkedHashMap<>();
+    /** Legacy numeric stock from the first prototype; migrated into real barrels and erased. */
+    public final Map<String, Integer> stock = new LinkedHashMap<>();
+    public boolean stockMigrated;
+
+    public Town(UUID id, String name, UUID founder, ResourceKey<Level> dimension, BlockPos center) {
+        this.id = id;
+        this.name = name;
+        this.founder = founder;
+        this.dimension = dimension;
+        this.center = center;
+        this.radius = CivitasData.rules().territoryRadius();
+    }
+
+    public Optional<Member> member(UUID playerId) {
+        return Optional.ofNullable(members.get(playerId));
+    }
+
+    public boolean isManager(UUID playerId) {
+        Member member = members.get(playerId);
+        return member != null && member.role.canManage();
+    }
+
+    public boolean isMember(UUID playerId) {
+        return members.containsKey(playerId);
+    }
+
+    public int citizenCount() {
+        int count = 0;
+        for (CitizenRecord record : citizens.values()) {
+            if (record.alive) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    public Collection<CitizenRecord> aliveCitizens() {
+        List<CitizenRecord> result = new ArrayList<>();
+        for (CitizenRecord record : citizens.values()) {
+            if (record.alive) {
+                result.add(record);
+            }
+        }
+        return result;
+    }
+
+    public int housingCapacity() {
+        int capacity = 0;
+        for (BuildingInstance building : buildings.values()) {
+            BuildingType type = building.type();
+            if (building.status == BuildingStatus.COMPLETE && type != null) {
+                capacity += type.effectiveHousing(building.level);
+            }
+        }
+        return capacity;
+    }
+
+    public int bedsUsed() {
+        int used = 0;
+        for (CitizenRecord record : citizens.values()) {
+            if (record.alive && record.homeId != null) {
+                used++;
+            }
+        }
+        for (Member member : members.values()) {
+            if (member.homeId != null) {
+                used++;
+            }
+        }
+        return used;
+    }
+
+    public int freeBeds() {
+        return Math.max(0, housingCapacity() - bedsUsed());
+    }
+
+    public UUID findFreeHouse() {
+        Map<UUID, Integer> occupied = new LinkedHashMap<>();
+        for (CitizenRecord record : citizens.values()) {
+            if (record.alive && record.homeId != null) {
+                occupied.merge(record.homeId, 1, Integer::sum);
+            }
+        }
+        for (Member member : members.values()) {
+            if (member.homeId != null) {
+                occupied.merge(member.homeId, 1, Integer::sum);
+            }
+        }
+        for (BuildingInstance building : buildings.values()) {
+            BuildingType type = building.type();
+            if (building.status == BuildingStatus.COMPLETE && type != null && type.effectiveHousing(building.level) > 0) {
+                if (occupied.getOrDefault(building.id, 0) < type.effectiveHousing(building.level)) {
+                    return building.id;
+                }
+            }
+        }
+        return null;
+    }
+
+    public UUID findFreeHouseExcluding(UUID excluded) {
+        Map<UUID, Integer> occupied = new LinkedHashMap<>();
+        for (CitizenRecord record : citizens.values()) {
+            if (record.alive && record.homeId != null && !record.homeId.equals(excluded)) {
+                occupied.merge(record.homeId, 1, Integer::sum);
+            }
+        }
+        for (Member member : members.values()) {
+            if (member.homeId != null && !member.homeId.equals(excluded)) {
+                occupied.merge(member.homeId, 1, Integer::sum);
+            }
+        }
+        for (BuildingInstance building : buildings.values()) {
+            if (building.id.equals(excluded)) {
+                continue;
+            }
+            BuildingType type = building.type();
+            if (building.status == BuildingStatus.COMPLETE && type != null
+                    && type.effectiveHousing(building.level) > 0) {
+                if (occupied.getOrDefault(building.id, 0) < type.effectiveHousing(building.level)) {
+                    return building.id;
+                }
+            }
+        }
+        return null;
+    }
+
+    public int jobSlots(ResourceLocation jobId) {
+        int slots = 0;
+        for (BuildingInstance building : buildings.values()) {
+            BuildingType type = building.type();
+            if (building.status == BuildingStatus.COMPLETE && type != null) {
+                slots += type.effectiveJobs(building.level).getOrDefault(jobId, 0);
+            }
+        }
+        return slots;
+    }
+
+    public int jobSlots(String jobId) {
+        ResourceLocation id = ResourceLocation.tryParse(jobId);
+        return id == null ? 0 : jobSlots(id);
+    }
+
+    public int workers(String jobId) {
+        if (jobId == null || jobId.isBlank()) {
+            return 0;
+        }
+        int workers = 0;
+        for (CitizenRecord record : citizens.values()) {
+            if (record.alive && jobId.equals(record.jobId)) {
+                workers++;
+            }
+        }
+        for (Member member : members.values()) {
+            if (jobId.equals(member.jobId)) {
+                workers++;
+            }
+        }
+        return workers;
+    }
+
+    public int npcWorkers(String jobId) {
+        int workers = 0;
+        for (CitizenRecord record : citizens.values()) {
+            if (record.alive && jobId != null && jobId.equals(record.jobId)) {
+                workers++;
+            }
+        }
+        return workers;
+    }
+
+    public boolean hasFreeJobSlot(String jobId) {
+        return jobSlots(jobId) > workers(jobId);
+    }
+
+    public List<BuildingInstance> completedOfType(ResourceLocation typeId) {
+        List<BuildingInstance> result = new ArrayList<>();
+        for (BuildingInstance building : buildings.values()) {
+            if (building.status == BuildingStatus.COMPLETE && building.typeId.equals(typeId)) {
+                result.add(building);
+            }
+        }
+        result.sort(Comparator.comparingLong(b -> b.createdTick));
+        return result;
+    }
+
+    public List<BuildingInstance> completedWithJob(String jobId) {
+        List<BuildingInstance> result = new ArrayList<>();
+        for (BuildingInstance building : buildings.values()) {
+            BuildingType type = building.type();
+            if (building.status == BuildingStatus.COMPLETE && type != null) {
+                ResourceLocation job = ResourceLocation.tryParse(jobId);
+                if (job != null && type.jobs().containsKey(job)) {
+                    result.add(building);
+                }
+            }
+        }
+        result.sort(Comparator.comparingLong(b -> b.createdTick));
+        return result;
+    }
+
+    public BuildingInstance firstCompleted(ResourceLocation typeId) {
+        List<BuildingInstance> result = completedOfType(typeId);
+        return result.isEmpty() ? null : result.get(0);
+    }
+
+    public BuildingInstance warehouse() {
+        for (BuildingInstance building : buildings.values()) {
+            BuildingType type = building.type();
+            if (building.status == BuildingStatus.COMPLETE && type != null && type.storage()) {
+                return building;
+            }
+        }
+        return null;
+    }
+
+    public BuildingInstance townHall() {
+        return firstCompleted(ResourceLocation.fromNamespaceAndPath("civitas", "town_hall"));
+    }
+
+    public BuildingInstance market() {
+        return firstCompleted(ResourceLocation.fromNamespaceAndPath("civitas", "market"));
+    }
+
+    public BuildingInstance mine() {
+        return firstCompleted(ResourceLocation.fromNamespaceAndPath("civitas", "mine"));
+    }
+
+    public BuildingInstance lumberCamp() {
+        return firstCompleted(ResourceLocation.fromNamespaceAndPath("civitas", "lumber_camp"));
+    }
+
+    public BuildingInstance findBuildingAt(BlockPos pos) {
+        for (BuildingInstance building : buildings.values()) {
+            if (building.status == BuildingStatus.COMPLETE && building.corePos().equals(pos)) {
+                return building;
+            }
+        }
+        return null;
+    }
+
+    public BuildingInstance findBuilding(UUID id) {
+        return buildings.get(id);
+    }
+
+    public int foodCount() {
+        int count = 0;
+        for (String food : CivitasData.rules().foods()) {
+            count += stock.getOrDefault(food, 0);
+        }
+        return count;
+    }
+
+    public boolean consumeFood() {
+        for (String food : CivitasData.rules().foods()) {
+            int count = stock.getOrDefault(food, 0);
+            if (count > 0) {
+                if (count == 1) {
+                    stock.remove(food);
+                } else {
+                    stock.put(food, count - 1);
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public int stockCount(String itemId) {
+        return stock.getOrDefault(itemId, 0);
+    }
+
+    public void addStock(String itemId, int count) {
+        if (count <= 0) {
+            return;
+        }
+        stock.merge(itemId, count, Integer::sum);
+    }
+
+    public int removeStock(String itemId, int count) {
+        int available = stock.getOrDefault(itemId, 0);
+        int removed = Math.min(available, Math.max(0, count));
+        if (removed <= 0) {
+            return 0;
+        }
+        if (available == removed) {
+            stock.remove(itemId);
+        } else {
+            stock.put(itemId, available - removed);
+        }
+        return removed;
+    }
+
+    public Map<String, Integer> missingMaterials(Map<String, Integer> materials) {
+        Map<String, Integer> missing = new LinkedHashMap<>();
+        for (Map.Entry<String, Integer> entry : materials.entrySet()) {
+            int lacking = entry.getValue() - stock.getOrDefault(entry.getKey(), 0);
+            if (lacking > 0) {
+                missing.put(entry.getKey(), lacking);
+            }
+        }
+        return missing;
+    }
+
+    public boolean canAfford(Map<String, Integer> materials) {
+        return missingMaterials(materials).isEmpty();
+    }
+
+    public void consumeMaterials(Map<String, Integer> materials) {
+        for (Map.Entry<String, Integer> entry : materials.entrySet()) {
+            removeStock(entry.getKey(), entry.getValue());
+        }
+    }
+
+    public List<Proposal> proposalList() {
+        List<Proposal> list = new ArrayList<>(proposals.values());
+        list.sort(Comparator.comparingLong(p -> p.createdTick));
+        return list;
+    }
+
+    public List<BuildingInstance> buildingList() {
+        List<BuildingInstance> list = new ArrayList<>(buildings.values());
+        list.sort(Comparator.comparingLong(b -> b.createdTick));
+        return list;
+    }
+
+    public List<CitizenRecord> citizenList() {
+        List<CitizenRecord> list = new ArrayList<>(aliveCitizens());
+        list.sort(Comparator.comparing(r -> r.name == null ? "" : r.name));
+        return list;
+    }
+
+    public int stockTotal() {
+        int total = 0;
+        for (int value : stock.values()) {
+            total += value;
+        }
+        return total;
+    }
+
+    public String buildingName(UUID buildingId) {
+        if (buildingId == null) {
+            return "无";
+        }
+        BuildingInstance building = buildings.get(buildingId);
+        return building == null ? "无" : building.typeName();
+    }
+
+    public String jobDisplayName(String jobId) {
+        if (jobId == null || jobId.isBlank()) {
+            return "待业";
+        }
+        JobType job = CivitasData.jobOrNull(jobId);
+        return job == null ? jobId : job.name();
+    }
+
+    public CompoundTag save() {
+        CompoundTag tag = new CompoundTag();
+        tag.putUUID("id", id);
+        tag.putString("name", name);
+        tag.putUUID("founder", founder);
+        tag.putString("dimension", dimension.location().toString());
+        tag.putInt("centerX", center.getX());
+        tag.putInt("centerY", center.getY());
+        tag.putInt("centerZ", center.getZ());
+        tag.putInt("radius", radius);
+        tag.putBoolean("auto", autoApprove);
+        tag.putString("planner", plannerStatus);
+        tag.putLong("lastPlan", lastPlanTick);
+        tag.putLong("lastMigration", lastMigrationTick);
+        tag.putLong("lastWageDay", lastWageDay);
+        tag.putLong("wagesPaid", wagesPaid);
+        tag.putLong("totalContribution", totalContribution);
+        tag.putInt("nextVariant", nextCitizenVariant);
+        tag.putBoolean("stockMigrated", stockMigrated);
+
+        ListTag memberList = new ListTag();
+        members.values().forEach(member -> memberList.add(member.save()));
+        tag.put("members", memberList);
+
+        ListTag citizenList = new ListTag();
+        citizens.values().forEach(record -> citizenList.add(record.save()));
+        tag.put("citizens", citizenList);
+
+        ListTag buildingList = new ListTag();
+        buildings.values().forEach(building -> buildingList.add(building.save()));
+        tag.put("buildings", buildingList);
+
+        ListTag proposalList = new ListTag();
+        proposals.values().forEach(proposal -> proposalList.add(proposal.save()));
+        tag.put("proposals", proposalList);
+
+        CompoundTag stockTag = new CompoundTag();
+        stock.forEach(stockTag::putInt);
+        tag.put("stock", stockTag);
+        return tag;
+    }
+
+    public static Town load(CompoundTag tag) {
+        ResourceLocation dimensionId = ResourceLocation.tryParse(tag.getString("dimension"));
+        if (dimensionId == null) {
+            dimensionId = Level.OVERWORLD.location();
+        }
+        ResourceKey<Level> dimensionKey = ResourceKey.create(Registries.DIMENSION, dimensionId);
+        BlockPos center = new BlockPos(tag.getInt("centerX"), tag.getInt("centerY"), tag.getInt("centerZ"));
+        Town town = new Town(tag.getUUID("id"), tag.getString("name"), tag.getUUID("founder"),
+                dimensionKey, center);
+        town.radius = tag.getInt("radius");
+        if (town.radius <= 0) {
+            town.radius = CivitasData.rules().territoryRadius();
+        }
+        town.autoApprove = tag.getBoolean("auto");
+        town.plannerStatus = tag.getString("planner");
+        town.lastPlanTick = tag.getLong("lastPlan");
+        town.lastMigrationTick = tag.getLong("lastMigration");
+        town.lastWageDay = tag.getLong("lastWageDay");
+        town.wagesPaid = tag.getLong("wagesPaid");
+        town.totalContribution = tag.getLong("totalContribution");
+        town.nextCitizenVariant = tag.getInt("nextVariant");
+        town.stockMigrated = tag.getBoolean("stockMigrated");
+
+        for (var element : tag.getList("members", 10)) {
+            Member member = Member.load((CompoundTag) element);
+            town.members.put(member.playerId, member);
+        }
+        for (var element : tag.getList("citizens", 10)) {
+            CitizenRecord record = CitizenRecord.load((CompoundTag) element);
+            town.citizens.put(record.entityId, record);
+        }
+        for (var element : tag.getList("buildings", 10)) {
+            BuildingInstance building = BuildingInstance.load((CompoundTag) element);
+            town.buildings.put(building.id, building);
+        }
+        for (var element : tag.getList("proposals", 10)) {
+            Proposal proposal = Proposal.load((CompoundTag) element);
+            town.proposals.put(proposal.id, proposal);
+        }
+        CompoundTag stockTag = tag.getCompound("stock");
+        for (String key : stockTag.getAllKeys()) {
+            town.stock.put(key, stockTag.getInt(key));
+        }
+        return town;
+    }
+}

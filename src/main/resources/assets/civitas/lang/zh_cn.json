@@ -1,0 +1,10 @@
+{
+  "itemGroup.civitas": "Civitas / 市民城镇",
+  "block.civitas.town_core": "城镇核心",
+  "block.civitas.blueprint_marker": "规划标记",
+  "item.civitas.town_charter": "奠基契约",
+  "item.civitas.town_ledger": "城镇账簿",
+  "item.civitas.coin": "市民币",
+  "item.civitas.town_core": "城镇核心",
+  "entity.civitas.citizen": "市民"
+}

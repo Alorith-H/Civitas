@@ -1,0 +1,385 @@
+package com.civitas.command;
+
+import com.civitas.data.CivitasData;
+import com.civitas.data.JobType;
+import com.civitas.town.Member;
+import com.civitas.town.Town;
+import com.civitas.town.TownManager;
+import com.civitas.town.TownSavedData;
+import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.neoforged.neoforge.event.RegisterCommandsEvent;
+
+public final class CivitasCommands {
+    private CivitasCommands() {
+    }
+
+    public static void register(RegisterCommandsEvent event) {
+        CommandDispatcher<CommandSourceStack> dispatcher = event.getDispatcher();
+        dispatcher.register(Commands.literal("civitas")
+                .then(Commands.literal("found")
+                        .requires(source -> source.hasPermission(2))
+                        .then(Commands.argument("name", StringArgumentType.greedyString())
+                                .executes(ctx -> {
+                                    ServerPlayer player = ctx.getSource().getPlayerOrException();
+                                    String name = StringArgumentType.getString(ctx, "name");
+                                    TownManager.foundTown(player, player.blockPosition(), name);
+                                    return 1;
+                                })))
+                .then(Commands.literal("join")
+                        .executes(ctx -> {
+                            ServerPlayer player = ctx.getSource().getPlayerOrException();
+                            Town town = findNear(player);
+                            if (town == null) {
+                                TownManager.msg(player, "§c附近没有可加入的城镇。");
+                                return 0;
+                            }
+                            TownManager.commandJoin(player, town);
+                            return 1;
+                        }))
+                .then(Commands.literal("gui")
+                        .executes(ctx -> {
+                            TownManager.openNearest(ctx.getSource().getPlayerOrException());
+                            return 1;
+                        }))
+                .then(Commands.literal("status")
+                        .executes(ctx -> {
+                            ServerPlayer player = ctx.getSource().getPlayerOrException();
+                            Town town = ownedTown(player);
+                            if (town == null) {
+                                TownManager.msg(player, "§e你还没有城镇。");
+                                return 0;
+                            }
+                            Member member = town.members.get(player.getUUID());
+                            player.sendSystemMessage(Component.literal("§6=== " + town.name + " ==="));
+                            player.sendSystemMessage(Component.literal("§7身份：" + (member == null ? "访客" : member.role.display())
+                                    + "  人口：" + town.citizenCount() + "  成员：" + town.members.size()
+                                    + "  床位：" + town.bedsUsed() + "/" + town.housingCapacity()));
+                            player.sendSystemMessage(Component.literal("§7食物：" + TownManager.foodCount(player.serverLevel(), town)
+                                    + "  仓库实体物品：" + TownManager.stockTotal(player.serverLevel(), town)
+                                    + "  货币：" + TownManager.warehouseCount(player.serverLevel(), town,
+                                    com.civitas.town.MarketManager.currency())
+                                    + "  自动审批：" + (town.autoApprove ? "开" : "关")));
+                            player.sendSystemMessage(Component.literal("§7建筑：" + town.buildings.size()
+                                    + "  待审批：" + town.proposals.size() + "  规划：" + town.plannerStatus));
+                            for (var proposal : town.proposalList()) {
+                                player.sendSystemMessage(Component.literal("§e - " + proposal.typeName() + " @ "
+                                        + proposal.originX + "," + proposal.originY + "," + proposal.originZ
+                                        + "：" + proposal.reason));
+                            }
+                            return 1;
+                        }))
+                .then(Commands.literal("auto")
+                        .then(Commands.literal("on").executes(ctx -> setAuto(ctx.getSource(), true)))
+                        .then(Commands.literal("off").executes(ctx -> setAuto(ctx.getSource(), false)))
+                        .executes(ctx -> {
+                            Town town = ownedTown(ctx.getSource().getPlayerOrException());
+                            if (town == null) {
+                                return 0;
+                            }
+                            TownManager.msg(ctx.getSource().getPlayerOrException(), "§e自动审批当前："
+                                    + (town.autoApprove ? "§a开" : "§c关") + "§e。使用 /civitas auto on|off 修改。");
+                            return 1;
+                        }))
+                .then(Commands.literal("plan")
+                        .requires(source -> source.hasPermission(2))
+                        .executes(ctx -> {
+                            ServerPlayer player = ctx.getSource().getPlayerOrException();
+                            Town town = ownedTown(player);
+                            if (town == null) {
+                                return 0;
+                            }
+                            TownManager.forcePlanning(player.serverLevel(), town);
+                            TownManager.msg(player, "§a已请求规划者重新评估需求，数秒内生成新提案。");
+                            return 1;
+                        }))
+                .then(Commands.literal("supplies")
+                        .requires(source -> source.hasPermission(2))
+                        .executes(ctx -> {
+                            ServerPlayer player = ctx.getSource().getPlayerOrException();
+                            Town town = ownedTown(player);
+                            if (town == null) {
+                                TownManager.msg(player, "§c附近没有你的城镇。");
+                                return 0;
+                            }
+                            TownManager.giveSupplies(player, town);
+                            return 1;
+                        }))
+                .then(Commands.literal("relayout")
+                        .requires(source -> source.hasPermission(2))
+                        .executes(ctx -> {
+                            ServerPlayer player = ctx.getSource().getPlayerOrException();
+                            Town town = ownedTown(player);
+                            if (town == null) {
+                                TownManager.msg(player, "§c附近没有你的城镇。");
+                                return 0;
+                            }
+                            return TownManager.relayoutTown(player, town);
+                        }))
+                .then(Commands.literal("approve")
+                        .requires(source -> source.hasPermission(2))
+                        .executes(ctx -> {
+                            ServerPlayer player = ctx.getSource().getPlayerOrException();
+                            Town town = ownedTown(player);
+                            if (town == null) {
+                                return 0;
+                            }
+                            return TownManager.debugApproveFirst(player, town) ? 1 : 0;
+                        }))
+                .then(Commands.literal("reject")
+                        .requires(source -> source.hasPermission(2))
+                        .executes(ctx -> {
+                            ServerPlayer player = ctx.getSource().getPlayerOrException();
+                            Town town = ownedTown(player);
+                            if (town == null) {
+                                return 0;
+                            }
+                            return TownManager.debugRejectFirst(player, town) ? 1 : 0;
+                        }))
+                .then(Commands.literal("spawn")
+                        .requires(source -> source.hasPermission(2))
+                        .executes(ctx -> spawnCitizen(ctx.getSource(), ""))
+                        .then(Commands.argument("job", StringArgumentType.word())
+                                .suggests((ctx, builder) -> {
+                                    for (JobType job : CivitasData.allJobs()) {
+                                        builder.suggest(job.id().getPath());
+                                    }
+                                    return builder.buildFuture();
+                                })
+                                .executes(ctx -> spawnCitizen(ctx.getSource(),
+                                        StringArgumentType.getString(ctx, "job")))))
+                .then(Commands.literal("save")
+                        .requires(source -> source.hasPermission(2))
+                        .executes(ctx -> {
+                            ServerPlayer player = ctx.getSource().getPlayerOrException();
+                            TownSavedData.saveNow(player.server);
+                            TownManager.msg(player, "§a城镇数据已保存到世界存档。");
+                            return 1;
+                        }))
+                .then(Commands.literal("propose")
+                        .requires(source -> source.hasPermission(2))
+                        .then(Commands.argument("building", StringArgumentType.word())
+                                .suggests((ctx, builder) -> {
+                                    for (var building : CivitasData.allBuildings()) {
+                                        builder.suggest(building.id().getPath());
+                                    }
+                                    return builder.buildFuture();
+                                })
+                                .executes(ctx -> {
+                                    ServerPlayer player = ctx.getSource().getPlayerOrException();
+                                    Town town = ownedTown(player);
+                                    if (town == null) {
+                                        TownManager.msg(player, "§c附近没有你的城镇。");
+                                        return 0;
+                                    }
+                                    return TownManager.debugPropose(player, town,
+                                            StringArgumentType.getString(ctx, "building")) ? 1 : 0;
+                                })))
+                .then(Commands.literal("upgrade")
+                        .requires(source -> source.hasPermission(2))
+                        .executes(ctx -> {
+                            ServerPlayer player = ctx.getSource().getPlayerOrException();
+                            Town town = ownedTown(player);
+                            if (town == null) {
+                                TownManager.msg(player, "§c附近没有你的城镇。");
+                                return 0;
+                            }
+                            TownManager.upgradeNearest(player, town, player.serverLevel());
+                            return 1;
+                        }))
+                .then(Commands.literal("market")
+                        .then(Commands.literal("buy")
+                                .then(Commands.argument("item", StringArgumentType.word())
+                                        .executes(ctx -> {
+                                            ServerPlayer player = ctx.getSource().getPlayerOrException();
+                                            Town town = ownedTown(player);
+                                            if (town == null) {
+                                                TownManager.msg(player, "§c附近没有你的城镇。");
+                                                return 0;
+                                            }
+                                            String item = normalizeItem(StringArgumentType.getString(ctx, "item"));
+                                            return com.civitas.town.MarketManager.playerBuy(player, town, item, 1) ? 1 : 0;
+                                        })))
+                        .then(Commands.literal("sell")
+                                .then(Commands.argument("item", StringArgumentType.word())
+                                        .executes(ctx -> {
+                                            ServerPlayer player = ctx.getSource().getPlayerOrException();
+                                            Town town = ownedTown(player);
+                                            if (town == null) {
+                                                TownManager.msg(player, "§c附近没有你的城镇。");
+                                                return 0;
+                                            }
+                                            String item = normalizeItem(StringArgumentType.getString(ctx, "item"));
+                                            return com.civitas.town.MarketManager.playerSell(player, town, item, 1) ? 1 : 0;
+                                        }))))
+                .then(Commands.literal("work")
+                        .executes(ctx -> {
+                            ServerPlayer player = ctx.getSource().getPlayerOrException();
+                            Town town = ownedTown(player);
+                            if (town == null) {
+                                TownManager.msg(player, "§c附近没有你的城镇。");
+                                return 0;
+                            }
+                            TownManager.commandWork(player);
+                            return 1;
+                        }))
+                .then(Commands.literal("hungry")
+                        .requires(source -> source.hasPermission(2))
+                        .executes(ctx -> {
+                            ServerPlayer player = ctx.getSource().getPlayerOrException();
+                            Town town = ownedTown(player);
+                            if (town == null) {
+                                TownManager.msg(player, "§c附近没有城镇。");
+                                return 0;
+                            }
+                            TownManager.debugMakeHungry(player, town);
+                            return 1;
+                        }))
+                .then(Commands.literal("abandon")
+                        .requires(source -> source.hasPermission(2))
+                        .executes(ctx -> {
+                            ServerPlayer player = ctx.getSource().getPlayerOrException();
+                            Town town = ownedTown(player);
+                            if (town == null) {
+                                return 0;
+                            }
+                            return TownManager.debugAbandon(player, town) ? 1 : 0;
+                        }))
+                .then(Commands.literal("debug")
+                        .requires(source -> source.hasPermission(2))
+                        .executes(ctx -> {                            ServerPlayer player = ctx.getSource().getPlayerOrException();
+                            Town town = ownedTown(player);
+                            if (town == null) {
+                                TownManager.msg(player, "§c附近没有城镇。");
+                                return 0;
+                            }
+                            player.sendSystemMessage(Component.literal("§6=== 建筑 (" + town.buildings.size() + ") ==="));
+                            for (var building : town.buildingList()) {
+                                player.sendSystemMessage(Component.literal("§7- " + building.typeName()
+                                        + " [" + building.status.display() + "] "
+                                        + Math.round(building.progress() * 100) + "% @ "
+                                        + building.corePos().getX() + "," + building.corePos().getY() + ","
+                                        + building.corePos().getZ() + " level=" + building.level
+                                        + " stored=" + com.civitas.town.TownStorage.total(
+                                        com.civitas.town.TownStorage.containersFor(player.serverLevel(), building))));
+                            }
+                            player.sendSystemMessage(Component.literal("§6=== 市民 (" + town.citizenCount() + ") ==="));
+                            for (var record : town.citizenList()) {
+                                var entity = player.serverLevel().getEntity(record.entityId);
+                                String pos = entity == null ? "未加载" : entity.blockPosition().toShortString();
+                                player.sendSystemMessage(Component.literal("§7- " + record.name + " "
+                                        + town.jobDisplayName(record.jobId) + " 饥饿" + record.hunger
+                                        + " 精力" + record.energy + " 满意" + record.satisfaction
+                                        + " 家=" + town.buildingName(record.homeId)
+                                        + " 状态=" + record.activity + " 位置=" + pos));
+                            }
+                            player.sendSystemMessage(Component.literal("§6=== 提案 (" + town.proposals.size() + ") ==="));
+                            for (var proposal : town.proposalList()) {
+                                player.sendSystemMessage(Component.literal("§7- " + proposal.typeName() + " @ "
+                                        + proposal.originX + "," + proposal.originY + "," + proposal.originZ
+                                        + " 材料=" + proposal.materials));
+                            }
+                            return 1;
+                        }))
+                .then(Commands.literal("job")
+                        .then(Commands.argument("job", StringArgumentType.word())
+                                .suggests((ctx, builder) -> {
+                                    for (JobType job : CivitasData.allJobs()) {
+                                        builder.suggest(job.id().getPath());
+                                    }
+                                    return builder.buildFuture();
+                                })
+                                .executes(ctx -> {
+                                    ServerPlayer player = ctx.getSource().getPlayerOrException();
+                                    Town town = ownedTown(player);
+                                    if (town == null) {
+                                        TownManager.msg(player, "§c附近没有你的城镇。");
+                                        return 0;
+                                    }
+                                    String job = normalizeJob(StringArgumentType.getString(ctx, "job"));
+                                    return TownManager.commandTakeJob(player, town, job) ? 1 : 0;
+                                })))
+                .then(Commands.literal("help")
+                        .executes(ctx -> {
+                            ServerPlayer player = ctx.getSource().getPlayerOrException();
+                            player.sendSystemMessage(Component.literal("§6Civitas 指令"));
+                            player.sendSystemMessage(Component.literal("§f/civitas found <名称> §7（需权限 2）以当前位置为大厅奠基"));
+                            player.sendSystemMessage(Component.literal("§f/civitas join §7登记为附近城镇市民"));
+                            player.sendSystemMessage(Component.literal("§f/civitas gui §7打开总览 / 审批界面"));
+                            player.sendSystemMessage(Component.literal("§f/civitas status §7查看城镇状态和提案"));
+                            player.sendSystemMessage(Component.literal("§f/civitas auto on|off §7开关自动审批"));
+                            player.sendSystemMessage(Component.literal("§f/civitas plan §7立即刷新规划（权限 2）"));
+                            player.sendSystemMessage(Component.literal("§f/civitas supplies §7发放调试物资（权限 2）"));
+                            player.sendSystemMessage(Component.literal("§f/civitas spawn [职业] §7生成一名调试市民（权限 2）"));
+                            player.sendSystemMessage(Component.literal("§f/civitas approve|reject §7处理第一个提案（权限 2）"));
+                            player.sendSystemMessage(Component.literal("§f/civitas save §7立即保存城镇数据（权限 2）"));
+                            player.sendSystemMessage(Component.literal("§f/civitas job <职业> §7让玩家接取工作"));
+                            player.sendSystemMessage(Component.literal("§f/civitas work §7在建筑附近贡献一次工作"));
+                            player.sendSystemMessage(Component.literal("§f/civitas propose <建筑> §7强制生成规划提案（权限 2）"));
+                            player.sendSystemMessage(Component.literal("§f/civitas upgrade §7升级附近可升级建筑（权限 2）"));
+                            player.sendSystemMessage(Component.literal("§f/civitas market buy|sell <物品> §7与市场按浮动价格交易"));
+                            player.sendSystemMessage(Component.literal("§f/civitas hungry §7调试：让市民变饿（权限 2）"));
+                            player.sendSystemMessage(Component.literal("§f/civitas abandon §7调试：移除当前城镇数据（权限 2）"));
+                            return 1;
+                        })));
+    }
+
+    private static int spawnCitizen(CommandSourceStack source, String job) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        ServerPlayer player = source.getPlayerOrException();
+        Town town = ownedTown(player);
+        if (town == null) {
+            TownManager.msg(player, "§c附近没有你的城镇。");
+            return 0;
+        }
+        return TownManager.debugSpawnCitizen(player, town, normalizeJob(job)) ? 1 : 0;
+    }
+
+    private static String normalizeJob(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "";
+        }
+        return raw.contains(":") ? raw : "civitas:" + raw;
+    }
+
+    private static String normalizeItem(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "";
+        }
+        return raw.contains(":") ? raw : "minecraft:" + raw;
+    }
+
+    private static int setAuto(CommandSourceStack source, boolean value) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        ServerPlayer player = source.getPlayerOrException();
+        Town town = ownedTown(player);
+        if (town == null) {
+            TownManager.msg(player, "§c附近没有你的城镇。");
+            return 0;
+        }
+        Member member = town.members.get(player.getUUID());
+        if ((member == null || !member.role.canManage()) && !source.hasPermission(2)) {
+            TownManager.msg(player, "§c只有创始人、官员或管理员可以修改自动审批。");
+            return 0;
+        }
+        TownManager.setAutoApprove(town, value, player, player.serverLevel());
+        return 1;
+    }
+
+    private static Town ownedTown(ServerPlayer player) {
+        TownSavedData data = TownSavedData.get(player.server);
+        Town town = data.findTownOfPlayer(player.getUUID());
+        if (town != null) {
+            return town;
+        }
+        return data.findNear(player.serverLevel().dimension(), player.getX(), player.getZ(), 96.0D);
+    }
+
+    private static Town findNear(ServerPlayer player) {
+        return TownSavedData.get(player.server).findNear(player.serverLevel().dimension(),
+                player.getX(), player.getZ(), 96.0D);
+    }
+}

@@ -1,0 +1,89 @@
+{
+  "name": "建造工棚",
+  "description": "村庄工匠小屋。室内与地面齐平，开门可进，放有工作台，建筑工从这里领取建造任务。",
+  "category": "construction",
+  "priority": 85,
+  "max_level": 3,
+  "size": [
+    7,
+    5,
+    7
+  ],
+  "palette": {
+    "A": "minecraft:cobblestone",
+    "L": "minecraft:oak_log",
+    "B": "minecraft:oak_planks",
+    "P": "minecraft:glass_pane",
+    "S": "minecraft:oak_stairs",
+    "O": "minecraft:oak_door",
+    "U": "minecraft:barrel",
+    "K": "minecraft:crafting_table",
+    "C": "civitas:town_core"
+  },
+  "layers": [
+    [
+      "AAAAAAA",
+      "ABBBBBA",
+      "ABBBBBA",
+      "ABBCBBA",
+      "ABBBBBA",
+      "ABBBBBA",
+      "AAAAAAA"
+    ],
+    [
+      "LBBBBBL",
+      "B.U.K.B",
+      "B.....B",
+      "B.....B",
+      "B.....B",
+      "B.....B",
+      "LBBOBBL"
+    ],
+    [
+      "LBBBBBL",
+      "B.....B",
+      "BP...PB",
+      "B.....B",
+      "BP...PB",
+      "B.....B",
+      "LBP.PBL"
+    ],
+    [
+      "SSSSSSS",
+      "SBBBBBS",
+      "SBBBBBS",
+      "SBBBBBS",
+      "SBBBBBS",
+      "SBBBBBS",
+      "SSSSSSS"
+    ],
+    [
+      ".......",
+      "SSSSSSS",
+      "SBBBBBS",
+      "SBBBBBS",
+      "SBBBBBS",
+      "SSSSSSS",
+      "......."
+    ]
+  ],
+  "materials": {
+    "minecraft:cobblestone": 24,
+    "minecraft:oak_log": 16,
+    "minecraft:oak_planks": 80,
+    "minecraft:glass_pane": 8,
+    "minecraft:oak_stairs": 40,
+    "minecraft:oak_door": 1,
+    "minecraft:barrel": 1,
+    "minecraft:crafting_table": 1
+  },
+  "housing": 0,
+  "storage": false,
+  "food_source": false,
+  "jobs": {
+    "civitas:builder": 1
+  },
+  "job_bonus_per_level": {
+    "civitas:builder": 1
+  }
+}
