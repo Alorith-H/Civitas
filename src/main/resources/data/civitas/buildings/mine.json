@@ -1,10 +1,10 @@
 {
   "name": "矿场",
-  "description": "石砖与云杉的矿工小屋。室内齐平可进，木桶收矿。屋后人字坡；矿坑开在屋后，不挡门口。",
+  "description": "云杉矿工小屋。室内齐平可进，木桶收矿。人字坡带烟囱；矿坑开在屋后，不挡门口。",
   "category": "production",
   "priority": 75,
   "max_level": 3,
-  "size": [7, 6, 7],
+  "size": [7, 7, 7],
   "palette": {
     "A": "minecraft:cobblestone",
     "L": "minecraft:spruce_log",
@@ -15,82 +15,33 @@
     "U": "minecraft:barrel",
     "K": "minecraft:crafting_table",
     "H": "minecraft:lantern",
+    "M": "minecraft:campfire",
     "C": "civitas:town_core"
   },
   "layers": [
-    [
-      "AAAAAAA",
-      "ABBBBBA",
-      "ABBBBBA",
-      "ABBCBBA",
-      "ABBBBBA",
-      "ABBBBBA",
-      "AAAAAAA"
-    ],
-    [
-      "LBBBBBL",
-      "BU...UB",
-      "B.....B",
-      "B..K..B",
-      "B.....B",
-      "B.....B",
-      "LBBOBBL"
-    ],
-    [
-      "LBBBBBL",
-      "B..H..B",
-      "BP...PB",
-      "B.....B",
-      "BP...PB",
-      "B.....B",
-      "LBP.PBL"
-    ],
-    [
-      "SSSSSSS",
-      "LBBBBBL",
-      "BBBBBBB",
-      "BBBBBBB",
-      "BBBBBBB",
-      "LBBBBBL",
-      "SSSSSSS"
-    ],
-    [
-      ".......",
-      "SSSSSSS",
-      "LBBBBBL",
-      "BBBBBBB",
-      "LBBBBBL",
-      "SSSSSSS",
-      "......."
-    ],
-    [
-      ".......",
-      ".......",
-      ".SSSSS.",
-      ".LBBBL.",
-      ".SSSSS.",
-      ".......",
-      "......."
-    ]
+    ["AAAAAAA","ABBBBBA","ABBBBBA","ABBCBBA","ABBBBBA","ABBBBBA","AAAAAAA"],
+    ["LBBBBBL","BU...UB","B.....B","B..K..B","B.....B","B.....B","LBBOBBL"],
+    ["LBBBBBL","B..H..B","BP...PB","B.....B","BP...PB","B.....B","LBP.PBL"],
+    ["SSSSSSS","LBBBBBL","BBBBBBB","BBBBBBB","BBBBBBB","LBBBBBL","SSSSSSS"],
+    [".......","SSSSSSS","LBBBBBL","BBBBBBB","LBBBBBL","SSSSSSS","......."],
+    [".......",".......",".SSSSS.",".LBABL.",".SSSSS.",".......","......."],
+    [".......",".......",".......","...M...",".......",".......","......."]
   ],
   "materials": {
-    "minecraft:cobblestone": 24,
+    "minecraft:cobblestone": 26,
     "minecraft:spruce_log": 28,
-    "minecraft:spruce_planks": 60,
+    "minecraft:spruce_planks": 58,
     "minecraft:glass_pane": 8,
     "minecraft:spruce_stairs": 38,
     "minecraft:spruce_door": 1,
     "minecraft:barrel": 2,
     "minecraft:crafting_table": 1,
-    "minecraft:lantern": 1
+    "minecraft:lantern": 1,
+    "minecraft:campfire": 1
   },
   "housing": 0,
   "storage": false,
   "food_source": false,
-  "jobs": {
-    "civitas:miner": 2
-  },
-  "job_bonus_per_level": {
-    "civitas:miner": 1
-  }
+  "jobs": {"civitas:miner": 2},
+  "job_bonus_per_level": {"civitas:miner": 1}
 }

@@ -490,8 +490,31 @@ public final class TownStructures {
                         || level.getBlockState(ground).is(Blocks.DIRT))) {
                     level.setBlock(ground, Blocks.DIRT_PATH.defaultBlockState(), 2);
                 }
+                // Side flower for a touch of village color.
+                if (i == 2) {
+                    placePorchFlower(level, front, out);
+                }
             }
         }
+    }
+
+
+    private static void placePorchFlower(ServerLevel level, BlockPos front, Direction out) {
+        Direction side = out.getClockWise();
+        BlockPos spot = front.relative(side);
+        if (!level.isLoaded(spot)) {
+            return;
+        }
+        BlockState ground = level.getBlockState(spot.below());
+        BlockState air = level.getBlockState(spot);
+        if (!(ground.is(Blocks.GRASS_BLOCK) || ground.is(Blocks.DIRT) || ground.is(Blocks.DIRT_PATH))) {
+            return;
+        }
+        if (!air.isAir()) {
+            return;
+        }
+        boolean poppy = Math.floorMod(spot.asLong(), 2) == 0;
+        level.setBlock(spot, (poppy ? Blocks.POPPY : Blocks.DANDELION).defaultBlockState(), 2);
     }
 
     /** Lay a dirt-path strip from each door toward the town center. */
