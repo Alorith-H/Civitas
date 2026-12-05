@@ -638,6 +638,68 @@ public final class TownStructures {
         return false;
     }
 
+    /** Compact stone-brick plaza around the town center for a civic look. */
+    public static void paveTownPlaza(ServerLevel level, Town town) {
+        if (town == null || town.center == null) {
+            return;
+        }
+        int cx = town.center.getX();
+        int cz = town.center.getZ();
+        for (int dx = -4; dx <= 4; dx++) {
+            for (int dz = -4; dz <= 4; dz++) {
+                if (dx * dx + dz * dz > 18) {
+                    continue;
+                }
+                int x = cx + dx;
+                int z = cz + dz;
+                BlockPos probe = new BlockPos(x, town.center.getY(), z);
+                if (!level.hasChunkAt(probe) || containsWorldPosAny(town, probe)) {
+                    continue;
+                }
+                int surface = surfaceY(level, x, z);
+                BlockPos ground = new BlockPos(x, surface - 1, z);
+                BlockState below = level.getBlockState(ground);
+                if (below.isAir() || !below.getFluidState().isEmpty()
+                        || below.is(CivitasRegistry.TOWN_CORE.get())
+                        || below.getBlock() instanceof DoorBlock
+                        || below.getBlock() instanceof BedBlock
+                        || below.is(Blocks.BARREL) || below.is(Blocks.CHEST)) {
+                    continue;
+                }
+                level.setBlock(ground, Blocks.STONE_BRICKS.defaultBlockState(), 2);
+                BlockPos stand = ground.above();
+                BlockState air = level.getBlockState(stand);
+                if (!air.isAir() && (air.is(Blocks.SHORT_GRASS) || air.is(Blocks.TALL_GRASS)
+                        || air.is(Blocks.FERN) || air.is(Blocks.DEAD_BUSH)
+                        || air.is(Blocks.POPPY) || air.is(Blocks.DANDELION))) {
+                    level.setBlock(stand, Blocks.AIR.defaultBlockState(), 2);
+                }
+            }
+        }
+        int[][] posts = {{-3, -3}, {-3, 3}, {3, -3}, {3, 3}};
+        for (int[] post : posts) {
+            int x = cx + post[0];
+            int z = cz + post[1];
+            if (!level.hasChunkAt(new BlockPos(x, town.center.getY(), z))) {
+                continue;
+            }
+            int surface = surfaceY(level, x, z);
+            BlockPos base = new BlockPos(x, surface, z);
+            BlockPos lamp = base.above();
+            if (containsWorldPosAny(town, base) || containsWorldPosAny(town, lamp)) {
+                continue;
+            }
+            if (!level.getBlockState(base).isAir() && !level.getBlockState(base).canBeReplaced()) {
+                continue;
+            }
+            if (!level.getBlockState(lamp).isAir() && !level.getBlockState(lamp).canBeReplaced()) {
+                continue;
+            }
+            level.setBlock(base, Blocks.OAK_FENCE.defaultBlockState(), 2);
+            level.setBlock(lamp, Blocks.LANTERN.defaultBlockState(), 2);
+        }
+    }
+
     public static void paveTownRoads(ServerLevel level, Town town) {
         for (BuildingInstance building : town.buildings.values()) {
             if (building.status == BuildingStatus.COMPLETE) {

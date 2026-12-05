@@ -441,6 +441,7 @@ public final class TownManager {
             }
         }
         TownStructures.paveTownRoads(level, town);
+        TownStructures.paveTownPlaza(level, town);
         return town.townHall() != null;
     }
 
@@ -1214,7 +1215,8 @@ public final class TownManager {
     public static void repaveRoads(ServerPlayer player, Town town) {
         ServerLevel level = player.serverLevel();
         TownStructures.paveTownRoads(level, town);
-        msg(player, "§a已从各建筑大门向中心重铺土径与路灯。");
+        TownStructures.paveTownPlaza(level, town);
+        msg(player, "§a已重铺土径、路灯与中心石砖广场。");
         markDirty(level);
     }
 
