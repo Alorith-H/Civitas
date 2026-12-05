@@ -7,7 +7,7 @@ Civitas 是一个 Minecraft **1.21.1 + NeoForge** 的城镇模拟模组。这一
 - 目标版本：Minecraft 1.21.1、NeoForge 21.1.236、Java 21
 - 给改代码的人：完整说明在 `开发手册.md`。本文件只写试玩。
 - 最终 jar：`build/libs/civitas-1.0.0.jar`
-- 当前构建 SHA-256：`B4EA28EB8F0F1C18D69A6E88D1699E9E8ED32971E9EAAE3688068BEE628D8C6C`
+- 当前构建 SHA-256：`1B5177B33873288AFCC1B8A860FF9CE6E476C36F9B3D1F8232D32091F9ACF445`
 
 > 本模组没有发布、没有推送到远程仓库，也没有下载或使用任何他人皮肤/结构素材。建筑蓝图、程序化升级结构、皮肤和物品图标全部为本工程原创或使用原版方块/物品。
 

@@ -1,6 +1,6 @@
 {
   "name": "农田",
-  "description": "北面麦田，南面可进的橡木田棚。棚内地板齐平，放木桶和工作台。田棚人字坡带小烟囱。",
+  "description": "北面麦田围着橡木栅栏，南面可进的橡木田棚。棚内地板齐平，放木桶和工作台。田棚人字坡带小烟囱。",
   "category": "production",
   "priority": 80,
   "max_level": 3,
@@ -24,7 +24,8 @@
     "K": "minecraft:crafting_table",
     "H": "minecraft:lantern",
     "C": "civitas:town_core",
-    "M": "minecraft:campfire"
+    "M": "minecraft:campfire",
+    "G": "minecraft:oak_fence"
   },
   "layers": [
     [
@@ -39,11 +40,11 @@
       "DDAAAAAAADD"
     ],
     [
-      "...........",
-      ".w.w.w.w.w.",
-      "w.w.w.w.w.w",
-      ".w.w.w.w.w.",
-      "w.w.w.w.w.w",
+      "GGGGGGGGGGG",
+      "G.w.w.w.w.G",
+      "Gw.w.w.w.wG",
+      "G.w.w.w.w.G",
+      "Gw.w.w.w.wG",
       "..LBBBBBL..",
       "..BU.K.UB..",
       "..B.....B..",
@@ -107,7 +108,8 @@
     "minecraft:barrel": 2,
     "minecraft:crafting_table": 1,
     "minecraft:lantern": 1,
-    "minecraft:campfire": 1
+    "minecraft:campfire": 1,
+    "minecraft:oak_fence": 28
   },
   "housing": 0,
   "storage": false,
