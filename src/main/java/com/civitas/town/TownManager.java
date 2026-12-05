@@ -188,7 +188,7 @@ public final class TownManager {
         stock.put("minecraft:lantern", 16);
         stock.put("minecraft:campfire", 8);
         stock.put("minecraft:stonecutter", 2);
-        stock.put("minecraft:oak_fence", 16);
+        stock.put("minecraft:oak_fence", 48);
         stock.put("minecraft:wheat_seeds", 64);
         stock.put("minecraft:dirt", 192);
         stock.put("minecraft:water_bucket", 2);
@@ -1924,7 +1924,7 @@ public final class TownManager {
         addStockToTown(level, town, "minecraft:lantern", 12);
         addStockToTown(level, town, "minecraft:campfire", 6);
         addStockToTown(level, town, "minecraft:stonecutter", 1);
-        addStockToTown(level, town, "minecraft:oak_fence", 12);
+        addStockToTown(level, town, "minecraft:oak_fence", 32);
         addStockToTown(level, town, "minecraft:white_wool", 4);
         addStockToTown(level, town, "minecraft:wheat_seeds", 48);
         addStockToTown(level, town, "minecraft:dirt", 96);
