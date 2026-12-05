@@ -1,10 +1,10 @@
 {
   "name": "仓库",
-  "description": "云杉仓房。中间留出通道，两侧木桶可打开存取。东西向人字坡屋顶，南门与地面齐平。",
+  "description": "云杉仓房。中间留出通道，两侧木桶可打开存取。东西向人字坡，脊上有烟囱，南门与地面齐平。",
   "category": "logistics",
   "priority": 95,
   "max_level": 3,
-  "size": [9, 6, 7],
+  "size": [9, 7, 7],
   "palette": {
     "A": "minecraft:cobblestone",
     "L": "minecraft:spruce_log",
@@ -15,6 +15,7 @@
     "U": "minecraft:barrel",
     "K": "minecraft:crafting_table",
     "H": "minecraft:lantern",
+    "M": "minecraft:campfire",
     "C": "civitas:town_core"
   },
   "layers": [
@@ -67,22 +68,32 @@
       ".........",
       ".........",
       ".SSSSSSS.",
-      ".LBBBBBL.",
+      ".LBBABBL.",
       ".SSSSSSS.",
+      ".........",
+      "........."
+    ],
+    [
+      ".........",
+      ".........",
+      ".........",
+      "....M....",
+      ".........",
       ".........",
       "........."
     ]
   ],
   "materials": {
-    "minecraft:cobblestone": 28,
+    "minecraft:cobblestone": 30,
     "minecraft:spruce_log": 28,
-    "minecraft:spruce_planks": 80,
+    "minecraft:spruce_planks": 78,
     "minecraft:glass_pane": 10,
     "minecraft:spruce_stairs": 42,
     "minecraft:spruce_door": 1,
     "minecraft:barrel": 8,
     "minecraft:crafting_table": 1,
-    "minecraft:lantern": 1
+    "minecraft:lantern": 1,
+    "minecraft:campfire": 1
   },
   "housing": 0,
   "storage": true,
