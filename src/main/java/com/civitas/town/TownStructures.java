@@ -516,6 +516,7 @@ public final class TownStructures {
             int err = dx - dz;
             int x = x0;
             int z = z0;
+            int stepIndex = 0;
             while (true) {
                 pavePathCell(level, town, x, z);
                 // Widen to a 3-wide path for nicer streets.
@@ -525,6 +526,9 @@ public final class TownStructures {
                 } else {
                     pavePathCell(level, town, x - 1, z);
                     pavePathCell(level, town, x + 1, z);
+                }
+                if (stepIndex > 0 && stepIndex % 8 == 0) {
+                    placeStreetLamp(level, town, x, z, dx >= dz);
                 }
                 if (x == x1 && z == z1) {
                     break;
@@ -538,8 +542,36 @@ public final class TownStructures {
                     err += dx;
                     z += sz;
                 }
+                stepIndex++;
             }
         }
+    }
+
+    private static void placeStreetLamp(ServerLevel level, Town town, int x, int z, boolean eastWest) {
+        int ox = eastWest ? 0 : 2;
+        int oz = eastWest ? 2 : 0;
+        int lx = x + ox;
+        int lz = z + oz;
+        BlockPos probe = new BlockPos(lx, town.center.getY(), lz);
+        if (!level.hasChunkAt(probe) || containsWorldPosAny(town, probe)) {
+            return;
+        }
+        int surface = surfaceY(level, lx, lz);
+        BlockPos ground = new BlockPos(lx, surface - 1, lz);
+        BlockPos post = new BlockPos(lx, surface, lz);
+        BlockPos lamp = post.above();
+        BlockState below = level.getBlockState(ground);
+        if (below.isAir() || !below.getFluidState().isEmpty()) {
+            return;
+        }
+        if (!level.getBlockState(post).isAir() && !level.getBlockState(post).canBeReplaced()) {
+            return;
+        }
+        if (!level.getBlockState(lamp).isAir() && !level.getBlockState(lamp).canBeReplaced()) {
+            return;
+        }
+        level.setBlock(post, Blocks.OAK_FENCE.defaultBlockState(), 2);
+        level.setBlock(lamp, Blocks.LANTERN.defaultBlockState(), 2);
     }
 
     private static void pavePathCell(ServerLevel level, Town town, int x, int z) {

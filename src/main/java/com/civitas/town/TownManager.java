@@ -107,7 +107,7 @@ public final class TownManager {
         if (townName.length() > 32) {
             townName = townName.substring(0, 32);
         }
-        prepareTownSite(level, center, 36, centerY);
+        prepareTownSite(level, center, 40, centerY);
         Town town = new Town(UUID.randomUUID(), townName, player.getUUID(), level.dimension(), center);
         PlanningRules rules = CivitasData.rules();
         town.radius = rules.territoryRadius();
@@ -453,7 +453,7 @@ public final class TownManager {
         }
         town.buildings.clear();
         town.proposals.clear();
-        prepareTownSite(level, town.center, 36, town.center.getY());
+        prepareTownSite(level, town.center, 40, town.center.getY());
         if (!placeStarterLayout(level, town)) {
             msg(player, "§c重新排布失败，未能放下大厅。箱内物品已尝试送回仓库。");
         }
