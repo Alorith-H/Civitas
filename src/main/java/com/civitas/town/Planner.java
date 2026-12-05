@@ -23,9 +23,11 @@ public final class Planner {
         int max = Math.max(min + 4, town.radius - 3);
         List<Candidate> candidates = new ArrayList<>();
         RandomSource random = level.getRandom();
-        for (int distance = min; distance <= max; distance += 4) {
-            for (int step = 0; step < 16; step++) {
-                double angle = (Math.PI * 2.0D * step / 16.0D) + random.nextDouble() * 0.15D;
+        // Denser rings and angles so outer-ring gaps still get tried.
+        for (int distance = min; distance <= max; distance += 2) {
+            int steps = 12 + Math.min(24, distance);
+            for (int step = 0; step < steps; step++) {
+                double angle = (Math.PI * 2.0D * step / steps) + random.nextDouble() * 0.12D;
                 int cx = town.center.getX() + (int) Math.round(Math.cos(angle) * distance);
                 int cz = town.center.getZ() + (int) Math.round(Math.sin(angle) * distance);
                 if (!level.hasChunkAt(new BlockPos(cx, town.center.getY(), cz))) {
@@ -38,6 +40,34 @@ public final class Planner {
                     int originX = cx - size[0] / 2;
                     int originZ = cz - size[1] / 2;
                     int originY = TownStructures.groundY(level, cx, cz);
+                    if (!TownStructures.insideTerritory(town, type, originX, originZ, useFacing)) {
+                        continue;
+                    }
+                    if (TownStructures.overlaps(town, type, originX, originY, originZ, useFacing,
+                            rules.minDistanceBetweenBuildings(), null)) {
+                        continue;
+                    }
+                    if (TownStructures.doorBlocked(town, type, originX, originY, originZ, useFacing)) {
+                        continue;
+                    }
+                    double dx = originX + size[0] / 2.0 - town.center.getX();
+                    double dz = originZ + size[1] / 2.0 - town.center.getZ();
+                    double minHall = rules.minDistanceFromHall();
+                    if (dx * dx + dz * dz < minHall * minHall) {
+                        continue;
+                    }
+                    if (!TownStructures.flatEnough(level, type, originX, originY, originZ, useFacing,
+                            rules.flatnessTolerance())) {
+                        // Gentle outer slopes: carve a local pad, then re-check.
+                        int graded = TownStructures.gradeBuildingPad(level, type, originX, originY, originZ, useFacing);
+                        if (graded > 0) {
+                            originY = TownStructures.groundY(level, cx, cz);
+                        }
+                        if (!TownStructures.flatEnough(level, type, originX, originY, originZ, useFacing,
+                                rules.flatnessTolerance())) {
+                            continue;
+                        }
+                    }
                     if (!TownStructures.siteUsable(level, town, type, originX, originY, originZ, useFacing)) {
                         continue;
                     }
@@ -48,7 +78,6 @@ public final class Planner {
                     if (type.housing() > 0) {
                         score += Math.abs(distance - 14) * 0.4D;
                     }
-                    // Prefer sites near existing buildings without overlapping them.
                     BuildingInstance anchor = type.storage() ? town.townHall()
                             : type.foodSource() ? town.warehouse() : town.townHall();
                     if (anchor != null) {

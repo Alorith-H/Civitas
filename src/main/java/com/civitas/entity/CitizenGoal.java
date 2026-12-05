@@ -18,10 +18,12 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Container;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -70,6 +72,7 @@ public final class CitizenGoal extends Goal {
     private State state = State.IDLE;
     private BlockPos target;
     private BlockPos targetBlock;
+    private BlockPos sleepBed;
     private BuildingInstance targetBuilding;
     private TownStructures.BuildTarget buildTarget;
     private BlockAction blockAction;
@@ -213,10 +216,13 @@ public final class CitizenGoal extends Goal {
             if (home == null || home.status != BuildingStatus.COMPLETE) {
                 home = town.townHall();
             }
-            if (home != null && startTravel(level, home.corePos(), State.MOVING_SLEEP)) {
-                citizen.setActivity("回家休息");
+            sleepBed = home == null ? null : TownStructures.findFreeBed(level, home);
+            BlockPos sleepTarget = sleepBed != null ? sleepBed : (home == null ? null : home.corePos());
+            if (sleepTarget != null && startTravel(level, sleepTarget, State.MOVING_SLEEP)) {
+                citizen.setActivity(sleepBed != null ? "回家上床睡觉" : "回家休息");
                 return;
             }
+            sleepBed = null;
             state = State.SLEEPING;
             actionTicks = 100;
             citizen.setActivity("无床可睡，就地休息");
@@ -867,8 +873,17 @@ public final class CitizenGoal extends Goal {
             case MOVING_SLEEP -> {
                 state = State.SLEEPING;
                 actionTicks = 0;
-                citizen.setActivity("睡觉中");
                 citizen.getNavigation().stop();
+                if (sleepBed != null && level.getBlockState(sleepBed).getBlock() instanceof BedBlock) {
+                    try {
+                        citizen.startSleeping(sleepBed);
+                        citizen.setActivity("睡在床上");
+                    } catch (Exception ignored) {
+                        citizen.setActivity("在床边休息");
+                    }
+                } else {
+                    citizen.setActivity("睡觉中");
+                }
             }
             case MOVING_WORK -> {
                 if (targetBuilding == null) {
@@ -1289,17 +1304,30 @@ public final class CitizenGoal extends Goal {
 
     private void sleeping(ServerLevel level, Town town) {
         if (!isNight(level.getDayTime()) && citizen.energy() > 35) {
+            if (citizen.isSleeping()) {
+                citizen.stopSleeping();
+            }
+            sleepBed = null;
             state = State.IDLE;
             decisionCooldown = 20;
             citizen.setActivity("起床");
             return;
+        }
+        if (sleepBed != null && !citizen.isSleeping()
+                && level.getBlockState(sleepBed).getBlock() instanceof BedBlock
+                && level.getBlockState(sleepBed).getValue(BedBlock.PART) == BedPart.FOOT) {
+            try {
+                citizen.startSleeping(sleepBed);
+            } catch (Exception ignored) {
+                // Stay resting beside the bed if the vanilla sleep entry rejects us.
+            }
         }
         if (citizen.tickCount % 20 == 0) {
             citizen.setEnergy(citizen.energy() + 4);
             citizen.adjustSatisfaction(1);
         }
         if (citizen.energy() >= 100 && isNight(level.getDayTime())) {
-            citizen.setActivity("睡觉中");
+            citizen.setActivity(citizen.isSleeping() ? "睡在床上" : "睡觉中");
         }
     }
 

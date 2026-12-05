@@ -153,29 +153,144 @@ public final class TownStructures {
         int[] size = type.rotateSize(facing);
         int min = Integer.MAX_VALUE;
         int max = Integer.MIN_VALUE;
-        int[][] samples = {
-                {0, 0}, {size[0] - 1, 0}, {0, size[1] - 1}, {size[0] - 1, size[1] - 1},
-                {size[0] / 2, size[1] / 2}
-        };
-        for (int[] sample : samples) {
-            int x = originX + sample[0];
-            int z = originZ + sample[1];
-            if (!level.hasChunkAt(new BlockPos(x, originY, z))) {
-                return false;
+        // Sample a grid across the footprint, not only the corners.
+        for (int sx = 0; sx < size[0]; sx += Math.max(1, size[0] / 2)) {
+            for (int sz = 0; sz < size[1]; sz += Math.max(1, size[1] / 2)) {
+                int x = originX + sx;
+                int z = originZ + sz;
+                if (!level.hasChunkAt(new BlockPos(x, originY, z))) {
+                    return false;
+                }
+                int y = surfaceY(level, x, z);
+                min = Math.min(min, y);
+                max = Math.max(max, y);
+                if (Math.abs(y - (originY + 1)) > tolerance + 1) {
+                    return false;
+                }
+                BlockState ground = level.getBlockState(new BlockPos(x, y - 1, z));
+                if (ground.isAir() || !ground.getFluidState().isEmpty() || ground.is(Blocks.LAVA)
+                        || ground.is(Blocks.WATER)) {
+                    return false;
+                }
             }
+        }
+        // Always include far corner.
+        int x = originX + size[0] - 1;
+        int z = originZ + size[1] - 1;
+        if (level.hasChunkAt(new BlockPos(x, originY, z))) {
             int y = surfaceY(level, x, z);
             min = Math.min(min, y);
             max = Math.max(max, y);
-            if (Math.abs(y - originY) > tolerance + 1) {
-                return false;
-            }
-            BlockState ground = level.getBlockState(new BlockPos(x, y - 1, z));
-            if (ground.isAir() || !ground.getFluidState().isEmpty() || ground.is(Blocks.LAVA)
-                    || ground.is(Blocks.WATER)) {
+            if (Math.abs(y - (originY + 1)) > tolerance + 1) {
                 return false;
             }
         }
         return max - min <= tolerance;
+    }
+
+    /**
+     * Flatten a small pad under a proposed building (plus one-block porch margin)
+     * so outer-ring sites on gentle slopes become usable without regrading the whole town.
+     */
+    public static int gradeBuildingPad(ServerLevel level, BuildingType type,
+                                       int originX, int originY, int originZ, int facing) {
+        int[] size = type.rotateSize(facing);
+        int standY = originY + 1;
+        int changed = 0;
+        for (int x = originX - 1; x <= originX + size[0]; x++) {
+            for (int z = originZ - 1; z <= originZ + size[1]; z++) {
+                if (!level.hasChunkAt(new BlockPos(x, standY, z))) {
+                    continue;
+                }
+                changed += flattenColumn(level, x, z, standY);
+            }
+        }
+        return changed;
+    }
+
+    private static int flattenColumn(ServerLevel level, int x, int z, int standY) {
+        int natural = surfaceY(level, x, z);
+        boolean watery = false;
+        for (int y = natural + 2; y >= natural - 4; y--) {
+            if (!level.getBlockState(new BlockPos(x, y, z)).getFluidState().isEmpty()) {
+                watery = true;
+                break;
+            }
+        }
+        if (watery) {
+            return 0;
+        }
+        int changed = 0;
+        int clearTop = Math.max(natural, standY) + 12;
+        for (int y = standY; y <= clearTop; y++) {
+            BlockPos pos = new BlockPos(x, y, z);
+            BlockState existing = level.getBlockState(pos);
+            if (existing.isAir() || existing.is(CivitasRegistry.TOWN_CORE.get())
+                    || existing.is(Blocks.BARREL) || existing.is(Blocks.CHEST)
+                    || existing.getBlock() instanceof DoorBlock
+                    || existing.getBlock() instanceof BedBlock) {
+                continue;
+            }
+            level.setBlock(pos, Blocks.AIR.defaultBlockState(), 2);
+            changed++;
+        }
+        int groundY = standY - 1;
+        for (int y = groundY; y >= groundY - 5; y--) {
+            BlockPos pos = new BlockPos(x, y, z);
+            BlockState existing = level.getBlockState(pos);
+            boolean soft = existing.isAir() || !existing.getFluidState().isEmpty()
+                    || existing.is(Blocks.GRASS_BLOCK) || existing.is(Blocks.DIRT)
+                    || existing.is(Blocks.SAND) || existing.is(Blocks.SHORT_GRASS)
+                    || existing.is(Blocks.TALL_GRASS);
+            if (!soft && y < groundY) {
+                break;
+            }
+            BlockState fill = y == groundY ? Blocks.GRASS_BLOCK.defaultBlockState()
+                    : y <= groundY - 4 ? Blocks.STONE.defaultBlockState()
+                    : Blocks.DIRT.defaultBlockState();
+            if (existing != fill) {
+                level.setBlock(pos, fill, 2);
+                changed++;
+            }
+        }
+        return changed;
+    }
+
+    /** Foot block of a free bed inside a completed building, or null. */
+    public static BlockPos findFreeBed(ServerLevel level, BuildingInstance building) {
+        BuildingType type = building.type();
+        if (type == null) {
+            return null;
+        }
+        int[] size = type.rotateSize(building.facing);
+        for (int y = 0; y < type.sizeY(); y++) {
+            for (int z = 0; z < size[1]; z++) {
+                for (int x = 0; x < size[0]; x++) {
+                    BlockPos pos = new BlockPos(building.originX + x, building.originY + y, building.originZ + z);
+                    if (!level.isLoaded(pos)) {
+                        continue;
+                    }
+                    BlockState state = level.getBlockState(pos);
+                    if (!(state.getBlock() instanceof BedBlock)
+                            || state.getValue(BedBlock.PART) != BedPart.FOOT) {
+                        continue;
+                    }
+                    Direction head = state.getValue(BedBlock.FACING);
+                    BlockPos headPos = pos.relative(head);
+                    boolean occupied = !level.getEntitiesOfClass(
+                            com.civitas.entity.CitizenEntity.class,
+                            new net.minecraft.world.phys.AABB(pos).inflate(1.0D),
+                            entity -> entity.isSleeping()
+                                    && entity.getSleepingPos().isPresent()
+                                    && (entity.getSleepingPos().get().equals(pos)
+                                    || entity.getSleepingPos().get().equals(headPos))).isEmpty();
+                    if (!occupied) {
+                        return pos;
+                    }
+                }
+            }
+        }
+        return null;
     }
 
     public static boolean overlaps(Town town, BuildingType type, int originX, int originY, int originZ,
