@@ -48,7 +48,7 @@
       "....A.......",
       ".AAAAAA.....",
       ".AF..XA.AAA.",
-      "VA....AAA.A.",
+      "VA....AVA.A.",
       ".AK..YA.AAA.",
       ".AAOAAA.....",
       "............",
@@ -61,9 +61,9 @@
       "....N.......",
       ".LB.ABL.....",
       ".B....B.L.L.",
-      ".P....PN....",
+      ".P....P.N...",
       ".P....P.L.L.",
-      ".LP.PPL.....",
+      ".LB.BPL.....",
       "..H.........",
       "..L..L......",
       "............",
@@ -146,7 +146,7 @@
     "civitas:miner": 1
   },
   "era": "primitive",
-  "blueprint_version": 15,
+  "blueprint_version": 16,
   "historical_value": 5,
   "kind": "mine"
 }

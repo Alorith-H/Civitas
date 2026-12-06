@@ -871,7 +871,7 @@ def emit(kind, name, desc, category, grid, extra, palette_name, out: Path):
         "jobs": extra.get("jobs", {}),
         "job_bonus_per_level": extra.get("bonus", {}),
         "era": extra.get("era", "primitive"),
-        "blueprint_version": 15,
+        "blueprint_version": 16,
         "historical_value": extra.get("history", 5),
         "kind": kind,
     }
@@ -1118,11 +1118,178 @@ def add_interior_lights(g: Grid):
             g.set(x, y, z, "H")
 
 
+FULL = set("ABLUWFQZK6")
+PARTIAL = set("TSJV")
+
+
+def _in(g: Grid, x, y, z) -> bool:
+    return 0 <= x < g.sx and 0 <= y < g.sy and 0 <= z < g.sz
+
+
+def _ch(g: Grid, x, y, z) -> str:
+    if not _in(g, x, y, z):
+        return "."
+    return g.g[y][z][x]
+
+
+DECOR = set("NHGM")
+
+
+def _holds_lantern(g: Grid, x, y, z) -> bool:
+    below = _ch(g, x, y - 1, z) if y else "."
+    above = _ch(g, x, y + 1, z)
+    return below in LANTERN_OK or (below in ".R" and above in CEILING)
+
+
+def _shift_decor(g: Grid, px, py, pz, nx, ny, nz, ch: str, hold=None) -> bool:
+    """Move a pot or lantern off the pane so the pane is not left touching it."""
+    dx, dy, dz = nx - px, ny - py, nz - pz
+    if dy == 0:
+        candidates = [(nx + dx, ny, nz + dz), (nx + dz, ny, nz + dx), (nx - dz, ny, nz - dx)]
+    else:
+        candidates = [(nx, ny + dy, nz)]
+    for cx, cy, cz in candidates:
+        if not _in(g, cx, cy, cz) or (cx, cy, cz) == (px, py, pz):
+            continue
+        if _ch(g, cx, cy, cz) not in ".R":
+            continue
+        if any(_ch(g, ax, cy, az) == "P" for ax, az in _neighbors(cx, cz)):
+            continue
+        if hold is not None and not hold(g, cx, cy, cz):
+            continue
+        g.set(nx, ny, nz, ".")
+        g.set(cx, cy, cz, ch)
+        return True
+    return False
+
+
+def frame_windows(g: Grid):
+    """Panes only connect to full cubes or other panes. Keep a solid jamb off the door."""
+    doors = _door_columns(g)
+    for _ in range(8):
+        changed = False
+        panes = [
+            (x, y, z)
+            for y in range(g.sy)
+            for z in range(g.sz)
+            for x in range(g.sx)
+            if g.g[y][z][x] == "P"
+        ]
+        for x, y, z in panes:
+            if any((nx, nz) in doors for nx, nz in _neighbors(x, z)):
+                g.set(x, y, z, "B")
+                changed = True
+                continue
+            for nx, nz in _neighbors(x, z):
+                ch = _ch(g, nx, y, nz)
+                if ch in FULL or ch == "P" or ch in ".R":
+                    if (nx, nz) in doors:
+                        g.set(x, y, z, "B")
+                        changed = True
+                        break
+                    continue
+                if ch in PARTIAL:
+                    g.set(nx, y, nz, "B")
+                    changed = True
+                elif ch == "H":
+                    if not _shift_decor(g, x, y, z, nx, y, nz, ch, _holds_lantern):
+                        g.set(x, y, z, "B")
+                        changed = True
+                        break
+                    changed = True
+                elif ch in DECOR:
+                    if not _shift_decor(g, x, y, z, nx, y, nz, ch):
+                        g.set(nx, y, nz, ".")
+                    changed = True
+                else:
+                    g.set(x, y, z, "B")
+                    changed = True
+                    break
+            if g.g[y][z][x] != "P":
+                continue
+            for ny in (y - 1, y + 1):
+                if not _in(g, x, ny, z):
+                    continue
+                ch = _ch(g, x, ny, z)
+                if ch in FULL or ch == "P":
+                    continue
+                if ch == "H":
+                    if _shift_decor(g, x, y, z, x, ny, z, ch, _holds_lantern):
+                        g.set(x, ny, z, "B")
+                    else:
+                        g.set(x, y, z, "B")
+                        break
+                    changed = True
+                    continue
+                if ch in DECOR and _shift_decor(g, x, y, z, x, ny, z, ch):
+                    ch = "."
+                if ch in PARTIAL or ch in ".R" or ch in DECOR:
+                    g.set(x, ny, z, "B")
+                    changed = True
+        if not changed:
+            break
+    for y in range(g.sy):
+        for z in range(g.sz):
+            for x in range(g.sx):
+                if g.g[y][z][x] != "G":
+                    continue
+                for nx, nz in _neighbors(x, z):
+                    if _ch(g, nx, y, nz) == "T":
+                        g.set(nx, y, nz, "B")
+
+
+def _soft_open(g: Grid, doors, x, y, z) -> bool:
+    if not _in(g, x, y, z):
+        return True
+    if (x, z) in doors:
+        return False
+    return _ch(g, x, y, z) in ".R"
+
+
+def pane_problems(kind: str, g: Grid):
+    """Wall-axis neighbors of a pane must be a pane or a full cube."""
+    doors = _door_columns(g)
+    problems = []
+    for y in range(g.sy):
+        for z in range(g.sz):
+            for x in range(g.sx):
+                if g.g[y][z][x] != "P":
+                    continue
+                x_open = _soft_open(g, doors, x - 1, y, z) and _soft_open(g, doors, x + 1, y, z)
+                z_open = _soft_open(g, doors, x, y, z - 1) and _soft_open(g, doors, x, y, z + 1)
+                axes = []
+                if not x_open:
+                    axes.append(((x - 1, z), (x + 1, z)))
+                if not z_open:
+                    axes.append(((x, z - 1), (x, z + 1)))
+                if not axes:
+                    problems.append(f"{kind} pane {x},{y},{z} has no wall frame")
+                    continue
+                for pair in axes:
+                    for nx, nz in pair:
+                        if _soft_open(g, doors, nx, y, z):
+                            continue
+                        ch = _ch(g, nx, y, z)
+                        if ch not in FULL and ch != "P":
+                            problems.append(f"{kind} pane {x},{y},{z} meets {ch} along the wall")
+                for ny, label in ((y - 1, "below"), (y + 1, "above")):
+                    if not _in(g, x, ny, z):
+                        continue
+                    ch = _ch(g, x, ny, z)
+                    if ch in ". ":
+                        continue
+                    if ch not in FULL and ch != "P":
+                        problems.append(f"{kind} pane {x},{y},{z} meets {ch} {label}")
+    return problems
+
+
 def furnish(g: Grid):
     close_and_widen_windows(g)
+    frame_windows(g)
     seat_decorations(g)
     add_interior_lights(g)
     seat_decorations(g)
+    frame_windows(g)
 
 
 def decor_problems(kind: str, g: Grid):
@@ -1166,6 +1333,7 @@ def main():
         furnish(grid)
         audit(kind, grid)
         failed.extend(decor_problems(kind, grid))
+        failed.extend(pane_problems(kind, grid))
     if failed:
         print("\n".join(failed[:40]))
         raise SystemExit(f"blueprint furnish failed: {len(failed)} problems")

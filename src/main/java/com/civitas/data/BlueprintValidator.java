@@ -9,8 +9,17 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CampfireBlock;
 import net.minecraft.world.level.block.CarpetBlock;
 import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.AnvilBlock;
+import net.minecraft.world.level.block.BarrelBlock;
+import net.minecraft.world.level.block.BedBlock;
+import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.FenceBlock;
+import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.FlowerPotBlock;
+import net.minecraft.world.level.block.GrindstoneBlock;
+import net.minecraft.world.level.block.IronBarsBlock;
+import net.minecraft.world.level.block.StonecutterBlock;
+import net.minecraft.world.level.block.TrapDoorBlock;
 import net.minecraft.world.level.block.LadderBlock;
 import net.minecraft.world.level.block.LanternBlock;
 import net.minecraft.world.level.block.SlabBlock;
@@ -29,7 +38,8 @@ import java.util.Set;
  * Automatic checks for every building blueprint loaded from datapacks.
  * <p>
  * Hard errors (reject load): layer/size match, palette chars, missing door,
- * door sealed outside, functional blocks on the doorstep.
+ * door sealed outside, functional blocks on the doorstep, glass pane whose
+ * wall-neighbors are not a pane or a full cube.
  * Soft warnings (load + log): missing/sealed windows, weak lighting, weak
  * interior path, missing stairs to upper floor, thin roof, era-inappropriate
  * materials, missing upgrade-plot fence.
@@ -59,6 +69,8 @@ public final class BlueprintValidator {
         checkPaletteChars(type, errors);
         checkDoorAndEntrance(type, errors, warnings);
         checkWindows(type, warnings);
+        checkPaneFrames(type, errors);
+        checkFenceLinks(type, warnings);
         checkSupports(type, warnings);
         checkLighting(type, warnings);
         checkInteriorPath(type, warnings);
@@ -183,6 +195,173 @@ public final class BlueprintValidator {
         if (glass == 0 && type.sizeX() >= 5 && type.sizeZ() >= 5 && type.sizeY() >= 3) {
             warnings.add("no windows (glass/pane) on enclosed building");
         }
+    }
+
+    /**
+     * A glass pane connects only to a full cube, another pane, or iron bars.
+     * Along the wall, both neighbors have to be one of those. A door, trapdoor,
+     * stair, or slab on that side leaves a broken window. Air on the opening
+     * axis is the view through the window and is not a wall neighbor.
+     */
+    private static void checkPaneFrames(BuildingType type, List<String> errors) {
+        boolean[][] doorColumn = doorColumns(type);
+        int reported = 0;
+        for (int y = 0; y < type.sizeY(); y++) {
+            for (int z = 0; z < type.sizeZ(); z++) {
+                for (int x = 0; x < type.sizeX(); x++) {
+                    if (!isPane(stateAt(type, x, y, z))) {
+                        continue;
+                    }
+                    int[][] axes = wallAxes(type, doorColumn, x, y, z);
+                    if (axes.length == 0) {
+                        if (reported < 8) {
+                            errors.add("glass pane has no wall frame at " + x + "," + y + "," + z);
+                            reported++;
+                        }
+                        continue;
+                    }
+                    for (int[] axis : axes) {
+                        for (int sign = -1; sign <= 1; sign += 2) {
+                            int nx = x + axis[0] * sign;
+                            int nz = z + axis[1] * sign;
+                            if (softOpen(type, doorColumn, nx, y, nz)) {
+                                continue;
+                            }
+                            BlockState neighbor = stateAt(type, nx, y, nz);
+                            if (!isPane(neighbor) && !isFullCube(neighbor)) {
+                                if (reported < 8) {
+                                    errors.add("glass pane at " + x + "," + y + "," + z
+                                            + " meets " + blockName(neighbor) + " along the wall");
+                                    reported++;
+                                }
+                            }
+                        }
+                    }
+                    if (y + 1 < type.sizeY()) {
+                        BlockState above = stateAt(type, x, y + 1, z);
+                        if (!above.isAir() && !isPane(above) && !isFullCube(above) && reported < 8) {
+                            errors.add("glass pane at " + x + "," + y + "," + z
+                                    + " meets " + blockName(above) + " above");
+                            reported++;
+                        }
+                    }
+                    if (y > 0) {
+                        BlockState below = stateAt(type, x, y - 1, z);
+                        if (!below.isAir() && !isPane(below) && !isFullCube(below) && reported < 8) {
+                            errors.add("glass pane at " + x + "," + y + "," + z
+                                    + " meets " + blockName(below) + " below");
+                            reported++;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Fences connect like panes. A lone post is fine; a bad neighbor is a warning. */
+    private static void checkFenceLinks(BuildingType type, List<String> warnings) {
+        int reported = 0;
+        for (int y = 0; y < type.sizeY(); y++) {
+            for (int z = 0; z < type.sizeZ(); z++) {
+                for (int x = 0; x < type.sizeX(); x++) {
+                    BlockState state = stateAt(type, x, y, z);
+                    if (!(state.getBlock() instanceof FenceBlock)) {
+                        continue;
+                    }
+                    int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+                    for (int[] dir : dirs) {
+                        int nx = x + dir[0];
+                        int nz = z + dir[1];
+                        if (nx < 0 || nz < 0 || nx >= type.sizeX() || nz >= type.sizeZ()) {
+                            continue;
+                        }
+                        BlockState neighbor = stateAt(type, nx, y, nz);
+                        if (neighbor.isAir() || neighbor.getBlock() instanceof CarpetBlock) {
+                            continue;
+                        }
+                        Block block = neighbor.getBlock();
+                        boolean links = block instanceof FenceBlock || block instanceof FenceGateBlock
+                                || block instanceof WallBlock || isFullCube(neighbor);
+                        if (!links && reported < 6) {
+                            warnings.add("fence at " + x + "," + y + "," + z
+                                    + " does not connect to " + blockName(neighbor));
+                            reported++;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static boolean[][] doorColumns(BuildingType type) {
+        boolean[][] columns = new boolean[type.sizeX()][type.sizeZ()];
+        for (int y = 0; y < type.sizeY(); y++) {
+            for (int z = 0; z < type.sizeZ(); z++) {
+                for (int x = 0; x < type.sizeX(); x++) {
+                    if (stateAt(type, x, y, z).getBlock() instanceof DoorBlock) {
+                        columns[x][z] = true;
+                    }
+                }
+            }
+        }
+        return columns;
+    }
+
+    /** Axes that run along a wall. An axis whose both sides are the window opening is skipped. */
+    private static int[][] wallAxes(BuildingType type, boolean[][] doorColumn, int x, int y, int z) {
+        boolean xOpen = softOpen(type, doorColumn, x - 1, y, z) && softOpen(type, doorColumn, x + 1, y, z);
+        boolean zOpen = softOpen(type, doorColumn, x, y, z - 1) && softOpen(type, doorColumn, x, y, z + 1);
+        if (xOpen && zOpen) {
+            return new int[0][];
+        }
+        if (xOpen) {
+            return new int[][]{{0, 1}};
+        }
+        if (zOpen) {
+            return new int[][]{{1, 0}};
+        }
+        return new int[][]{{1, 0}, {0, 1}};
+    }
+
+    /** Air or carpet you can see through. A door column is wall, not an opening. */
+    private static boolean softOpen(BuildingType type, boolean[][] doorColumn, int x, int y, int z) {
+        if (x < 0 || z < 0 || x >= type.sizeX() || z >= type.sizeZ()) {
+            return true;
+        }
+        if (doorColumn[x][z]) {
+            return false;
+        }
+        BlockState state = stateAt(type, x, y, z);
+        return state.isAir() || state.getBlock() instanceof CarpetBlock;
+    }
+
+    private static boolean isPane(BlockState state) {
+        return state.getBlock() instanceof IronBarsBlock;
+    }
+
+    /** Full cube a pane or fence will connect to. Stairs, slabs, doors, and trapdoors are not. */
+    private static boolean isFullCube(BlockState state) {
+        if (state.isAir() || state.canBeReplaced() || !state.blocksMotion()) {
+            return false;
+        }
+        Block block = state.getBlock();
+        if (block instanceof SlabBlock || block instanceof StairBlock || block instanceof FenceBlock
+                || block instanceof WallBlock || block instanceof DoorBlock || block instanceof TrapDoorBlock
+                || block instanceof FenceGateBlock || block instanceof LanternBlock || block instanceof TorchBlock
+                || block instanceof FlowerPotBlock || block instanceof CarpetBlock || block instanceof CampfireBlock
+                || block instanceof LadderBlock || block instanceof BedBlock || block instanceof IronBarsBlock
+                || block instanceof ChestBlock || block instanceof BarrelBlock || block instanceof AnvilBlock
+                || block instanceof GrindstoneBlock || block instanceof StonecutterBlock) {
+            return false;
+        }
+        return true;
+    }
+
+    private static String blockName(BlockState state) {
+        if (state.isAir()) {
+            return "air";
+        }
+        return BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
     }
 
     private static void checkSupports(BuildingType type, List<String> warnings) {

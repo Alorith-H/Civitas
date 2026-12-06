@@ -44,10 +44,10 @@
       "............."
     ],
     [
-      "....A........",
+      "...AV........",
       "...AAAAAAA...",
       "...A.7.K.A...",
-      "..AAX.R.YAA..",
+      ".AVAX.R.YAVA.",
       "...A.....A...",
       "...AAAOAAA...",
       "..L..L.L..L..",
@@ -58,12 +58,12 @@
       "............."
     ],
     [
-      "....N........",
-      "...LPPAPPL...",
+      "...N.........",
+      "...LBPAPPL...",
       "...BH....B...",
-      "..NP.....PN..",
+      ".N.P.....P.N.",
       "...P.....P...",
-      "...LBP.PBL...",
+      "...LBB.BBL...",
       "..L..L.L..L..",
       ".............",
       "..H.......H..",
@@ -139,7 +139,7 @@
     "civitas:merchant": 1
   },
   "era": "traditional",
-  "blueprint_version": 15,
+  "blueprint_version": 16,
   "historical_value": 15,
   "kind": "market"
 }

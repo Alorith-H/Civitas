@@ -540,6 +540,16 @@ public final class BuildingType {
         };
     }
 
+    /** Inverse of {@link #rotate}: world offset from the origin back to blueprint coordinates. */
+    public int[] unrotate(int worldX, int worldZ, int facing) {
+        return switch (facing & 3) {
+            case 1 -> new int[]{sizeX - 1 - worldZ, worldX};
+            case 2 -> new int[]{sizeX - 1 - worldX, sizeZ - 1 - worldZ};
+            case 3 -> new int[]{worldZ, sizeZ - 1 - worldX};
+            default -> new int[]{worldX, worldZ};
+        };
+    }
+
     public int[] rotateSize(int facing) {
         return (facing & 1) == 0 ? new int[]{sizeX, sizeZ} : new int[]{sizeZ, sizeX};
     }
