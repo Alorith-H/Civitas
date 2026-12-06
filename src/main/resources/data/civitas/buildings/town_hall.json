@@ -4,7 +4,11 @@
   "category": "civic",
   "priority": 100,
   "max_level": 3,
-  "size": [9, 9, 9],
+  "size": [
+    9,
+    9,
+    9
+  ],
   "palette": {
     "A": "minecraft:stone_bricks",
     "L": "minecraft:spruce_log",
@@ -15,7 +19,8 @@
     "H": "minecraft:lantern",
     "K": "minecraft:crafting_table",
     "M": "minecraft:campfire",
-    "C": "civitas:town_core"
+    "C": "civitas:town_core",
+    "R": "minecraft:white_carpet"
   },
   "layers": [
     [
@@ -31,13 +36,13 @@
     ],
     [
       "LBBBBBBBL",
-      "B.......B",
-      "B.......B",
-      "B..K.H..B",
-      "B.......B",
-      "B.......B",
-      "B.......B",
-      "B.......B",
+      "B..RRR..B",
+      "B..RRR..B",
+      "B..KRH..B",
+      "B..RRR..B",
+      "B..RRR..B",
+      "B..RRR..B",
+      "B..RRR..B",
       "LBBBOBBBL"
     ],
     [
@@ -127,7 +132,8 @@
     "minecraft:spruce_door": 1,
     "minecraft:lantern": 2,
     "minecraft:crafting_table": 1,
-    "minecraft:campfire": 1
+    "minecraft:campfire": 1,
+    "minecraft:white_carpet": 18
   },
   "housing": 0,
   "storage": false,

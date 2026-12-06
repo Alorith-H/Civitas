@@ -5,7 +5,11 @@
   "priority": 90,
   "max_level": 3,
   "housing_per_level": 1,
-  "size": [7, 8, 7],
+  "size": [
+    7,
+    8,
+    7
+  ],
   "palette": {
     "A": "minecraft:cobblestone",
     "L": "minecraft:oak_log",
@@ -17,7 +21,8 @@
     "K": "minecraft:crafting_table",
     "H": "minecraft:lantern",
     "M": "minecraft:campfire",
-    "C": "civitas:town_core"
+    "C": "civitas:town_core",
+    "F": "minecraft:flower_pot"
   },
   "layers": [
     [
@@ -41,9 +46,9 @@
     [
       "LBBBBBL",
       "B..H..B",
-      "BP...PB",
+      "BPF.FPB",
       "B.....B",
-      "BP...PB",
+      "BPF.FPB",
       "B.....B",
       "LBP.PBL"
     ],
@@ -103,7 +108,8 @@
     "minecraft:red_bed": 2,
     "minecraft:crafting_table": 1,
     "minecraft:lantern": 1,
-    "minecraft:campfire": 1
+    "minecraft:campfire": 1,
+    "minecraft:flower_pot": 4
   },
   "housing": 2,
   "storage": false,
