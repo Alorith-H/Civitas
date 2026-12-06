@@ -43,6 +43,11 @@ public final class BuildingInstance {
      * build/upgrade this site. Other builders skip claimed sites.
      */
     public UUID workClaimCitizen;
+    /** Citizen-crafted chest outside the hoarding. Absent on old saves. */
+    public boolean hasSiteChest;
+    public int siteChestX;
+    public int siteChestY;
+    public int siteChestZ;
 
     /** District this building belongs to (city evolution). */
     public UUID districtId;
@@ -188,6 +193,12 @@ public final class BuildingInstance {
         if (workClaimCitizen != null) {
             tag.putUUID("workClaim", workClaimCitizen);
         }
+        if (hasSiteChest) {
+            tag.putBoolean("hasSiteChest", true);
+            tag.putInt("siteChestX", siteChestX);
+            tag.putInt("siteChestY", siteChestY);
+            tag.putInt("siteChestZ", siteChestZ);
+        }
         if (districtId != null) {
             tag.putUUID("districtId", districtId);
         }
@@ -238,6 +249,12 @@ public final class BuildingInstance {
         building.landPaid = tag.getBoolean("landPaid");
         building.ownerId = tag.contains("ownerId") ? tag.getUUID("ownerId") : null;
         building.workClaimCitizen = tag.contains("workClaim") ? tag.getUUID("workClaim") : null;
+        building.hasSiteChest = tag.getBoolean("hasSiteChest");
+        if (building.hasSiteChest) {
+            building.siteChestX = tag.getInt("siteChestX");
+            building.siteChestY = tag.getInt("siteChestY");
+            building.siteChestZ = tag.getInt("siteChestZ");
+        }
         building.districtId = tag.contains("districtId") ? tag.getUUID("districtId") : null;
         building.builtEra = Era.parse(tag.getString("builtEra"));
         building.blueprintVersion = tag.contains("blueprintVersion") ? tag.getInt("blueprintVersion") : 1;

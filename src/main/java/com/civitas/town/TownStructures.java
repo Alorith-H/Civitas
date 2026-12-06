@@ -674,8 +674,8 @@ public final class TownStructures {
             int ox2 = building.originX + otherSize[0] - 1;
             int oz2 = building.originZ + otherSize[1] - 1;
             int oy2 = building.originY + other.sizeY() - 1;
-            if (maxX >= building.originX && minX <= ox2
-                    && maxZ >= building.originZ && minZ <= oz2
+            if (maxX >= building.originX - 1 && minX <= ox2 + 1
+                    && maxZ >= building.originZ - 1 && minZ <= oz2 + 1
                     && maxY >= building.originY && minY <= oy2) {
                 return true;
             }
@@ -691,7 +691,8 @@ public final class TownStructures {
             int[] otherSize = other.rotateSize(proposal.facing);
             int ox2 = proposal.originX + otherSize[0] - 1;
             int oz2 = proposal.originZ + otherSize[1] - 1;
-            if (maxX >= proposal.originX && minX <= ox2 && maxZ >= proposal.originZ && minZ <= oz2) {
+            if (maxX >= proposal.originX - 1 && minX <= ox2 + 1
+                    && maxZ >= proposal.originZ - 1 && minZ <= oz2 + 1) {
                 return true;
             }
         }
@@ -1082,6 +1083,9 @@ public final class TownStructures {
         if (containsWorldPosAny(town, stand) || containsWorldPosAny(town, ground)) {
             return;
         }
+        if (SitePlots.reservedGround(town, x, z)) {
+            return;
+        }
         BlockState below = level.getBlockState(ground);
         if (!below.getFluidState().isEmpty() || below.is(Blocks.LAVA)
                 || below.is(Blocks.WATER) || below.is(CivitasRegistry.TOWN_CORE.get())
@@ -1364,7 +1368,8 @@ public final class TownStructures {
         int groundY = surfaceBlockY(level, x, z);
         BlockPos ground = new BlockPos(x, groundY, z);
         BlockPos stand = ground.above();
-        if (containsWorldPosAny(town, stand) || containsWorldPosAny(town, ground)) {
+        if (containsWorldPosAny(town, stand) || containsWorldPosAny(town, ground)
+                || SitePlots.reservedGround(town, x, z)) {
             return;
         }
         BlockState below = level.getBlockState(ground);
@@ -1590,6 +1595,7 @@ public final class TownStructures {
         building.status = BuildingStatus.COMPLETE;
         building.containersReady = false;
         TownStorage.ensureContainers(level, null, building);
+        SitePlots.finishPlot(level, building);
     }
 
     /** Replace the structure with one authored level. Player columns are not consulted. */
@@ -1613,6 +1619,7 @@ public final class TownStructures {
         building.placedSteps = building.totalSteps = type.buildSteps(building.level).size();
         building.containersReady = false;
         TownStorage.ensureContainers(level, null, building);
+        SitePlots.finishPlot(level, building);
     }
 
     public static void startConstruction(ServerLevel level, BuildingInstance building) {
@@ -1627,6 +1634,7 @@ public final class TownStructures {
         building.containersReady = false;
         clearSite(level, building, true);
         level.setBlockAndUpdate(coreMarkerPos(building), CivitasRegistry.BLUEPRINT_MARKER.get().defaultBlockState());
+        SitePlots.placeSiteFence(level, building);
         if (building.totalSteps == 0) {
             finish(level, building);
         }
@@ -1646,6 +1654,7 @@ public final class TownStructures {
         if (level.isLoaded(marker) && level.getBlockState(marker).isAir()) {
             level.setBlockAndUpdate(marker, CivitasRegistry.BLUEPRINT_MARKER.get().defaultBlockState());
         }
+        SitePlots.placeSiteFence(level, building);
     }
 
     public static BlockPos coreMarkerPos(BuildingInstance building) {
@@ -1680,6 +1689,7 @@ public final class TownStructures {
         }
         TownStorage.ensureContainers(level, null, building);
         refreshBuildingConnections(level, building);
+        SitePlots.finishPlot(level, building);
     }
 
     public static void removeConstructionMarker(ServerLevel level, BuildingInstance building) {

@@ -174,11 +174,17 @@ public final class SupplyBoard {
             if (workplace == null) {
                 workplace = workplaceFor(town, req.kind);
             }
+            if (req.siteId != null) {
+                BuildingInstance site = town.buildings.get(req.siteId);
+                if (site != null && TownStorage.countSite(level, site, req.outputItem) >= req.amount) {
+                    req.status = SupplyRequest.Status.DONE;
+                    continue;
+                }
+            }
             if (workplace != null && TownStorage.countBuilding(level, workplace, req.outputItem) > 0) {
                 return req;
             }
-            // Output may sit in town stock ledger — still haul-worthy as DONE after warehouse check.
-            if (TownStorage.countWarehouse(level, town, req.outputItem) >= req.amount) {
+            if (req.siteId == null && TownStorage.countWarehouse(level, town, req.outputItem) >= req.amount) {
                 req.status = SupplyRequest.Status.DONE;
             }
         }

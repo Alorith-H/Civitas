@@ -2,6 +2,7 @@ package com.civitas.registry;
 
 import com.civitas.Civitas;
 import com.civitas.block.BlueprintMarkerBlock;
+import com.civitas.block.SiteFenceBlock;
 import com.civitas.block.TownCoreBlock;
 import com.civitas.entity.CitizenEntity;
 import com.civitas.item.CoinItem;
@@ -39,6 +40,14 @@ public final class CivitasRegistry {
                     .sound(SoundType.METAL)
                     .noLootTable()));
 
+    public static final DeferredBlock<SiteFenceBlock> SITE_FENCE = BLOCKS.register("site_fence",
+            () -> new SiteFenceBlock(BlockBehaviour.Properties.of()
+                    .mapColor(MapColor.COLOR_YELLOW)
+                    .strength(1.5F)
+                    .sound(SoundType.WOOD)
+                    .noOcclusion()
+                    .noLootTable()));
+
     public static final DeferredBlock<BlueprintMarkerBlock> BLUEPRINT_MARKER = BLOCKS.register("blueprint_marker",
             () -> new BlueprintMarkerBlock(BlockBehaviour.Properties.of()
                     .mapColor(MapColor.COLOR_CYAN)
@@ -67,6 +76,8 @@ public final class CivitasRegistry {
     }
     public static final DeferredItem<net.minecraft.world.item.BlockItem> TOWN_CORE_ITEM =
             ITEMS.registerSimpleBlockItem("town_core", TOWN_CORE, new Item.Properties());
+    public static final DeferredItem<net.minecraft.world.item.BlockItem> SITE_FENCE_ITEM =
+            ITEMS.registerSimpleBlockItem("site_fence", SITE_FENCE, new Item.Properties());
 
     public static final DeferredHolder<EntityType<?>, EntityType<CitizenEntity>> CITIZEN =
             ENTITIES.register("citizen", () -> EntityType.Builder
@@ -89,6 +100,7 @@ public final class CivitasRegistry {
                         output.accept(NOTE_20.get());
                         output.accept(NOTE_100.get());
                         output.accept(TOWN_CORE_ITEM.get());
+                        output.accept(SITE_FENCE_ITEM.get());
                     })
                     .build());
 

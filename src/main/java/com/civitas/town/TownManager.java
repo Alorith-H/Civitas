@@ -102,7 +102,7 @@ public final class TownManager {
         }
         String chosenStyle = styleId;
         if (chosenStyle == null || chosenStyle.isBlank()) {
-            chosenStyle = CivitasData.pickStyleId();
+            chosenStyle = SitePlots.scanStyle(level, center.getX(), center.getZ());
         } else if (CivitasData.styleOrNull(chosenStyle) == null
                 && CivitasData.resolveBuilding(chosenStyle, "town_hall") == null) {
             msg(player, "§c未知殖民地风格：" + chosenStyle + "。用 /civitas styles 查看。");
@@ -125,17 +125,22 @@ public final class TownManager {
         town.colonyStyle = chosenStyle == null ? "" : chosenStyle;
         PlanningRules rules = CivitasData.rules();
         town.radius = rules.territoryRadius();
-        // Hall-only start: auto-approve so builders actually leave the hall and raise the town.
-        town.autoApprove = true;
+        // New towns wait for the player. Existing saves keep whatever "auto" they already stored.
+        town.autoApprove = false;
 
-        // Only grade under the hall footprint — no giant flat disk (vanilla village style).
-        if (!placeStarterLayout(level, town)) {
-            msg(player, "§c初始大厅摆放失败，请换一块稍平整的地方。");
+        if (!placeHallSite(level, town)) {
+            msg(player, "§c市政厅工地选址失败，请换一块稍平整的地方。");
             return false;
         }
-        BuildingInstance hallBuilding = town.townHall();
+        BuildingInstance hallBuilding = null;
+        for (BuildingInstance building : town.buildings.values()) {
+            if (BuildingType.isKind(building.typeId, "town_hall")) {
+                hallBuilding = building;
+                break;
+            }
+        }
         if (hallBuilding == null) {
-            msg(player, "§c大厅建造失败，请换一块稍平整的地方。");
+            msg(player, "§c市政厅工地创建失败，请换一块稍平整的地方。");
             return false;
         }
 
@@ -143,19 +148,14 @@ public final class TownManager {
         com.civitas.city.EraManager.setEra(town, com.civitas.city.Era.PRIMITIVE);
         hallBuilding.builtEra = com.civitas.city.Era.PRIMITIVE;
         hallBuilding.blueprintVersion = hallBuilding.type() == null ? 1 : hallBuilding.type().blueprintVersion();
-        hallBuilding.recordHistory(level.getGameTime(), "founded", "starter town hall");
+        hallBuilding.recordHistory(level.getGameTime(), "founded", "empty town hall site");
         com.civitas.city.DistrictManager.assignBuilding(town, hallBuilding);
-
-        seedStarterStock(level, town);
-        TownEconomy.seedStarterTreasury(level, town);
-        TownStructures.decorateHouseYard(level, town, hallBuilding);
 
         Member founder = new Member(player.getUUID(), player.getName().getString(), Member.Role.FOUNDER);
         founder.joinedAt = level.getGameTime();
         founder.homeId = null;
         town.members.put(player.getUUID(), founder);
 
-        // Skeleton crew only — other buildings and jobs grow via planning + NPC construction.
         int spawned = 0;
         spawned += spawnCitizen(level, town, "civitas:builder", "初始建筑工") != null ? 1 : 0;
         spawned += spawnCitizen(level, town, "civitas:builder", "初始建筑工") != null ? 1 : 0;
@@ -164,25 +164,32 @@ public final class TownManager {
         for (CitizenRecord record : town.aliveCitizens()) {
             record.homeId = null;
             record.tenure = "";
+            record.savings = 0;
+            CitizenEntity citizen = getCitizen(level, record.entityId);
+            if (citizen != null) {
+                citizen.setSavings(0);
+                citizen.inventory().clearContent();
+                citizen.setMainHandItem(net.minecraft.world.item.ItemStack.EMPTY);
+            }
         }
 
         town.lastWageDay = Banknotes.wageSlot(level.getDayTime());
         town.lastMigrationTick = level.getGameTime();
-        town.lastPlanTick = level.getGameTime() - rules.planIntervalTicks();
+        town.lastPlanTick = level.getGameTime();
         town.nextCitizenVariant = spawned;
         data.add(town);
         data.setDirty();
 
         var stylePack = CivitasData.styleOrNull(town.colonyStyle);
         String styleLabel = stylePack == null ? town.colonyStyle : stylePack.name();
-        msg(player, "§a城镇 “" + town.name + "” 已奠基！");
-        msg(player, "§7殖民地风格：§f" + styleLabel + "§7（" + town.colonyStyle + "）");
-        msg(player, "§7目前只有 §f市政厅§7。其余建筑由规划提案提出、市民自行建造（仿模拟殖民地）。");
-        msg(player, "§7大厅位于 §f" + hallBuilding.corePos().getX() + ", "
-                + hallBuilding.corePos().getY() + ", " + hallBuilding.corePos().getZ()
-                + "§7。初始物资在大厅箱子里；金库为账面资金，不是实体钞票。");
-        msg(player, "§7已生成 " + spawned + " 名起步市民。打开 §f/civitas gui §7审批提案。");
-        Civitas.LOGGER.info("Town {} founded at {} by {} (hall-only start, style={})", town.name, center,
+        msg(player, "§a城镇 “" + town.name + "” 已奠基。自动审批：§c关§a。");
+        msg(player, "§7殖民地风格：§f" + styleLabel + "§7（按周围林木选择，可用 /civitas found style 指定）。");
+        msg(player, "§7没有现成建筑、工具和材料。市政厅是一块围起来的 1 级工地，占地按最高级预留。");
+        msg(player, "§7工地在 §f" + hallBuilding.originX + ", " + hallBuilding.originY + ", "
+                + hallBuilding.originZ + "§7。市民会空手砍树、做工作台和工地箱，再自己备料。");
+        msg(player, "§7往工地箱里放材料或工具可以加快进度。右键施工围栏或工地箱可查看还缺什么。");
+        msg(player, "§7已生成 " + spawned + " 名空手市民。市政厅建成后才会提出其他建筑。");
+        Civitas.LOGGER.info("Town {} founded at {} by {} (empty hall site, style={})", town.name, center,
                 player.getName().getString(), town.colonyStyle);
         openOverview(player, town);
         return true;
@@ -449,6 +456,54 @@ public final class TownManager {
                 || state.is(net.minecraft.tags.BlockTags.LOGS) || state.is(net.minecraft.tags.BlockTags.FLOWERS);
     }
 
+
+    /** Grade the max town-hall footprint and leave a fenced level-1 site. No blocks, no items. */
+    private static boolean placeHallSite(ServerLevel level, Town town) {
+        BuildingType hall = CivitasData.resolveBuilding(town, "town_hall");
+        if (hall == null) {
+            return false;
+        }
+        int[] hallSize = hall.rotateSize(0);
+        int[] spot = null;
+        int cx = town.center.getX();
+        int cz = town.center.getZ();
+        for (int radius = 0; radius <= 48 && spot == null; radius += 2) {
+            for (int dx = -radius; dx <= radius && spot == null; dx += 2) {
+                for (int dz = -radius; dz <= radius; dz += 2) {
+                    if (radius > 0 && Math.max(Math.abs(dx), Math.abs(dz)) != radius) {
+                        continue;
+                    }
+                    int hallX = cx + dx - hallSize[0] / 2;
+                    int hallZ = cz + dz - hallSize[1] / 2;
+                    if (TownStructures.padAcceptable(level, hall, hallX, hallZ, 0)) {
+                        spot = new int[]{hallX, hallZ};
+                        break;
+                    }
+                }
+            }
+        }
+        if (spot == null) {
+            return false;
+        }
+        int originX = spot[0];
+        int originZ = spot[1];
+        int centerX = originX + hallSize[0] / 2;
+        int centerZ = originZ + hallSize[1] / 2;
+        int originY = TownStructures.resolveFloorY(level, hall, originX, originZ, 0,
+                TownStructures.groundY(level, centerX, centerZ));
+        if (TownStructures.gradeBuildingPad(level, hall, originX, originY, originZ, 0) < 0) {
+            return false;
+        }
+        BuildingInstance building = new BuildingInstance(UUID.randomUUID(), hall.id(),
+                originX, originY, originZ, 0, BuildingStatus.AWAITING_MATERIALS);
+        building.level = 1;
+        building.totalSteps = hall.buildSteps(1).size();
+        building.createdTick = level.getGameTime();
+        building.landPaid = true;
+        town.buildings.put(building.id, building);
+        SitePlots.placeSiteFence(level, building);
+        return true;
+    }
 
     private static boolean placeStarterLayout(ServerLevel level, Town town) {
         BuildingType hall = CivitasData.resolveBuilding(town, "town_hall");
@@ -980,6 +1035,16 @@ public final class TownManager {
         TownStorage.ensureTownContainers(level, town);
         if (now % 200L == 0L) {
             TownStructures.ensureTownDoors(level, town);
+            for (BuildingInstance building : town.buildingList()) {
+                if (building.status == BuildingStatus.COMPLETE || building.status == BuildingStatus.ACTIVE) {
+                    if (now % 600L == 0L) {
+                        SitePlots.gentleBorder(level, building);
+                    }
+                } else if (building.type() != null) {
+                    SitePlots.placeSiteFence(level, building);
+                    SitePlots.adoptChest(level, building);
+                }
+            }
         }
 
         for (BuildingInstance building : town.buildingList()) {
@@ -990,15 +1055,19 @@ public final class TownManager {
             if (type == null) {
                 continue;
             }
-            Map<String, Integer> missing = missingMaterials(level, town, type.buildMaterials());
-            if (missing.isEmpty()) {
+            Map<String, Integer> missing = missingMaterials(level, town, building, type.buildMaterials());
+            boolean ready = missing.isEmpty() || building.hasSiteChest;
+            if (ready) {
                 building.paidMaterials.clear();
                 building.paidMaterials.putAll(type.buildMaterials());
                 TownStructures.startConstruction(level, building);
                 markDirty(level);
-                notifyTown(level, town, "§a材料已备齐：" + type.name() + " 开始施工。");
+                notifyTown(level, town, missing.isEmpty()
+                        ? "§a材料已备齐：" + type.name() + " 开始施工。"
+                        : "§a" + type.name() + " 工地箱已就位，建筑工按到货的材料逐块施工。");
             } else {
                 ensureWaitingMarker(level, building);
+                SitePlots.placeSiteFence(level, building);
             }
         }
 
@@ -1082,6 +1151,10 @@ public final class TownManager {
 
     private static void maybePlan(ServerLevel level, Town town) {
         PlanningRules rules = CivitasData.rules();
+        if (town.firstCompletedKind("town_hall") == null) {
+            town.plannerStatus = "市政厅尚未建成，暂不提出其他建筑";
+            return;
+        }
         if (town.proposals.size() >= rules.maxPendingProposals()) {
             town.plannerStatus = "提案已满，等待审批";
             return;
@@ -1364,16 +1437,18 @@ public final class TownManager {
         }
         town.proposals.remove(proposal.id);
         town.buildings.put(building.id, building);
-        Map<String, Integer> missing = missingMaterials(level, town, type.buildMaterials());
+        SitePlots.placeSiteFence(level, building);
+        Map<String, Integer> missing = missingMaterials(level, town, building, type.buildMaterials());
         if (missing.isEmpty()) {
             building.paidMaterials.putAll(type.buildMaterials());
             TownStructures.startConstruction(level, building);
             notifyTown(level, town, (automated ? "§a[自动审批] " : "§a[已批准] ") + type.name()
-                    + " 开工；建筑工会从仓库木桶逐块领取真实建材。");
+                    + " 开工；建筑工优先从工地箱取料。");
         } else {
             ensureWaitingMarker(level, building);
             notifyTown(level, town, (automated ? "§e[自动审批] " : "§e[已批准] ") + type.name()
-                    + " 已立项，但材料不足，等待补货：" + formatMaterials(missing));
+                    + " 已用施工围栏圈出。市民会自己备料，或由专岗送到工地箱。还缺："
+                    + formatMaterials(missing));
         }
         markDirty(level);
         Civitas.LOGGER.info("Approved proposal {} -> building {} ({})", proposalId, building.id, type.id());
@@ -1748,7 +1823,7 @@ public final class TownManager {
                     return;
                 }
                 if (site.status == BuildingStatus.AWAITING_MATERIALS) {
-                    msg(player, "§e工地等待材料：" + formatMaterials(missingMaterials(level, town,
+                    msg(player, "§e工地等待材料：" + formatMaterials(missingMaterials(level, town, site,
                             site.type() == null ? Map.of() : site.type().buildMaterials())));
                     return;
                 }
@@ -2106,15 +2181,65 @@ public final class TownManager {
 
     public static Map<String, Integer> missingMaterials(ServerLevel level, Town town,
                                                         Map<String, Integer> materials) {
+        return missingMaterials(level, town, null, materials);
+    }
+
+    /** Site chest first, then warehouse. Player items in the site chest count immediately. */
+    public static Map<String, Integer> missingMaterials(ServerLevel level, Town town, BuildingInstance site,
+                                                        Map<String, Integer> materials) {
         Map<String, Integer> missing = new LinkedHashMap<>();
-        List<Container> warehouse = TownStorage.warehouseContainers(level, town);
+        List<Container> stock = TownStorage.siteAndWarehouse(level, town, site);
         for (Map.Entry<String, Integer> entry : materials.entrySet()) {
-            int lacking = entry.getValue() - TownStorage.count(warehouse, entry.getKey());
+            int lacking = entry.getValue() - TownStorage.count(stock, entry.getKey());
             if (lacking > 0) {
                 missing.put(entry.getKey(), lacking);
             }
         }
         return missing;
+    }
+
+    public static void hintSiteAt(ServerPlayer player, BlockPos pos) {
+        if (player == null || pos == null) {
+            return;
+        }
+        Town town = TownSavedData.get(player.server).findNear(player.serverLevel().dimension(),
+                pos.getX(), pos.getZ(), 160.0D);
+        if (town == null) {
+            return;
+        }
+        BuildingInstance site = SitePlots.findByFenceOrChest(town, player.serverLevel(), pos);
+        if (site == null || site.type() == null) {
+            return;
+        }
+        if (site.status == BuildingStatus.COMPLETE || site.status == BuildingStatus.ACTIVE) {
+            msg(player, "§a" + site.typeName() + " 已完工。地块边界请留给道路和入口。");
+            return;
+        }
+        Map<String, Integer> missing = missingMaterials(player.serverLevel(), town, site,
+                site.status == BuildingStatus.UPGRADING
+                        ? TownStructures.upgradeMaterials(site, Math.max(site.level + 1, site.upgradeTarget))
+                        : site.type().buildMaterials());
+        if (missing.isEmpty()) {
+            msg(player, "§a" + site.typeName() + " 工地箱和仓库里的材料已经够当前清单。");
+        } else {
+            msg(player, "§e" + site.typeName() + " 还缺：" + formatMaterials(trimMissing(missing)));
+            msg(player, site.hasSiteChest
+                    ? "§7把材料或工具放进工地旁的箱子即可被直接使用。"
+                    : "§7市民还在合成工地箱。箱子会出现在围栏入口外侧。");
+        }
+    }
+
+    private static Map<String, Integer> trimMissing(Map<String, Integer> missing) {
+        Map<String, Integer> trimmed = new LinkedHashMap<>();
+        int shown = 0;
+        for (Map.Entry<String, Integer> entry : missing.entrySet()) {
+            if (shown++ >= 8) {
+                trimmed.put("…", missing.size() - 8);
+                break;
+            }
+            trimmed.put(entry.getKey(), entry.getValue());
+        }
+        return trimmed;
     }
 
 
@@ -2211,7 +2336,7 @@ public final class TownManager {
         }
         int target = best.level + 1;
         Map<String, Integer> required = TownStructures.upgradeMaterials(best, target);
-        Map<String, Integer> missing = missingMaterials(level, town, required);
+        Map<String, Integer> missing = missingMaterials(level, town, best, required);
         if (!missing.isEmpty()) {
             msg(player, "§e升级 " + best.typeName() + " 到 " + target + " 级缺少材料：" + formatMaterials(missing));
             return;

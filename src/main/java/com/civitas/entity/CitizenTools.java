@@ -129,6 +129,24 @@ public final class CitizenTools {
     public static BlockPos findCraftingTable(ServerLevel level, Town town, CitizenEntity citizen) {
         BlockPos best = null;
         double bestDistance = Double.MAX_VALUE;
+        BlockPos origin = citizen.blockPosition();
+        for (int dx = -8; dx <= 8; dx++) {
+            for (int dy = -2; dy <= 3; dy++) {
+                for (int dz = -8; dz <= 8; dz++) {
+                    BlockPos pos = origin.offset(dx, dy, dz);
+                    if (level.isLoaded(pos) && level.getBlockState(pos).is(Blocks.CRAFTING_TABLE)) {
+                        double distance = pos.distSqr(origin);
+                        if (distance < bestDistance) {
+                            bestDistance = distance;
+                            best = pos;
+                        }
+                    }
+                }
+            }
+        }
+        if (best != null) {
+            return best;
+        }
         for (BuildingInstance building : town.buildings.values()) {
             BuildingType type = building.type();
             if (building.status != BuildingStatus.COMPLETE || type == null) {

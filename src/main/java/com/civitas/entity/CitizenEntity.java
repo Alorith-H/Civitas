@@ -84,7 +84,17 @@ public final class CitizenEntity extends PathfinderMob {
             if (!navigation.isDone() && navigation.getTargetPos() != null) {
                 double distSq = distanceToSqr(navigation.getTargetPos().getX() + 0.5D,
                         getY(), navigation.getTargetPos().getZ() + 0.5D);
-                setSprinting(distSq > 64.0D && energy > 20);
+                boolean indoors = false;
+                com.civitas.town.Town town = town();
+                if (town != null) {
+                    for (com.civitas.town.BuildingInstance building : town.buildings.values()) {
+                        if (building.contains(blockPosition())) {
+                            indoors = true;
+                            break;
+                        }
+                    }
+                }
+                setSprinting(!indoors && distSq > 64.0D && energy > 20);
                 boolean nearDoor = level().getBlockState(blockPosition())
                         .getBlock() instanceof net.minecraft.world.level.block.DoorBlock
                         || level().getBlockState(blockPosition().above())

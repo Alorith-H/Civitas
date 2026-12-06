@@ -220,6 +220,38 @@ public final class TownStorage {
         return count(containersFor(level, building), itemId);
     }
 
+    /** The citizen-placed chest beside an unfinished plot. Null if it was broken. */
+    public static Container siteContainer(ServerLevel level, BuildingInstance building) {
+        if (building == null || level == null || !building.hasSiteChest) {
+            return null;
+        }
+        BlockPos pos = new BlockPos(building.siteChestX, building.siteChestY, building.siteChestZ);
+        if (!level.isLoaded(pos)) {
+            return null;
+        }
+        BlockEntity blockEntity = level.getBlockEntity(pos);
+        if (blockEntity instanceof Container container) {
+            return container;
+        }
+        building.hasSiteChest = false;
+        return null;
+    }
+
+    public static int countSite(ServerLevel level, BuildingInstance building, String itemId) {
+        Container container = siteContainer(level, building);
+        return container == null ? 0 : count(java.util.List.of(container), itemId);
+    }
+
+    public static java.util.List<Container> siteAndWarehouse(ServerLevel level, Town town, BuildingInstance site) {
+        java.util.List<Container> result = new java.util.ArrayList<>();
+        Container chest = siteContainer(level, site);
+        if (chest != null) {
+            result.add(chest);
+        }
+        result.addAll(warehouseContainers(level, town));
+        return result;
+    }
+
     /** Insert as much of the stack as possible. Returns the number that did not fit. */
     public static int insert(List<Container> containers, ItemStack input) {
         if (input.isEmpty()) {

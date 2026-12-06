@@ -1,0 +1,17 @@
+{
+  "textures": { "stripes": "civitas:block/site_fence", "particle": "civitas:block/site_fence" },
+  "elements": [
+    {
+      "from": [6, 0, 6],
+      "to": [10, 16, 10],
+      "faces": {
+        "north": { "uv": [6, 0, 10, 16], "texture": "#stripes" },
+        "east": { "uv": [6, 0, 10, 16], "texture": "#stripes" },
+        "south": { "uv": [6, 0, 10, 16], "texture": "#stripes" },
+        "west": { "uv": [6, 0, 10, 16], "texture": "#stripes" },
+        "up": { "uv": [6, 6, 10, 10], "texture": "#stripes" },
+        "down": { "uv": [6, 6, 10, 10], "texture": "#stripes" }
+      }
+    }
+  ]
+}

@@ -12,15 +12,26 @@ import com.mojang.brigadier.arguments.StringArgumentType;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.block.Blocks;
+import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+import com.civitas.block.SiteFenceBlock;
 
 public final class CivitasCommands {
     private CivitasCommands() {
     }
 
+    private static boolean interactHook;
+
     public static void register(RegisterCommandsEvent event) {
+        if (!interactHook) {
+            interactHook = true;
+            NeoForge.EVENT_BUS.addListener(CivitasCommands::onSiteHint);
+        }
         CommandDispatcher<CommandSourceStack> dispatcher = event.getDispatcher();
         dispatcher.register(Commands.literal("civitas")
                 .then(Commands.literal("found")
@@ -55,7 +66,7 @@ public final class CivitasCommands {
                                         + "§7：" + pack.description()));
                             }
                             player.sendSystemMessage(Component.literal(
-                                    "§7建城：§f/civitas found style <id> <城镇名> §7或 §f/civitas found <城镇名>§7（随机风格）"));
+                                    "§7建城：§f/civitas found style <id> <城镇名> §7或 §f/civitas found <城镇名>§7（按周围林木选风格）"));
                             return 1;
                         }))
                 .then(Commands.literal("join")
@@ -523,5 +534,20 @@ public final class CivitasCommands {
     private static Town findNear(ServerPlayer player) {
         return TownSavedData.get(player.server).findNear(player.serverLevel().dimension(),
                 player.getX(), player.getZ(), 96.0D);
+    }
+
+    private static void onSiteHint(PlayerInteractEvent.RightClickBlock event) {
+        if (event.getLevel().isClientSide() || event.getHand() != net.minecraft.world.InteractionHand.MAIN_HAND) {
+            return;
+        }
+        if (!(event.getEntity() instanceof ServerPlayer player)) {
+            return;
+        }
+        BlockPos pos = event.getPos();
+        var state = event.getLevel().getBlockState(pos);
+        if (!(state.getBlock() instanceof SiteFenceBlock) && !state.is(Blocks.CHEST)) {
+            return;
+        }
+        TownManager.hintSiteAt(player, pos);
     }
 }

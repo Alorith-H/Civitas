@@ -111,6 +111,18 @@ public final class MaterialGatherer {
             list.add(new Ingredient("minecraft:oak_planks", 2));
             return list;
         }
+        if (need.equals("crafting_table")) {
+            list.add(new Ingredient(planks, 4));
+            return list;
+        }
+        if (need.equals("chest")) {
+            list.add(new Ingredient(planks, 8));
+            return list;
+        }
+        if (need.equals("furnace")) {
+            list.add(new Ingredient("minecraft:cobblestone", 8));
+            return list;
+        }
         if (need.endsWith("_fence")) {
             list.add(new Ingredient(planks, 4));
             list.add(new Ingredient(sticks, 2));
@@ -236,31 +248,70 @@ public final class MaterialGatherer {
         return new SupplyPlan(SupplyStep.GATHER, neededItemId, gatherId, tool);
     }
 
-    /** Craft/smelt repeatedly from inventory toward the need. Returns true if any progress. */
-    public static boolean advanceInventory(CitizenEntity citizen, String neededItemId) {
-        boolean progressed = false;
+    /** 0 = no progress, 1 = crafted, 2 = one smelt (caller should wait). */
+    public static int advanceInventorySteps(CitizenEntity citizen, String neededItemId) {
+        int result = 0;
         for (int i = 0; i < 12; i++) {
             if (citizen.countItem(neededItemId) > 0) {
-                return progressed;
+                return result;
             }
             SupplyPlan plan = planSupply(citizen, neededItemId);
             if (plan.step() == SupplyStep.CRAFT) {
                 if (tryFieldCraft(citizen, neededItemId)) {
-                    progressed = true;
+                    result = 1;
                     continue;
                 }
                 break;
             }
             if (plan.step() == SupplyStep.SMELT) {
                 if (tryFieldSmelt(citizen, neededItemId)) {
-                    progressed = true;
-                    continue;
+                    return 2;
                 }
                 break;
             }
             break;
         }
-        return progressed;
+        return result;
+    }
+
+    /** Craft/smelt repeatedly from inventory toward the need. Returns true if any progress. */
+    public static boolean advanceInventory(CitizenEntity citizen, String neededItemId) {
+        return advanceInventorySteps(citizen, neededItemId) > 0;
+    }
+
+    public static boolean hasFuel(CitizenEntity citizen) {
+        return citizen.countItem("minecraft:coal") > 0
+                || citizen.countItem("minecraft:charcoal") > 0
+                || citizen.countItem("minecraft:oak_planks") > 0
+                || citizen.countItem("minecraft:spruce_planks") > 0
+                || citizen.countItem("minecraft:birch_planks") > 0
+                || citizen.countItem("minecraft:stick") > 0
+                || citizen.countItem("minecraft:oak_log") > 0;
+    }
+
+    public static boolean needsCraftingTable(String itemId) {
+        String need = pathOf(itemId);
+        if (need.endsWith("_planks") || need.equals("stick") || need.equals("crafting_table")) {
+            return false;
+        }
+        return !craftIngredients(itemId).isEmpty();
+    }
+
+    public static boolean nearBlock(CitizenEntity citizen, net.minecraft.world.level.block.Block block, int radius) {
+        if (citizen == null || !(citizen.level() instanceof net.minecraft.server.level.ServerLevel level)) {
+            return false;
+        }
+        BlockPos origin = citizen.blockPosition();
+        for (int dx = -radius; dx <= radius; dx++) {
+            for (int dy = -2; dy <= 3; dy++) {
+                for (int dz = -radius; dz <= radius; dz++) {
+                    if (level.getBlockState(origin.offset(dx, dy, dz)).is(block)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     public static boolean tryFieldSmelt(CitizenEntity citizen, String neededItemId) {
@@ -268,14 +319,31 @@ public final class MaterialGatherer {
         if (input == null || citizen.countItem(input) <= 0) {
             return false;
         }
+        if (!nearBlock(citizen, Blocks.FURNACE, 8)) {
+            return false;
+        }
+        if (!consumeOneFuel(citizen)) {
+            return false;
+        }
         Item out = BuiltInRegistries.ITEM.get(ResourceLocation.tryParse(neededItemId));
         if (out == null || out == Items.AIR) {
             return false;
         }
-        int take = Math.min(8, citizen.countItem(input));
-        citizen.removeItem(input, take);
-        citizen.addItem(new ItemStack(out, take));
+        citizen.removeItem(input, 1);
+        citizen.addItem(new ItemStack(out, 1));
         return true;
+    }
+
+    private static boolean consumeOneFuel(CitizenEntity citizen) {
+        for (String fuel : java.util.List.of("minecraft:coal", "minecraft:charcoal",
+                "minecraft:oak_planks", "minecraft:spruce_planks", "minecraft:birch_planks",
+                "minecraft:stick", "minecraft:oak_log", "minecraft:spruce_log", "minecraft:birch_log")) {
+            if (citizen.countItem(fuel) > 0) {
+                citizen.removeItem(fuel, 1);
+                return true;
+            }
+        }
+        return false;
     }
 
     public static BlockPos findTarget(ServerLevel level, Town town, String itemId, BlockPos origin, int radius) {
@@ -427,21 +495,7 @@ public final class MaterialGatherer {
                 && (got.equals("sand") || got.equals("red_sand"))) {
             return new ItemStack(Items.SAND, raw.getCount());
         }
-        if (spec != null && spec.logToPlanks() && got.endsWith("_log")) {
-            if (need.equals("stick")) {
-                return new ItemStack(Items.STICK, Math.min(64, raw.getCount() * 8));
-            }
-            if (need.endsWith("_planks") || need.endsWith("_stairs") || need.endsWith("_slab")
-                    || need.endsWith("_fence") || need.endsWith("_door") || need.endsWith("_trapdoor")
-                    || need.endsWith("_fence_gate") || need.endsWith("_sign") || need.equals("stick")) {
-                String plankWood = need.equals("stick") ? "oak" : woodPrefix(need);
-                Item planks = BuiltInRegistries.ITEM.get(
-                        ResourceLocation.fromNamespaceAndPath("minecraft", plankWood + "_planks"));
-                if (planks != Items.AIR) {
-                    return new ItemStack(planks, Math.min(64, raw.getCount() * 4));
-                }
-            }
-            // Still need logs as intermediate.
+        if (got.endsWith("_log") || got.endsWith("_stem")) {
             return raw;
         }
         if ((need.equals("cobblestone") || need.startsWith("stone_brick") || need.equals("smooth_stone")
@@ -463,6 +517,35 @@ public final class MaterialGatherer {
         String need = pathOf(neededItemId);
         String wood = woodPrefix(need);
         String planks = "minecraft:" + wood + "_planks";
+        if (needsCraftingTable(neededItemId) && !nearBlock(citizen, Blocks.CRAFTING_TABLE, 6)) {
+            return false;
+        }
+        if (need.equals("crafting_table")) {
+            String plankId = firstPlanksHeld(citizen);
+            if (plankId == null || citizen.countItem(plankId) < 4) {
+                return false;
+            }
+            citizen.removeItem(plankId, 4);
+            citizen.addItem(new ItemStack(Items.CRAFTING_TABLE, 1));
+            return true;
+        }
+        if (need.equals("chest")) {
+            String plankId = firstPlanksHeld(citizen);
+            if (plankId == null || citizen.countItem(plankId) < 8) {
+                return false;
+            }
+            citizen.removeItem(plankId, 8);
+            citizen.addItem(new ItemStack(Items.CHEST, 1));
+            return true;
+        }
+        if (need.equals("furnace")) {
+            if (citizen.countItem("minecraft:cobblestone") < 8) {
+                return false;
+            }
+            citizen.removeItem("minecraft:cobblestone", 8);
+            citizen.addItem(new ItemStack(Items.FURNACE, 1));
+            return true;
+        }
 
         if (need.endsWith("_planks")) {
             String logId = "minecraft:" + wood + "_log";
