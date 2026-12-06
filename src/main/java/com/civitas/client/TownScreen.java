@@ -394,11 +394,13 @@ public final class TownScreen extends Screen {
         }
         for (int i = 0; i < citizens.size() && i < 6; i++) {
             CompoundTag citizen = citizens.getCompound(i);
+            int sat = citizen.getInt("satisfaction");
+            String satTone = sat >= 70 ? "§a" : (sat >= 40 ? "§e" : "§c");
             graphics.drawString(font, "§f" + citizen.getString("name") + "  §a" + citizen.getString("job")
                     + "  §7饥饿 " + citizen.getInt("hunger")
                     + " 精力 " + citizen.getInt("energy")
-                    + " 满意 " + citizen.getInt("satisfaction")
-                    + " 存款 " + citizen.getInt("savings")
+                    + " " + satTone + "满意 " + sat
+                    + " §7存款 " + citizen.getInt("savings")
                     + "  §8" + trim(citizen.getString("activity"), 28), x, y, 0xFFFFFF, false);
             ListTag inventory = citizen.getList("inventory", 10);
             for (int n = 0; n < inventory.size() && n < 9; n++) {

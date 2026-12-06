@@ -675,6 +675,18 @@ public final class TownStructures {
         }
         level.setBlock(post, Blocks.OAK_FENCE.defaultBlockState(), 2);
         level.setBlock(lamp, Blocks.LANTERN.defaultBlockState(), 2);
+        // Occasional wildflower at the lamp base for street color.
+        if (Math.floorMod(lx * 31L + lz, 3) == 0) {
+            Direction side = eastWest ? Direction.EAST : Direction.NORTH;
+            BlockPos flower = post.relative(side);
+            if ((level.getBlockState(flower).isAir() || level.getBlockState(flower).canBeReplaced())
+                    && !containsWorldPosAny(town, flower)) {
+                int kind = Math.floorMod(lx + lz, 3);
+                net.minecraft.world.level.block.Block bloom = kind == 0 ? Blocks.POPPY
+                        : (kind == 1 ? Blocks.DANDELION : Blocks.CORNFLOWER);
+                level.setBlock(flower, bloom.defaultBlockState(), 2);
+            }
+        }
     }
 
     private static void pavePathCell(ServerLevel level, Town town, int x, int z) {
