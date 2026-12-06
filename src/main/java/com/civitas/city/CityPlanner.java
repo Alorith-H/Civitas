@@ -38,7 +38,8 @@ public final class CityPlanner {
 
     private static BuildingType nextByEra(ServerLevel level, Town town, Era era) {
         return switch (era) {
-            case PRIMITIVE -> firstMissing(town, id("warehouse"), id("builder_hut"));
+            // Builders first: without a hut (or hall starter slots) the crew sits unemployed.
+            case PRIMITIVE -> firstMissing(town, id("builder_hut"), id("warehouse"));
             case TRADITIONAL -> {
                 BuildingType market = firstMissing(town, id("market"));
                 if (market != null) {
@@ -57,12 +58,12 @@ public final class CityPlanner {
 
     private static BuildingType nextCoreNeeds(ServerLevel level, Town town) {
         PlanningRules rules = CivitasData.rules();
-        if (town.warehouse() == null && !pendingOrBuilding(town, id("warehouse"))) {
-            return CivitasData.buildingOrNull(id("warehouse"));
-        }
         if (town.firstCompleted(id("builder_hut")) == null
                 && !pendingOrBuilding(town, id("builder_hut"))) {
             return CivitasData.buildingOrNull(id("builder_hut"));
+        }
+        if (town.warehouse() == null && !pendingOrBuilding(town, id("warehouse"))) {
+            return CivitasData.buildingOrNull(id("warehouse"));
         }
         if (town.freeBeds() <= rules.housingBuffer()) {
             ResourceLocation housingId = TownEconomy.pickHousingType(town);

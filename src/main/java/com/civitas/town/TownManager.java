@@ -580,7 +580,9 @@ public final class TownManager {
         if (job == null || job.isBlank()) {
             job = chooseJobGap(town).map(JobType::id).map(ResourceLocation::toString).orElse("");
         }
-        if (!job.isBlank() && !town.hasFreeJobSlot(job)) {
+        // Foundation crew keeps builder/hauler even before their workplace exists.
+        boolean foundationCrew = reason != null && reason.startsWith("初始");
+        if (!job.isBlank() && !town.hasFreeJobSlot(job) && !foundationCrew) {
             job = chooseJobGap(town).map(JobType::id).map(ResourceLocation::toString).orElse("");
         }
         CitizenEntity entity = CitizenEntity.create(level, town.id, name, town.nextCitizenVariant, job, null);
@@ -617,20 +619,48 @@ public final class TownManager {
 
     private static Optional<JobType> chooseJobGap(Town town) {
         List<JobType> jobs = new ArrayList<>(CivitasData.allJobs());
-        jobs.sort(Comparator.comparingInt(job -> switch (job.action()) {
-            case FARM -> 0;
-            case MINE -> 1;
-            case LUMBER -> 2;
-            case HAUL -> 3;
-            case MERCHANT -> 4;
-            case BUILD -> 5;
+        boolean needBuilders = needsConstructionWorkers(town);
+        jobs.sort(Comparator.comparingInt(job -> {
+            int base = switch (job.action()) {
+                case BUILD -> needBuilders ? -1 : 5;
+                case HAUL -> needBuilders ? 0 : 3;
+                case FARM -> 1;
+                case MINE -> 2;
+                case LUMBER -> 3;
+                case MERCHANT -> 4;
+            };
+            return base;
         }));
         for (JobType job : jobs) {
             if (town.jobSlots(job.id()) > town.workers(job.id().toString())) {
                 return Optional.of(job);
             }
         }
+        // Early game: keep at least one builder employed so the first workplaces can be raised.
+        if (needBuilders) {
+            JobType builder = CivitasData.jobOrNull(id("builder"));
+            if (builder != null && town.npcWorkers(builder.id().toString()) < 2) {
+                return Optional.of(builder);
+            }
+        }
         return Optional.empty();
+    }
+
+    private static boolean needsConstructionWorkers(Town town) {
+        if (town.firstCompleted(id("builder_hut")) == null) {
+            return true;
+        }
+        for (Proposal proposal : town.proposals.values()) {
+            if (proposal != null) {
+                return true;
+            }
+        }
+        for (BuildingInstance building : town.buildings.values()) {
+            if (building.status.underWorks()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** An open street cell outside every building footprint. */
@@ -1110,14 +1140,17 @@ public final class TownManager {
             }
             Optional<JobType> gap = chooseJobGap(town);
             if (gap.isEmpty()) {
-                return;
+                continue;
             }
             record.jobId = gap.get().id().toString();
             CitizenEntity entity = getCitizen(level, record.entityId);
             if (entity != null) {
                 entity.setJobId(record.jobId);
+                entity.setActivity("接取工作：" + gap.get().name());
             }
             markDirty(level);
+            Civitas.LOGGER.info("Assigned job {} to unemployed citizen {} in {}",
+                    record.jobId, record.name, town.name);
         }
     }
 

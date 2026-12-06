@@ -221,11 +221,16 @@ public final class BuildingType {
             }
         }
 
-        return new BuildingType(id, name, description, category, sizeX, sizeY, sizeZ,
+        BuildingType type = new BuildingType(id, name, description, category, sizeX, sizeY, sizeZ,
                 coreX, coreY, coreZ, rawLayers.toArray(new String[0][]), palette,
                 materials, jobs, housing, priority, storage, foodSource,
                 maxLevel, Collections.unmodifiableMap(jobBonus), housingPerLevel, lodging,
                 era, blueprintVersion, historicalValue);
+        BlueprintValidator.Report report = BlueprintValidator.validate(id, type);
+        if (!report.ok()) {
+            throw new IllegalArgumentException("blueprint validation failed: " + report.errors());
+        }
+        return type;
     }
 
     private List<BlockPos> findContainerPositions() {
@@ -461,6 +466,14 @@ public final class BuildingType {
 
     public List<BuildStep> buildSteps() {
         return buildSteps;
+    }
+
+    public String[][] layers() {
+        return layers;
+    }
+
+    public Map<Character, BlockState> palette() {
+        return palette;
     }
 
     public BlockState stateAt(int x, int y, int z) {

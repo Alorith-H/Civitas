@@ -639,23 +639,28 @@ public final class TownStructures {
     }
 
     /**
-     * Lay a natural dirt path from each door toward the town center or nearest road.
-     * Style: vanilla village — terrain-matching, 1–2 wide, occasional grass gaps, slight meander.
+     * Lay a short natural dirt stub from each door toward the town center.
+     * Cap length so meander cannot wander into an "infinite" road across the map.
      */
     public static void paveRoadToCenter(ServerLevel level, Town town, BuildingInstance building) {
         BuildingType type = building.type();
         if (type == null || town == null || town.center == null) {
             return;
         }
+        final int maxStub = 18;
         for (BuildingType.BuildStep step : type.buildSteps()) {
             if (!step.door()) {
                 continue;
             }
             BlockPos door = worldPos(building, step.x(), step.y(), step.z());
-            int x0 = door.getX();
-            int z0 = door.getZ();
+            Direction out = doorFacing(building.facing);
+            // Prefer a short outward stub from the porch, then curve gently toward center.
+            int x0 = door.getX() + out.getStepX();
+            int z0 = door.getZ() + out.getStepZ();
             int x1 = town.center.getX();
             int z1 = town.center.getZ();
+            int manhattan = Math.abs(x1 - x0) + Math.abs(z1 - z0);
+            int budget = Math.min(maxStub, Math.max(6, manhattan));
             int dx = Math.abs(x1 - x0);
             int dz = Math.abs(z1 - z0);
             int sx = x0 < x1 ? 1 : -1;
@@ -665,11 +670,9 @@ public final class TownStructures {
             int z = z0;
             int stepIndex = 0;
             long seed = building.id.getMostSignificantBits() ^ ((long) x0 << 16) ^ z0;
-            while (true) {
-                // Occasional grass break so paths don't look poured.
+            while (stepIndex < budget) {
                 if (Math.floorMod(seed + stepIndex * 31L, 11) != 0) {
                     pavePathCell(level, town, x, z);
-                    // Mostly 2-wide, not a rigid 3-wide boulevard.
                     if (Math.floorMod(seed + stepIndex, 3) != 0) {
                         if (dx >= dz) {
                             pavePathCell(level, town, x, z + ((seed & 1) == 0 ? 1 : -1));
@@ -681,7 +684,8 @@ public final class TownStructures {
                 if (stepIndex > 0 && stepIndex % 8 == 0) {
                     placeStreetLamp(level, town, x, z, dx >= dz);
                 }
-                if (x == x1 && z == z1) {
+                int remain = Math.abs(x1 - x) + Math.abs(z1 - z);
+                if (remain <= 1) {
                     break;
                 }
                 int e2 = 2 * err;
@@ -697,8 +701,8 @@ public final class TownStructures {
                     z += sz;
                     stepZ = true;
                 }
-                // Soft meander: nudge sideways every few steps.
-                if (stepIndex % 5 == 4) {
+                // Meander only while still far from the target — never overshoot the stub budget.
+                if (stepIndex % 5 == 4 && remain > 6) {
                     if (stepX && !stepZ) {
                         z += ((seed >> (stepIndex % 7)) & 1) == 0 ? 1 : -1;
                     } else if (stepZ && !stepX) {
@@ -706,9 +710,6 @@ public final class TownStructures {
                     }
                 }
                 stepIndex++;
-                if (stepIndex > 512) {
-                    break;
-                }
             }
         }
     }
@@ -784,7 +785,10 @@ public final class TownStructures {
         }
     }
 
-    private static boolean containsWorldPosAny(Town town, BlockPos pos) {
+    public static boolean containsWorldPosAny(Town town, BlockPos pos) {
+        if (town == null || pos == null) {
+            return false;
+        }
         for (BuildingInstance building : town.buildings.values()) {
             if (containsWorldPos(building, pos)) {
                 return true;
