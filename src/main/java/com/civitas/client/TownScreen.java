@@ -114,7 +114,7 @@ public final class TownScreen extends Screen {
         addRenderableWidget(Button.builder(Component.literal("指南"), b -> {
             if (minecraft != null && minecraft.player != null) {
                 minecraft.player.displayClientMessage(Component.literal(
-                        "§e木桶=真实库存；市民走路不传送。改蓝图后 /civitas relayout；土径广场用 /civitas roads 或总览「重铺道路」。"), false);
+                        "§e木桶=真实库存；市民走路不传送。改蓝图后 /civitas relayout；土径广场与稻草人/货箱用 /civitas roads 或 relayout 刷新。"), false);
             }
         }).bounds(left + 296, y2, 40, 18).build());
     }
