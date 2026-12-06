@@ -1,6 +1,6 @@
 {
   "name": "农田",
-  "description": "北面麦田围着橡木栅栏（南侧有栅栏门），南面可进的橡木田棚。棚内有木桶、工作台、堆肥桶和窗台花盆，棚旁有干草垛。田棚人字坡带小烟囱。",
+  "description": "北面麦田围着橡木栅栏（南侧有栅栏门），南面可进的橡木田棚。棚内有木桶、工作台、堆肥桶、炼药锅和窗台花盆，棚旁有干草垛。田棚人字坡带小烟囱。",
   "category": "production",
   "priority": 80,
   "max_level": 3,
@@ -29,7 +29,8 @@
     "N": "minecraft:oak_fence_gate",
     "Q": "minecraft:composter",
     "Y": "minecraft:hay_block",
-    "X": "minecraft:flower_pot"
+    "X": "minecraft:flower_pot",
+    "Z": "minecraft:cauldron"
   },
   "layers": [
     [
@@ -50,7 +51,7 @@
       "G.w.w.w.w.G",
       "G.w.N.w.w.G",
       "..LBBBBBL..",
-      "..BU.Q.UB..",
+      "..BUZQ.UB..",
       "..B.....B..",
       "..LBBOBBL.."
     ],
@@ -117,7 +118,8 @@
     "minecraft:oak_fence_gate": 1,
     "minecraft:composter": 1,
     "minecraft:hay_block": 2,
-    "minecraft:flower_pot": 2
+    "minecraft:flower_pot": 2,
+    "minecraft:cauldron": 1
   },
   "housing": 0,
   "storage": false,

@@ -266,10 +266,12 @@ public final class TownScreen extends Screen {
     private void drawBase(GuiGraphics graphics) {
         String name = snapshot.getString("townName");
         graphics.drawString(font, "§6Civitas §f· " + name, left + 10, top + 7, 0xFFFFFF, true);
+        int avgSat = snapshot.getInt("averageSatisfaction");
+        String avgTone = avgSat >= 70 ? "§a" : (avgSat >= 40 ? "§e" : "§c");
         graphics.drawString(font, "角色 " + snapshot.getString("role")
                         + "   人口 " + snapshot.getInt("population")
                         + "   成员 " + snapshot.getInt("memberCount")
-                        + "   满意度 " + snapshot.getInt("averageSatisfaction") + "/100",
+                        + "   " + avgTone + "满意度 " + avgSat + "/100",
                 left + 10, top + 50, 0xFFD9D9D9, false);
     }
 
