@@ -10,6 +10,10 @@ import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.FenceGateBlock;
+import net.minecraft.world.level.block.FurnaceBlock;
+import net.minecraft.world.level.block.SmokerBlock;
+import net.minecraft.world.level.block.GrindstoneBlock;
+import net.minecraft.world.level.block.StonecutterBlock;
 import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BedPart;
@@ -96,6 +100,19 @@ public final class TownStructures {
                     .setValue(FenceGateBlock.OPEN, false)
                     .setValue(FenceGateBlock.POWERED, false)
                     .setValue(FenceGateBlock.IN_WALL, false);
+        } else if (state.getBlock() instanceof FurnaceBlock furnace) {
+            state = furnace.defaultBlockState()
+                    .setValue(FurnaceBlock.FACING, doorFacing(building.facing).getOpposite());
+        } else if (state.getBlock() instanceof SmokerBlock smoker) {
+            state = smoker.defaultBlockState()
+                    .setValue(SmokerBlock.FACING, doorFacing(building.facing).getOpposite());
+        } else if (state.getBlock() instanceof StonecutterBlock cutter) {
+            state = cutter.defaultBlockState()
+                    .setValue(StonecutterBlock.FACING, doorFacing(building.facing).getOpposite());
+        } else if (state.getBlock() instanceof GrindstoneBlock grindstone) {
+            state = grindstone.defaultBlockState()
+                    .setValue(GrindstoneBlock.FACING, doorFacing(building.facing).getOpposite())
+                    .setValue(GrindstoneBlock.FACE, net.minecraft.world.level.block.state.properties.AttachFace.FLOOR);
         }
         return new BuildTarget(pos, state, step.requiredItem(), step.door());
     }
