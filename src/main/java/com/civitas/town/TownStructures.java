@@ -585,8 +585,10 @@ public final class TownStructures {
         if (!air.isAir()) {
             return;
         }
-        boolean poppy = Math.floorMod(spot.asLong(), 2) == 0;
-        level.setBlock(spot, (poppy ? Blocks.POPPY : Blocks.DANDELION).defaultBlockState(), 2);
+        int kind = Math.floorMod(spot.asLong(), 3);
+        net.minecraft.world.level.block.Block flower = kind == 0 ? Blocks.POPPY
+                : (kind == 1 ? Blocks.DANDELION : Blocks.OXEYE_DAISY);
+        level.setBlock(spot, flower.defaultBlockState(), 2);
     }
 
     /** Lay a dirt-path strip from each door toward the town center. */
@@ -781,8 +783,14 @@ public final class TownStructures {
         if (!level.getBlockState(spot).isAir() && !level.getBlockState(spot).canBeReplaced()) {
             return;
         }
-        boolean poppy = Math.floorMod(spot.asLong(), 2) == 0;
-        level.setBlock(spot, (poppy ? Blocks.POPPY : Blocks.DANDELION).defaultBlockState(), 2);
+        int kind = Math.floorMod(spot.asLong(), 4);
+        net.minecraft.world.level.block.Block flower = switch (kind) {
+            case 0 -> Blocks.POPPY;
+            case 1 -> Blocks.DANDELION;
+            case 2 -> Blocks.CORNFLOWER;
+            default -> Blocks.AZURE_BLUET;
+        };
+        level.setBlock(spot, flower.defaultBlockState(), 2);
     }
 
     private static void placePlazaBench(ServerLevel level, Town town, int cx, int cz,
@@ -848,7 +856,9 @@ public final class TownStructures {
                 BlockState air = level.getBlockState(stand);
                 if (!air.isAir() && (air.is(Blocks.SHORT_GRASS) || air.is(Blocks.TALL_GRASS)
                         || air.is(Blocks.FERN) || air.is(Blocks.DEAD_BUSH)
-                        || air.is(Blocks.POPPY) || air.is(Blocks.DANDELION))) {
+                        || air.is(Blocks.POPPY) || air.is(Blocks.DANDELION)
+                        || air.is(Blocks.CORNFLOWER) || air.is(Blocks.AZURE_BLUET)
+                        || air.is(Blocks.OXEYE_DAISY))) {
                     level.setBlock(stand, Blocks.AIR.defaultBlockState(), 2);
                 }
             }
@@ -865,6 +875,16 @@ public final class TownStructures {
         placePlazaFlower(level, town, cx + 3, cz);
         placePlazaFlower(level, town, cx, cz - 3);
         placePlazaFlower(level, town, cx, cz + 3);
+        placePlazaFlower(level, town, cx - 3, cz - 2);
+        placePlazaFlower(level, town, cx + 3, cz + 2);
+        placePlazaFlower(level, town, cx - 2, cz + 3);
+        placePlazaFlower(level, town, cx + 2, cz - 3);
+
+        // Longer benches: a second seat beside each facing the plaza.
+        placePlazaBench(level, town, cx, cz, -2, -1, Direction.EAST);
+        placePlazaBench(level, town, cx, cz, 2, 1, Direction.WEST);
+        placePlazaBench(level, town, cx, cz, -1, -2, Direction.SOUTH);
+        placePlazaBench(level, town, cx, cz, 1, 2, Direction.NORTH);
 
         int[][] posts = {{-3, -3}, {-3, 3}, {3, -3}, {3, 3}};
         for (int[] post : posts) {
