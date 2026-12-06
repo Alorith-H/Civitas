@@ -14,6 +14,7 @@ import net.minecraft.world.level.block.FurnaceBlock;
 import net.minecraft.world.level.block.SmokerBlock;
 import net.minecraft.world.level.block.GrindstoneBlock;
 import net.minecraft.world.level.block.StonecutterBlock;
+import net.minecraft.world.level.block.LecternBlock;
 import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BedPart;
@@ -113,6 +114,11 @@ public final class TownStructures {
             state = grindstone.defaultBlockState()
                     .setValue(GrindstoneBlock.FACING, doorFacing(building.facing).getOpposite())
                     .setValue(GrindstoneBlock.FACE, net.minecraft.world.level.block.state.properties.AttachFace.FLOOR);
+        } else if (state.getBlock() instanceof LecternBlock lectern) {
+            state = lectern.defaultBlockState()
+                    .setValue(LecternBlock.FACING, doorFacing(building.facing).getOpposite())
+                    .setValue(LecternBlock.HAS_BOOK, false)
+                    .setValue(LecternBlock.POWERED, false);
         }
         return new BuildTarget(pos, state, step.requiredItem(), step.door());
     }

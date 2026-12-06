@@ -20,7 +20,8 @@
     "K": "minecraft:crafting_table",
     "M": "minecraft:campfire",
     "C": "civitas:town_core",
-    "R": "minecraft:white_carpet"
+    "R": "minecraft:white_carpet",
+    "T": "minecraft:lectern"
   },
   "layers": [
     [
@@ -37,7 +38,7 @@
     [
       "LBBBBBBBL",
       "B..RRR..B",
-      "B..RRR..B",
+      "B..TRR..B",
       "B..KRH..B",
       "B..RRR..B",
       "B..RRR..B",
@@ -133,7 +134,8 @@
     "minecraft:lantern": 2,
     "minecraft:crafting_table": 1,
     "minecraft:campfire": 1,
-    "minecraft:white_carpet": 18
+    "minecraft:white_carpet": 18,
+    "minecraft:lectern": 1
   },
   "housing": 0,
   "storage": false,
