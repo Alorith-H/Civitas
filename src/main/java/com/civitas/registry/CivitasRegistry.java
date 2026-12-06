@@ -6,6 +6,7 @@ import com.civitas.block.SiteFenceBlock;
 import com.civitas.block.TownCoreBlock;
 import com.civitas.entity.CitizenEntity;
 import com.civitas.entity.CitizenMenu;
+import com.civitas.entity.SiteFenceEntity;
 import com.civitas.item.CoinItem;
 import com.civitas.item.NoteItem;
 import com.civitas.item.TownCharterItem;
@@ -47,8 +48,9 @@ public final class CivitasRegistry {
     public static final DeferredBlock<SiteFenceBlock> SITE_FENCE = BLOCKS.register("site_fence",
             () -> new SiteFenceBlock(BlockBehaviour.Properties.of()
                     .mapColor(MapColor.COLOR_YELLOW)
-                    .strength(1.5F)
+                    .strength(0.2F)
                     .sound(SoundType.WOOD)
+                    .noCollission()
                     .noOcclusion()
                     .noLootTable()));
 
@@ -90,6 +92,14 @@ public final class CivitasRegistry {
                     .clientTrackingRange(10)
                     .updateInterval(3)
                     .build("civitas:citizen"));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<SiteFenceEntity>> SITE_FENCE_ENTITY =
+            ENTITIES.register("site_fence_mark", () -> EntityType.Builder
+                    .of(SiteFenceEntity::new, MobCategory.MISC)
+                    .sized(0.9F, 1.0F)
+                    .clientTrackingRange(96)
+                    .updateInterval(20)
+                    .build("civitas:site_fence_mark"));
 
     public static final DeferredHolder<CreativeModeTab, CreativeModeTab> TAB = TABS.register("civitas",
             () -> CreativeModeTab.builder(CreativeModeTab.Row.TOP, 0)

@@ -17,6 +17,7 @@ public final class ClientEvents {
 
     public static void registerRenderers(EntityRenderersEvent.RegisterRenderers event) {
         event.registerEntityRenderer(CivitasRegistry.CITIZEN.get(), CitizenRenderer::new);
+        event.registerEntityRenderer(CivitasRegistry.SITE_FENCE_ENTITY.get(), SiteFenceEntityRenderer::new);
     }
 
     /**

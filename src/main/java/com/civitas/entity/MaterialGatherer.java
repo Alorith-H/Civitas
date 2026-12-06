@@ -374,22 +374,13 @@ public final class MaterialGatherer {
                 if (!level.hasChunkAt(new BlockPos(x, origin.getY(), z))) {
                     continue;
                 }
-                int surface = TownStructures.surfaceY(level, x, z);
-                for (int y = surface + 6; y >= surface - 24 && y >= level.getMinBuildHeight(); y--) {
-                    BlockPos pos = new BlockPos(x, y, z);
-                    if (TownStructures.gatherForbidden(level, town, pos)) {
-                        continue;
-                    }
-                    BlockState state = level.getBlockState(pos);
-                    if (!matchesGatherBlock(state, spec, gatherId)) {
-                        continue;
-                    }
-                    double dist = pos.distSqr(origin);
+                BlockPos column = closestMatch(level, town, spec, gatherId, x, z, origin);
+                if (column != null) {
+                    double dist = column.distSqr(origin);
                     if (dist < bestDist) {
                         bestDist = dist;
-                        best = pos;
+                        best = column;
                     }
-                    break;
                 }
             }
         }
@@ -414,17 +405,37 @@ public final class MaterialGatherer {
         if (!level.hasChunkAt(new BlockPos(x, 64, z))) {
             return null;
         }
+        return closestMatch(level, town, spec, gatherId, x, z, new BlockPos(x, surfaceY(level, x, z), z));
+    }
+
+    private static int surfaceY(ServerLevel level, int x, int z) {
+        return TownStructures.surfaceY(level, x, z);
+    }
+
+    /** Nearest matching block in the column, not the highest one hidden in the canopy. */
+    private static BlockPos closestMatch(ServerLevel level, Town town, Spec spec, String gatherId,
+                                         int x, int z, BlockPos origin) {
+        if (!level.hasChunkAt(new BlockPos(x, 64, z))) {
+            return null;
+        }
         int surface = TownStructures.surfaceY(level, x, z);
+        BlockPos best = null;
+        double bestDist = Double.MAX_VALUE;
         for (int y = surface + 6; y >= surface - 24 && y >= level.getMinBuildHeight(); y--) {
             BlockPos pos = new BlockPos(x, y, z);
             if (TownStructures.gatherForbidden(level, town, pos)) {
                 continue;
             }
-            if (matchesGatherBlock(level.getBlockState(pos), spec, gatherId)) {
-                return pos;
+            if (!matchesGatherBlock(level.getBlockState(pos), spec, gatherId)) {
+                continue;
+            }
+            double dist = pos.distSqr(origin);
+            if (dist < bestDist) {
+                bestDist = dist;
+                best = pos;
             }
         }
-        return null;
+        return best;
     }
 
     public static boolean matchesGatherBlock(BlockState state, Spec spec, String wantedItemId) {

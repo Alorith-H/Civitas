@@ -122,11 +122,12 @@ public final class CitizenEntity extends PathfinderMob {
             }
             ItemStack stack = item.getItem();
             if (stack.isEmpty()) {
+                item.discard();
                 continue;
             }
-            ItemStack copy = stack.copy();
-            ItemStack leftover = addItem(copy);
-            int taken = copy.getCount() - (leftover.isEmpty() ? 0 : leftover.getCount());
+            int before = stack.getCount();
+            ItemStack leftover = addItem(stack);
+            int taken = before - (leftover.isEmpty() ? 0 : leftover.getCount());
             if (taken <= 0) {
                 continue;
             }
@@ -394,13 +395,12 @@ public final class CitizenEntity extends PathfinderMob {
         return inventory;
     }
 
+    /** @return what did not fit. The inserted part is only what the backpack actually kept. */
     public ItemStack addItem(ItemStack stack) {
-        if (stack.isEmpty()) {
+        if (stack == null || stack.isEmpty()) {
             return ItemStack.EMPTY;
         }
-        ItemStack copy = stack.copy();
-        inventory.addItem(copy);
-        return copy;
+        return inventory.addItem(stack.copy());
     }
 
     public int countItem(String itemId) {

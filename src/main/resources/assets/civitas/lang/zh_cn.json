@@ -12,5 +12,6 @@
   "item.civitas.note_20": "20元钞票",
   "item.civitas.note_100": "100元钞票",
   "item.civitas.town_core": "城镇核心",
-  "entity.civitas.citizen": "市民"
+  "entity.civitas.citizen": "市民",
+  "entity.civitas.site_fence_mark": "施工围栏"
 }

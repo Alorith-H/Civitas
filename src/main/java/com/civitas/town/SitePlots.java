@@ -209,6 +209,7 @@ public final class SitePlots {
                 }
             }
         }
+        discardHoarding(level, building);
     }
 
     /** Swap hoarding for the permanent plot edge. Safe on already-complete old towns. */
@@ -232,31 +233,81 @@ public final class SitePlots {
     private static void maintainHoarding(ServerLevel level, BuildingInstance building) {
         trimFenceColumns(level, building);
         boolean created = ensureRingPosts(level, building);
-        BlockState post = CivitasRegistry.SITE_FENCE.get().defaultBlockState();
         for (BlockPos pos : building.ringPosts) {
             if (!level.hasChunkAt(pos)) {
                 continue;
             }
+            if (level.getBlockState(pos).is(CivitasRegistry.SITE_FENCE.get())) {
+                level.setBlock(pos, Blocks.AIR.defaultBlockState(), 2);
+            }
             if (isEntrance(building, pos.getX(), pos.getZ())) {
-                if (level.getBlockState(pos).is(CivitasRegistry.SITE_FENCE.get())) {
-                    level.setBlock(pos, Blocks.AIR.defaultBlockState(), 2);
-                }
+                discardMark(level, pos);
                 continue;
             }
-            BlockState state = level.getBlockState(pos);
-            if (state.is(CivitasRegistry.SITE_FENCE.get())) {
-                continue;
-            }
-            if (columnHasFence(level, building, pos.getX(), pos.getZ())) {
-                continue;
-            }
-            if (state.isAir() || state.canBeReplaced() || state.is(Blocks.SHORT_GRASS)
-                    || state.is(Blocks.TALL_GRASS) || state.is(Blocks.FERN)) {
-                level.setBlock(pos, post, 2);
-            }
+            boolean north = hasPost(building, pos.north());
+            boolean east = hasPost(building, pos.east());
+            boolean south = hasPost(building, pos.south());
+            boolean west = hasPost(building, pos.west());
+            ensureMark(level, pos, north, east, south, west);
         }
         if (created) {
             TownManager.markDirty(level);
+        }
+    }
+
+    private static boolean hasPost(BuildingInstance building, BlockPos pos) {
+        for (BlockPos saved : building.ringPosts) {
+            if (saved.getX() == pos.getX() && saved.getZ() == pos.getZ() && saved.getY() == pos.getY()) {
+                return !isEntrance(building, pos.getX(), pos.getZ());
+            }
+        }
+        return false;
+    }
+
+    private static void ensureMark(ServerLevel level, BlockPos pos,
+                                   boolean north, boolean east, boolean south, boolean west) {
+        com.civitas.entity.SiteFenceEntity existing = findMark(level, pos);
+        if (existing == null) {
+            com.civitas.entity.SiteFenceEntity mark = new com.civitas.entity.SiteFenceEntity(
+                    CivitasRegistry.SITE_FENCE_ENTITY.get(), level);
+            mark.setPos(pos.getX() + 0.5D, pos.getY(), pos.getZ() + 0.5D);
+            mark.setConnections(north, east, south, west);
+            level.addFreshEntity(mark);
+            return;
+        }
+        existing.setConnections(north, east, south, west);
+        existing.setPos(pos.getX() + 0.5D, pos.getY(), pos.getZ() + 0.5D);
+    }
+
+    private static com.civitas.entity.SiteFenceEntity findMark(ServerLevel level, BlockPos pos) {
+        var box = new net.minecraft.world.phys.AABB(pos).inflate(0.1D);
+        com.civitas.entity.SiteFenceEntity kept = null;
+        for (com.civitas.entity.SiteFenceEntity mark : level.getEntitiesOfClass(
+                com.civitas.entity.SiteFenceEntity.class, box)) {
+            if (kept == null) {
+                kept = mark;
+            } else {
+                mark.discard();
+            }
+        }
+        return kept;
+    }
+
+    private static void discardMark(ServerLevel level, BlockPos pos) {
+        com.civitas.entity.SiteFenceEntity mark = findMark(level, pos);
+        if (mark != null) {
+            mark.discard();
+        }
+    }
+
+    private static void discardHoarding(ServerLevel level, BuildingInstance building) {
+        int[] size = building.footprint();
+        var box = new net.minecraft.world.phys.AABB(
+                building.originX - 2, building.originY - 8, building.originZ - 2,
+                building.originX + size[0] + 2, building.originY + 64, building.originZ + size[1] + 2);
+        for (com.civitas.entity.SiteFenceEntity mark : level.getEntitiesOfClass(
+                com.civitas.entity.SiteFenceEntity.class, box)) {
+            mark.discard();
         }
     }
 
@@ -310,27 +361,7 @@ public final class SitePlots {
                 }
                 int top = Math.max(TownStructures.surfaceY(level, x, z) + 4, building.originY + 48);
                 int bottom = Math.max(level.getMinBuildHeight(), Math.min(building.originY - 8, top - 80));
-                int keep = Integer.MAX_VALUE;
-                for (BlockPos saved : building.ringPosts) {
-                    if (saved.getX() == x && saved.getZ() == z) {
-                        keep = saved.getY();
-                        break;
-                    }
-                }
-                int lowest = Integer.MAX_VALUE;
-                for (int y = bottom; y <= top; y++) {
-                    if (level.getBlockState(new BlockPos(x, y, z)).is(CivitasRegistry.SITE_FENCE.get())) {
-                        lowest = y;
-                        break;
-                    }
-                }
-                if (keep == Integer.MAX_VALUE) {
-                    keep = lowest;
-                }
                 for (int y = top; y >= bottom; y--) {
-                    if (y == keep) {
-                        continue;
-                    }
                     BlockPos pos = new BlockPos(x, y, z);
                     if (level.getBlockState(pos).is(CivitasRegistry.SITE_FENCE.get())) {
                         level.setBlock(pos, Blocks.AIR.defaultBlockState(), 2);

@@ -19,6 +19,8 @@ public final class CitizenRecord {
     public int variant;
     /** Personal savings, counted in yuan notes. Not carried inventory. */
     public int savings;
+    /** True after opening funds were rolled. Missing on saves that were zeroed at founding. */
+    public boolean openingGranted;
     /** OWN = bought land home, RENT = inn lodging, empty = undecided. */
     public String tenure = "";
     /** Linked citizen (relative / friend / colleague). */
@@ -59,6 +61,7 @@ public final class CitizenRecord {
         tag.putBoolean("alive", alive);
         tag.putInt("variant", variant);
         tag.putInt("savings", Math.max(0, savings));
+        tag.putBoolean("openingGranted", openingGranted);
         tag.putString("tenure", tenure == null ? "" : tenure);
         if (relatedTo != null) {
             tag.putUUID("relatedTo", relatedTo);
@@ -80,6 +83,17 @@ public final class CitizenRecord {
         record.contribution = tag.getLong("contribution");
         record.alive = !tag.contains("alive") || tag.getBoolean("alive");
         record.savings = tag.getInt("savings");
+        if (tag.contains("openingGranted")) {
+            record.openingGranted = tag.getBoolean("openingGranted");
+        } else if (record.savings > 0 || record.contribution > 0 || record.homeId != null
+                || (record.tenure != null && !record.tenure.isEmpty())
+                || (record.activity != null && record.activity.contains("启动资金"))) {
+            record.openingGranted = true;
+        } else {
+            record.savings = TownEconomy.rollOpeningFunds();
+            record.openingGranted = true;
+            record.activity = "补发启动资金 " + record.savings + " 元";
+        }
         record.tenure = tag.contains("tenure") ? tag.getString("tenure") : "";
         record.relatedTo = tag.contains("relatedTo") ? tag.getUUID("relatedTo") : null;
         record.relation = tag.contains("relation") ? tag.getString("relation") : "";

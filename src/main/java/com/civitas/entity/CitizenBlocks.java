@@ -66,6 +66,39 @@ public final class CitizenBlocks {
         return false;
     }
 
+    /** A leaf on the way to {@code target}, close enough to chop. Logs stay the real target. */
+    public static BlockPos blockingLeaf(CitizenEntity citizen, BlockPos target) {
+        if (citizen == null || target == null || !(citizen.level() instanceof ServerLevel level)) {
+            return null;
+        }
+        Vec3 eye = citizen.getEyePosition();
+        Vec3 end = closestOnBlock(eye, target);
+        Vec3 delta = end.subtract(eye);
+        double length = delta.length();
+        if (length < 0.05D) {
+            return null;
+        }
+        Vec3 step = delta.scale(0.25D / length);
+        Vec3 at = eye;
+        BlockPos leaf = null;
+        for (double walked = 0.0D; walked < length; walked += 0.25D) {
+            BlockPos pos = BlockPos.containing(at);
+            if (pos.equals(target)) {
+                break;
+            }
+            BlockState state = level.getBlockState(pos);
+            if (state.is(net.minecraft.tags.BlockTags.LEAVES)) {
+                if (inReach(citizen, pos)) {
+                    leaf = pos;
+                }
+            } else if (!state.isAir() && !state.canBeReplaced() && state.blocksMotion()) {
+                return leaf;
+            }
+            at = at.add(step);
+        }
+        return leaf;
+    }
+
     /** Whether a citizen standing on {@code stand} could touch {@code block}. */
     public static boolean couldReach(BlockPos stand, BlockPos block) {
         if (stand == null || block == null) {
@@ -162,8 +195,12 @@ public final class CitizenBlocks {
             if (drop.isEmpty()) {
                 continue;
             }
+            ItemStack leftover = citizen.addItem(drop);
+            if (leftover.isEmpty()) {
+                continue;
+            }
             ItemEntity entity = new ItemEntity(level, pos.getX() + 0.5D, pos.getY() + 0.4D,
-                    pos.getZ() + 0.5D, drop);
+                    pos.getZ() + 0.5D, leftover);
             entity.setThrower(citizen);
             entity.setPickUpDelay(5);
             level.addFreshEntity(entity);

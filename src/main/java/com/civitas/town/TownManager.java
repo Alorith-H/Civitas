@@ -164,12 +164,16 @@ public final class TownManager {
         for (CitizenRecord record : town.aliveCitizens()) {
             record.homeId = null;
             record.tenure = "";
-            record.savings = 0;
+            record.openingGranted = true;
             CitizenEntity citizen = getCitizen(level, record.entityId);
             if (citizen != null) {
-                citizen.setSavings(0);
                 citizen.inventory().clearContent();
                 citizen.setMainHandItem(net.minecraft.world.item.ItemStack.EMPTY);
+                if (record.savings <= 0) {
+                    int opening = TownEconomy.rollOpeningFunds();
+                    record.savings = opening;
+                }
+                citizen.setSavings(record.savings);
             }
         }
 
@@ -812,6 +816,7 @@ public final class TownManager {
         record.satisfaction = 60;
         int openingYuan = TownEconomy.rollOpeningFunds();
         record.savings = openingYuan;
+        record.openingGranted = true;
         entity.setSavings(openingYuan);
         town.citizens.put(record.entityId, record);
         TownEconomy.assignHomeSmart(level, town, record);

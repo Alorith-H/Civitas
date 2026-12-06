@@ -122,6 +122,7 @@ public final class CitizenGoal extends Goal {
     private int searchRadius = 12;
     private int searchCursor;
     private int approachFails;
+    private BlockPos keptGather;
     private int targetMisses;
     private BlockPos approachBlockPos;
 
@@ -1742,10 +1743,23 @@ public final class CitizenGoal extends Goal {
                     return;
                 }
                 if (!CitizenBlocks.inReach(citizen, targetBlock)) {
-                    if (!approachBlock(level, targetBlock, State.MOVING_GATHER)) {
-                        giveUpStep(level, town, "这处资源够不到，换一个");
-                        targetBlock = null;
+                    BlockPos leaf = CitizenBlocks.blockingLeaf(citizen, targetBlock);
+                    if (leaf != null) {
+                        keptGather = targetBlock;
+                        beginBreak(level, leaf, false);
+                        citizen.setActivity("先清掉挡住的树叶");
+                        return;
                     }
+                    if (approachBlock(level, targetBlock, State.MOVING_GATHER)) {
+                        return;
+                    }
+                    if (approachFails <= 4) {
+                        trySidestep(level);
+                        citizen.setActivity("换个站位再砍");
+                        return;
+                    }
+                    giveUpStep(level, town, "这棵树换了几个站位还是够不到");
+                    targetBlock = null;
                     return;
                 }
                 if (spec.tool() == MaterialGatherer.ToolNeed.PICKAXE
@@ -3015,6 +3029,14 @@ public final class CitizenGoal extends Goal {
             return;
         }
         scaffoldCount = 0;
+        if (keptGather != null) {
+            targetBlock = keptGather;
+            keptGather = null;
+            state = State.MOVING_GATHER;
+            decisionCooldown = 0;
+            citizen.setActivity("树叶清开了，去砍树干");
+            return;
+        }
         if (before.is(net.minecraft.tags.BlockTags.LOGS)) {
             replantSapling(level, town, targetBlock, before);
         }
