@@ -1192,6 +1192,45 @@ public final class TownStructures {
         };
     }
 
+    /** Spruce crate / barrel pile beside the warehouse. */
+    public static void decorateWarehouseYard(ServerLevel level, Town town, BuildingInstance warehouse) {
+        BuildingType type = warehouse.type();
+        if (type == null) {
+            return;
+        }
+        int[] size = type.rotateSize(warehouse.facing);
+        Direction side = doorFacing(warehouse.facing).getClockWise();
+        int baseX = warehouse.originX + size[0] / 2 + side.getStepX() * (size[0] / 2 + 2);
+        int baseZ = warehouse.originZ + size[1] / 2 + side.getStepZ() * (size[1] / 2 + 2);
+        BlockState[] stack = {
+                Blocks.SPRUCE_PLANKS.defaultBlockState(),
+                Blocks.BARREL.defaultBlockState(),
+                Blocks.SPRUCE_PLANKS.defaultBlockState(),
+                Blocks.BARREL.defaultBlockState()
+        };
+        int i = 0;
+        for (int w = 0; w < 2; w++) {
+            for (int h = 0; h < 2 && i < stack.length; h++) {
+                int x = baseX + side.getClockWise().getStepX() * w;
+                int z = baseZ + side.getClockWise().getStepZ() * w;
+                if (!level.hasChunkAt(new BlockPos(x, warehouse.originY, z))) {
+                    continue;
+                }
+                int surface = surfaceY(level, x, z);
+                BlockPos pos = new BlockPos(x, surface + h, z);
+                if (containsWorldPosAny(town, pos) || containsWorldPosAny(town, pos.below())) {
+                    continue;
+                }
+                BlockState existing = level.getBlockState(pos);
+                if (!existing.isAir() && !existing.canBeReplaced()
+                        && !existing.is(Blocks.SHORT_GRASS) && !existing.is(Blocks.TALL_GRASS)) {
+                    continue;
+                }
+                level.setBlock(pos, stack[i++], 2);
+            }
+        }
+    }
+
     /** Hay-bale scarecrow beside the farm shed for a lived-in field look. */
     public static void decorateFarmYard(ServerLevel level, Town town, BuildingInstance farm) {
         BuildingType type = farm.type();

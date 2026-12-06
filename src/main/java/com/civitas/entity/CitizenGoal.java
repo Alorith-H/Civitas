@@ -990,6 +990,12 @@ public final class CitizenGoal extends Goal {
                 } else if (nearMarket(level, town)) {
                     citizen.setActivity("逛市场");
                     citizen.adjustSatisfaction(1);
+                } else if (nearPlayer(level)) {
+                    citizen.setActivity("向路人问好");
+                    citizen.adjustSatisfaction(1);
+                } else if (nearScarecrow(level)) {
+                    citizen.setActivity("看看稻草人");
+                    citizen.adjustSatisfaction(1);
                 } else {
                     citizen.setActivity(preferStreet(level, citizen.blockPosition()) ? "沿街散步" : "在城镇内闲逛");
                 }
@@ -1368,6 +1374,28 @@ public final class CitizenGoal extends Goal {
 
 
 
+
+
+    private boolean nearPlayer(ServerLevel level) {
+        return !level.getEntitiesOfClass(
+                net.minecraft.server.level.ServerPlayer.class,
+                citizen.getBoundingBox().inflate(4.0D),
+                player -> !player.isSpectator()).isEmpty();
+    }
+
+    private boolean nearScarecrow(ServerLevel level) {
+        BlockPos feet = citizen.blockPosition();
+        for (int dx = -3; dx <= 3; dx++) {
+            for (int dy = 0; dy <= 3; dy++) {
+                for (int dz = -3; dz <= 3; dz++) {
+                    if (level.getBlockState(feet.offset(dx, dy, dz)).is(Blocks.CARVED_PUMPKIN)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
 
     private boolean nearMarket(ServerLevel level, Town town) {
         BuildingInstance market = null;
