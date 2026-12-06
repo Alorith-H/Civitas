@@ -987,6 +987,9 @@ public final class CitizenGoal extends Goal {
                 } else if (nearLectern(level)) {
                     citizen.setActivity("查看告示");
                     citizen.adjustSatisfaction(1);
+                } else if (nearMarket(level, town)) {
+                    citizen.setActivity("逛市场");
+                    citizen.adjustSatisfaction(1);
                 } else {
                     citizen.setActivity(preferStreet(level, citizen.blockPosition()) ? "沿街散步" : "在城镇内闲逛");
                 }
@@ -1364,6 +1367,25 @@ public final class CitizenGoal extends Goal {
 
 
 
+
+
+    private boolean nearMarket(ServerLevel level, Town town) {
+        BuildingInstance market = null;
+        for (BuildingInstance building : town.buildings.values()) {
+            if (building.status != BuildingStatus.COMPLETE) {
+                continue;
+            }
+            BuildingType type = building.type();
+            if (type != null && type.id().getPath().equals("market")) {
+                market = building;
+                break;
+            }
+        }
+        if (market == null) {
+            return false;
+        }
+        return citizen.blockPosition().closerThan(market.corePos(), 6.0D);
+    }
 
     private boolean nearLectern(ServerLevel level) {
         BlockPos feet = citizen.blockPosition();

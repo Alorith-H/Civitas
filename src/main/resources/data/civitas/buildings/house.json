@@ -1,6 +1,6 @@
 {
   "name": "住宅",
-  "description": "平原村庄小屋。圆石地基、橡木墙柱、南门可进，北墙两张床，床前铺白地毯。东西向人字坡屋顶，脊上有圆石烟囱和营火。",
+  "description": "平原村庄小屋。圆石地基、橡木墙柱、南门可进，北墙两张床，床前铺白地毯，近门有箱子。东西向人字坡屋顶，脊上有圆石烟囱和营火。",
   "category": "housing",
   "priority": 90,
   "max_level": 3,
@@ -23,7 +23,8 @@
     "M": "minecraft:campfire",
     "C": "civitas:town_core",
     "F": "minecraft:flower_pot",
-    "R": "minecraft:white_carpet"
+    "R": "minecraft:white_carpet",
+    "X": "minecraft:chest"
   },
   "layers": [
     [
@@ -41,7 +42,7 @@
       "B.R.R.B",
       "B.RKR.B",
       "B.R.R.B",
-      "B.....B",
+      "B..X..B",
       "LBBOBBL"
     ],
     [
@@ -111,7 +112,8 @@
     "minecraft:lantern": 1,
     "minecraft:campfire": 1,
     "minecraft:flower_pot": 4,
-    "minecraft:white_carpet": 5
+    "minecraft:white_carpet": 5,
+    "minecraft:chest": 1
   },
   "housing": 2,
   "storage": false,

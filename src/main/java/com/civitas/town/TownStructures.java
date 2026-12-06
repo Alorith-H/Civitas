@@ -18,6 +18,7 @@ import net.minecraft.world.level.block.LecternBlock;
 import net.minecraft.world.level.block.LoomBlock;
 import net.minecraft.world.level.block.AnvilBlock;
 import net.minecraft.world.level.block.LadderBlock;
+import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BedPart;
@@ -133,6 +134,11 @@ public final class TownStructures {
             state = ladder.defaultBlockState()
                     .setValue(LadderBlock.FACING, doorFacing(building.facing))
                     .setValue(LadderBlock.WATERLOGGED, false);
+        } else if (state.getBlock() instanceof ChestBlock chest) {
+            state = chest.defaultBlockState()
+                    .setValue(ChestBlock.FACING, doorFacing(building.facing).getOpposite())
+                    .setValue(ChestBlock.TYPE, net.minecraft.world.level.block.state.properties.ChestType.SINGLE)
+                    .setValue(ChestBlock.WATERLOGGED, false);
         }
         return new BuildTarget(pos, state, step.requiredItem(), step.door());
     }
@@ -616,7 +622,7 @@ public final class TownStructures {
                     pavePathCell(level, town, x - 1, z);
                     pavePathCell(level, town, x + 1, z);
                 }
-                if (stepIndex > 0 && stepIndex % 8 == 0) {
+                if (stepIndex > 0 && stepIndex % 6 == 0) {
                     placeStreetLamp(level, town, x, z, dx >= dz);
                 }
                 if (x == x1 && z == z1) {
