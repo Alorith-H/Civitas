@@ -1,6 +1,6 @@
 {
   "name": "建造工棚",
-  "description": "工匠小屋。圆石地基、橡木墙柱，室内放工作台、切石机和木桶。人字坡屋顶带烟囱，南门可进。",
+  "description": "工匠小屋。圆石地基、橡木墙柱，室内放工作台、切石机、砂轮、铁砧和木桶。人字坡屋顶带烟囱，南门可进。",
   "category": "construction",
   "priority": 85,
   "max_level": 3,
@@ -22,7 +22,8 @@
     "H": "minecraft:lantern",
     "M": "minecraft:campfire",
     "C": "civitas:town_core",
-    "G": "minecraft:grindstone"
+    "G": "minecraft:grindstone",
+    "V": "minecraft:anvil"
   },
   "layers": [
     [
@@ -38,7 +39,7 @@
       "LBBBBBL",
       "B.U.K.B",
       "B..T..B",
-      "B..G..B",
+      "B.VG..B",
       "B.....B",
       "B.....B",
       "LBBOBBL"
@@ -101,7 +102,8 @@
     "minecraft:stonecutter": 1,
     "minecraft:lantern": 1,
     "minecraft:campfire": 1,
-    "minecraft:grindstone": 1
+    "minecraft:grindstone": 1,
+    "minecraft:anvil": 1
   },
   "housing": 0,
   "storage": false,

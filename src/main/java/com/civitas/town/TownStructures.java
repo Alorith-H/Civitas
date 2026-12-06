@@ -16,6 +16,8 @@ import net.minecraft.world.level.block.GrindstoneBlock;
 import net.minecraft.world.level.block.StonecutterBlock;
 import net.minecraft.world.level.block.LecternBlock;
 import net.minecraft.world.level.block.LoomBlock;
+import net.minecraft.world.level.block.AnvilBlock;
+import net.minecraft.world.level.block.LadderBlock;
 import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BedPart;
@@ -123,6 +125,14 @@ public final class TownStructures {
         } else if (state.getBlock() instanceof LoomBlock loom) {
             state = loom.defaultBlockState()
                     .setValue(LoomBlock.FACING, doorFacing(building.facing).getOpposite());
+        } else if (state.getBlock() instanceof AnvilBlock anvil) {
+            state = anvil.defaultBlockState()
+                    .setValue(AnvilBlock.FACING, doorFacing(building.facing).getOpposite());
+        } else if (state.getBlock() instanceof LadderBlock ladder) {
+            // Attach to the north wall in local blueprint space (back of building).
+            state = ladder.defaultBlockState()
+                    .setValue(LadderBlock.FACING, doorFacing(building.facing).getOpposite())
+                    .setValue(LadderBlock.WATERLOGGED, false);
         }
         return new BuildTarget(pos, state, step.requiredItem(), step.door());
     }
@@ -291,6 +301,28 @@ public final class TownStructures {
     }
 
     /** Foot block of a free bed inside a completed building, or null. */
+    public static BlockPos findLectern(ServerLevel level, BuildingInstance building) {
+        BuildingType type = building.type();
+        if (type == null) {
+            return null;
+        }
+        int[] size = type.rotateSize(building.facing);
+        for (int y = 0; y < type.sizeY(); y++) {
+            for (int z = 0; z < size[1]; z++) {
+                for (int x = 0; x < size[0]; x++) {
+                    BlockPos pos = new BlockPos(building.originX + x, building.originY + y, building.originZ + z);
+                    if (!level.isLoaded(pos)) {
+                        continue;
+                    }
+                    if (level.getBlockState(pos).getBlock() instanceof LecternBlock) {
+                        return pos;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
     public static BlockPos findFreeBed(ServerLevel level, BuildingInstance building) {
         BuildingType type = building.type();
         if (type == null) {

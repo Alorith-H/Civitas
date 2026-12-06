@@ -984,6 +984,9 @@ public final class CitizenGoal extends Goal {
                 if (restOnNearbyBench(level)) {
                     citizen.setActivity("坐在广场休息");
                     citizen.adjustSatisfaction(1);
+                } else if (nearLectern(level)) {
+                    citizen.setActivity("查看告示");
+                    citizen.adjustSatisfaction(1);
                 } else {
                     citizen.setActivity(preferStreet(level, citizen.blockPosition()) ? "沿街散步" : "在城镇内闲逛");
                 }
@@ -1361,6 +1364,21 @@ public final class CitizenGoal extends Goal {
 
 
 
+
+    private boolean nearLectern(ServerLevel level) {
+        BlockPos feet = citizen.blockPosition();
+        for (int dx = -2; dx <= 2; dx++) {
+            for (int dy = 0; dy <= 1; dy++) {
+                for (int dz = -2; dz <= 2; dz++) {
+                    if (level.getBlockState(feet.offset(dx, dy, dz)).getBlock() instanceof net.minecraft.world.level.block.LecternBlock) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
     private boolean restOnNearbyBench(ServerLevel level) {
         BlockPos feet = citizen.blockPosition();
         for (int dx = -1; dx <= 1; dx++) {
@@ -1388,6 +1406,19 @@ public final class CitizenGoal extends Goal {
     }
 
     private boolean startWander(ServerLevel level, Town town) {
+        if (random.nextInt(5) == 0) {
+            BuildingInstance hall = town.townHall();
+            if (hall != null && hall.status == BuildingStatus.COMPLETE) {
+                BlockPos lectern = TownStructures.findLectern(level, hall);
+                BlockPos stand = lectern != null
+                        ? findStandNear(level, lectern)
+                        : findStandNear(level, hall.corePos());
+                if (stand != null && startTravel(level, stand, State.MOVING_WANDER)) {
+                    citizen.setActivity(lectern != null ? "去大厅看告示" : "去大厅转转");
+                    return true;
+                }
+            }
+        }
         for (int attempt = 0; attempt < 10; attempt++) {
             int radius;
             double angle;
