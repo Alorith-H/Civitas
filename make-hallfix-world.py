@@ -1,38 +1,68 @@
 # -*- coding: utf-8 -*-
-"""Create run/saves/HallFix as a fresh noise world with the fixed seed."""
+"""Create run/saves/HallFix as an ore-bearing superflat (random seed)."""
 from __future__ import annotations
 
+import random
 import shutil
+import time
 from pathlib import Path
 
 import nbtlib
-from nbtlib import Byte, Int, Long, String
+from nbtlib import Byte, Compound, Int, List, Long, String
 
 SAVES = Path(__file__).resolve().parent / "run" / "saves"
 SEED_FILE = Path(__file__).resolve().parent / "FORCE_WORLD_SEED.txt"
 QUICKPLAY_FILE = Path(__file__).resolve().parent / "FORCE_QUICKPLAY_WORLD.txt"
-DEFAULT_SEED = 20060824
 WORLD_NAME = "HallFix"
 
+# Bottom → top. Ore seams so mining still yields coal/iron/copper/gold/redstone/lapis/diamond.
+ORE_FLAT_LAYERS: list[tuple[str, int]] = [
+    ("minecraft:bedrock", 1),
+    ("minecraft:deepslate", 6),
+    ("minecraft:deepslate_diamond_ore", 1),
+    ("minecraft:deepslate", 3),
+    ("minecraft:deepslate_lapis_ore", 1),
+    ("minecraft:deepslate", 3),
+    ("minecraft:deepslate_redstone_ore", 1),
+    ("minecraft:deepslate", 4),
+    ("minecraft:deepslate_gold_ore", 1),
+    ("minecraft:deepslate", 4),
+    ("minecraft:deepslate_copper_ore", 1),
+    ("minecraft:deepslate", 4),
+    ("minecraft:deepslate_iron_ore", 1),
+    ("minecraft:deepslate", 4),
+    ("minecraft:deepslate_coal_ore", 1),
+    ("minecraft:stone", 12),
+    ("minecraft:iron_ore", 1),
+    ("minecraft:stone", 4),
+    ("minecraft:coal_ore", 1),
+    ("minecraft:stone", 4),
+    ("minecraft:copper_ore", 1),
+    ("minecraft:stone", 4),
+    ("minecraft:gold_ore", 1),
+    ("minecraft:stone", 3),
+    ("minecraft:dirt", 3),
+    ("minecraft:grass_block", 1),
+]
 
-def read_seed() -> int:
-    if SEED_FILE.exists():
-        text = SEED_FILE.read_text(encoding="utf-8").strip()
-        if text:
-            return int(text)
-    return DEFAULT_SEED
+
+def surface_y() -> int:
+    return sum(height for _, height in ORE_FLAT_LAYERS)
 
 
 def main() -> None:
-    seed = read_seed()
-    src = SAVES / "TEST" / "level.dat"
+    src = SAVES / "CivitasWarm" / "level.dat"
     if not src.exists():
-        raise SystemExit(f"missing template level.dat: {src}")
+        src = SAVES / "TEST" / "level.dat"
+    if not src.exists():
+        raise SystemExit("missing template level.dat (CivitasWarm or TEST)")
+
     dest = SAVES / WORLD_NAME
     if dest.exists():
         shutil.rmtree(dest)
     dest.mkdir(parents=True)
 
+    seed = random.getrandbits(63)
     nbt = nbtlib.load(src)
     data = nbt["Data"]
     data["LevelName"] = String(WORLD_NAME)
@@ -46,23 +76,56 @@ def main() -> None:
     data["rainTime"] = Int(200000)
     data["thunderTime"] = Int(200000)
     data["clearWeatherTime"] = Int(200000)
-    data["WorldGenSettings"]["seed"] = Long(seed)
     data["SpawnX"] = Int(0)
-    data["SpawnY"] = Int(80)
+    data["SpawnY"] = Int(surface_y())
     data["SpawnZ"] = Int(0)
+    data["SpawnAngle"] = nbtlib.Float(0.0)
     if "Player" in data:
         del data["Player"]
+
+    layers = List[Compound](
+        tuple(
+            Compound({"block": String(block), "height": Int(height)})
+            for block, height in ORE_FLAT_LAYERS
+        )
+    )
+    flat_settings = Compound({
+        "biome": String("minecraft:plains"),
+        "features": Byte(0),
+        "lakes": Byte(0),
+        "layers": layers,
+        "structure_overrides": List[String](),
+    })
+    overworld = Compound({
+        "type": String("minecraft:overworld"),
+        "generator": Compound({
+            "type": String("minecraft:flat"),
+            "settings": flat_settings,
+        }),
+    })
+    wgs = data["WorldGenSettings"]
+    wgs["seed"] = Long(seed)
+    wgs["bonus_chest"] = Byte(0)
+    wgs["generate_features"] = Byte(0)
+    wgs["dimensions"]["minecraft:overworld"] = overworld
+
     nbt.save(dest / "level.dat")
     (dest / "DIM-1").mkdir(exist_ok=True)
     (dest / "DIM1").mkdir(exist_ok=True)
 
     QUICKPLAY_FILE.write_text(WORLD_NAME, encoding="utf-8")
-    SEED_FILE.write_text(str(seed), encoding="utf-8")
+    if SEED_FILE.exists():
+        SEED_FILE.unlink()
+
     check = nbtlib.load(dest / "level.dat")
+    gen = check["Data"]["WorldGenSettings"]["dimensions"]["minecraft:overworld"]["generator"]
     print("world", WORLD_NAME)
-    print("seed", int(check["Data"]["WorldGenSettings"]["seed"]))
-    print("generator", check["Data"]["WorldGenSettings"]["dimensions"]["minecraft:overworld"]["generator"]["type"])
+    print("seed", int(check["Data"]["WorldGenSettings"]["seed"]), "(random, not pinned)")
+    print("generator", gen["type"])
+    print("surface_y", surface_y())
+    print("ore_layers", len(ORE_FLAT_LAYERS))
     print("quickplay", QUICKPLAY_FILE.read_text(encoding="utf-8"))
+    print("created_at", time.strftime("%Y-%m-%d %H:%M:%S"))
 
 
 if __name__ == "__main__":
