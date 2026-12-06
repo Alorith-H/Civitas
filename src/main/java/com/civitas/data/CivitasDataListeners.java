@@ -56,12 +56,79 @@ public final class CivitasDataListeners {
                     Civitas.LOGGER.error("Failed to load building {}: {}", id, ex.toString());
                 }
             }
-            CivitasData.setBuildings(loaded);
+            // Preserve styled variants if Styles already applied (reload order-safe).
+            Map<ResourceLocation, BuildingType> merged = new LinkedHashMap<>();
+            for (Map.Entry<ResourceLocation, BuildingType> existing : CivitasData.buildingMap().entrySet()) {
+                if (existing.getKey().getPath().startsWith("styles/")) {
+                    merged.put(existing.getKey(), existing.getValue());
+                }
+            }
+            merged.putAll(loaded);
+            CivitasData.setBuildings(merged);
             Civitas.LOGGER.info(
-                    "Civitas blueprints: {} loaded, {} rejected by BlueprintValidator. "
+                    "Civitas blueprints: {} base loaded, {} rejected by BlueprintValidator. "
                             + "Auto-checks: size/rows/width, palette, doors, windows, lighting, "
                             + "interior path, stairs, roof, entrance blockage, era materials, upgrade plot.",
                     loaded.size(), failed);
+        }
+    }
+
+    /**
+     * Loads MineColonies-inspired style packs from {@code data/civitas/styles/...}.
+     * {@code pack.json} → metadata; other JSON → styled building blueprints.
+     */
+    public static final class Styles extends BaseListener {
+        public Styles() {
+            super("styles");
+        }
+
+        @Override
+        protected void load(Map<ResourceLocation, JsonElement> objects) {
+            Map<String, ColonyStylePack> packs = new LinkedHashMap<>();
+            Map<ResourceLocation, BuildingType> styled = new LinkedHashMap<>();
+            int failed = 0;
+            for (Map.Entry<ResourceLocation, JsonElement> entry : objects.entrySet()) {
+                String path = entry.getKey().getPath();
+                if (!entry.getValue().isJsonObject()) {
+                    continue;
+                }
+                JsonObject json = entry.getValue().getAsJsonObject();
+                int slash = path.indexOf('/');
+                if (slash <= 0) {
+                    continue;
+                }
+                String styleId = path.substring(0, slash);
+                String file = path.substring(slash + 1);
+                if ("pack".equals(file)) {
+                    packs.put(styleId, ColonyStylePack.parse(styleId, json));
+                    continue;
+                }
+                ResourceLocation id = ResourceLocation.fromNamespaceAndPath("civitas",
+                        "styles/" + styleId + "/" + file);
+                try {
+                    if (!json.has("layers")) {
+                        continue;
+                    }
+                    if (!json.has("kind")) {
+                        json.addProperty("kind", file);
+                    }
+                    styled.put(id, BuildingType.parse(id, json));
+                } catch (Exception ex) {
+                    failed++;
+                    Civitas.LOGGER.error("Failed to load style blueprint {}: {}", id, ex.toString());
+                }
+            }
+            Map<ResourceLocation, BuildingType> merged = new LinkedHashMap<>();
+            for (Map.Entry<ResourceLocation, BuildingType> existing : CivitasData.buildingMap().entrySet()) {
+                if (!existing.getKey().getPath().startsWith("styles/")) {
+                    merged.put(existing.getKey(), existing.getValue());
+                }
+            }
+            merged.putAll(styled);
+            CivitasData.setBuildings(merged);
+            CivitasData.setStylePacks(packs);
+            Civitas.LOGGER.info("Civitas style packs: {} packs, {} styled blueprints, {} failed",
+                    packs.size(), styled.size(), failed);
         }
     }
 

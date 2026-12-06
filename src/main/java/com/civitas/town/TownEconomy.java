@@ -356,16 +356,18 @@ public final class TownEconomy {
                 "house", "house_birch", "house_spruce", "house_stone", "house_family"
         };
         int bestScore = Integer.MAX_VALUE;
-        ResourceLocation best = ResourceLocation.fromNamespaceAndPath("civitas", "house");
+        BuildingType fallback = CivitasData.resolveBuilding(town, "house");
+        ResourceLocation best = fallback == null
+                ? ResourceLocation.fromNamespaceAndPath("civitas", "house") : fallback.id();
         for (String path : options) {
-            ResourceLocation id = ResourceLocation.fromNamespaceAndPath("civitas", path);
-            BuildingType type = CivitasData.buildingOrNull(id);
+            BuildingType type = CivitasData.resolveBuilding(town, path);
             if (type == null) {
                 continue;
             }
+            ResourceLocation id = type.id();
             int count = 0;
             for (BuildingInstance building : town.buildings.values()) {
-                if (id.equals(building.typeId)) {
+                if (BuildingType.isKind(building.typeId, path)) {
                     count++;
                 }
             }

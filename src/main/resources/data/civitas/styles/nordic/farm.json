@@ -1,0 +1,137 @@
+{
+  "name": "农田（北欧）",
+  "description": "【北欧云杉】北面麦田围着橡木栅栏（南侧有栅栏门），南面可进的橡木田棚。棚内有木桶、工作台、堆肥桶、炼药锅和窗台花盆，棚旁有干草垛。田棚人字坡带小烟囱。",
+  "category": "production",
+  "priority": 80,
+  "max_level": 3,
+  "size": [
+    11,
+    6,
+    9
+  ],
+  "palette": {
+    "A": "minecraft:stone_bricks",
+    "D": "minecraft:dirt",
+    "F": "minecraft:farmland",
+    "W": "minecraft:water",
+    "w": "minecraft:wheat",
+    "L": "minecraft:spruce_log",
+    "B": "minecraft:spruce_planks",
+    "P": "minecraft:glass_pane",
+    "S": "minecraft:spruce_stairs",
+    "O": "minecraft:spruce_door",
+    "U": "minecraft:barrel",
+    "K": "minecraft:crafting_table",
+    "H": "minecraft:soul_lantern",
+    "C": "civitas:town_core",
+    "M": "minecraft:campfire",
+    "G": "minecraft:spruce_fence",
+    "N": "minecraft:spruce_fence_gate",
+    "Q": "minecraft:composter",
+    "Y": "minecraft:hay_block",
+    "X": "minecraft:flower_pot",
+    "Z": "minecraft:cauldron"
+  },
+  "layers": [
+    [
+      "DDDDDDDDDDD",
+      "DFFFFFFFFFD",
+      "DFFFFFFFFFD",
+      "DFFFWFFFFFD",
+      "DFFFFFFFFFD",
+      "DYAAAAAAAYD",
+      "DDABBBBBADD",
+      "DDABBCBBADD",
+      "DDAAAAAAADD"
+    ],
+    [
+      "GGGGGGGGGGG",
+      "G.w.w.w.w.G",
+      "Gw.w.w.w.wG",
+      "G.w.w.w.w.G",
+      "G.w.N.w.w.G",
+      "..LBBBBBL..",
+      "..BUZQ.UB..",
+      "..B.....B..",
+      "..LBBOBBL.."
+    ],
+    [
+      "...........",
+      "...........",
+      "...........",
+      "...........",
+      "...........",
+      "..LBBBBBL..",
+      "..BPXHXPB..",
+      "..B.....B..",
+      "..LBP.PBL.."
+    ],
+    [
+      "...........",
+      "...........",
+      "...........",
+      "...........",
+      "...........",
+      "..SSSSSSS..",
+      "..LBBBBBL..",
+      "..LBBBBBL..",
+      "..SSSSSSS.."
+    ],
+    [
+      "...........",
+      "...........",
+      "...........",
+      "...........",
+      "...........",
+      "...........",
+      "..SSSSSSS..",
+      "..SSSASSS..",
+      "..........."
+    ],
+    [
+      "...........",
+      "...........",
+      "...........",
+      "...........",
+      "...........",
+      "...........",
+      "...........",
+      ".....M.....",
+      "..........."
+    ]
+  ],
+  "materials": {
+    "minecraft:dirt": 40,
+    "minecraft:water_bucket": 1,
+    "minecraft:wheat_seeds": 20,
+    "minecraft:stone_bricks": 16,
+    "minecraft:spruce_log": 18,
+    "minecraft:spruce_planks": 24,
+    "minecraft:glass_pane": 4,
+    "minecraft:spruce_stairs": 28,
+    "minecraft:spruce_door": 1,
+    "minecraft:barrel": 2,
+    "minecraft:crafting_table": 1,
+    "minecraft:soul_lantern": 1,
+    "minecraft:campfire": 1,
+    "minecraft:spruce_fence": 28,
+    "minecraft:spruce_fence_gate": 1,
+    "minecraft:composter": 1,
+    "minecraft:hay_block": 2,
+    "minecraft:flower_pot": 2,
+    "minecraft:cauldron": 1
+  },
+  "housing": 0,
+  "storage": false,
+  "food_source": true,
+  "jobs": {
+    "civitas:farmer": 2
+  },
+  "job_bonus_per_level": {
+    "civitas:farmer": 1
+  },
+  "era": "primitive",
+  "blueprint_version": 21,
+  "historical_value": 5,
+  "kind": "farm"
+}

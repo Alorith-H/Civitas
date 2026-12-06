@@ -19,8 +19,8 @@ public final class CityPlanner {
     private CityPlanner() {
     }
 
-    private static ResourceLocation id(String path) {
-        return ResourceLocation.fromNamespaceAndPath("civitas", path);
+    private static BuildingType resolve(Town town, String kind) {
+        return CivitasData.resolveBuilding(town, kind);
     }
 
     public static BuildingType nextNeed(ServerLevel level, Town town) {
@@ -38,65 +38,64 @@ public final class CityPlanner {
 
     private static BuildingType nextByEra(ServerLevel level, Town town, Era era) {
         return switch (era) {
-            // Builders first: without a hut (or hall starter slots) the crew sits unemployed.
-            case PRIMITIVE -> firstMissing(town, id("builder_hut"), id("warehouse"));
+            case PRIMITIVE -> firstMissing(town, "builder_hut", "warehouse");
             case TRADITIONAL -> {
-                BuildingType market = firstMissing(town, id("market"));
+                BuildingType market = firstMissing(town, "market");
                 if (market != null) {
                     yield market;
                 }
-                BuildingType hall = firstMissing(town, id("town_hall"));
+                BuildingType hall = firstMissing(town, "town_hall");
                 if (hall != null) {
                     yield hall;
                 }
-                yield firstMissing(town, id("inn"));
+                yield firstMissing(town, "inn");
             }
-            case INDUSTRIAL -> firstMissing(town, id("mine"), id("lumber_camp"), id("farm"));
+            case INDUSTRIAL -> firstMissing(town, "mine", "lumber_camp", "farm");
             case MODERN -> null;
         };
     }
 
     private static BuildingType nextCoreNeeds(ServerLevel level, Town town) {
         PlanningRules rules = CivitasData.rules();
-        if (town.firstCompleted(id("builder_hut")) == null
-                && !pendingOrBuilding(town, id("builder_hut"))) {
-            return CivitasData.buildingOrNull(id("builder_hut"));
+        if (town.firstCompletedKind("builder_hut") == null && !pendingOrBuilding(town, "builder_hut")) {
+            return resolve(town, "builder_hut");
         }
-        if (town.warehouse() == null && !pendingOrBuilding(town, id("warehouse"))) {
-            return CivitasData.buildingOrNull(id("warehouse"));
+        if (town.warehouse() == null && !pendingOrBuilding(town, "warehouse")) {
+            return resolve(town, "warehouse");
         }
         if (town.freeBeds() <= rules.housingBuffer()) {
             ResourceLocation housingId = TownEconomy.pickHousingType(town);
-            BuildingType housing = CivitasData.buildingOrNull(housingId);
+            String housingKind = BuildingType.kindOf(housingId);
+            BuildingType housing = resolve(town, housingKind);
             int cost = TownEconomy.landCost(housing);
-            if (housing != null && !pendingOrBuilding(town, housingId)
+            if (housing != null && !pendingOrBuilding(town, housingKind)
                     && !TownEconomy.pickLandBuyers(town, cost).isEmpty()) {
                 return housing;
             }
-            if (town.inn() == null && !pendingOrBuilding(town, id("inn"))) {
-                return CivitasData.buildingOrNull(id("inn"));
+            if (town.inn() == null && !pendingOrBuilding(town, "inn")) {
+                return resolve(town, "inn");
             }
         }
         if (foodCount(level, town) < Math.max(4, town.citizenCount() * rules.foodReservePerCitizen())
-                && !pendingOrBuilding(town, id("farm"))) {
-            return CivitasData.buildingOrNull(id("farm"));
+                && !pendingOrBuilding(town, "farm")) {
+            return resolve(town, "farm");
         }
-        if (town.mine() == null && !pendingOrBuilding(town, id("mine"))) {
-            return CivitasData.buildingOrNull(id("mine"));
+        if (town.mine() == null && !pendingOrBuilding(town, "mine")) {
+            return resolve(town, "mine");
         }
-        if (town.lumberCamp() == null && !pendingOrBuilding(town, id("lumber_camp"))) {
-            return CivitasData.buildingOrNull(id("lumber_camp"));
+        if (town.lumberCamp() == null && !pendingOrBuilding(town, "lumber_camp")) {
+            return resolve(town, "lumber_camp");
         }
-        if (town.market() == null && !pendingOrBuilding(town, id("market"))) {
-            return CivitasData.buildingOrNull(id("market"));
+        if (town.market() == null && !pendingOrBuilding(town, "market")) {
+            return resolve(town, "market");
         }
         return null;
     }
 
-    private static BuildingType firstMissing(Town town, ResourceLocation... typeIds) {
-        for (ResourceLocation typeId : typeIds) {
-            if (town.firstCompleted(typeId) == null && !pendingOrBuilding(town, typeId)) {
-                BuildingType type = CivitasData.buildingOrNull(typeId);
+    private static BuildingType firstMissing(Town town, String... kinds) {
+        for (String kind : kinds) {
+            if (town.firstCompletedKind(kind) == null && !pendingOrBuilding(town, kind)) {
+                BuildingType type = resolve(town, kind);
                 if (type != null && EraManager.categoryUnlocked(town, type.category())) {
                     return type;
                 }
@@ -105,22 +104,14 @@ public final class CityPlanner {
         return null;
     }
 
-    private static BuildingType firstMissing(Town town, ResourceLocation typeId) {
-        BuildingType type = CivitasData.buildingOrNull(typeId);
-        if (type != null && town.firstCompleted(typeId) == null && !pendingOrBuilding(town, typeId)) {
-            return type;
-        }
-        return null;
-    }
-
-    private static boolean pendingOrBuilding(Town town, ResourceLocation typeId) {
+    private static boolean pendingOrBuilding(Town town, String kind) {
         for (var proposal : town.proposals.values()) {
-            if (proposal.typeId.equals(typeId)) {
+            if (BuildingType.isKind(proposal.typeId, kind)) {
                 return true;
             }
         }
         for (BuildingInstance building : town.buildings.values()) {
-            if (building.typeId.equals(typeId) && building.status != BuildingStatus.COMPLETE) {
+            if (BuildingType.isKind(building.typeId, kind) && building.status != BuildingStatus.COMPLETE) {
                 return true;
             }
         }

@@ -30,6 +30,8 @@ import java.util.Set;
  */
 public final class BuildingType {
     private final ResourceLocation id;
+    /** Logical building kind (town_hall, builder_hut, …), shared across style packs. */
+    private final String kind;
     private final String name;
     private final String description;
     private final String category;
@@ -58,7 +60,7 @@ public final class BuildingType {
     private final Map<String, Integer> buildMaterials;
     private final List<BuildStep> buildSteps;
 
-    private BuildingType(ResourceLocation id, String name, String description, String category,
+    private BuildingType(ResourceLocation id, String kind, String name, String description, String category,
                          int sizeX, int sizeY, int sizeZ, int coreX, int coreY, int coreZ,
                          String[][] layers, Map<Character, BlockState> palette,
                          Map<String, Integer> materials, Map<ResourceLocation, Integer> jobs,
@@ -66,6 +68,7 @@ public final class BuildingType {
                          int maxLevel, Map<ResourceLocation, Integer> jobBonus, int housingPerLevel,
                          boolean lodging, Era era, int blueprintVersion, int historicalValue) {
         this.id = id;
+        this.kind = kind == null || kind.isBlank() ? kindOf(id) : kind;
         this.name = name;
         this.description = description;
         this.category = category;
@@ -95,10 +98,29 @@ public final class BuildingType {
         this.buildMaterials = collectBuildMaterials();
     }
 
+    /** Last path segment: {@code styles/medieval_oak/town_hall} → {@code town_hall}. */
+    public static String kindOf(ResourceLocation id) {
+        if (id == null) {
+            return "";
+        }
+        String path = id.getPath();
+        int slash = path.lastIndexOf('/');
+        return slash >= 0 ? path.substring(slash + 1) : path;
+    }
+
+    public static boolean sameKind(ResourceLocation a, ResourceLocation b) {
+        return kindOf(a).equals(kindOf(b));
+    }
+
+    public static boolean isKind(ResourceLocation id, String kind) {
+        return kind != null && kindOf(id).equals(kind);
+    }
+
     public static BuildingType parse(ResourceLocation id, JsonObject json) {
         String name = string(json, "name", id.getPath());
         String description = string(json, "description", "");
         String category = string(json, "category", "misc");
+        String kind = string(json, "kind", kindOf(id));
         int housing = integer(json, "housing", 0);
         int priority = integer(json, "priority", 50);
         boolean storage = bool(json, "storage", false);
@@ -221,7 +243,7 @@ public final class BuildingType {
             }
         }
 
-        BuildingType type = new BuildingType(id, name, description, category, sizeX, sizeY, sizeZ,
+        BuildingType type = new BuildingType(id, kind, name, description, category, sizeX, sizeY, sizeZ,
                 coreX, coreY, coreZ, rawLayers.toArray(new String[0][]), palette,
                 materials, jobs, housing, priority, storage, foodSource,
                 maxLevel, Collections.unmodifiableMap(jobBonus), housingPerLevel, lodging,
@@ -347,6 +369,10 @@ public final class BuildingType {
 
     public ResourceLocation id() {
         return id;
+    }
+
+    public String kind() {
+        return kind;
     }
 
     public String name() {

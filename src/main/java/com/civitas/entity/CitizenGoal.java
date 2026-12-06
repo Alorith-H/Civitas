@@ -684,13 +684,13 @@ public final class CitizenGoal extends Goal {
     }
 
     private static int constructionPriority(BuildingInstance building, java.util.UUID self) {
-        String path = building.typeId == null ? "" : building.typeId.getPath();
+        String kind = BuildingType.kindOf(building.typeId);
         int score = 0;
-        if ("builder_hut".equals(path)) {
+        if ("builder_hut".equals(kind)) {
             score += 1000;
-        } else if ("warehouse".equals(path)) {
+        } else if ("warehouse".equals(kind)) {
             score += 800;
-        } else if ("town_hall".equals(path)) {
+        } else if ("town_hall".equals(kind)) {
             score += 600;
         }
         if (building.status == BuildingStatus.CONSTRUCTION

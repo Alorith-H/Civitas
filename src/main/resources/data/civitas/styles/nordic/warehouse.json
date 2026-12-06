@@ -1,0 +1,147 @@
+{
+  "name": "仓库（北欧）",
+  "description": "【北欧云杉】云杉仓房：石砖基座、木柱框架、两侧成排箱子（非木桶）、挑檐屋顶与装卸雨棚。",
+  "category": "logistics",
+  "priority": 95,
+  "max_level": 3,
+  "size": [
+    11,
+    9,
+    9
+  ],
+  "palette": {
+    "A": "minecraft:stone_bricks",
+    "D": "minecraft:cobbled_deepslate",
+    "L": "minecraft:spruce_log",
+    "W": "minecraft:stripped_spruce_log",
+    "B": "minecraft:spruce_planks",
+    "P": "minecraft:glass_pane",
+    "S": "minecraft:spruce_stairs",
+    "V": "minecraft:spruce_slab",
+    "T": "minecraft:spruce_trapdoor",
+    "O": "minecraft:spruce_door",
+    "U": "minecraft:chest",
+    "K": "minecraft:crafting_table",
+    "H": "minecraft:soul_lantern",
+    "M": "minecraft:campfire",
+    "C": "civitas:town_core",
+    "R": "minecraft:brown_carpet",
+    "G": "minecraft:spruce_fence",
+    "J": "minecraft:spruce_stairs"
+  },
+  "layers": [
+    [
+      ".AAAAAAAAA.",
+      "ADAAAAAAADA",
+      "AAAAAAAAAAA",
+      "AAAAAAAAAAA",
+      "AAAAACAAAAA",
+      "AAAAAAAAAAA",
+      "AAAAAAAAAAA",
+      "ADAAAAAAADA",
+      "..JJJJJJJ.."
+    ],
+    [
+      "LWBWBWBWBWL",
+      "WBUURRRUUBW",
+      "BU.RRR.R.UB",
+      "BK.RRR.R.UB",
+      "BU.RRR.R.UB",
+      "BU.RRR.R.UB",
+      "BU.......UB",
+      "WBBBBB.BBBW",
+      "LWBWBBOBBWL"
+    ],
+    [
+      "LWBWBWBWBWL",
+      "WBBBBBBBBBW",
+      "BTP.....PTB",
+      "BP...H...PB",
+      "BTP.....PTB",
+      "BP.......PB",
+      "BTP.....PTB",
+      "WBBBBB.BBBW",
+      "LWBWB.BWBWL"
+    ],
+    [
+      "LWWWWWWWWWL",
+      "WBBBBBBBBBW",
+      "BP.......PB",
+      "B.........B",
+      "BP.......PB",
+      "B.........B",
+      "BP.......PB",
+      "WBBBBBBBBBW",
+      "LWWWWWWWWWL"
+    ],
+    [
+      "SWWWWWWWWWS",
+      "SLLLLLLLLLS",
+      "SLBBBBBBBLS",
+      "SLBBBBBBBLS",
+      "SLBBBABBBSL",
+      "SLBBBBBBBLS",
+      "SLBBBBBBBLS",
+      "SLLLLLLLLLS",
+      "SWWWWWWWWWS"
+    ],
+    [
+      "SSSSSSSSSSS",
+      "S.........S",
+      "S.WWWWWWW.S",
+      "S.WBBBBBW.S",
+      "S.WBBABBW.S",
+      "S.WBBBBBW.S",
+      "S.WWWWWWW.S",
+      "S.........S",
+      "SSSSSSSSSSS"
+    ],
+    [
+      "...........",
+      "SSSSSSSSSSS",
+      "S.........S",
+      "S.WWWWWWW.S",
+      "S.WWWAVWWS.",
+      "S.WWWWWWW.S",
+      "S.........S",
+      "SSSSSSSSSSS",
+      "..........."
+    ],
+    [
+      "...........",
+      "...........",
+      "SSSSSSSSSSS",
+      "SVVVVVVVVVS",
+      "SVVVAVVVVVS",
+      "SVVVVVVVVVS",
+      "SSSSSSSSSSS",
+      "...........",
+      "..........."
+    ],
+    [
+      "...........",
+      "...........",
+      "...........",
+      "...........",
+      ".....M.....",
+      "...........",
+      "...........",
+      "...........",
+      "..........."
+    ]
+  ],
+  "materials": {},
+  "housing": 0,
+  "storage": true,
+  "food_source": false,
+  "jobs": {
+    "civitas:hauler": 2
+  },
+  "job_bonus_per_level": {
+    "civitas:hauler": 1
+  },
+  "era": "primitive",
+  "blueprint_version": 21,
+  "historical_value": 5,
+  "kind": "warehouse"
+}

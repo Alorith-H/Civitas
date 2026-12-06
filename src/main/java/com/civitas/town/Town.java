@@ -55,6 +55,11 @@ public final class Town {
     public int treasuryYuan;
     /** Current city era (primitive → modern). Never force-replaces existing buildings. */
     public Era cityEra = Era.PRIMITIVE;
+    /**
+     * Colony style pack id (MineColonies-inspired), e.g. {@code medieval_oak}.
+     * Chooses which blueprint visuals to use for each building kind.
+     */
+    public String colonyStyle = "";
     /** Persisted districts for city evolution policies. */
     public final List<District> districts = new ArrayList<>();
 
@@ -67,6 +72,7 @@ public final class Town {
         this.radius = CivitasData.rules().territoryRadius();
         this.innNightlyRate = CivitasData.rules().innNightlyRateDefault();
         this.cityEra = Era.PRIMITIVE;
+        this.colonyStyle = CivitasData.defaultStyleId();
     }
 
     public void creditTreasury(int yuan) {
@@ -303,13 +309,23 @@ public final class Town {
 
     public List<BuildingInstance> completedOfType(ResourceLocation typeId) {
         List<BuildingInstance> result = new ArrayList<>();
+        String kind = BuildingType.kindOf(typeId);
         for (BuildingInstance building : buildings.values()) {
-            if (building.isOperational() && building.typeId.equals(typeId)) {
+            if (building.isOperational() && BuildingType.isKind(building.typeId, kind)) {
                 result.add(building);
             }
         }
         result.sort(Comparator.comparingLong(b -> b.createdTick));
         return result;
+    }
+
+    public BuildingInstance firstCompletedKind(String kind) {
+        for (BuildingInstance building : buildings.values()) {
+            if (building.isOperational() && BuildingType.isKind(building.typeId, kind)) {
+                return building;
+            }
+        }
+        return null;
     }
 
     public List<BuildingInstance> completedWithJob(String jobId) {
@@ -503,6 +519,7 @@ public final class Town {
         tag.putBoolean("stockMigrated", stockMigrated);
         tag.putInt("innNightlyRate", innNightlyRate);
         tag.putInt("treasuryYuan", Math.max(0, treasuryYuan));
+        tag.putString("colonyStyle", colonyStyle == null ? "" : colonyStyle);
         EraManager.saveTown(tag, this);
         DistrictManager.saveTown(tag, this);
 
@@ -554,6 +571,10 @@ public final class Town {
                 ? tag.getInt("innNightlyRate")
                 : CivitasData.rules().innNightlyRateDefault();
         town.treasuryYuan = Math.max(0, tag.getInt("treasuryYuan"));
+        town.colonyStyle = tag.contains("colonyStyle") ? tag.getString("colonyStyle") : CivitasData.defaultStyleId();
+        if (town.colonyStyle == null || town.colonyStyle.isBlank()) {
+            town.colonyStyle = CivitasData.defaultStyleId();
+        }
         EraManager.loadTown(tag, town);
         DistrictManager.loadTown(tag, town);
 

@@ -25,6 +25,16 @@ public final class CivitasCommands {
         dispatcher.register(Commands.literal("civitas")
                 .then(Commands.literal("found")
                         .requires(source -> source.hasPermission(2))
+                        .then(Commands.literal("style")
+                                .then(Commands.argument("style", StringArgumentType.word())
+                                        .then(Commands.argument("name", StringArgumentType.greedyString())
+                                                .executes(ctx -> {
+                                                    ServerPlayer player = ctx.getSource().getPlayerOrException();
+                                                    String style = StringArgumentType.getString(ctx, "style");
+                                                    String name = StringArgumentType.getString(ctx, "name");
+                                                    TownManager.foundTown(player, player.blockPosition(), name, style);
+                                                    return 1;
+                                                }))))
                         .then(Commands.argument("name", StringArgumentType.greedyString())
                                 .executes(ctx -> {
                                     ServerPlayer player = ctx.getSource().getPlayerOrException();
@@ -32,6 +42,22 @@ public final class CivitasCommands {
                                     TownManager.foundTown(player, player.blockPosition(), name);
                                     return 1;
                                 })))
+                .then(Commands.literal("styles")
+                        .executes(ctx -> {
+                            ServerPlayer player = ctx.getSource().getPlayerOrException();
+                            player.sendSystemMessage(Component.literal("§6=== 殖民地风格包 ==="));
+                            if (CivitasData.allStyles().isEmpty()) {
+                                player.sendSystemMessage(Component.literal("§e尚未加载风格包（检查 data/civitas/styles）。"));
+                                return 1;
+                            }
+                            for (var pack : CivitasData.allStyles()) {
+                                player.sendSystemMessage(Component.literal("§e" + pack.id() + " §f— " + pack.name()
+                                        + "§7：" + pack.description()));
+                            }
+                            player.sendSystemMessage(Component.literal(
+                                    "§7建城：§f/civitas found style <id> <城镇名> §7或 §f/civitas found <城镇名>§7（随机风格）"));
+                            return 1;
+                        }))
                 .then(Commands.literal("join")
                         .executes(ctx -> {
                             ServerPlayer player = ctx.getSource().getPlayerOrException();
@@ -65,7 +91,10 @@ public final class CivitasCommands {
                                     + "  仓库物品：" + TownManager.stockTotal(player.serverLevel(), town)
                                     + "  金库：" + town.treasuryYuan + "元"
                                     + "  自动审批：" + (town.autoApprove ? "开" : "关")));
-                            player.sendSystemMessage(Component.literal("§7时代："
+                            var stylePack = CivitasData.styleOrNull(town.colonyStyle);
+                            String styleLabel = stylePack == null ? town.colonyStyle : stylePack.name();
+                            player.sendSystemMessage(Component.literal("§7风格：§f" + styleLabel
+                                    + "§7（" + town.colonyStyle + "）  时代："
                                     + com.civitas.city.EraManager.getEra(town).display()
                                     + "  城区：" + town.districts.size()
                                     + "  建筑：" + town.buildings.size()

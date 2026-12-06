@@ -18,7 +18,7 @@ public final class BlueprintRegistry {
     }
 
     public static Collection<BuildingType> all() {
-        return CivitasData.allBuildings();
+        return CivitasData.canonicalBuildings();
     }
 
     public static List<BuildingType> filterByEra(Era era) {
@@ -26,7 +26,7 @@ public final class BlueprintRegistry {
         if (era == null) {
             return result;
         }
-        for (BuildingType type : CivitasData.allBuildings()) {
+        for (BuildingType type : CivitasData.canonicalBuildings()) {
             if (eraOf(type).rank() <= era.rank()) {
                 result.add(type);
             }
@@ -39,7 +39,7 @@ public final class BlueprintRegistry {
         if (category == null || category.isBlank()) {
             return result;
         }
-        for (BuildingType type : CivitasData.allBuildings()) {
+        for (BuildingType type : CivitasData.canonicalBuildings()) {
             if (category.equalsIgnoreCase(type.category())) {
                 result.add(type);
             }

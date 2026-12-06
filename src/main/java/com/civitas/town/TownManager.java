@@ -80,10 +80,14 @@ public final class TownManager {
     // ------------------------------------------------------------------
 
     public static boolean foundTown(ServerPlayer player, BlockPos clicked) {
-        return foundTown(player, clicked, null);
+        return foundTown(player, clicked, null, null);
     }
 
     public static boolean foundTown(ServerPlayer player, BlockPos clicked, String requestedName) {
+        return foundTown(player, clicked, requestedName, null);
+    }
+
+    public static boolean foundTown(ServerPlayer player, BlockPos clicked, String requestedName, String styleId) {
         ServerLevel level = player.serverLevel();
         TownSavedData data = TownSavedData.get(player.server);
         if (data.findTownOfPlayer(player.getUUID()) != null) {
@@ -96,7 +100,15 @@ public final class TownManager {
             msg(player, "§c这里离 “" + existing.name + "” 太近，请换一个地方奠基。");
             return false;
         }
-        BuildingType hall = CivitasData.buildingOrNull(id("town_hall"));
+        String chosenStyle = styleId;
+        if (chosenStyle == null || chosenStyle.isBlank()) {
+            chosenStyle = CivitasData.pickStyleId();
+        } else if (CivitasData.styleOrNull(chosenStyle) == null
+                && CivitasData.resolveBuilding(chosenStyle, "town_hall") == null) {
+            msg(player, "§c未知殖民地风格：" + chosenStyle + "。用 /civitas styles 查看。");
+            return false;
+        }
+        BuildingType hall = CivitasData.resolveBuilding(chosenStyle, "town_hall");
         if (hall == null) {
             msg(player, "§c建筑数据未加载（town_hall 缺失）。请检查数据包并重新加载世界。");
             return false;
@@ -110,6 +122,7 @@ public final class TownManager {
             townName = townName.substring(0, 32);
         }
         Town town = new Town(UUID.randomUUID(), townName, player.getUUID(), level.dimension(), center);
+        town.colonyStyle = chosenStyle == null ? "" : chosenStyle;
         PlanningRules rules = CivitasData.rules();
         town.radius = rules.territoryRadius();
         // Hall-only start: auto-approve so builders actually leave the hall and raise the town.
@@ -160,14 +173,17 @@ public final class TownManager {
         data.add(town);
         data.setDirty();
 
+        var stylePack = CivitasData.styleOrNull(town.colonyStyle);
+        String styleLabel = stylePack == null ? town.colonyStyle : stylePack.name();
         msg(player, "§a城镇 “" + town.name + "” 已奠基！");
+        msg(player, "§7殖民地风格：§f" + styleLabel + "§7（" + town.colonyStyle + "）");
         msg(player, "§7目前只有 §f市政厅§7。其余建筑由规划提案提出、市民自行建造（仿模拟殖民地）。");
         msg(player, "§7大厅位于 §f" + hallBuilding.corePos().getX() + ", "
                 + hallBuilding.corePos().getY() + ", " + hallBuilding.corePos().getZ()
                 + "§7。初始物资在大厅箱子里；金库为账面资金，不是实体钞票。");
         msg(player, "§7已生成 " + spawned + " 名起步市民。打开 §f/civitas gui §7审批提案。");
-        Civitas.LOGGER.info("Town {} founded at {} by {} (hall-only start)", town.name, center,
-                player.getName().getString());
+        Civitas.LOGGER.info("Town {} founded at {} by {} (hall-only start, style={})", town.name, center,
+                player.getName().getString(), town.colonyStyle);
         openOverview(player, town);
         return true;
     }
@@ -428,7 +444,7 @@ public final class TownManager {
 
 
     private static boolean placeStarterLayout(ServerLevel level, Town town) {
-        BuildingType hall = CivitasData.buildingOrNull(id("town_hall"));
+        BuildingType hall = CivitasData.resolveBuilding(town, "town_hall");
         if (hall == null) {
             return false;
         }
@@ -482,13 +498,13 @@ public final class TownManager {
             TownStructures.ensureLumberGrove(level, town, lumber);
         }
         for (BuildingInstance building : town.buildings.values()) {
-            if (building.typeId.equals(id("farm"))) {
+            if (BuildingType.isKind(building.typeId, "farm")) {
                 TownStructures.decorateFarmYard(level, town, building);
-            } else if (building.typeId.equals(id("market"))) {
+            } else if (BuildingType.isKind(building.typeId, "market")) {
                 TownStructures.decorateMarketYard(level, town, building);
-            } else if (building.typeId.equals(id("warehouse"))) {
+            } else if (BuildingType.isKind(building.typeId, "warehouse")) {
                 TownStructures.decorateWarehouseYard(level, town, building);
-            } else if (building.typeId.equals(id("builder_hut"))) {
+            } else if (BuildingType.isKind(building.typeId, "builder_hut")) {
                 TownStructures.decorateBuilderYard(level, town, building);
             } else if (building.type() != null && "housing".equals(building.type().category())) {
                 TownStructures.decorateHouseYard(level, town, building);
@@ -647,7 +663,7 @@ public final class TownManager {
     }
 
     private static boolean needsConstructionWorkers(Town town) {
-        if (town.firstCompleted(id("builder_hut")) == null) {
+        if (town.firstCompletedKind("builder_hut") == null) {
             return true;
         }
         for (Proposal proposal : town.proposals.values()) {
@@ -1312,19 +1328,20 @@ public final class TownManager {
         TownStorage.ensureContainers(level, town, building);
         TownStructures.clearDoorPorch(level, building);
         TownStructures.paveRoadToCenter(level, town, building);
-        if (building.typeId.equals(id("mine"))) {
+        if (BuildingType.isKind(building.typeId, "mine")) {
             TownStructures.prepareMine(level, town, building);
-        } else if (building.typeId.equals(id("lumber_camp"))) {
+        } else if (BuildingType.isKind(building.typeId, "lumber_camp")) {
             TownStructures.ensureLumberGrove(level, town, building);
-        } else if (building.typeId.equals(id("farm"))) {
+        } else if (BuildingType.isKind(building.typeId, "farm")) {
             TownStructures.decorateFarmYard(level, town, building);
-        } else if (building.typeId.equals(id("market"))) {
+        } else if (BuildingType.isKind(building.typeId, "market")) {
             TownStructures.decorateMarketYard(level, town, building);
-        } else if (building.typeId.equals(id("warehouse"))) {
+        } else if (BuildingType.isKind(building.typeId, "warehouse")) {
             TownStructures.decorateWarehouseYard(level, town, building);
-        } else if (building.typeId.equals(id("builder_hut"))) {
+        } else if (BuildingType.isKind(building.typeId, "builder_hut")) {
             TownStructures.decorateBuilderYard(level, town, building);
-        } else if (building.typeId.equals(id("house"))) {
+        } else if (BuildingType.isKind(building.typeId, "house")
+                || (building.type() != null && "housing".equals(building.type().category()))) {
             TownStructures.decorateHouseYard(level, town, building);
         }
         assignJobs(level, town);

@@ -1,0 +1,133 @@
+{
+  "name": "市场",
+  "description": "【中世纪橡木】白桦市集小屋。两侧木桶放真实商品，过道旁有楼梯柜台和织布机，窗台有花盆。人字坡屋顶带烟囱，南门与地面齐平。过道铺红地毯。",
+  "category": "commercial",
+  "priority": 82,
+  "max_level": 3,
+  "size": [
+    9,
+    7,
+    9
+  ],
+  "palette": {
+    "A": "minecraft:cobblestone",
+    "L": "minecraft:birch_log",
+    "B": "minecraft:birch_planks",
+    "P": "minecraft:glass_pane",
+    "S": "minecraft:birch_stairs",
+    "O": "minecraft:birch_door",
+    "U": "minecraft:barrel",
+    "H": "minecraft:lantern",
+    "M": "minecraft:campfire",
+    "C": "civitas:town_core",
+    "R": "minecraft:red_carpet",
+    "T": "minecraft:loom",
+    "F": "minecraft:flower_pot"
+  },
+  "layers": [
+    [
+      "AAAAAAAAA",
+      "ABBBBBBBA",
+      "ABBBBBBBA",
+      "ABBBBBBBA",
+      "ABBBBCBBA",
+      "ABBBBBBBA",
+      "ABBBBBBBA",
+      "ABBBBBBBA",
+      "AAAAAAAAA"
+    ],
+    [
+      "LBBBBBBBL",
+      "BUU...UUB",
+      "BF.RRR.FB",
+      "B..RRR..B",
+      "BS.RRR.SB",
+      "B..RRR..B",
+      "B..TRR..B",
+      "B.......B",
+      "LBBBOBBBL"
+    ],
+    [
+      "LBBBBBBBL",
+      "B.......B",
+      "BP.....PB",
+      "B.......B",
+      "BP.....PB",
+      "B.......B",
+      "BP.....PB",
+      "B.......B",
+      "LBP.P.PBL"
+    ],
+    [
+      "SSSSSSSSS",
+      "LBBBBBBBL",
+      "BBBBBBBBB",
+      "BBBBBBBBB",
+      "BBBBBBBBB",
+      "BBBBBBBBB",
+      "BBBBBBBBB",
+      "LBBBBBBBL",
+      "SSSSSSSSS"
+    ],
+    [
+      ".........",
+      "SSSSSSSSS",
+      "LBBBBBBBL",
+      "BBBBBBBBB",
+      "BBBBBBBBB",
+      "BBBBBBBBB",
+      "LBBBBBBBL",
+      "SSSSSSSSS",
+      "........."
+    ],
+    [
+      ".........",
+      ".........",
+      ".SSSSSSS.",
+      ".LBBBBBL.",
+      ".BBBABBB.",
+      ".LBBBBBL.",
+      ".SSSSSSS.",
+      ".........",
+      "........."
+    ],
+    [
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      "....M....",
+      ".........",
+      ".........",
+      ".........",
+      "........."
+    ]
+  ],
+  "materials": {
+    "minecraft:cobblestone": 32,
+    "minecraft:birch_log": 28,
+    "minecraft:birch_planks": 98,
+    "minecraft:glass_pane": 14,
+    "minecraft:birch_stairs": 52,
+    "minecraft:birch_door": 1,
+    "minecraft:barrel": 6,
+    "minecraft:lantern": 1,
+    "minecraft:campfire": 1,
+    "minecraft:red_carpet": 12,
+    "minecraft:flower_pot": 2,
+    "minecraft:loom": 1
+  },
+  "housing": 0,
+  "storage": false,
+  "food_source": false,
+  "jobs": {
+    "civitas:merchant": 1
+  },
+  "job_bonus_per_level": {
+    "civitas:merchant": 1
+  },
+  "era": "traditional",
+  "blueprint_version": 11,
+  "historical_value": 15,
+  "kind": "market"
+}

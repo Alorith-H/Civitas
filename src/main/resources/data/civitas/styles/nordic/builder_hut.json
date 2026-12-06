@@ -1,0 +1,123 @@
+{
+  "name": "建造工棚（北欧）",
+  "description": "【北欧云杉】工匠小屋。圆石地基、橡木墙柱，室内放工作台、切石机、砂轮、铁砧、工具箱和木桶。人字坡屋顶带烟囱，南门可进。",
+  "category": "construction",
+  "priority": 85,
+  "max_level": 3,
+  "size": [
+    7,
+    7,
+    7
+  ],
+  "palette": {
+    "A": "minecraft:stone_bricks",
+    "L": "minecraft:spruce_log",
+    "B": "minecraft:spruce_planks",
+    "P": "minecraft:glass_pane",
+    "S": "minecraft:spruce_stairs",
+    "O": "minecraft:spruce_door",
+    "U": "minecraft:barrel",
+    "K": "minecraft:crafting_table",
+    "T": "minecraft:stonecutter",
+    "H": "minecraft:soul_lantern",
+    "M": "minecraft:campfire",
+    "C": "civitas:town_core",
+    "G": "minecraft:grindstone",
+    "V": "minecraft:anvil",
+    "X": "minecraft:chest"
+  },
+  "layers": [
+    [
+      "AAAAAAA",
+      "ABBBBBA",
+      "ABBBBBA",
+      "ABBCBBA",
+      "ABBBBBA",
+      "ABBBBBA",
+      "AAAAAAA"
+    ],
+    [
+      "LBBBBBL",
+      "B.U.K.B",
+      "B..T..B",
+      "B.VG..B",
+      "B..X..B",
+      "B.....B",
+      "LBBOBBL"
+    ],
+    [
+      "LBBBBBL",
+      "B..H..B",
+      "BP...PB",
+      "B.....B",
+      "BP...PB",
+      "B.....B",
+      "LBP.PBL"
+    ],
+    [
+      "SSSSSSS",
+      "LBBBBBL",
+      "BBBBBBB",
+      "BBBBBBB",
+      "BBBBBBB",
+      "LBBBBBL",
+      "SSSSSSS"
+    ],
+    [
+      ".......",
+      "SSSSSSS",
+      "LBBBBBL",
+      "BBBBBBB",
+      "LBBBBBL",
+      "SSSSSSS",
+      "......."
+    ],
+    [
+      ".......",
+      ".......",
+      ".SSSSS.",
+      ".LBABL.",
+      ".SSSSS.",
+      ".......",
+      "......."
+    ],
+    [
+      ".......",
+      ".......",
+      ".......",
+      "...M...",
+      ".......",
+      ".......",
+      "......."
+    ]
+  ],
+  "materials": {
+    "minecraft:stone_bricks": 26,
+    "minecraft:spruce_log": 28,
+    "minecraft:spruce_planks": 58,
+    "minecraft:glass_pane": 8,
+    "minecraft:spruce_stairs": 38,
+    "minecraft:spruce_door": 1,
+    "minecraft:barrel": 1,
+    "minecraft:crafting_table": 1,
+    "minecraft:stonecutter": 1,
+    "minecraft:soul_lantern": 1,
+    "minecraft:campfire": 1,
+    "minecraft:grindstone": 1,
+    "minecraft:anvil": 1,
+    "minecraft:chest": 1
+  },
+  "housing": 0,
+  "storage": false,
+  "food_source": false,
+  "jobs": {
+    "civitas:builder": 1
+  },
+  "job_bonus_per_level": {
+    "civitas:builder": 1
+  },
+  "era": "primitive",
+  "blueprint_version": 21,
+  "historical_value": 5,
+  "kind": "builder_hut"
+}

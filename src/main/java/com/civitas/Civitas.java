@@ -63,7 +63,9 @@ public final class Civitas {
     }
 
     private static void addReloadListeners(AddReloadListenerEvent event) {
+        // Buildings first, then style overlays merge into the same registry.
         event.addListener(new CivitasDataListeners.Buildings());
+        event.addListener(new CivitasDataListeners.Styles());
         event.addListener(new CivitasDataListeners.Jobs());
         event.addListener(new CivitasDataListeners.Rules());
     }
