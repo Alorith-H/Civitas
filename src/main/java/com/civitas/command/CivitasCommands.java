@@ -298,6 +298,15 @@ public final class CivitasCommands {
                                     + " 元。用法：/civitas innrate <元>");
                             return 1;
                         }))
+                .then(Commands.literal("rank")
+                        .requires(source -> source.hasPermission(2))
+                        .then(Commands.argument("level", IntegerArgumentType.integer(1, 4))
+                                .executes(ctx -> rankBuildings(ctx.getSource(),
+                                        IntegerArgumentType.getInteger(ctx, "level"), false)))
+                        .then(Commands.literal("all")
+                                .then(Commands.argument("level", IntegerArgumentType.integer(1, 4))
+                                        .executes(ctx -> rankBuildings(ctx.getSource(),
+                                                IntegerArgumentType.getInteger(ctx, "level"), true)))))
                 .then(Commands.literal("upgrade")
                         .requires(source -> source.hasPermission(2))
                         .executes(ctx -> {
@@ -442,11 +451,24 @@ public final class CivitasCommands {
                             player.sendSystemMessage(Component.literal("§f/civitas work §7在建筑附近贡献一次工作"));
                             player.sendSystemMessage(Component.literal("§f/civitas propose <建筑> §7强制生成规划提案（权限 2）"));
                             player.sendSystemMessage(Component.literal("§f/civitas upgrade §7升级附近可升级建筑（权限 2）"));
+                            player.sendSystemMessage(Component.literal("§f/civitas rank <1-4> §7立刻把附近建筑换成该等级蓝图（权限 2）"));
+                            player.sendSystemMessage(Component.literal("§f/civitas rank all <1-4> §7立刻把全镇建筑换成该等级（权限 2）"));
                             player.sendSystemMessage(Component.literal("§f/civitas market buy|sell <物品> §7与市场按浮动价格交易"));
                             player.sendSystemMessage(Component.literal("§f/civitas hungry §7调试：让市民变饿（权限 2）"));
                             player.sendSystemMessage(Component.literal("§f/civitas abandon §7调试：移除当前城镇数据（权限 2）"));
                             return 1;
                         })));
+    }
+
+    private static int rankBuildings(CommandSourceStack source, int level, boolean all)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        ServerPlayer player = source.getPlayerOrException();
+        Town town = ownedTown(player);
+        if (town == null) {
+            TownManager.msg(player, "§c附近没有你的城镇。");
+            return 0;
+        }
+        return TownManager.rankBuildings(player, town, level, all);
     }
 
     private static int spawnCitizen(CommandSourceStack source, String job) throws com.mojang.brigadier.exceptions.CommandSyntaxException {

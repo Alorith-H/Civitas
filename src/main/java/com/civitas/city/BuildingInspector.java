@@ -69,8 +69,8 @@ public final class BuildingInspector {
             score += 30;
         }
         int placed = 0;
-        int expected = type.buildSteps().size();
-        for (BuildingType.BuildStep step : type.buildSteps()) {
+        int expected = type.buildSteps(building.level).size();
+        for (BuildingType.BuildStep step : type.buildSteps(building.level)) {
             BlockPos pos = worldPos(building, step.x(), step.y(), step.z());
             if (!level.hasChunkAt(pos)) {
                 continue;
@@ -96,7 +96,7 @@ public final class BuildingInspector {
         if (type == null) {
             return true;
         }
-        for (BuildingType.BuildStep step : type.buildSteps()) {
+        for (BuildingType.BuildStep step : type.buildSteps(building.level)) {
             if (!step.door()) {
                 continue;
             }

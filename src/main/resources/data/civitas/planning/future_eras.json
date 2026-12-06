@@ -1,0 +1,15 @@
+{
+  "note": "工业时代和现代时代本轮只有接口，没有蓝图。文件按时代 × 等级补进 eras/<era>/<kind>.json 后，城镇会优先加载它们。",
+  "eras": [
+    {
+      "era": "industrial",
+      "materials": "红砖、铁、大窗、烟囱、平缓屋顶、多层",
+      "kinds": ["town_hall", "house", "house_family", "warehouse", "builder_hut", "farm", "mine", "lumber_camp", "inn", "market"]
+    },
+    {
+      "era": "modern",
+      "materials": "混凝土、玻璃、平顶、大体量",
+      "kinds": ["town_hall", "house", "house_family", "warehouse", "builder_hut", "farm", "mine", "lumber_camp", "inn", "market"]
+    }
+  ]
+}

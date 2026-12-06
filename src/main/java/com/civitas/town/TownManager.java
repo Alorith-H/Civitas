@@ -577,7 +577,7 @@ public final class TownManager {
             }
         }
         for (BuildingInstance building : new java.util.ArrayList<>(town.buildings.values())) {
-            TownStructures.clearSite(level, building);
+            TownStructures.clearSite(level, building, true);
             level.setBlockAndUpdate(building.corePos(), Blocks.AIR.defaultBlockState());
         }
         town.buildings.clear();
@@ -2144,6 +2144,48 @@ public final class TownManager {
         markDirty(player.serverLevel());
         msg(player, "§a旅馆每晚房价已设为 " + town.innNightlyRate + " 元。");
         notifyTown(player.serverLevel(), town, "§e市长调整旅馆房价为每晚 " + town.innNightlyRate + " 元。");
+    }
+
+    /** Instantly rebuild the nearest building, or every building, at an authored level. */
+    public static int rankBuildings(ServerPlayer player, Town town, int level, boolean all) {
+        if (!town.isManager(player.getUUID()) && !player.hasPermissions(2)) {
+            msg(player, "§c只有创始人、官员或管理员可以切换建筑等级。");
+            return 0;
+        }
+        int requested = Math.max(1, Math.min(4, level));
+        if (all) {
+            int applied = 0;
+            for (BuildingInstance building : town.buildings.values()) {
+                if (building.type() == null) {
+                    continue;
+                }
+                TownStructures.applyAuthoredLevel(player.serverLevel(), building, requested);
+                applied++;
+            }
+            markDirty(player.serverLevel());
+            msg(player, "§a已把 " + applied + " 栋建筑换成 " + requested + " 级蓝图。");
+            return applied;
+        }
+        BuildingInstance best = null;
+        double bestDistance = 48.0D * 48.0D;
+        for (BuildingInstance building : town.buildings.values()) {
+            if (building.type() == null) {
+                continue;
+            }
+            double distance = player.distanceToSqr(Vec3.atCenterOf(building.corePos()));
+            if (distance <= bestDistance) {
+                bestDistance = distance;
+                best = building;
+            }
+        }
+        if (best == null) {
+            msg(player, "§e附近 48 格内没有建筑。");
+            return 0;
+        }
+        TownStructures.applyAuthoredLevel(player.serverLevel(), best, requested);
+        markDirty(player.serverLevel());
+        msg(player, "§a" + best.typeName() + " 已换成 " + best.level + " 级蓝图。");
+        return 1;
     }
 
     public static void upgradeNearest(ServerPlayer player, Town town, ServerLevel level) {

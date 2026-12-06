@@ -59,6 +59,9 @@ public final class BuildingType {
     private final List<BlockPos> containerPositions;
     private final Map<String, Integer> buildMaterials;
     private final List<BuildStep> buildSteps;
+    /** Index 0 is level 1. Empty means the primary layers are the only level. */
+    private List<String[][]> levelLayers = List.of();
+    private List<List<BuildStep>> levelSteps = List.of();
 
     private BuildingType(ResourceLocation id, String kind, String name, String description, String category,
                          int sizeX, int sizeY, int sizeZ, int coreX, int coreY, int coreZ,
@@ -117,6 +120,40 @@ public final class BuildingType {
     }
 
     public static BuildingType parse(ResourceLocation id, JsonObject json) {
+        JsonArray staged = json.getAsJsonArray("level_layers");
+        if (staged == null || staged.size() <= 1) {
+            return parseSingle(id, json);
+        }
+        JsonObject first = json.deepCopy();
+        first.remove("level_layers");
+        first.add("layers", staged.get(0));
+        BuildingType primary = parseSingle(id, first);
+        List<String[][]> grids = new ArrayList<>();
+        List<List<BuildStep>> steps = new ArrayList<>();
+        grids.add(primary.layers);
+        steps.add(primary.buildSteps);
+        for (int i = 1; i < staged.size(); i++) {
+            JsonObject copy = json.deepCopy();
+            copy.remove("level_layers");
+            copy.add("layers", staged.get(i));
+            ResourceLocation childId = ResourceLocation.fromNamespaceAndPath(
+                    id.getNamespace(), id.getPath() + "_level" + (i + 1));
+            BuildingType extra = parseSingle(childId, copy);
+            if (extra.sizeX != primary.sizeX || extra.sizeY != primary.sizeY || extra.sizeZ != primary.sizeZ) {
+                throw new IllegalArgumentException("level " + (i + 1) + " size differs from level 1");
+            }
+            if (extra.coreX != primary.coreX || extra.coreY != primary.coreY || extra.coreZ != primary.coreZ) {
+                throw new IllegalArgumentException("level " + (i + 1) + " moves the core");
+            }
+            grids.add(extra.layers);
+            steps.add(extra.buildSteps);
+        }
+        primary.levelLayers = List.copyOf(grids);
+        primary.levelSteps = List.copyOf(steps);
+        return primary;
+    }
+
+    private static BuildingType parseSingle(ResourceLocation id, JsonObject json) {
         String name = string(json, "name", id.getPath());
         String description = string(json, "description", "");
         String category = string(json, "category", "misc");
@@ -492,7 +529,20 @@ public final class BuildingType {
     }
 
     public List<BuildStep> buildSteps() {
-        return buildSteps;
+        return buildSteps(1);
+    }
+
+    /** Level is 1-based. Missing higher levels fall back to the top authored level. */
+    public List<BuildStep> buildSteps(int level) {
+        if (levelSteps.isEmpty()) {
+            return buildSteps;
+        }
+        int index = Math.max(0, Math.min(levelSteps.size() - 1, level - 1));
+        return levelSteps.get(index);
+    }
+
+    public int authoredLevels() {
+        return levelSteps.isEmpty() ? 1 : levelSteps.size();
     }
 
     public String[][] layers() {
@@ -504,10 +554,22 @@ public final class BuildingType {
     }
 
     public BlockState stateAt(int x, int y, int z) {
+        return stateAt(1, x, y, z);
+    }
+
+    public BlockState stateAt(int level, int x, int y, int z) {
         if (x < 0 || x >= sizeX || y < 0 || y >= sizeY || z < 0 || z >= sizeZ) {
             return Blocks.AIR.defaultBlockState();
         }
-        char ch = layers[y][z].charAt(x);
+        String[][] grid = layers;
+        if (!levelLayers.isEmpty()) {
+            int index = Math.max(0, Math.min(levelLayers.size() - 1, level - 1));
+            grid = levelLayers.get(index);
+        }
+        if (y >= grid.length || z >= grid[y].length || x >= grid[y][z].length()) {
+            return Blocks.AIR.defaultBlockState();
+        }
+        char ch = grid[y][z].charAt(x);
         if (ch == 'C') {
             return CivitasRegistry.TOWN_CORE.get().defaultBlockState();
         }

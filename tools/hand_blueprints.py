@@ -89,6 +89,10 @@ SHARED = {
     "5": "minecraft:grindstone",
     "6": "minecraft:smoker",
     "7": "minecraft:loom",
+    "8": "minecraft:bricks",
+    "9": "minecraft:dirt",
+    "g": "minecraft:grass_block",
+    "~": "minecraft:water",
 }
 
 
@@ -840,12 +844,15 @@ def lumber():
     return g
 
 
-def emit(kind, name, desc, category, grid, extra, palette_name, out: Path):
+def emit(kind, name, desc, category, grid, extra, palette_name, out: Path, levels=None, era=None):
+    levels = levels or [grid]
+    era_name = era or extra.get("era", "primitive")
     pal = dict(PALETTES[palette_name])
     used = set()
-    for layer in grid.g:
-        for row in layer:
-            used.update(ch for ch in row if ch != ".")
+    for level_grid in levels:
+        for layer in level_grid.g:
+            for row in layer:
+                used.update(ch for ch in row if ch != ".")
     palette = {}
     for ch in sorted(used):
         if ch in pal:
@@ -860,18 +867,21 @@ def emit(kind, name, desc, category, grid, extra, palette_name, out: Path):
         "description": desc,
         "category": category,
         "priority": extra.get("priority", 50),
-        "max_level": 1,
-        "size": [grid.sx, grid.sy, grid.sz],
+        "max_level": 4,
+        "level": 1,
+        "size": [levels[0].sx, levels[0].sy, levels[0].sz],
         "palette": palette,
-        "layers": grid.rows(),
+        "layers": levels[0].rows(),
+        "level_layers": [level_grid.rows() for level_grid in levels],
+        "level_meta": [{"level": i + 1, "era": era_name} for i in range(len(levels))],
         "materials": {},
         "housing": extra.get("housing", 0),
         "storage": extra.get("storage", False),
         "food_source": extra.get("food_source", False),
         "jobs": extra.get("jobs", {}),
         "job_bonus_per_level": extra.get("bonus", {}),
-        "era": extra.get("era", "primitive"),
-        "blueprint_version": 16,
+        "era": era_name,
+        "blueprint_version": 17,
         "historical_value": extra.get("history", 5),
         "kind": kind,
     }
@@ -886,7 +896,7 @@ def emit(kind, name, desc, category, grid, extra, palette_name, out: Path):
 SPECS = {
     "town_hall": (
         "城镇大厅",
-        "T 形公所：中厅、东厢房、西北钟楼和南门廊。石基、木柱、人字坡，门廊对着主街。",
+        "占地按最高等级预留。1 级只是居中的小厅；4 级展开钟楼、台阶、广场和花园。",
         "civic",
         town_hall,
         {"priority": 100, "storage": True, "jobs": {"civitas:builder": 2, "civitas:hauler": 1},
@@ -961,7 +971,7 @@ SPECS = {
 }
 
 
-POT_OK = set("ABLUWZ")
+POT_OK = set("ABLUWZ89g")
 LANTERN_OK = set("ABLUWZGJS")
 CEILING = POT_OK | set("SV")
 FRAME = set("ABLTPL")
@@ -1083,13 +1093,13 @@ def _door_columns(g: Grid):
 
 
 def _floor_ok(ch: str) -> bool:
-    return ch not in ".RPGHNT" and ch != "O"
+    return ch not in ".RPGHNT~" and ch != "O"
 
 
 def add_interior_lights(g: Grid):
     """Hang a lantern under the ceiling of every enclosed room until the floor is light 8."""
     doors = _door_columns(g)
-    for _ in range(16):
+    for _ in range(48):
         light = _light(g)
         dark = None
         worst = 99
@@ -1109,16 +1119,20 @@ def add_interior_lights(g: Grid):
             return
         x, y, z = dark
         placed = False
-        if (x, z) not in doors and y + 1 < g.sy and g.g[y + 1][z][x] == ".":
-            above = g.g[y + 2][z][x] if y + 2 < g.sy else "."
-            if above in CEILING:
-                g.set(x, y + 1, z, "H")
-                placed = True
+        # Hang just under the ceiling so at least two blocks stay walkable.
+        ceil = None
+        for cy in range(y, g.sy):
+            if g.g[cy][z][x] not in ".RPHNG":
+                ceil = cy
+                break
+        if (x, z) not in doors and ceil is not None and ceil - 1 >= y + 2 and g.g[ceil - 1][z][x] in ".R":
+            g.set(x, ceil - 1, z, "H")
+            placed = True
         if not placed:
             g.set(x, y, z, "H")
 
 
-FULL = set("ABLUWFQZK6")
+FULL = set("ABLUWFQZK689g")
 PARTIAL = set("TSJV")
 
 
@@ -1283,7 +1297,99 @@ def pane_problems(kind: str, g: Grid):
     return problems
 
 
+def _clearance_targets(g: Grid):
+    """Lowest ceiling that leaves an interior room with fewer than 3 air blocks."""
+    found = None
+    for y in range(1, g.sy):
+        outside = _outside(g, y)
+        for z in range(g.sz):
+            for x in range(g.sx):
+                if outside[x][z] or g.g[y][z][x] not in ". ":
+                    continue
+                if not _floor_ok(g.g[y - 1][z][x]):
+                    continue
+                gap = 0
+                ceil = None
+                for cy in range(y, g.sy):
+                    if g.g[cy][z][x] in ". ":
+                        gap += 1
+                    else:
+                        ceil = cy
+                        break
+                if ceil is None or gap >= 3:
+                    continue
+                if gap <= 1 and g.g[ceil][z][x] == "S":
+                    continue
+                if found is None or ceil < found:
+                    found = ceil
+    return found
+
+
+def ensure_headroom(g: Grid):
+    """Insert wall courses until every interior room has three blocks of air."""
+    for _ in range(8):
+        ceil = _clearance_targets(g)
+        if ceil is None:
+            return
+        grown = Grid(g.sx, g.sz, g.sy + 1)
+        for y in range(ceil):
+            for z in range(g.sz):
+                for x in range(g.sx):
+                    grown.g[y][z][x] = g.g[y][z][x]
+        door_cols = _door_columns(g)
+        for z in range(g.sz):
+            for x in range(g.sx):
+                below = g.g[ceil - 1][z][x] if ceil else "."
+                if (x, z) in door_cols or below in ".R O":
+                    ch = "."
+                elif below == "P":
+                    ch = "B"
+                elif below in FULL:
+                    ch = below
+                else:
+                    ch = "."
+                grown.g[ceil][z][x] = ch
+        for y in range(ceil, g.sy):
+            for z in range(g.sz):
+                for x in range(g.sx):
+                    grown.g[y + 1][z][x] = g.g[y][z][x]
+        g.g = grown.g
+        g.sy = grown.sy
+
+
+def headroom_problems(kind: str, g: Grid):
+    """Room span is at least 3. A hanging lantern still leaves 2 walkable blocks."""
+    problems = []
+    for y in range(1, g.sy):
+        outside = _outside(g, y)
+        for z in range(g.sz):
+            for x in range(g.sx):
+                if outside[x][z] or g.g[y][z][x] not in ". ":
+                    continue
+                if not _floor_ok(g.g[y - 1][z][x]):
+                    continue
+                span = 0
+                walk = 0
+                for cy in range(y, g.sy):
+                    ch = g.g[cy][z][x]
+                    if ch == "H":
+                        if walk < 2 and len(problems) < 12:
+                            problems.append(f"{kind} lantern leaves {walk} walkable at {x},{cy},{z}")
+                        span += 1
+                    elif ch in ". R":
+                        span += 1
+                        walk += 1
+                    elif ch in "PNG":
+                        span += 1
+                    else:
+                        if span < 3 and not (span <= 1 and ch == "S") and len(problems) < 12:
+                            problems.append(f"{kind} headroom {span} at {x},{y},{z}")
+                        break
+    return problems
+
+
 def furnish(g: Grid):
+    ensure_headroom(g)
     close_and_widen_windows(g)
     frame_windows(g)
     seat_decorations(g)
@@ -1325,40 +1431,75 @@ def audit(kind, grid: Grid):
         print(f"  warn {kind}: {stairs_buried} stairs have a block above them")
 
 
+def _packs(kind, factory, native_era):
+    """Native era plus the other open era, four levels each, same footprint."""
+    import era_levels
+
+    packs = {}
+    for era in ("primitive", "traditional"):
+        if kind == "town_hall":
+            grids = era_levels.hall_levels(era)
+        else:
+            base = factory()
+            furnish(base)
+            grids = era_levels.evolve(base)
+            for index, grid in enumerate(grids, start=1):
+                era_levels.skin(grid, era, index)
+        for grid in grids:
+            furnish(grid)
+        packs[era] = grids
+    return packs
+
+
 def main():
     styles = ("medieval_oak", "nordic", "colonial")
+    styled_kinds = ("town_hall", "house", "warehouse", "builder_hut", "farm", "market", "inn")
     failed = []
-    for kind, (_, _, _, factory, _) in SPECS.items():
-        grid = factory()
-        furnish(grid)
-        audit(kind, grid)
-        failed.extend(decor_problems(kind, grid))
-        failed.extend(pane_problems(kind, grid))
+    built = {}
+    for kind, (_, _, _, factory, extra) in SPECS.items():
+        native = extra.get("era", "primitive")
+        packs = _packs(kind, factory, native)
+        built[kind] = (packs, native)
+        for era, grids in packs.items():
+            for index, grid in enumerate(grids, start=1):
+                audit(kind, grid)
+                failed.extend(decor_problems(f"{kind}/{era}/L{index}", grid))
+                failed.extend(pane_problems(f"{kind}/{era}/L{index}", grid))
+                failed.extend(headroom_problems(f"{kind}/{era}/L{index}", grid))
+            sizes = {(g.sx, g.sy, g.sz) for g in grids}
+            if len(sizes) != 1:
+                failed.append(f"{kind}/{era} levels differ in size {sizes}")
     if failed:
-        print("\n".join(failed[:40]))
+        print("\n".join(failed[:50]))
         raise SystemExit(f"blueprint furnish failed: {len(failed)} problems")
     for kind, (name, desc, category, factory, extra) in SPECS.items():
-        grid = factory()
-        furnish(grid)
-        # Base fallback uses the medieval palette. Housing variants too.
-        targets = [DATA / "buildings" / f"{kind}.json"]
-        if kind in ("town_hall", "house", "warehouse", "builder_hut", "farm", "market", "inn"):
-            for style in styles:
-                targets.append(DATA / "styles" / style / f"{kind}.json")
-        for path in targets:
-            style = "medieval_oak"
-            for candidate in styles:
-                if f"/{candidate}/" in path.as_posix() or f"\\{candidate}\\" in str(path):
-                    style = candidate
-            emit(kind, name, desc, category, grid, extra, style, path)
+        packs, native = built[kind]
+        for era, grids in packs.items():
+            targets = []
+            if era == native:
+                targets.append(DATA / "buildings" / f"{kind}.json")
+                if kind in styled_kinds:
+                    for style in styles:
+                        targets.append(DATA / "styles" / style / f"{kind}.json")
+            else:
+                targets.append(DATA / "buildings" / "eras" / era / f"{kind}.json")
+                if kind in styled_kinds:
+                    for style in styles:
+                        targets.append(DATA / "styles" / style / "eras" / era / f"{kind}.json")
+            for path in targets:
+                style = "medieval_oak"
+                for candidate in styles:
+                    if f"/{candidate}/" in path.as_posix() or f"\\{candidate}\\" in str(path):
+                        style = candidate
+                emit(kind, name, desc, category, grids[0], extra, style, path, grids, era)
         if kind == "house":
             for variant, style in (
                 ("house_birch", "colonial"),
                 ("house_spruce", "nordic"),
                 ("house_stone", "medieval_oak"),
             ):
-                emit(variant, name, desc, category, grid, extra, style,
-                     DATA / "buildings" / f"{variant}.json")
+                emit(variant, name, desc, category, packs[native][0], extra, style,
+                     DATA / "buildings" / f"{variant}.json", packs[native], native)
     print("wrote blueprints")
 
 

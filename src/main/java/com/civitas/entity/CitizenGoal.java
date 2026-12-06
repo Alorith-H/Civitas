@@ -699,7 +699,7 @@ public final class CitizenGoal extends Goal {
         if (type == null) {
             return 1;
         }
-        List<BuildingType.BuildStep> steps = type.buildSteps();
+        List<BuildingType.BuildStep> steps = type.buildSteps(Math.max(1, site.level));
         int start = Math.max(0, site.placedSteps);
         int count = 0;
         for (int i = start; i < steps.size(); i++) {

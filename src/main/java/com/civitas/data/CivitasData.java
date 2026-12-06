@@ -51,7 +51,9 @@ public final class CivitasData {
     public static Collection<BuildingType> canonicalBuildings() {
         List<BuildingType> result = new ArrayList<>();
         for (BuildingType type : buildings.values()) {
-            if (!type.id().getPath().startsWith("styles/")) {
+            String path = type.id().getPath();
+            // Style packs and era variants are selected by resolveBuilding, not listed twice.
+            if (!path.startsWith("styles/") && !path.startsWith("eras/")) {
                 result.add(type);
             }
         }
@@ -100,8 +102,19 @@ public final class CivitasData {
         return ResourceLocation.fromNamespaceAndPath("civitas", "styles/" + styleId + "/" + kind);
     }
 
+    public static ResourceLocation eraBuildingId(String eraId, String kind) {
+        return ResourceLocation.fromNamespaceAndPath("civitas", "eras/" + eraId + "/" + kind);
+    }
+
+    public static ResourceLocation styleEraBuildingId(String styleId, String eraId, String kind) {
+        return ResourceLocation.fromNamespaceAndPath("civitas",
+                "styles/" + styleId + "/eras/" + eraId + "/" + kind);
+    }
+
     /**
-     * MineColonies-style resolution: town style pack first, then unstyled fallback.
+     * Style pack first, then the unstyled building. From the traditional era up,
+     * an era-specific blueprint wins when one is loaded. Missing later eras
+     * fall back to the building's native look.
      */
     public static BuildingType resolveBuilding(Town town, String kind) {
         if (kind == null || kind.isBlank()) {
@@ -109,21 +122,32 @@ public final class CivitasData {
         }
         String style = town != null && town.colonyStyle != null && !town.colonyStyle.isBlank()
                 ? town.colonyStyle : defaultStyleId();
-        if (style != null && !style.isBlank()) {
-            BuildingType styled = buildings.get(styleBuildingId(style, kind));
-            if (styled != null) {
-                return styled;
-            }
-        }
-        return buildings.get(ResourceLocation.fromNamespaceAndPath("civitas", kind));
+        com.civitas.city.Era era = com.civitas.city.EraManager.getEra(town);
+        return resolveForEra(style, kind, era);
     }
 
     public static BuildingType resolveBuilding(String styleId, String kind) {
+        return resolveForEra(styleId, kind, com.civitas.city.Era.PRIMITIVE);
+    }
+
+    private static BuildingType resolveForEra(String style, String kind, com.civitas.city.Era era) {
         if (kind == null || kind.isBlank()) {
             return null;
         }
-        if (styleId != null && !styleId.isBlank()) {
-            BuildingType styled = buildings.get(styleBuildingId(styleId, kind));
+        if (era != null && era.rank() >= com.civitas.city.Era.TRADITIONAL.rank()) {
+            if (style != null && !style.isBlank()) {
+                BuildingType styledEra = buildings.get(styleEraBuildingId(style, era.saveId(), kind));
+                if (styledEra != null) {
+                    return styledEra;
+                }
+            }
+            BuildingType eraBuilding = buildings.get(eraBuildingId(era.saveId(), kind));
+            if (eraBuilding != null) {
+                return eraBuilding;
+            }
+        }
+        if (style != null && !style.isBlank()) {
+            BuildingType styled = buildings.get(styleBuildingId(style, kind));
             if (styled != null) {
                 return styled;
             }

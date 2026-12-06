@@ -70,6 +70,7 @@ public final class BlueprintValidator {
         checkDoorAndEntrance(type, errors, warnings);
         checkWindows(type, warnings);
         checkPaneFrames(type, errors);
+        checkHeadroom(type, errors);
         checkFenceLinks(type, warnings);
         checkSupports(type, warnings);
         checkLighting(type, warnings);
@@ -726,6 +727,120 @@ public final class BlueprintValidator {
                 warnings.add("era " + era.saveId() + " modern material: " + blockId);
             }
         }
+    }
+
+    /**
+     * Every enclosed room is at least three blocks from floor to ceiling.
+     * A hanging lantern still leaves two walkable blocks. A one-block notch
+     * directly under a stair is the step itself, not a room.
+     */
+    private static void checkHeadroom(BuildingType type, List<String> errors) {
+        int reported = 0;
+        for (int y = 1; y < type.sizeY(); y++) {
+            boolean[][] outside = outsideAt(type, y);
+            for (int z = 0; z < type.sizeZ(); z++) {
+                for (int x = 0; x < type.sizeX(); x++) {
+                    if (outside[x][z] || !isClearAir(type, x, y, z) || !isRoomFloor(type, x, y - 1, z)) {
+                        continue;
+                    }
+                    int span = 0;
+                    int walk = 0;
+                    for (int cy = y; cy < type.sizeY(); cy++) {
+                        BlockState state = stateAt(type, x, cy, z);
+                        Block block = state.getBlock();
+                        if (block instanceof LanternBlock) {
+                            if (walk < 2 && reported < 12) {
+                                errors.add("lantern leaves " + walk + " walkable at " + x + "," + cy + "," + z);
+                                reported++;
+                            }
+                            span++;
+                            continue;
+                        }
+                        if (state.isAir() || block instanceof CarpetBlock) {
+                            span++;
+                            walk++;
+                            continue;
+                        }
+                        if (block instanceof IronBarsBlock || block instanceof FlowerPotBlock
+                                || block instanceof FenceBlock) {
+                            span++;
+                            continue;
+                        }
+                        if (span < 3 && !(span <= 1 && block instanceof StairBlock) && reported < 12) {
+                            errors.add("headroom " + span + " at " + x + "," + y + "," + z);
+                            reported++;
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    /** Air and carpet connected to the edge of this layer. Enclosed rooms are not outside. */
+    private static boolean[][] outsideAt(BuildingType type, int y) {
+        int sx = type.sizeX();
+        int sz = type.sizeZ();
+        boolean[][] seen = new boolean[sx][sz];
+        int[] qx = new int[Math.max(1, sx * sz)];
+        int[] qz = new int[Math.max(1, sx * sz)];
+        int head = 0;
+        int count = 0;
+        for (int x = 0; x < sx; x++) {
+            for (int z = 0; z < sz; z++) {
+                if ((x == 0 || z == 0 || x == sx - 1 || z == sz - 1) && isOutsidePassable(type, x, y, z)) {
+                    seen[x][z] = true;
+                    qx[count] = x;
+                    qz[count] = z;
+                    count++;
+                }
+            }
+        }
+        while (head < count) {
+            int x = qx[head];
+            int z = qz[head];
+            head++;
+            for (int[] step : new int[][]{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
+                int nx = x + step[0];
+                int nz = z + step[1];
+                if (nx < 0 || nz < 0 || nx >= sx || nz >= sz || seen[nx][nz]) {
+                    continue;
+                }
+                if (!isOutsidePassable(type, nx, y, nz) || count >= qx.length) {
+                    continue;
+                }
+                seen[nx][nz] = true;
+                qx[count] = nx;
+                qz[count] = nz;
+                count++;
+            }
+        }
+        return seen;
+    }
+
+    private static boolean isOutsidePassable(BuildingType type, int x, int y, int z) {
+        BlockState state = stateAt(type, x, y, z);
+        return state.isAir() || state.getBlock() instanceof CarpetBlock;
+    }
+
+    private static boolean isClearAir(BuildingType type, int x, int y, int z) {
+        return stateAt(type, x, y, z).isAir();
+    }
+
+    /** A block you can stand on. Water, doors, panes, lanterns and carpets are not floors. */
+    private static boolean isRoomFloor(BuildingType type, int x, int y, int z) {
+        BlockState state = stateAt(type, x, y, z);
+        if (state.isAir() || !state.getFluidState().isEmpty()) {
+            return false;
+        }
+        Block block = state.getBlock();
+        return !(block instanceof DoorBlock)
+                && !(block instanceof CarpetBlock)
+                && !(block instanceof IronBarsBlock)
+                && !(block instanceof FenceBlock)
+                && !(block instanceof LanternBlock)
+                && !(block instanceof TorchBlock)
+                && !(block instanceof FlowerPotBlock);
     }
 
     private static void checkUpgradePlot(BuildingType type, List<String> warnings) {

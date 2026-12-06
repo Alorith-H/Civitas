@@ -1,32 +1,27 @@
-"""Static checks that mirror the hard blueprint rules."""
+"""Static checks that mirror the hard blueprint rules, including every level."""
 import json
 from pathlib import Path
 
 ROOT = Path("src/main/resources/data/civitas")
 BLOCKING = set("KFXDYQ34567")  # crafting, furnace, chest, lectern, bookshelf, bell, tools
-files = list(ROOT.rglob("*.json"))
-failed = 0
-for path in files:
-    if path.name == "pack.json" or "jobs" in path.parts or "planning" in path.parts:
-        continue
-    data = json.loads(path.read_text(encoding="utf-8"))
-    if "layers" not in data:
-        continue
-    layers = data["layers"]
+
+
+def check_layers(data, layers, label):
     sx, sy, sz = data["size"]
+    prefix = (label + " ") if label else ""
     errors = []
     if len(layers) != sy:
-        errors.append("height")
+        errors.append(prefix + "height")
     palette = set(data["palette"])
     cores = 0
     doors = []
     for y, layer in enumerate(layers):
         if len(layer) != sz:
-            errors.append(f"depth y={y}")
+            errors.append(f"{prefix}depth y={y}")
             continue
         for z, row in enumerate(layer):
             if len(row) != sx:
-                errors.append(f"width y={y} z={z} {len(row)}")
+                errors.append(f"{prefix}width y={y} z={z} {len(row)}")
                 continue
             for x, ch in enumerate(row):
                 if ch in ". ":
@@ -35,24 +30,23 @@ for path in files:
                     cores += 1
                     continue
                 if ch not in palette:
-                    errors.append(f"char {ch} at {x},{y},{z}")
+                    errors.append(f"{prefix}char {ch} at {x},{y},{z}")
                 if ch == "O":
                     doors.append((x, y, z))
     if cores != 1:
-        errors.append(f"cores={cores}")
+        errors.append(f"{prefix}cores={cores}")
     if not doors:
-        errors.append("no door")
+        errors.append(f"{prefix}no door")
     for x, y, z in doors:
         if y + 1 < sy and layers[y + 1][z][x] not in ". ":
-            errors.append(f"door blocked above {x},{y},{z} by {layers[y + 1][z][x]}")
+            errors.append(f"{prefix}door blocked above {x},{y},{z} by {layers[y + 1][z][x]}")
         for dx, dz in ((0, 1), (0, -1), (1, 0), (-1, 0)):
             nx, nz = x + dx, z + dz
             if 0 <= nx < sx and 0 <= nz < sz and layers[y][nz][nx] in BLOCKING:
-                errors.append(f"furniture blocks door at {nx},{nz}")
-    # every side of the enclosed mass should show a window somewhere
+                errors.append(f"{prefix}furniture blocks door at {nx},{nz}")
     glass = {"P"}
     sides = {"N": False, "S": False, "W": False, "E": False}
-    for y, layer in enumerate(layers):
+    for layer in layers:
         for z, row in enumerate(layer):
             for x, ch in enumerate(row):
                 if ch not in glass:
@@ -67,8 +61,31 @@ for path in files:
                     sides["E"] = True
     missing = [k for k, ok in sides.items() if not ok]
     if missing:
-        errors.append("windows missing " + ",".join(missing))
+        errors.append(prefix + "windows missing " + ",".join(missing))
+    return errors
+
+
+files = list(ROOT.rglob("*.json"))
+failed = 0
+for path in files:
+    if path.name == "pack.json" or "jobs" in path.parts or "planning" in path.parts:
+        continue
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if "layers" not in data:
+        continue
+    errors = []
+    if "era" not in data or "level" not in data:
+        errors.append("missing era or level")
+    meta = data.get("level_meta") or []
+    if data.get("max_level", 1) > 1 and len(meta) != data["max_level"]:
+        errors.append("level_meta count")
+    for entry in meta:
+        if "era" not in entry or "level" not in entry:
+            errors.append("level_meta entry missing era or level")
+    errors.extend(check_layers(data, data["layers"], ""))
+    for index, layers in enumerate(data.get("level_layers") or [], start=1):
+        errors.extend(check_layers(data, layers, f"L{index}"))
     if errors:
         failed += 1
-        print(path.relative_to(ROOT), errors)
+        print(path.relative_to(ROOT), errors[:8])
 print("failed", failed, "of", len(files))

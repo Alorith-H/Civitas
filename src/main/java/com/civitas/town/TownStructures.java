@@ -203,8 +203,9 @@ public final class TownStructures {
                     .setValue(BedBlock.PART, BedPart.FOOT);
         } else if (state.getBlock() instanceof StairBlock stairs) {
             BuildingType type = building.type();
-            Direction local = localStairOutward(type, step.x(), step.y(), step.z());
-            Half half = localStairHalf(type, step.x(), step.y(), step.z());
+            int level = blueprintLevel(building);
+            Direction local = localStairOutward(type, level, step.x(), step.y(), step.z());
+            Half half = localStairHalf(type, level, step.x(), step.y(), step.z());
             // Soffit / eave stairs face inward under the overhang; roof slopes face open air.
             Direction facingDir = half == Half.TOP ? local.getOpposite() : local;
             state = stairs.defaultBlockState()
@@ -265,9 +266,8 @@ public final class TownStructures {
                     .setValue(BellBlock.ATTACHMENT, net.minecraft.world.level.block.state.properties.BellAttachType.FLOOR)
                     .setValue(BellBlock.POWERED, false);
         } else if (state.getBlock() instanceof net.minecraft.world.level.block.LanternBlock) {
-            BuildingType type = building.type();
-            BlockState below = type == null ? null : type.stateAt(step.x(), step.y() - 1, step.z());
-            BlockState above = type == null ? null : type.stateAt(step.x(), step.y() + 1, step.z());
+            BlockState below = blueprintState(building, step.x(), step.y() - 1, step.z());
+            BlockState above = blueprintState(building, step.x(), step.y() + 1, step.z());
             boolean hanging = (below == null || below.isAir()) && above != null && !above.isAir();
             state = state.setValue(net.minecraft.world.level.block.LanternBlock.HANGING, hanging);
         }
@@ -286,7 +286,7 @@ public final class TownStructures {
             }
             return plan.get(building.upgradePlaced);
         }
-        List<BuildingType.BuildStep> steps = type.buildSteps();
+        List<BuildingType.BuildStep> steps = type.buildSteps(building.level);
         if (building.placedSteps < 0 || building.placedSteps >= steps.size()) {
             return null;
         }
@@ -298,7 +298,7 @@ public final class TownStructures {
             return upgradePlan(building, building.upgradeTarget).size();
         }
         BuildingType type = building.type();
-        return type == null ? 0 : type.buildSteps().size();
+        return type == null ? 0 : type.buildSteps(building.level).size();
     }
 
     public static int placedSteps(BuildingInstance building) {
@@ -415,6 +415,10 @@ public final class TownStructures {
         for (int x = originX - 1; x <= originX + size[0]; x++) {
             for (int z = originZ - 1; z <= originZ + size[1]; z++) {
                 if (!level.hasChunkAt(new BlockPos(x, floor, z))) {
+                    continue;
+                }
+                // A player house, chest or bed inside the reserved plot stays put.
+                if (keepPlayerColumn(level, x, z, floor - 1, type.sizeY() + 4)) {
                     continue;
                 }
                 boolean margin = x < originX || z < originZ
@@ -810,15 +814,15 @@ public final class TownStructures {
         int[] dz = {1, -1, 0, 0};
         Direction[] local = {Direction.SOUTH, Direction.NORTH, Direction.EAST, Direction.WEST};
         for (int i = 0; i < 4; i++) {
-            if (type.stateAt(x + dx[i], y, z + dz[i]).isAir()) {
+            if (type.stateAt(blueprintLevel(building), x + dx[i], y, z + dz[i]).isAir()) {
                 return rotateLocal(local[i], building.facing);
             }
         }
         return doorFacing(building.facing);
     }
 
-    private static Direction localStairOutward(BuildingType type, int x, int y, int z) {
-        return com.civitas.util.StairFacing.localOutward(type, x, y, z);
+    private static Direction localStairOutward(BuildingType type, int level, int x, int y, int z) {
+        return com.civitas.util.StairFacing.localOutward(type, level, x, y, z);
     }
 
     /**
@@ -826,17 +830,17 @@ public final class TownStructures {
      * the overhang). Detected when a stair sits under another stair or a solid plate
      * at the perimeter.
      */
-    private static Half localStairHalf(BuildingType type, int x, int y, int z) {
+    private static Half localStairHalf(BuildingType type, int level, int x, int y, int z) {
         if (type == null) {
             return Half.BOTTOM;
         }
-        BlockState above = type.stateAt(x, y + 1, z);
+        BlockState above = type.stateAt(level, x, y + 1, z);
         if (above != null && above.getBlock() instanceof StairBlock) {
             return Half.TOP;
         }
         if (above != null && !above.isAir()) {
-            boolean open = isAirLocal(type, x, y, z - 1) || isAirLocal(type, x, y, z + 1)
-                    || isAirLocal(type, x - 1, y, z) || isAirLocal(type, x + 1, y, z);
+            boolean open = isAirLocal(type, level, x, y, z - 1) || isAirLocal(type, level, x, y, z + 1)
+                    || isAirLocal(type, level, x - 1, y, z) || isAirLocal(type, level, x + 1, y, z);
             if (open) {
                 return Half.TOP;
             }
@@ -844,9 +848,27 @@ public final class TownStructures {
         return Half.BOTTOM;
     }
 
-    private static boolean isAirLocal(BuildingType type, int x, int y, int z) {
-        BlockState state = type.stateAt(x, y, z);
+    private static boolean isAirLocal(BuildingType type, int level, int x, int y, int z) {
+        BlockState state = type.stateAt(level, x, y, z);
         return state == null || state.isAir();
+    }
+
+    /** Level being built: the upgrade target while an upgrade is in progress. */
+    private static int blueprintLevel(BuildingInstance building) {
+        if (building.status == BuildingStatus.UPGRADING && building.upgradeTarget > 0) {
+            BuildingType type = building.type();
+            int cap = type == null ? building.upgradeTarget : type.maxLevel();
+            return Math.max(1, Math.min(building.upgradeTarget, cap));
+        }
+        return Math.max(1, building.level);
+    }
+
+    private static BlockState blueprintState(BuildingInstance building, int x, int y, int z) {
+        BuildingType type = building.type();
+        if (type == null) {
+            return Blocks.AIR.defaultBlockState();
+        }
+        return type.stateAt(blueprintLevel(building), x, y, z);
     }
 
     /** True if another building occupies the blocks immediately outside the door. */
@@ -1294,6 +1316,7 @@ public final class TownStructures {
         if (town == null || town.buildings.isEmpty()) {
             return;
         }
+        clearFakeTrees(level, town);
         healAroundBuildings(level, town);
         int[] street = mainStreet(town);
         BuildingInstance hall = town.townHall();
@@ -1323,11 +1346,7 @@ public final class TownStructures {
                 placeStreetLamp(level, town, lx, lz, along.getStepX() != 0);
                 int tx = street[0] + along.getStepX() * step + out.getStepX() * 4;
                 int tz = street[1] + along.getStepZ() * step + out.getStepZ() * 4;
-                if (step % 14 == 0) {
-                    placeStreetTree(level, town, tx, tz);
-                } else if (step % 7 == 0) {
-                    placePlazaFlower(level, town, tx, tz);
-                }
+                placePlazaFlower(level, town, tx, tz);
             }
         }
         for (BuildingInstance building : town.buildings.values()) {
@@ -1366,29 +1385,74 @@ public final class TownStructures {
         }
     }
 
-    private static void placeStreetTree(ServerLevel level, Town town, int x, int z) {
-        if (!level.hasChunkAt(new BlockPos(x, town.center.getY(), z))) {
+    /**
+     * Remove the old one- or two-log street trees. A real tree is a taller trunk
+     * or a canopy of more than a handful of leaves, and those stay.
+     */
+    private static void clearFakeTrees(ServerLevel level, Town town) {
+        int radius = Math.max(16, town.radius + 8);
+        int cx = town.center.getX();
+        int cz = town.center.getZ();
+        for (int x = cx - radius; x <= cx + radius; x++) {
+            for (int z = cz - radius; z <= cz + radius; z++) {
+                if (!level.hasChunkAt(new BlockPos(x, town.center.getY(), z))) {
+                    continue;
+                }
+                int base = surfaceBlockY(level, x, z) + 1;
+                clearFakeTreeAt(level, x, base, z);
+            }
+        }
+    }
+
+    private static void clearFakeTreeAt(ServerLevel level, int x, int y, int z) {
+        BlockPos trunk = new BlockPos(x, y, z);
+        if (!level.getBlockState(trunk).is(Blocks.OAK_LOG)) {
             return;
         }
-        int groundY = surfaceBlockY(level, x, z);
-        ensureGroundBlock(level, x, z, groundY);
-        int surface = groundY + 1;
-        BlockPos ground = new BlockPos(x, groundY, z);
-        if (containsWorldPosAny(town, ground) || !level.getBlockState(new BlockPos(x, surface, z)).isAir()) {
+        if (level.getBlockState(trunk.below()).is(net.minecraft.tags.BlockTags.LOGS)) {
             return;
         }
-        BlockState below = level.getBlockState(ground);
-        if (below.isAir() || !below.getFluidState().isEmpty()) {
+        int leafY;
+        int logTop;
+        if (level.getBlockState(new BlockPos(x, y + 1, z)).is(Blocks.OAK_LOG)) {
+            if (!level.getBlockState(new BlockPos(x, y + 2, z)).is(Blocks.OAK_LEAVES)) {
+                return;
+            }
+            if (level.getBlockState(new BlockPos(x, y + 3, z)).is(Blocks.OAK_LOG)) {
+                return;
+            }
+            logTop = y + 1;
+            leafY = y + 2;
+        } else if (level.getBlockState(new BlockPos(x, y + 1, z)).is(Blocks.OAK_LEAVES)) {
+            logTop = y;
+            leafY = y + 1;
+        } else {
             return;
         }
-        level.setBlock(new BlockPos(x, surface, z), Blocks.OAK_LOG.defaultBlockState(), 2);
-        level.setBlock(new BlockPos(x, surface + 1, z), Blocks.OAK_LOG.defaultBlockState(), 2);
-        BlockPos canopy = new BlockPos(x, surface + 2, z);
-        level.setBlock(canopy, Blocks.OAK_LEAVES.defaultBlockState(), 2);
+        if (!level.getBlockState(new BlockPos(x, leafY + 1, z)).isAir()) {
+            return;
+        }
+        int leaves = 0;
+        for (int dx = -2; dx <= 2; dx++) {
+            for (int dy = -1; dy <= 1; dy++) {
+                for (int dz = -2; dz <= 2; dz++) {
+                    if (level.getBlockState(new BlockPos(x + dx, leafY + dy, z + dz)).is(Blocks.OAK_LEAVES)) {
+                        leaves++;
+                    }
+                }
+            }
+        }
+        if (leaves > 8) {
+            return;
+        }
+        for (int ly = y; ly <= logTop; ly++) {
+            level.setBlock(new BlockPos(x, ly, z), Blocks.AIR.defaultBlockState(), 2);
+        }
+        level.setBlock(new BlockPos(x, leafY, z), Blocks.AIR.defaultBlockState(), 2);
         for (Direction direction : Direction.Plane.HORIZONTAL) {
-            BlockPos leaf = canopy.relative(direction);
-            if (level.getBlockState(leaf).isAir() && !containsWorldPosAny(town, leaf)) {
-                level.setBlock(leaf, Blocks.OAK_LEAVES.defaultBlockState(), 2);
+            BlockPos leaf = new BlockPos(x, leafY, z).relative(direction);
+            if (level.getBlockState(leaf).is(Blocks.OAK_LEAVES)) {
+                level.setBlock(leaf, Blocks.AIR.defaultBlockState(), 2);
             }
         }
     }
@@ -1398,7 +1462,7 @@ public final class TownStructures {
         if (type == null || building.status != BuildingStatus.COMPLETE) {
             return;
         }
-        for (BuildingType.BuildStep step : type.buildSteps()) {
+        for (BuildingType.BuildStep step : type.buildSteps(building.level)) {
             if (!step.door()) {
                 continue;
             }
@@ -1452,26 +1516,43 @@ public final class TownStructures {
     }
 
     public static void clearSite(ServerLevel level, BuildingInstance building) {
+        clearSite(level, building, false);
+    }
+
+    /**
+     * @param preserveForeign when true, a column that holds a door, bed, chest or
+     *                        other fitting the blueprint does not place is left
+     *                        alone, including the columns beside it
+     */
+    public static void clearSite(ServerLevel level, BuildingInstance building, boolean preserveForeign) {
         BuildingType type = building.type();
         if (type == null) {
             return;
         }
         int[] size = type.rotateSize(building.facing);
+        boolean[][] keep = preserveForeign ? foreignMask(level, building, size) : null;
+        int view = blueprintLevel(building);
         for (int x = 0; x < size[0]; x++) {
             for (int z = 0; z < size[1]; z++) {
+                if (keep != null && keep[x][z]) {
+                    continue;
+                }
                 int[] local = type.unrotate(x, z, building.facing);
                 for (int y = 0; y < type.sizeY(); y++) {
-                    // Empty blueprint cells keep the grass at floor level. Wiping that
-                    // block is what left a bare dirt layer one below the field.
-                    if (y == 0 && type.stateAt(local[0], 0, local[1]).isAir()) {
-                        continue;
-                    }
                     BlockPos pos = new BlockPos(building.originX + x, building.originY + y, building.originZ + z);
                     if (!level.isLoaded(pos)) {
                         continue;
                     }
                     BlockState state = level.getBlockState(pos);
                     if (state.is(CivitasRegistry.TOWN_CORE.get())) {
+                        continue;
+                    }
+                    // Empty floor cells keep natural grass. An old plank floor becomes grass.
+                    if (y == 0 && type.stateAt(view, local[0], 0, local[1]).isAir()) {
+                        if (isStructureFloor(state)) {
+                            level.setBlock(pos, Blocks.GRASS_BLOCK.defaultBlockState(),
+                                    net.minecraft.world.level.block.Block.UPDATE_ALL);
+                        }
                         continue;
                     }
                     if (!state.isAir()) {
@@ -1487,16 +1568,49 @@ public final class TownStructures {
         if (type == null) {
             return;
         }
-        clearSite(level, building);
-        for (BuildingType.BuildStep step : type.buildSteps()) {
+        clearSite(level, building, true);
+        int[] size = type.rotateSize(building.facing);
+        boolean[][] keep = foreignMask(level, building, size);
+        for (BuildingType.BuildStep step : type.buildSteps(building.level)) {
+            int[] rotated = type.rotate(step.x(), step.z(), building.facing);
+            if (rotated[0] >= 0 && rotated[1] >= 0 && rotated[0] < size[0] && rotated[1] < size[1]
+                    && keep[rotated[0]][rotated[1]]) {
+                continue;
+            }
             applyPlacedTarget(level, targetFor(building, step));
         }
         clearDoorPorch(level, building);
         refreshBuildingConnections(level, building);
-        level.setBlockAndUpdate(building.corePos(),
-                CivitasRegistry.TOWN_CORE.get().defaultBlockState());
-        building.placedSteps = building.totalSteps = type.buildSteps().size();
+        if (!keepPlayerColumn(level, building.corePos().getX(), building.corePos().getZ(),
+                building.originY, 2)) {
+            level.setBlockAndUpdate(building.corePos(),
+                    CivitasRegistry.TOWN_CORE.get().defaultBlockState());
+        }
+        building.placedSteps = building.totalSteps = type.buildSteps(building.level).size();
         building.status = BuildingStatus.COMPLETE;
+        building.containersReady = false;
+        TownStorage.ensureContainers(level, null, building);
+    }
+
+    /** Replace the structure with one authored level. Player columns are not consulted. */
+    public static void applyAuthoredLevel(ServerLevel level, BuildingInstance building, int newLevel) {
+        BuildingType type = building.type();
+        if (type == null) {
+            return;
+        }
+        building.level = Math.max(1, Math.min(newLevel, type.maxLevel()));
+        building.upgradeTarget = 0;
+        building.upgradePlaced = 0;
+        building.upgradeTotal = 0;
+        building.status = BuildingStatus.COMPLETE;
+        clearSite(level, building, false);
+        for (BuildingType.BuildStep step : type.buildSteps(building.level)) {
+            applyPlacedTarget(level, targetFor(building, step));
+        }
+        clearDoorPorch(level, building);
+        refreshBuildingConnections(level, building);
+        level.setBlockAndUpdate(building.corePos(), CivitasRegistry.TOWN_CORE.get().defaultBlockState());
+        building.placedSteps = building.totalSteps = type.buildSteps(building.level).size();
         building.containersReady = false;
         TownStorage.ensureContainers(level, null, building);
     }
@@ -1511,7 +1625,7 @@ public final class TownStructures {
         building.placedSteps = 0;
         building.status = BuildingStatus.CONSTRUCTION;
         building.containersReady = false;
-        clearSite(level, building);
+        clearSite(level, building, true);
         level.setBlockAndUpdate(coreMarkerPos(building), CivitasRegistry.BLUEPRINT_MARKER.get().defaultBlockState());
         if (building.totalSteps == 0) {
             finish(level, building);
@@ -1540,10 +1654,19 @@ public final class TownStructures {
 
     public static void finish(ServerLevel level, BuildingInstance building) {
         if (building.status == BuildingStatus.UPGRADING && building.upgradeTarget > 0) {
-            building.level = building.upgradeTarget;
+            BuildingType type = building.type();
+            int cap = type == null ? building.upgradeTarget : type.maxLevel();
+            building.level = Math.max(1, Math.min(building.upgradeTarget, cap));
             building.upgradeTarget = 0;
             building.upgradePlaced = 0;
             building.upgradeTotal = 0;
+            building.status = BuildingStatus.COMPLETE;
+            applyAuthoredLevel(level, building, building.level);
+            BlockPos hanging = building.corePos().above(2);
+            if (level.isLoaded(hanging) && level.getBlockState(hanging).is(CivitasRegistry.BLUEPRINT_MARKER.get())) {
+                level.setBlockAndUpdate(hanging, Blocks.AIR.defaultBlockState());
+            }
+            return;
         }
         building.status = BuildingStatus.COMPLETE;
         building.placedSteps = building.totalSteps;
@@ -1571,9 +1694,8 @@ public final class TownStructures {
     }
 
     /**
-     * Original procedural upgrades. Level 2 adds a full parapet ring plus interior storage;
-     * level 3 adds a roof lantern/tower and more storage. Material bills are derived from
-     * the exact blocks, so the builder must physically carry every block.
+     * Blocks the target level adds or changes. finish() then rebuilds that level
+     * so the finished building matches the authored blueprint.
      */
     public static List<BuildTarget> upgradePlan(BuildingInstance building, int targetLevel) {
         BuildingType type = building.type();
@@ -1581,88 +1703,23 @@ public final class TownStructures {
         if (type == null) {
             return result;
         }
-        int[] size = type.rotateSize(building.facing);
-        int baseY = building.originY;
-        int roofY = baseY + type.sizeY();
-        boolean housing = "housing".equals(type.category());
-        BlockState trim = upgradeTrim(type);
-        BlockState slab = upgradeSlab(type);
-        if (housing && targetLevel >= 2) {
-            // Mid-tier home: pale trim, window flower boxes, porch lamps — more refined.
-            trim = Blocks.SMOOTH_STONE.defaultBlockState();
-            slab = Blocks.SMOOTH_STONE_SLAB.defaultBlockState();
-        }
-        if (housing && targetLevel >= 3) {
-            // High-tier home: quartz modern silhouette.
-            trim = Blocks.QUARTZ_BLOCK.defaultBlockState();
-            slab = Blocks.QUARTZ_SLAB.defaultBlockState();
-        }
-        if (targetLevel >= 2) {
-            for (int x = 0; x < size[0]; x++) {
-                for (int z = 0; z < size[1]; z++) {
-                    boolean edge = x == 0 || x == size[0] - 1 || z == 0 || z == size[1] - 1;
-                    if (!edge) {
-                        continue;
-                    }
-                    BlockPos pos = new BlockPos(building.originX + x, roofY, building.originZ + z);
-                    boolean corner = (x == 0 || x == size[0] - 1) && (z == 0 || z == size[1] - 1);
-                    result.add(target(pos, corner ? trim : slab));
+        int from = Math.max(1, Math.min(building.level, type.maxLevel()));
+        int to = Math.max(from, Math.min(targetLevel, type.maxLevel()));
+        int saved = building.upgradeTarget;
+        BuildingStatus savedStatus = building.status;
+        building.upgradeTarget = to;
+        building.status = BuildingStatus.UPGRADING;
+        try {
+            for (BuildingType.BuildStep step : type.buildSteps(to)) {
+                BlockState now = type.stateAt(from, step.x(), step.y(), step.z());
+                if (now.getBlock() == step.state().getBlock()) {
+                    continue;
                 }
+                result.add(targetFor(building, step));
             }
-            result.add(target(new BlockPos(building.originX, roofY + 1, building.originZ),
-                    Blocks.LANTERN.defaultBlockState()));
-            result.add(target(new BlockPos(building.originX + size[0] - 1, roofY + 1,
-                    building.originZ + size[1] - 1), Blocks.LANTERN.defaultBlockState()));
-            if (housing) {
-                // Flower boxes under side windows and a bookshelf nook.
-                result.add(target(new BlockPos(building.originX + 1, baseY + 2, building.originZ),
-                        Blocks.FLOWER_POT.defaultBlockState()));
-                result.add(target(new BlockPos(building.originX + size[0] - 2, baseY + 2,
-                        building.originZ + size[1] - 1), Blocks.FLOWER_POT.defaultBlockState()));
-                result.add(target(new BlockPos(building.originX + size[0] / 2, baseY + 1,
-                        building.originZ + 1), Blocks.BOOKSHELF.defaultBlockState()));
-                result.add(target(new BlockPos(building.originX + 1, baseY + 1,
-                        building.originZ + size[1] / 2), Blocks.WHITE_CARPET.defaultBlockState()));
-            } else {
-                BlockPos barrel = new BlockPos(building.originX + 1, baseY + 1, building.originZ + 1);
-                result.add(target(barrel, Blocks.BARREL.defaultBlockState()));
-            }
-        }
-        if (targetLevel >= 3) {
-            int cx = building.originX + size[0] / 2;
-            int cz = building.originZ + size[1] / 2;
-            for (int x = -1; x <= 1; x++) {
-                for (int z = -1; z <= 1; z++) {
-                    if (x == 0 && z == 0) {
-                        continue;
-                    }
-                    BlockPos pos = new BlockPos(cx + x, roofY + 1, cz + z);
-                    result.add(target(pos, trim));
-                }
-            }
-            result.add(target(new BlockPos(cx, roofY + 1, cz),
-                    housing ? Blocks.GLASS.defaultBlockState() : Blocks.GLASS.defaultBlockState()));
-            result.add(target(new BlockPos(cx, roofY + 2, cz), Blocks.LANTERN.defaultBlockState()));
-            if (housing) {
-                // Front garden lamps and a quartz porch step for a modern look.
-                Direction out = doorFacing(building.facing);
-                BlockPos porch = new BlockPos(cx, baseY, cz).relative(out, size[1] / 2 + 1);
-                result.add(target(porch, Blocks.QUARTZ_STAIRS.defaultBlockState()
-                        .setValue(StairBlock.FACING, out.getOpposite())
-                        .setValue(StairBlock.HALF, Half.BOTTOM)));
-                result.add(target(porch.relative(out.getClockWise()), Blocks.LANTERN.defaultBlockState()));
-                result.add(target(porch.relative(out.getCounterClockWise()),
-                        Blocks.POTTED_POPPY.defaultBlockState()));
-                result.add(target(new BlockPos(building.originX + 1, baseY + 1,
-                        building.originZ + 1), Blocks.SEA_LANTERN.defaultBlockState()));
-            } else {
-                BlockPos barrel2 = new BlockPos(building.originX + size[0] - 2, baseY + 1,
-                        building.originZ + size[1] - 2);
-                result.add(target(barrel2, Blocks.BARREL.defaultBlockState()));
-                BlockPos barrel3 = new BlockPos(building.originX + size[0] - 2, baseY + 1,
-                        building.originZ + 1);
-                result.add(target(barrel3, Blocks.BARREL.defaultBlockState()));
-            }
+        } finally {
+            building.upgradeTarget = saved;
+            building.status = savedStatus;
         }
         return result;
     }
@@ -1681,40 +1738,13 @@ public final class TownStructures {
         return result;
     }
 
-    private static BuildTarget target(BlockPos pos, BlockState state) {
-        return new BuildTarget(pos, state, BuildingType.requiredItemFor(state), false);
-    }
-
-    private static BlockState upgradeTrim(BuildingType type) {
-        return switch (type.category()) {
-            case "housing" -> Blocks.OAK_PLANKS.defaultBlockState();
-            case "lodging" -> Blocks.SPRUCE_PLANKS.defaultBlockState();
-            case "civic" -> Blocks.STONE_BRICKS.defaultBlockState();
-            case "logistics", "production" -> Blocks.SPRUCE_PLANKS.defaultBlockState();
-            case "commercial" -> Blocks.BIRCH_PLANKS.defaultBlockState();
-            case "construction" -> Blocks.OAK_PLANKS.defaultBlockState();
-            default -> Blocks.COBBLESTONE.defaultBlockState();
-        };
-    }
-
-    private static BlockState upgradeSlab(BuildingType type) {
-        return switch (type.category()) {
-            case "housing", "construction" -> Blocks.OAK_SLAB.defaultBlockState();
-            case "lodging" -> Blocks.SPRUCE_SLAB.defaultBlockState();
-            case "civic" -> Blocks.STONE_BRICK_SLAB.defaultBlockState();
-            case "logistics", "production" -> Blocks.SPRUCE_SLAB.defaultBlockState();
-            case "commercial" -> Blocks.BIRCH_SLAB.defaultBlockState();
-            default -> Blocks.COBBLESTONE_SLAB.defaultBlockState();
-        };
-    }
-
     /** Fence-post planter beside the house porch. */
     public static void decorateHouseYard(ServerLevel level, Town town, BuildingInstance house) {
         BuildingType type = house.type();
         if (type == null) {
             return;
         }
-        for (BuildingType.BuildStep step : type.buildSteps()) {
+        for (BuildingType.BuildStep step : type.buildSteps(house.level)) {
             if (!step.door()) {
                 continue;
             }
@@ -2178,5 +2208,98 @@ public final class TownStructures {
             }
         }
         return false;
+    }
+
+    /** Door, bed, chest and the other fittings a player building is made of. */
+    private static boolean isPlayerFixture(BlockState state) {
+        return state.getBlock() instanceof DoorBlock
+                || state.getBlock() instanceof BedBlock
+                || state.getBlock() instanceof ChestBlock
+                || state.getBlock() instanceof net.minecraft.world.level.block.BarrelBlock
+                || state.getBlock() instanceof LecternBlock
+                || state.getBlock() instanceof AnvilBlock
+                || state.getBlock() instanceof net.minecraft.world.level.block.BrewingStandBlock
+                || state.is(Blocks.CRAFTING_TABLE)
+                || state.is(Blocks.FURNACE)
+                || state.is(Blocks.SMOKER)
+                || state.is(Blocks.BLAST_FURNACE)
+                || state.is(Blocks.ENCHANTING_TABLE)
+                || state.is(net.minecraft.tags.BlockTags.ALL_SIGNS)
+                || state.is(net.minecraft.tags.BlockTags.BANNERS);
+    }
+
+    private static boolean isStructureFloor(BlockState state) {
+        return state.is(net.minecraft.tags.BlockTags.PLANKS)
+                || state.is(net.minecraft.tags.BlockTags.WOODEN_SLABS)
+                || state.is(net.minecraft.tags.BlockTags.WOODEN_STAIRS)
+                || state.is(Blocks.COBBLESTONE)
+                || state.is(Blocks.STONE_BRICKS)
+                || state.is(Blocks.BRICKS)
+                || state.is(Blocks.SMOOTH_STONE)
+                || state.is(Blocks.DIRT_PATH)
+                || state.is(Blocks.OAK_LOG)
+                || state.is(Blocks.SPRUCE_LOG)
+                || state.is(Blocks.BIRCH_LOG)
+                || state.is(Blocks.DARK_OAK_LOG)
+                || state.is(Blocks.COBBLESTONE_SLAB)
+                || state.is(Blocks.STONE_BRICK_SLAB);
+    }
+
+    private static boolean keepPlayerColumn(ServerLevel level, int x, int z, int y0, int height) {
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                for (int y = y0; y < y0 + height; y++) {
+                    BlockPos pos = new BlockPos(x + dx, y, z + dz);
+                    if (level.isLoaded(pos) && isPlayerFixture(level.getBlockState(pos))) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Columns whose fittings are not the block this blueprint places, plus their neighbors. */
+    private static boolean[][] foreignMask(ServerLevel level, BuildingInstance building, int[] size) {
+        boolean[][] foreign = new boolean[size[0]][size[1]];
+        BuildingType type = building.type();
+        int view = blueprintLevel(building);
+        for (int x = 0; x < size[0]; x++) {
+            for (int z = 0; z < size[1]; z++) {
+                int[] local = type.unrotate(x, z, building.facing);
+                for (int y = 0; y < type.sizeY(); y++) {
+                    BlockPos pos = new BlockPos(building.originX + x, building.originY + y, building.originZ + z);
+                    if (!level.isLoaded(pos)) {
+                        continue;
+                    }
+                    BlockState state = level.getBlockState(pos);
+                    if (!isPlayerFixture(state)) {
+                        continue;
+                    }
+                    if (type.stateAt(view, local[0], y, local[1]).getBlock() != state.getBlock()) {
+                        foreign[x][z] = true;
+                        break;
+                    }
+                }
+            }
+        }
+        boolean[][] keep = new boolean[size[0]][size[1]];
+        for (int x = 0; x < size[0]; x++) {
+            for (int z = 0; z < size[1]; z++) {
+                if (!foreign[x][z]) {
+                    continue;
+                }
+                for (int dx = -1; dx <= 1; dx++) {
+                    for (int dz = -1; dz <= 1; dz++) {
+                        int nx = x + dx;
+                        int nz = z + dz;
+                        if (nx >= 0 && nz >= 0 && nx < size[0] && nz < size[1]) {
+                            keep[nx][nz] = true;
+                        }
+                    }
+                }
+            }
+        }
+        return keep;
     }
 }

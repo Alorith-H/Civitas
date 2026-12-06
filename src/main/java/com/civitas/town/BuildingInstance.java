@@ -227,6 +227,10 @@ public final class BuildingInstance {
         building.workTicks = tag.getInt("work");
         building.createdTick = tag.getLong("created");
         building.level = Math.max(1, tag.getInt("level"));
+        BuildingType loadedType = building.type();
+        if (loadedType != null) {
+            building.level = Math.min(building.level, loadedType.maxLevel());
+        }
         building.upgradeTarget = tag.getInt("upgradeTarget");
         building.upgradePlaced = tag.getInt("upgradePlaced");
         building.upgradeTotal = tag.getInt("upgradeTotal");
