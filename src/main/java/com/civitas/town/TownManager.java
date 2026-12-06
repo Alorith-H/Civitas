@@ -198,6 +198,8 @@ public final class TownManager {
         stock.put("minecraft:furnace", 2);
         stock.put("minecraft:smoker", 2);
         stock.put("minecraft:lectern", 1);
+        stock.put("minecraft:bookshelf", 4);
+        stock.put("minecraft:loom", 2);
         stock.put("minecraft:oak_fence", 48);
         stock.put("minecraft:oak_fence_gate", 4);
         stock.put("minecraft:composter", 2);
@@ -1950,6 +1952,8 @@ public final class TownManager {
         addStockToTown(level, town, "minecraft:furnace", 1);
         addStockToTown(level, town, "minecraft:smoker", 1);
         addStockToTown(level, town, "minecraft:lectern", 1);
+        addStockToTown(level, town, "minecraft:bookshelf", 4);
+        addStockToTown(level, town, "minecraft:loom", 1);
         addStockToTown(level, town, "minecraft:oak_fence", 32);
         addStockToTown(level, town, "minecraft:oak_fence_gate", 2);
         addStockToTown(level, town, "minecraft:composter", 2);

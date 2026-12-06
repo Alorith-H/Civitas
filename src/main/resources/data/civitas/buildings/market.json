@@ -1,6 +1,6 @@
 {
   "name": "市场",
-  "description": "白桦市集小屋。两侧木桶放真实商品，中间通道可走。人字坡屋顶带烟囱，南门与地面齐平。 过道铺红地毯。",
+  "description": "白桦市集小屋。两侧木桶放真实商品，中间通道可走，窗台有花盆，过道旁有织布机。人字坡屋顶带烟囱，南门与地面齐平。过道铺红地毯。",
   "category": "commercial",
   "priority": 82,
   "max_level": 3,
@@ -20,7 +20,9 @@
     "H": "minecraft:lantern",
     "M": "minecraft:campfire",
     "C": "civitas:town_core",
-    "R": "minecraft:red_carpet"
+    "R": "minecraft:red_carpet",
+    "T": "minecraft:loom",
+    "F": "minecraft:flower_pot"
   },
   "layers": [
     [
@@ -37,11 +39,11 @@
     [
       "LBBBBBBBL",
       "BUU...UUB",
-      "B..RRR..B",
+      "BF.RRR.FB",
       "B..RRR..B",
       "BU.RHR.UB",
       "B..RRR..B",
-      "B..RRR..B",
+      "B..TRR..B",
       "B.......B",
       "LBBBOBBBL"
     ],
@@ -111,7 +113,9 @@
     "minecraft:barrel": 6,
     "minecraft:lantern": 1,
     "minecraft:campfire": 1,
-    "minecraft:red_carpet": 12
+    "minecraft:red_carpet": 12,
+    "minecraft:flower_pot": 2,
+    "minecraft:loom": 1
   },
   "housing": 0,
   "storage": false,
