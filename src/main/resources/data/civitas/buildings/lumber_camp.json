@@ -1,6 +1,6 @@
 {
   "name": "伐木场",
-  "description": "原木感很重的伐木小屋。室内齐平可进，木桶收木材。人字坡带烟囱，伐木工从这里出发砍附近的树。",
+  "description": "原木感很重的伐木小屋。室内齐平可进，木桶收木材，角落有去皮原木墩和花盆。人字坡带烟囱，伐木工从这里出发砍附近的树。",
   "category": "production",
   "priority": 75,
   "max_level": 3,
@@ -22,7 +22,9 @@
     "H": "minecraft:lantern",
     "M": "minecraft:campfire",
     "C": "civitas:town_core",
-    "N": "minecraft:smoker"
+    "N": "minecraft:smoker",
+    "R": "minecraft:stripped_oak_log",
+    "Q": "minecraft:flower_pot"
   },
   "layers": [
     [
@@ -36,10 +38,10 @@
     ],
     [
       "LLLLLLL",
-      "LU...UL",
+      "LU.R.UL",
       "L.N...L",
       "L..K..L",
-      "L.....L",
+      "L.Q...L",
       "L.....L",
       "LLLOLLL"
     ],
@@ -101,7 +103,9 @@
     "minecraft:oak_fence": 2,
     "minecraft:lantern": 1,
     "minecraft:campfire": 1,
-    "minecraft:smoker": 1
+    "minecraft:smoker": 1,
+    "minecraft:stripped_oak_log": 1,
+    "minecraft:flower_pot": 1
   },
   "housing": 0,
   "storage": false,

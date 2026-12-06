@@ -129,9 +129,9 @@ public final class TownStructures {
             state = anvil.defaultBlockState()
                     .setValue(AnvilBlock.FACING, doorFacing(building.facing).getOpposite());
         } else if (state.getBlock() instanceof LadderBlock ladder) {
-            // Attach to the north wall in local blueprint space (back of building).
+            // Face into the room so the ladder attaches to the back wall behind it.
             state = ladder.defaultBlockState()
-                    .setValue(LadderBlock.FACING, doorFacing(building.facing).getOpposite())
+                    .setValue(LadderBlock.FACING, doorFacing(building.facing))
                     .setValue(LadderBlock.WATERLOGGED, false);
         }
         return new BuildTarget(pos, state, step.requiredItem(), step.door());

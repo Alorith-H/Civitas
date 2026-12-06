@@ -1,6 +1,6 @@
 {
   "name": "矿场",
-  "description": "云杉矿工小屋。室内齐平可进，木桶收矿。人字坡带烟囱；矿坑开在屋后，不挡门口。",
+  "description": "云杉矿工小屋。室内齐平可进，木桶收矿，墙角有圆石墙柱。人字坡带烟囱；矿坑开在屋后，不挡门口。",
   "category": "production",
   "priority": 75,
   "max_level": 3,
@@ -21,7 +21,8 @@
     "H": "minecraft:lantern",
     "M": "minecraft:campfire",
     "C": "civitas:town_core",
-    "N": "minecraft:furnace"
+    "N": "minecraft:furnace",
+    "W": "minecraft:cobblestone_wall"
   },
   "layers": [
     [
@@ -35,7 +36,7 @@
     ],
     [
       "LBBBBBL",
-      "BU...UB",
+      "BUW.WUB",
       "B.N...B",
       "B..K..B",
       "B.....B",
@@ -99,7 +100,8 @@
     "minecraft:crafting_table": 1,
     "minecraft:lantern": 1,
     "minecraft:campfire": 1,
-    "minecraft:furnace": 1
+    "minecraft:furnace": 1,
+    "minecraft:cobblestone_wall": 2
   },
   "housing": 0,
   "storage": false,

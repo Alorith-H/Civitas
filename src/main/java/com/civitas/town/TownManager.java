@@ -202,6 +202,8 @@ public final class TownManager {
         stock.put("minecraft:loom", 2);
         stock.put("minecraft:anvil", 2);
         stock.put("minecraft:ladder", 4);
+        stock.put("minecraft:stripped_oak_log", 8);
+        stock.put("minecraft:cobblestone_wall", 8);
         stock.put("minecraft:oak_fence", 48);
         stock.put("minecraft:oak_fence_gate", 4);
         stock.put("minecraft:composter", 2);
@@ -1958,6 +1960,8 @@ public final class TownManager {
         addStockToTown(level, town, "minecraft:loom", 1);
         addStockToTown(level, town, "minecraft:anvil", 1);
         addStockToTown(level, town, "minecraft:ladder", 4);
+        addStockToTown(level, town, "minecraft:stripped_oak_log", 4);
+        addStockToTown(level, town, "minecraft:cobblestone_wall", 4);
         addStockToTown(level, town, "minecraft:oak_fence", 32);
         addStockToTown(level, town, "minecraft:oak_fence_gate", 2);
         addStockToTown(level, town, "minecraft:composter", 2);
