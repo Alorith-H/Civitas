@@ -19,6 +19,7 @@ import net.minecraft.world.level.block.LoomBlock;
 import net.minecraft.world.level.block.AnvilBlock;
 import net.minecraft.world.level.block.LadderBlock;
 import net.minecraft.world.level.block.ChestBlock;
+import net.minecraft.world.level.block.BellBlock;
 import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BedPart;
@@ -139,6 +140,11 @@ public final class TownStructures {
                     .setValue(ChestBlock.FACING, doorFacing(building.facing).getOpposite())
                     .setValue(ChestBlock.TYPE, net.minecraft.world.level.block.state.properties.ChestType.SINGLE)
                     .setValue(ChestBlock.WATERLOGGED, false);
+        } else if (state.getBlock() instanceof BellBlock bell) {
+            state = bell.defaultBlockState()
+                    .setValue(BellBlock.FACING, doorFacing(building.facing).getOpposite())
+                    .setValue(BellBlock.ATTACHMENT, net.minecraft.world.level.block.state.properties.BellAttachType.FLOOR)
+                    .setValue(BellBlock.POWERED, false);
         }
         return new BuildTarget(pos, state, step.requiredItem(), step.door());
     }

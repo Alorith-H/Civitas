@@ -1,6 +1,6 @@
 {
   "name": "城镇大厅",
-  "description": "石砖与云杉木的会堂。室内宽敞、地板齐平，南门可进。讲台旁有书架，两侧有楼梯长椅，过道铺白地毯。高大的东西向人字坡屋顶，脊上有石砖烟囱。",
+  "description": "石砖与云杉木的会堂。室内宽敞、地板齐平，南门可进。讲台旁有书架和钟，两侧有楼梯长椅，过道铺白地毯。高大的东西向人字坡屋顶，脊上有石砖烟囱。",
   "category": "civic",
   "priority": 100,
   "max_level": 3,
@@ -22,7 +22,8 @@
     "C": "civitas:town_core",
     "R": "minecraft:white_carpet",
     "T": "minecraft:lectern",
-    "Q": "minecraft:bookshelf"
+    "Q": "minecraft:bookshelf",
+    "N": "minecraft:bell"
   },
   "layers": [
     [
@@ -39,7 +40,7 @@
     [
       "LBBBBBBBL",
       "B..RRR..B",
-      "BQ.TRR.QB",
+      "BQ.TRN.QB",
       "BS.RRR.SB",
       "B..RRR..B",
       "BS.RRR.SB",
@@ -135,9 +136,10 @@
     "minecraft:lantern": 2,
     "minecraft:crafting_table": 1,
     "minecraft:campfire": 1,
-    "minecraft:white_carpet": 18,
+    "minecraft:white_carpet": 17,
     "minecraft:lectern": 1,
-    "minecraft:bookshelf": 2
+    "minecraft:bookshelf": 2,
+    "minecraft:bell": 1
   },
   "housing": 0,
   "storage": false,
