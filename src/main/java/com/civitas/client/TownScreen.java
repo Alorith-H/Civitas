@@ -106,15 +106,17 @@ public final class TownScreen extends Screen {
         addRenderableWidget(Button.builder(Component.literal("工作一次"), b -> sendAction("work", "", ""))
                 .bounds(left + 10, y2, 70, 18).build());
         addRenderableWidget(Button.builder(Component.literal("升级最近建筑"), b -> sendAction("upgrade", "", ""))
-                .bounds(left + 85, y2, 96, 18).build()).active = canManage;
+                .bounds(left + 85, y2, 84, 18).build()).active = canManage;
+        addRenderableWidget(Button.builder(Component.literal("重铺道路"), b -> sendAction("roads", "", ""))
+                .bounds(left + 174, y2, 64, 18).build()).active = canManage;
         addRenderableWidget(Button.builder(Component.literal("刷新"), b -> sendAction("refresh", "", ""))
-                .bounds(left + 186, y2, 56, 18).build());
+                .bounds(left + 243, y2, 48, 18).build());
         addRenderableWidget(Button.builder(Component.literal("指南"), b -> {
             if (minecraft != null && minecraft.player != null) {
                 minecraft.player.displayClientMessage(Component.literal(
                         "§e木桶=真实库存；市民自己合成工具；建筑工逐块取料放置；市场按库存浮动价格。"), false);
             }
-        }).bounds(left + 247, y2, 48, 18).build());
+        }).bounds(left + 296, y2, 40, 18).build());
     }
 
     private void initProposals() {

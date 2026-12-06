@@ -639,6 +639,38 @@ public final class TownStructures {
     }
 
     /** Compact stone-brick plaza around the town center for a civic look. */
+
+    private static void placePlazaBench(ServerLevel level, Town town, int cx, int cz,
+                                        int dx, int dz, Direction facing) {
+        int x = cx + dx;
+        int z = cz + dz;
+        if (!level.hasChunkAt(new BlockPos(x, town.center.getY(), z))) {
+            return;
+        }
+        int surface = surfaceY(level, x, z);
+        BlockPos seat = new BlockPos(x, surface, z);
+        if (containsWorldPosAny(town, seat) || containsWorldPosAny(town, seat.below())) {
+            return;
+        }
+        BlockState existing = level.getBlockState(seat);
+        if (!existing.isAir() && !existing.canBeReplaced()
+                && !(existing.is(Blocks.SHORT_GRASS) || existing.is(Blocks.TALL_GRASS)
+                || existing.is(Blocks.FERN) || existing.is(Blocks.DEAD_BUSH))) {
+            return;
+        }
+        BlockState ground = level.getBlockState(seat.below());
+        if (ground.isAir() || !ground.getFluidState().isEmpty()) {
+            return;
+        }
+        if (!ground.is(Blocks.STONE_BRICKS) && !ground.is(Blocks.DIRT_PATH)
+                && !ground.is(Blocks.GRASS_BLOCK) && !ground.is(Blocks.DIRT)) {
+            return;
+        }
+        level.setBlock(seat, Blocks.OAK_STAIRS.defaultBlockState()
+                .setValue(StairBlock.FACING, facing)
+                .setValue(StairBlock.HALF, Half.BOTTOM), 2);
+    }
+
     public static void paveTownPlaza(ServerLevel level, Town town) {
         if (town == null || town.center == null) {
             return;
@@ -676,6 +708,12 @@ public final class TownStructures {
                 }
             }
         }
+        // Four inward-facing oak stair benches around the plaza ring.
+        placePlazaBench(level, town, cx, cz, -2, 0, Direction.EAST);
+        placePlazaBench(level, town, cx, cz, 2, 0, Direction.WEST);
+        placePlazaBench(level, town, cx, cz, 0, -2, Direction.SOUTH);
+        placePlazaBench(level, town, cx, cz, 0, 2, Direction.NORTH);
+
         int[][] posts = {{-3, -3}, {-3, 3}, {3, -3}, {3, 3}};
         for (int[] post : posts) {
             int x = cx + post[0];

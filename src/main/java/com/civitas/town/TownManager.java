@@ -1326,6 +1326,7 @@ public final class TownManager {
             case "market_buy" -> MarketManager.playerBuy(player, town, arg, 1);
             case "market_sell" -> MarketManager.playerSell(player, town, arg, 1);
             case "upgrade" -> upgradeNearest(player, town, level);
+            case "roads" -> repaveRoads(player, town);
             default -> msg(player, "§c未知操作：" + action);
         }
         sendSnapshot(player, town);
