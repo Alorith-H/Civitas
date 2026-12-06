@@ -1047,13 +1047,14 @@ public final class TownManager {
     }
 
     private static boolean pendingOrBuilding(Town town, ResourceLocation typeId) {
+        String kind = BuildingType.kindOf(typeId);
         for (Proposal proposal : town.proposals.values()) {
-            if (proposal.typeId.equals(typeId)) {
+            if (BuildingType.isKind(proposal.typeId, kind)) {
                 return true;
             }
         }
         for (BuildingInstance building : town.buildings.values()) {
-            if (building.typeId.equals(typeId) && building.status != BuildingStatus.COMPLETE) {
+            if (BuildingType.isKind(building.typeId, kind) && building.status != BuildingStatus.COMPLETE) {
                 return true;
             }
         }
