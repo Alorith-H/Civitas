@@ -145,15 +145,18 @@ public final class DistrictManager {
             return null;
         }
         ensureDefaultDistricts(town);
+        // Prefer the most specific (smallest) containing district. Using the
+        // outermost zone made the agricultural ring swallow the civic core and
+        // reject construction/housing proposals after founding.
         List<District> ordered = new ArrayList<>(town.districts);
-        ordered.sort(Comparator.comparingInt(d -> d.radius));
-        District best = null;
+        ordered.sort(Comparator.comparingInt((District d) -> d.radius)
+                .thenComparing(d -> d.name == null ? "" : d.name));
         for (District district : ordered) {
             if (district.contains(x, z)) {
-                best = district;
+                return district;
             }
         }
-        return best;
+        return null;
     }
 
     public static District findDistrict(Town town, BuildingInstance building) {
