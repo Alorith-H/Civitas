@@ -25,6 +25,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.FenceGateBlock;
+import net.minecraft.world.level.block.LadderBlock;
 import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BedPart;
@@ -632,12 +633,7 @@ public final class CitizenGoal extends Goal {
         travelTicks = 0;
         stuckTicks = 0;
         lastPosition = citizen.position();
-        if (!citizen.getNavigation().moveTo(stand.getX() + 0.5D, stand.getY(),
-                stand.getZ() + 0.5D, 0.65D)) {
-            fail("无法规划通往放置点的路线");
-            return isMoving();
-        }
-        triedSidestep = false;
+        beginMove(level, stand, State.MOVING_BUILD_STEP);
         citizen.setActivity("搬运 " + shortName(next.itemId()) + " 前往 " + next.pos().toShortString());
         return true;
     }
@@ -1222,12 +1218,7 @@ public final class CitizenGoal extends Goal {
         travelTicks = 0;
         stuckTicks = 0;
         lastPosition = citizen.position();
-        if (!citizen.getNavigation().moveTo(stand.getX() + 0.5D, stand.getY(),
-                stand.getZ() + 0.5D, 0.65D)) {
-            fail("无法规划通往目标方块的路线");
-            return isMoving();
-        }
-        triedSidestep = false;
+        beginMove(level, stand, State.MOVING_BLOCK);
         citizen.setActivity(activity);
         return true;
     }
@@ -1297,12 +1288,7 @@ public final class CitizenGoal extends Goal {
         travelTicks = 0;
         stuckTicks = 0;
         lastPosition = citizen.position();
-        if (!citizen.getNavigation().moveTo(stand.getX() + 0.5D, stand.getY(),
-                stand.getZ() + 0.5D, 0.7D)) {
-            fail("无法规划通往野外资源的路线");
-            return isMoving();
-        }
-        triedSidestep = false;
+        beginMove(level, stand, State.MOVING_GATHER);
         if (neededItemId != null && !neededItemId.equals(gatherItemId)) {
             citizen.setActivity("补给 " + shortName(neededItemId) + " ← 采 " + shortName(gatherItemId));
         } else {
@@ -1318,22 +1304,46 @@ public final class CitizenGoal extends Goal {
     private boolean startTravel(ServerLevel level, BlockPos core, State nextState) {
         BlockPos stand = findStandNear(level, core);
         if (stand == null) {
-            fail("找不到可站立的位置");
-            return false;
+            stand = core;
         }
+        return beginMove(level, stand, nextState);
+    }
+
+    /** Keep walking even when the first A* attempt fails; tickTravel will hop closer. */
+    private boolean beginMove(ServerLevel level, BlockPos stand, State nextState) {
         target = stand;
         state = nextState;
         travelTicks = 0;
         stuckTicks = 0;
-        lastPosition = citizen.position();
-        boolean ok = citizen.getNavigation().moveTo(stand.getX() + 0.5D, stand.getY(),
-                stand.getZ() + 0.5D, 0.65D);
-        if (!ok) {
-            fail("无法规划通往目标的路线");
-            return isMoving();
-        }
         triedSidestep = false;
+        lastPosition = citizen.position();
+        repath(level);
         return true;
+    }
+
+    private void repath(ServerLevel level) {
+        if (target == null) {
+            return;
+        }
+        clearSoftBlockers(level);
+        BlockPos step = approachPoint(level, target);
+        citizen.getNavigation().moveTo(step.getX() + 0.5D, step.getY(), step.getZ() + 0.5D, 0.72D);
+    }
+
+    /** A standable cell part-way to the goal so long routes don't die in one path search. */
+    private BlockPos approachPoint(ServerLevel level, BlockPos goal) {
+        double dx = goal.getX() + 0.5D - citizen.getX();
+        double dz = goal.getZ() + 0.5D - citizen.getZ();
+        double dist = Math.sqrt(dx * dx + dz * dz);
+        if (dist < 16.0D) {
+            return goal;
+        }
+        double scale = 12.0D / dist;
+        int x = (int) Math.round(citizen.getX() + dx * scale);
+        int z = (int) Math.round(citizen.getZ() + dz * scale);
+        int y = TownStructures.surfaceY(level, x, z);
+        BlockPos stand = findStand(level, new BlockPos(x, y, z), 2, -3, false);
+        return stand == null ? new BlockPos(x, y, z) : stand;
     }
 
     private void tickTravel(ServerLevel level, Town town) {
@@ -1342,29 +1352,45 @@ public final class CitizenGoal extends Goal {
             return;
         }
         double distance = citizen.distanceToSqr(target.getX() + 0.5D, target.getY(), target.getZ() + 0.5D);
-        if (distance <= 6.25D || (state == State.MOVING_BUILD_STEP && buildTarget != null
-                && citizen.distanceToSqr(Vec3.atCenterOf(buildTarget.pos())) <= 36.0D)) {
+        boolean closeEnough = distance <= 9.0D;
+        boolean nearBuild = state == State.MOVING_BUILD_STEP && buildTarget != null
+                && citizen.distanceToSqr(Vec3.atCenterOf(buildTarget.pos())) <= 36.0D;
+        boolean nearGather = (state == State.MOVING_GATHER || state == State.MOVING_BLOCK)
+                && targetBlock != null
+                && citizen.distanceToSqr(Vec3.atCenterOf(targetBlock)) <= 20.0D;
+        if (closeEnough || nearBuild || nearGather) {
             citizen.getNavigation().stop();
             arrive(level, town);
             return;
         }
         travelTicks++;
+        if (citizen.horizontalCollision) {
+            clearSoftBlockers(level);
+            citizen.getJumpControl().jump();
+        }
         if (travelTicks % 20 == 0) {
             double moved = citizen.position().distanceToSqr(lastPosition);
             lastPosition = citizen.position();
-            if (moved < 0.25D) {
+            if (moved < 0.16D) {
                 stuckTicks += 20;
+                clearSoftBlockers(level);
             } else {
-                stuckTicks = 0;
+                stuckTicks = Math.max(0, stuckTicks - 20);
             }
-            if (stuckTicks >= 80 || travelTicks > 600) {
-                fail("寻路超时或卡住");
+            if (stuckTicks == 40) {
+                trySidestep(level);
+            }
+            if (stuckTicks >= 80) {
+                repath(level);
+                stuckTicks = 20;
+            }
+            if (travelTicks > 900) {
+                fail("寻路超时");
                 return;
             }
         }
-        if (travelTicks % 60 == 0) {
-            citizen.getNavigation().moveTo(target.getX() + 0.5D, target.getY(),
-                    target.getZ() + 0.5D, 0.65D);
+        if (travelTicks % 40 == 0 || citizen.getNavigation().isDone()) {
+            repath(level);
         }
     }
 
@@ -2088,18 +2114,10 @@ public final class CitizenGoal extends Goal {
             if (level.isNight() && attempt < 5 && !preferLit(level, stand) && random.nextBoolean()) {
                 continue;
             }
-            target = stand;
-            state = State.MOVING_WANDER;
-            travelTicks = 0;
-            stuckTicks = 0;
-            lastPosition = citizen.position();
-            if (citizen.getNavigation().moveTo(stand.getX() + 0.5D, stand.getY(),
-                    stand.getZ() + 0.5D, 0.55D)) {
-                triedSidestep = false;
-                citizen.setActivity(level.isNight() && preferLit(level, stand) ? "沿灯散步"
+            beginMove(level, stand, State.MOVING_WANDER);
+            citizen.setActivity(level.isNight() && preferLit(level, stand) ? "沿灯散步"
                     : (preferStreet(level, stand) ? "沿街散步" : "在城镇内散步"));
-                return true;
-            }
+            return true;
         }
         return false;
     }
@@ -2118,6 +2136,14 @@ public final class CitizenGoal extends Goal {
      * Occupied tiles are skipped when another free tile exists.
      */
     private BlockPos findStand(ServerLevel level, BlockPos center, int maxDy, int minDy, boolean avoidExact) {
+        if (!avoidExact) {
+            for (int dy = maxDy; dy >= minDy; dy--) {
+                BlockPos pos = center.offset(0, dy, 0);
+                if (canStand(level, pos) && !occupiedByOther(level, pos)) {
+                    return pos;
+                }
+            }
+        }
         List<BlockPos> columns = new ArrayList<>();
         for (int radius = 1; radius <= 4; radius++) {
             for (int dx = -radius; dx <= radius; dx++) {
@@ -2159,13 +2185,78 @@ public final class CitizenGoal extends Goal {
         if (!level.isLoaded(pos)) {
             return false;
         }
-        return level.getBlockState(pos).isAir()
-                && level.getBlockState(pos.above()).isAir()
-                && !level.getBlockState(pos.below()).isAir()
-                && level.getBlockState(pos.below()).getFluidState().isEmpty()
-                && !level.getBlockState(pos.below()).is(net.minecraft.tags.BlockTags.LEAVES)
-                && !level.getBlockState(pos.below()).is(net.minecraft.tags.BlockTags.LOGS)
-                && !level.getBlockState(pos.below()).is(Blocks.CACTUS);
+        return bodyPassable(level.getBlockState(pos))
+                && bodyPassable(level.getBlockState(pos.above()))
+                && walkableFloor(level.getBlockState(pos.below()));
+    }
+
+    /** Feet/head space: air, plants, carpets, open doors — not solid walls. */
+    private static boolean bodyPassable(BlockState state) {
+        if (state.isAir()) {
+            return true;
+        }
+        if (!state.getFluidState().isEmpty()) {
+            return false;
+        }
+        Block block = state.getBlock();
+        if (block instanceof DoorBlock || block instanceof FenceGateBlock || block instanceof LadderBlock) {
+            return true;
+        }
+        if (block == Blocks.SHORT_GRASS || block == Blocks.TALL_GRASS || block == Blocks.FERN
+                || block == Blocks.LARGE_FERN || block == Blocks.SNOW || block == Blocks.VINE
+                || block == Blocks.TORCH || block == Blocks.WALL_TORCH || block == Blocks.REDSTONE_TORCH) {
+            return true;
+        }
+        if (state.is(net.minecraft.tags.BlockTags.FLOWERS) || state.is(net.minecraft.tags.BlockTags.SAPLINGS)
+                || state.is(net.minecraft.tags.BlockTags.WOOL_CARPETS)) {
+            return true;
+        }
+        return !state.blocksMotion();
+    }
+
+    private static boolean walkableFloor(BlockState state) {
+        if (state.isAir() || !state.getFluidState().isEmpty()) {
+            return false;
+        }
+        if (state.is(net.minecraft.tags.BlockTags.LEAVES) || state.is(net.minecraft.tags.BlockTags.LOGS)
+                || state.is(Blocks.CACTUS) || state.is(Blocks.MAGMA_BLOCK)) {
+            return false;
+        }
+        Block block = state.getBlock();
+        if (block instanceof net.minecraft.world.level.block.FenceBlock
+                || block instanceof net.minecraft.world.level.block.WallBlock) {
+            return false;
+        }
+        return state.isSolid() || block instanceof StairBlock
+                || block instanceof net.minecraft.world.level.block.SlabBlock
+                || state.is(Blocks.DIRT_PATH) || state.is(Blocks.FARMLAND);
+    }
+
+    /** Cut grass/flowers and open gates in front of a stuck citizen. */
+    private void clearSoftBlockers(ServerLevel level) {
+        BlockPos feet = citizen.blockPosition();
+        Direction facing = citizen.getDirection();
+        BlockPos[] spots = {
+                feet, feet.above(), feet.relative(facing), feet.relative(facing).above(),
+                feet.relative(facing).relative(facing)
+        };
+        for (BlockPos pos : spots) {
+            BlockState state = level.getBlockState(pos);
+            Block block = state.getBlock();
+            if (block instanceof FenceGateBlock && !state.getValue(FenceGateBlock.OPEN)) {
+                level.setBlock(pos, state.setValue(FenceGateBlock.OPEN, true), 3);
+                continue;
+            }
+            if (block instanceof DoorBlock door && !door.isOpen(state)) {
+                door.setOpen(citizen, level, state, pos, true);
+                continue;
+            }
+            if (block == Blocks.SHORT_GRASS || block == Blocks.TALL_GRASS || block == Blocks.FERN
+                    || block == Blocks.LARGE_FERN || state.is(net.minecraft.tags.BlockTags.FLOWERS)
+                    || state.is(net.minecraft.tags.BlockTags.SAPLINGS)) {
+                level.destroyBlock(pos, false);
+            }
+        }
     }
 
     private boolean occupiedByOther(ServerLevel level, BlockPos pos) {
