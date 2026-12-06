@@ -7,6 +7,7 @@ import com.civitas.town.Town;
 import com.civitas.town.TownManager;
 import com.civitas.town.TownSavedData;
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -193,6 +194,29 @@ public final class CivitasCommands {
                                     return TownManager.debugPropose(player, town,
                                             StringArgumentType.getString(ctx, "building")) ? 1 : 0;
                                 })))
+                .then(Commands.literal("innrate")
+                        .then(Commands.argument("yuan", IntegerArgumentType.integer(1, 5000))
+                                .executes(ctx -> {
+                                    ServerPlayer player = ctx.getSource().getPlayerOrException();
+                                    Town town = ownedTown(player);
+                                    if (town == null) {
+                                        TownManager.msg(player, "§e你还没有城镇。");
+                                        return 0;
+                                    }
+                                    int yuan = IntegerArgumentType.getInteger(ctx, "yuan");
+                                    TownManager.setInnRate(player, town, yuan);
+                                    return 1;
+                                }))
+                        .executes(ctx -> {
+                            ServerPlayer player = ctx.getSource().getPlayerOrException();
+                            Town town = ownedTown(player);
+                            if (town == null) {
+                                return 0;
+                            }
+                            TownManager.msg(player, "§e当前旅馆房价：每晚 " + town.innNightlyRate
+                                    + " 元。用法：/civitas innrate <元>");
+                            return 1;
+                        }))
                 .then(Commands.literal("upgrade")
                         .requires(source -> source.hasPermission(2))
                         .executes(ctx -> {

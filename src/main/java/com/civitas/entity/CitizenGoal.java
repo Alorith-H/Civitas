@@ -213,6 +213,11 @@ public final class CitizenGoal extends Goal {
                 return;
             }
         }
+        if (citizen.hunger() < 70 && random.nextInt(4) == 0) {
+            if (shopFoodAtMarket(level, town)) {
+                return;
+            }
+        }
 
         if (level.isRainingAt(citizen.blockPosition()) && citizen.energy() < 70) {
             BuildingInstance cover = citizen.homeId() == null ? null : town.findBuilding(citizen.homeId());
@@ -311,6 +316,28 @@ public final class CitizenGoal extends Goal {
     // Food: real inventory items and real market/warehouse stock
     // ------------------------------------------------------------------
 
+
+    private boolean shopFoodAtMarket(ServerLevel level, Town town) {
+        BuildingInstance market = town.market();
+        if (market == null || market.status != BuildingStatus.COMPLETE) {
+            return false;
+        }
+        String food = findAffordableMarketFood(level, town);
+        if (food == null) {
+            return false;
+        }
+        if (citizen.countItem(food) >= 3) {
+            return false;
+        }
+        if (startTravel(level, market.corePos(), State.MOVING_EAT)) {
+            eatFromMarket = true;
+            eatItem = food;
+            citizen.setActivity("去市场采购食材");
+            return true;
+        }
+        return false;
+    }
+
     private boolean tryEat(ServerLevel level, Town town) {
         String carried = findFoodInInventory();
         if (carried != null) {
@@ -327,16 +354,18 @@ public final class CitizenGoal extends Goal {
                 return true;
             }
         }
-        String warehouseFood = findWarehouseFood(level, town);
-        BuildingInstance warehouse = town.warehouse();
-        if (warehouseFood != null && warehouse != null
-                && startTravel(level, warehouse.corePos(), State.MOVING_EAT)) {
-            eatFromMarket = false;
-            eatItem = warehouseFood;
-            citizen.setActivity("去仓库领取口粮");
-            return true;
+        if (com.civitas.town.MarketManager.funds(citizen) < 4) {
+            String warehouseFood = findWarehouseFood(level, town);
+            BuildingInstance warehouse = town.warehouse();
+            if (warehouseFood != null && warehouse != null
+                    && startTravel(level, warehouse.corePos(), State.MOVING_EAT)) {
+                eatFromMarket = false;
+                eatItem = warehouseFood;
+                citizen.setActivity("存款不足，去仓库领取救济口粮");
+                return true;
+            }
         }
-        citizen.setActivity("饥饿：仓库和市场都没有食物");
+        citizen.setActivity("饥饿：市场买不起或没货");
         citizen.adjustSatisfaction(-1);
         citizen.setEnergy(Math.max(0, citizen.energy() - 1));
         decisionCooldown = 100;

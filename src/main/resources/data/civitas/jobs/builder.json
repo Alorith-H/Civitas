@@ -4,5 +4,6 @@
   "building": "civitas:builder_hut",
   "action": "BUILD",
   "work_interval": 10,
-  "produces": {}
+  "produces": {},
+  "daily_wage": 250
 }

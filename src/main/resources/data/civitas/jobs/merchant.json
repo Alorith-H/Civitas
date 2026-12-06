@@ -4,5 +4,6 @@
   "building": "civitas:market",
   "action": "MERCHANT",
   "work_interval": 40,
-  "produces": {}
+  "produces": {},
+  "daily_wage": 200
 }

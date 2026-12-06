@@ -105,6 +105,12 @@ public final class TownScreen extends Screen {
         int y2 = y + 22;
         addRenderableWidget(Button.builder(Component.literal("工作一次"), b -> sendAction("work", "", ""))
                 .bounds(left + 10, y2, 70, 18).build());
+        addRenderableWidget(Button.builder(Component.literal("旅馆+10"), b -> sendAction("innrate", "",
+                        String.valueOf(snapshot.getInt("innNightlyRate") + 10)))
+                .bounds(left + 292, top + 28, 56, 18).build());
+        addRenderableWidget(Button.builder(Component.literal("旅馆-10"), b -> sendAction("innrate", "",
+                        String.valueOf(Math.max(1, snapshot.getInt("innNightlyRate") - 10))))
+                .bounds(left + 352, top + 28, 56, 18).build());
         addRenderableWidget(Button.builder(Component.literal("升级最近建筑"), b -> sendAction("upgrade", "", ""))
                 .bounds(left + 85, y2, 84, 18).build()).active = canManage;
         addRenderableWidget(Button.builder(Component.literal("重铺道路"), b -> sendAction("roads", "", ""))
@@ -114,7 +120,7 @@ public final class TownScreen extends Screen {
         addRenderableWidget(Button.builder(Component.literal("指南"), b -> {
             if (minecraft != null && minecraft.player != null) {
                 minecraft.player.displayClientMessage(Component.literal(
-                        "§e木桶=真实库存；市民走路不传送。改蓝图后 /civitas relayout；土径广场与稻草人/货箱用 /civitas roads 或 relayout 刷新。"), false);
+                        "§e真实经济：买地入金库、旅馆可调价、合住与多风格住宅。高等级宅会带动邻居向往升级。"), false);
             }
         }).bounds(left + 296, y2, 40, 18).build());
     }
@@ -279,6 +285,7 @@ public final class TownScreen extends Screen {
         int x = left + 10;
         int y = top + 64;
         graphics.drawString(font, "§a床位 §f" + snapshot.getInt("bedsUsed") + "/" + snapshot.getInt("housingCapacity")
+                + "   §a旅馆 §f" + snapshot.getInt("innNightlyRate") + "元/晚"
                 + "   §a食物 §f" + snapshot.getInt("food")
                 + "   §a仓库物品 §f" + snapshot.getInt("stockTotal")
                 + "   §a木桶 §f" + snapshot.getInt("warehouseBarrels")

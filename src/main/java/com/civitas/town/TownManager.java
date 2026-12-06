@@ -125,6 +125,7 @@ public final class TownManager {
         }
 
         seedStarterStock(level, town);
+        TownEconomy.seedStarterTreasury(level, town);
         BuildingInstance mine = town.mine();
         if (mine != null) {
             TownStructures.prepareMine(level, town, mine);
@@ -142,7 +143,7 @@ public final class TownManager {
                 TownStructures.decorateWarehouseYard(level, town, building);
             } else if (building.typeId.equals(id("builder_hut"))) {
                 TownStructures.decorateBuilderYard(level, town, building);
-            } else if (building.typeId.equals(id("house"))) {
+            } else if (building.type() != null && "housing".equals(building.type().category())) {
                 TownStructures.decorateHouseYard(level, town, building);
             }
         }
@@ -160,6 +161,12 @@ public final class TownManager {
         spawned += spawnCitizen(level, town, "civitas:miner", "初始矿工") != null ? 1 : 0;
         spawned += spawnCitizen(level, town, "civitas:lumberjack", "初始伐木工") != null ? 1 : 0;
         spawned += spawnCitizen(level, town, "civitas:merchant", "初始商人") != null ? 1 : 0;
+        TownEconomy.linkStarterRelations(town);
+        for (CitizenRecord record : town.aliveCitizens()) {
+            record.homeId = null;
+            record.tenure = "";
+            TownEconomy.assignHomeSmart(level, town, record);
+        }
 
         town.lastWageDay = Banknotes.wageSlot(level.getDayTime());
         town.lastMigrationTick = level.getGameTime();
@@ -229,6 +236,16 @@ public final class TownManager {
         stock.put("minecraft:red_carpet", 24);
         stock.put("minecraft:brown_carpet", 16);
         stock.put("minecraft:white_carpet", 24);
+        stock.put("minecraft:cyan_carpet", 16);
+        stock.put("minecraft:green_carpet", 16);
+        stock.put("minecraft:light_gray_carpet", 32);
+        stock.put("minecraft:brown_bed", 8);
+        stock.put("minecraft:smooth_stone", 64);
+        stock.put("minecraft:quartz_block", 32);
+        stock.put("minecraft:quartz_slab", 24);
+        stock.put("minecraft:quartz_stairs", 16);
+        stock.put("minecraft:sea_lantern", 8);
+        stock.put("minecraft:bookshelf", 16);
         stock.put("minecraft:flower_pot", 8);
         stock.put("minecraft:wheat_seeds", 64);
         stock.put("minecraft:dirt", 192);
@@ -464,16 +481,18 @@ public final class TownManager {
         }
         // Doors face the central paths. Gaps are large enough that footprints never touch.
         Object[][] layout = {
-                {"house", -20, 8, 1, "初始住宅"},
-                {"house", 20, 8, 3, "初始住宅"},
-                {"house", -20, -8, 1, "初始住宅"},
-                {"house", 20, -8, 3, "初始住宅"},
-                {"warehouse", 0, -24, 0, "初始仓库"},
-                {"farm", 0, 24, 2, "初始农田"},
-                {"builder_hut", 24, -24, 0, "初始建造工棚"},
-                {"market", -24, -24, 0, "初始市场"},
-                {"mine", 24, 24, 2, "初始矿场"},
-                {"lumber_camp", -24, 24, 2, "初始伐木场"},
+                {"house", -20, 10, 1, "初始橡木双人宅"},
+                {"house_birch", 20, 10, 3, "初始白桦小宅"},
+                {"house_spruce", -22, -10, 1, "初始云杉木屋"},
+                {"house_stone", 22, -10, 3, "初始石砖雅居"},
+                {"house_family", 0, -28, 0, "初始四人宅"},
+                {"inn", 0, 28, 2, "初始旅馆"},
+                {"warehouse", -28, -28, 0, "初始仓库"},
+                {"farm", 28, 28, 2, "初始农田"},
+                {"builder_hut", 28, -28, 0, "初始建造工棚"},
+                {"market", -28, 28, 2, "初始市场"},
+                {"mine", 32, 0, 3, "初始矿场"},
+                {"lumber_camp", -32, 0, 1, "初始伐木场"},
         };
         for (Object[] row : layout) {
             if (instantBuildAtOffset(level, town, (String) row[0], (Integer) row[1], (Integer) row[2],
@@ -527,7 +546,7 @@ public final class TownManager {
                 TownStructures.decorateWarehouseYard(level, town, building);
             } else if (building.typeId.equals(id("builder_hut"))) {
                 TownStructures.decorateBuilderYard(level, town, building);
-            } else if (building.typeId.equals(id("house"))) {
+            } else if (building.type() != null && "housing".equals(building.type().category())) {
                 TownStructures.decorateHouseYard(level, town, building);
             }
         }
@@ -588,6 +607,7 @@ public final class TownManager {
         building.totalSteps = type.buildSteps().size();
         building.createdTick = level.getGameTime();
         TownStructures.placeInstant(level, building);
+        building.landPaid = true; // municipal / starter — no citizen land fee
         town.buildings.put(building.id, building);
         Civitas.LOGGER.info("Placed starter {} for town at {}", type.name(), building.corePos());
         return building;
@@ -614,8 +634,7 @@ public final class TownManager {
         if (!job.isBlank() && !town.hasFreeJobSlot(job)) {
             job = chooseJobGap(town).map(JobType::id).map(ResourceLocation::toString).orElse("");
         }
-        UUID home = town.findFreeHouse();
-        CitizenEntity entity = CitizenEntity.create(level, town.id, name, town.nextCitizenVariant, job, home);
+        CitizenEntity entity = CitizenEntity.create(level, town.id, name, town.nextCitizenVariant, job, null);
         if (entity == null) {
             return null;
         }
@@ -627,22 +646,18 @@ public final class TownManager {
         }
         CitizenRecord record = new CitizenRecord(entity.getUUID(), name, town.nextCitizenVariant);
         record.jobId = job;
-        record.homeId = home;
         record.satisfaction = 60;
-        record.activity = "刚迁入";
+        int openingYuan = TownEconomy.rollOpeningFunds();
+        record.savings = openingYuan;
+        entity.setSavings(openingYuan);
         town.citizens.put(record.entityId, record);
-        // Opening deposit: move a few coins from the treasury into the new
-        // citizen's personal account so they can buy food before the first payday.
-        Banknotes.Cash opening = Banknotes.take(TownStorage.warehouseContainers(level, town), 4);
-        if (opening != null) {
-            entity.addSavings(opening.paidYuan());
-            record.savings = entity.savings();
-            for (ItemStack loose : opening.looseChange()) {
-                ItemStack left = entity.addItem(loose);
-                if (!left.isEmpty()) {
-                    net.minecraft.world.level.block.Block.popResource(level, entity.blockPosition(), left);
-                }
-            }
+        TownEconomy.assignHomeSmart(level, town, record);
+        if (record.rents()) {
+            record.activity = "刚迁入，暂住旅馆（启动资金 " + openingYuan + " 元）";
+        } else if (record.homeId != null) {
+            record.activity = "刚迁入，入住住宅（启动资金 " + openingYuan + " 元）";
+        } else {
+            record.activity = "刚迁入，暂无床位（启动资金 " + openingYuan + " 元）";
         }
         entity.setActivity(record.activity);
         markDirty(level);
@@ -896,6 +911,9 @@ public final class TownManager {
             maintainProductionSites(level, town);
         }
         distributeWages(level, town);
+        TownEconomy.collectInnRent(level, town);
+        TownEconomy.radiateAspiration(town);
+        tryOwnerUpgrades(level, town);
         assignHomes(level, town);
         assignJobs(level, town);
         tryMigration(level, town, now);
@@ -967,10 +985,19 @@ public final class TownManager {
                 && !pendingOrBuilding(town, id("builder_hut"))) {
             target = CivitasData.buildingOrNull(id("builder_hut"));
             reason = "没有建造工棚，需要一处施工基地";
-        } else if (town.bedsUsed() >= town.housingCapacity()
-                && !pendingOrBuilding(town, id("house"))) {
-            target = CivitasData.buildingOrNull(id("house"));
-            reason = "住房不足：已用 " + town.bedsUsed() + "/" + town.housingCapacity() + " 个床位";
+        } else if (town.freeBeds() <= rules.housingBuffer()) {
+            ResourceLocation housingId = TownEconomy.pickHousingType(town);
+            BuildingType housing = CivitasData.buildingOrNull(housingId);
+            int cost = TownEconomy.landCost(housing);
+            if (housing != null && !pendingOrBuilding(town, housingId)
+                    && !TownEconomy.pickLandBuyers(town, cost).isEmpty()) {
+                target = housing;
+                reason = "住房不足：已用 " + town.bedsUsed() + "/" + town.housingCapacity()
+                        + "，拟建" + housing.name() + "（地价约 " + cost + " 元）";
+            } else if (town.inn() == null && !pendingOrBuilding(town, id("inn"))) {
+                target = CivitasData.buildingOrNull(id("inn"));
+                reason = "市民买不起宅基地，需要扩建旅馆";
+            }
         } else if (foodCount(level, town) < Math.max(4, town.citizenCount() * rules.foodReservePerCitizen())
                 && !pendingOrBuilding(town, id("farm"))) {
             target = CivitasData.buildingOrNull(id("farm"));
@@ -1041,14 +1068,14 @@ public final class TownManager {
             return;
         }
         town.lastWageDay = day;
-        int wage = CivitasData.rules().wageAmount();
         int paid = 0;
         int due = 0;
-        if (wage <= 0) {
-            return;
-        }
         for (CitizenRecord record : town.aliveCitizens()) {
             if (record.jobId == null || record.jobId.isBlank()) {
+                continue;
+            }
+            int wage = TownEconomy.jobWage(record.jobId);
+            if (wage <= 0) {
                 continue;
             }
             due++;
@@ -1082,6 +1109,10 @@ public final class TownManager {
             if (member.jobId == null || member.jobId.isBlank()) {
                 continue;
             }
+            int wage = TownEconomy.jobWage(member.jobId);
+            if (wage <= 0) {
+                continue;
+            }
             due++;
             ServerPlayer player = level.getServer().getPlayerList().getPlayer(member.playerId);
             if (player == null) {
@@ -1113,13 +1144,8 @@ public final class TownManager {
         boolean changed = false;
         for (CitizenRecord record : town.aliveCitizens()) {
             if (record.homeId == null) {
-                UUID home = town.findFreeHouse();
-                if (home != null) {
-                    record.homeId = home;
-                    CitizenEntity entity = getCitizen(level, record.entityId);
-                    if (entity != null) {
-                        entity.setHomeId(home);
-                    }
+                TownEconomy.assignHomeSmart(level, town, record);
+                if (record.homeId != null) {
                     changed = true;
                 }
             }
@@ -1154,6 +1180,10 @@ public final class TownManager {
             }
             markDirty(level);
         }
+    }
+
+    static CitizenEntity getCitizenPublic(ServerLevel level, UUID uuid) {
+        return getCitizen(level, uuid);
     }
 
     private static CitizenEntity getCitizen(ServerLevel level, UUID uuid) {
@@ -1228,6 +1258,22 @@ public final class TownManager {
                 BuildingStatus.AWAITING_MATERIALS);
         building.totalSteps = type.buildSteps().size();
         building.createdTick = level.getGameTime();
+        if (type.effectiveHousing(1) > 0 && !type.lodging()) {
+            int cost = TownEconomy.landCost(type);
+            java.util.List<CitizenRecord> buyers = TownEconomy.pickLandBuyers(town, cost);
+            if (buyers.isEmpty() || !TownEconomy.chargeLand(level, town, building, buyers)) {
+                if (actor != null) {
+                    msg(actor, "§c没有市民凑齐地价 " + cost + " 元，无法批准宅基地。");
+                }
+                // Restore preview so the proposal is not lost silently.
+                TownStructures.placePreview(level, proposal);
+                return false;
+            }
+            notifyTown(level, town, "§6宅基地成交：" + type.name() + " 占地 "
+                    + type.footprintArea() + " 格，地价 " + cost + " 元已入城镇金库。");
+        } else if (type.lodging()) {
+            building.landPaid = true;
+        }
         town.proposals.remove(proposal.id);
         town.buildings.put(building.id, building);
         Map<String, Integer> missing = missingMaterials(level, town, type.buildMaterials());
@@ -1388,6 +1434,11 @@ public final class TownManager {
             case "market_buy" -> MarketManager.playerBuy(player, town, arg, 1);
             case "market_sell" -> MarketManager.playerSell(player, town, arg, 1);
             case "upgrade" -> upgradeNearest(player, town, level);
+            case "innrate" -> {
+                int rate = 40;
+                try { rate = Integer.parseInt(arg); } catch (Exception ignored) {}
+                setInnRate(player, town, rate);
+            }
             case "roads" -> repaveRoads(player, town);
             default -> msg(player, "§c未知操作：" + action);
         }
@@ -1934,6 +1985,35 @@ public final class TownManager {
         return missing;
     }
 
+
+    private static void tryOwnerUpgrades(ServerLevel level, Town town) {
+        for (BuildingInstance building : town.buildings.values()) {
+            if (building.status != BuildingStatus.COMPLETE || !building.canUpgrade()) {
+                continue;
+            }
+            BuildingType type = building.type();
+            if (type == null || !"housing".equals(type.category())) {
+                continue;
+            }
+            if (TownEconomy.tryOwnerFundedUpgrade(level, town, building)) {
+                notifyTown(level, town, "§a住户出资升级 " + building.typeName()
+                        + "，追求更现代精致的居所。");
+                break;
+            }
+        }
+    }
+
+    public static void setInnRate(ServerPlayer player, Town town, int rate) {
+        if (!town.isManager(player.getUUID()) && !player.hasPermissions(2)) {
+            msg(player, "§c只有创始人或官员可以调整旅馆房价。");
+            return;
+        }
+        town.innNightlyRate = Math.max(1, Math.min(5000, rate));
+        markDirty(player.serverLevel());
+        msg(player, "§a旅馆每晚房价已设为 " + town.innNightlyRate + " 元。");
+        notifyTown(player.serverLevel(), town, "§e市长调整旅馆房价为每晚 " + town.innNightlyRate + " 元。");
+    }
+
     public static void upgradeNearest(ServerPlayer player, Town town, ServerLevel level) {
         if (!town.isManager(player.getUUID()) && !player.hasPermissions(2)) {
             msg(player, "§c只有创始人、官员或管理员可以发起升级。");
@@ -2187,6 +2267,7 @@ public final class TownManager {
         tag.putInt("memberCount", town.members.size());
         tag.putInt("housingCapacity", town.housingCapacity());
         tag.putInt("bedsUsed", town.bedsUsed());
+        tag.putInt("innNightlyRate", town.innNightlyRate);
         tag.putInt("food", foodCount(level, town));
         List<Container> warehouse = TownStorage.warehouseContainers(level, town);
         tag.putInt("stockTotal", TownStorage.total(warehouse));

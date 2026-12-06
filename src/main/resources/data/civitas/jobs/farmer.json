@@ -7,5 +7,6 @@
   "produces": {
     "minecraft:wheat": 2,
     "minecraft:carrot": 1
-  }
+  },
+  "daily_wage": 120
 }

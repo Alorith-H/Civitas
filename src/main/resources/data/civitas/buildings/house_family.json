@@ -1,0 +1,139 @@
+{
+  "name": "四人宅",
+  "description": "较大的家庭住宅。四张床分居两侧，中央起居，适合亲属或好友合住。占地 9×9，土地按面积计价。",
+  "category": "housing",
+  "priority": 88,
+  "max_level": 3,
+  "housing": 4,
+  "housing_per_level": 1,
+  "size": [
+    9,
+    8,
+    9
+  ],
+  "palette": {
+    "A": "minecraft:cobblestone",
+    "L": "minecraft:oak_log",
+    "B": "minecraft:oak_planks",
+    "P": "minecraft:glass_pane",
+    "S": "minecraft:oak_stairs",
+    "O": "minecraft:oak_door",
+    "E": "minecraft:red_bed",
+    "K": "minecraft:crafting_table",
+    "H": "minecraft:lantern",
+    "M": "minecraft:campfire",
+    "C": "civitas:town_core",
+    "F": "minecraft:flower_pot",
+    "R": "minecraft:white_carpet",
+    "X": "minecraft:chest"
+  },
+  "layers": [
+    [
+      "AAAAAAAAA",
+      "ABBBBBBBA",
+      "ABBBBBBBA",
+      "ABBBBBBBA",
+      "ABBBBCBBA",
+      "ABBBBBBBA",
+      "ABBBBBBBA",
+      "ABBBBBBBA",
+      "AAAAAAAAA"
+    ],
+    [
+      "LBBBBBBBL",
+      "BE.E.E.EB",
+      "B.RRRRR.B",
+      "B.RRKRR.B",
+      "B.RRHRR.B",
+      "B.RRXRR.B",
+      "B.RRRRR.B",
+      "B.......B",
+      "LBBBOBBBL"
+    ],
+    [
+      "LBBBBBBBL",
+      "B.......B",
+      "BPF...FPB",
+      "B.......B",
+      "BP.....PB",
+      "B.......B",
+      "BPF...FPB",
+      "B.......B",
+      "LBP.P.PBL"
+    ],
+    [
+      "SSSSSSSSS",
+      "LBBBBBBBL",
+      "BBBBBBBBB",
+      "BBBBBBBBB",
+      "BBBBBBBBB",
+      "BBBBBBBBB",
+      "BBBBBBBBB",
+      "LBBBBBBBL",
+      "SSSSSSSSS"
+    ],
+    [
+      ".........",
+      "SSSSSSSSS",
+      "LBBBBBBBL",
+      "BBBBBBBBB",
+      "BBBBBBBBB",
+      "BBBBBBBBB",
+      "LBBBBBBBL",
+      "SSSSSSSSS",
+      "........."
+    ],
+    [
+      ".........",
+      ".........",
+      ".SSSSSSS.",
+      ".LBBBBBL.",
+      ".BBBABBB.",
+      ".LBBBBBL.",
+      ".SSSSSSS.",
+      ".........",
+      "........."
+    ],
+    [
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      "....A....",
+      ".........",
+      ".........",
+      ".........",
+      "........."
+    ],
+    [
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      "....M....",
+      ".........",
+      ".........",
+      ".........",
+      "........."
+    ]
+  ],
+  "materials": {
+    "minecraft:cobblestone": 40,
+    "minecraft:oak_log": 36,
+    "minecraft:oak_planks": 120,
+    "minecraft:glass_pane": 14,
+    "minecraft:oak_stairs": 50,
+    "minecraft:oak_door": 1,
+    "minecraft:red_bed": 4,
+    "minecraft:crafting_table": 1,
+    "minecraft:lantern": 1,
+    "minecraft:campfire": 1,
+    "minecraft:flower_pot": 4,
+    "minecraft:white_carpet": 20,
+    "minecraft:chest": 1
+  },
+  "storage": false,
+  "food_source": false,
+  "jobs": {},
+  "job_bonus_per_level": {}
+}

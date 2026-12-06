@@ -4,5 +4,6 @@
   "building": "civitas:mine",
   "action": "MINE",
   "work_interval": 40,
-  "produces": {}
+  "produces": {},
+  "daily_wage": 220
 }

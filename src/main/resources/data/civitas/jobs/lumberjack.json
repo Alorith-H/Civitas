@@ -4,5 +4,6 @@
   "building": "civitas:lumber_camp",
   "action": "LUMBER",
   "work_interval": 40,
-  "produces": {}
+  "produces": {},
+  "daily_wage": 180
 }

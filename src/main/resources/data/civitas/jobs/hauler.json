@@ -4,5 +4,6 @@
   "building": "civitas:warehouse",
   "action": "HAUL",
   "work_interval": 40,
-  "produces": {}
+  "produces": {},
+  "daily_wage": 150
 }

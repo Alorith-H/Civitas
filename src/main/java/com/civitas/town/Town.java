@@ -42,6 +42,8 @@ public final class Town {
     /** Legacy numeric stock from the first prototype; migrated into real barrels and erased. */
     public final Map<String, Integer> stock = new LinkedHashMap<>();
     public boolean stockMigrated;
+    /** Mayor-adjustable inn nightly rate in yuan. */
+    public int innNightlyRate;
 
     public Town(UUID id, String name, UUID founder, ResourceKey<Level> dimension, BlockPos center) {
         this.id = id;
@@ -50,6 +52,7 @@ public final class Town {
         this.dimension = dimension;
         this.center = center;
         this.radius = CivitasData.rules().territoryRadius();
+        this.innNightlyRate = CivitasData.rules().innNightlyRateDefault();
     }
 
     public Optional<Member> member(UUID playerId) {
@@ -115,7 +118,7 @@ public final class Town {
         return Math.max(0, housingCapacity() - bedsUsed());
     }
 
-    public UUID findFreeHouse() {
+    public Map<UUID, Integer> homeOccupancy() {
         Map<UUID, Integer> occupied = new LinkedHashMap<>();
         for (CitizenRecord record : citizens.values()) {
             if (record.alive && record.homeId != null) {
@@ -127,15 +130,69 @@ public final class Town {
                 occupied.merge(member.homeId, 1, Integer::sum);
             }
         }
-        for (BuildingInstance building : buildings.values()) {
-            BuildingType type = building.type();
-            if (building.status == BuildingStatus.COMPLETE && type != null && type.effectiveHousing(building.level) > 0) {
-                if (occupied.getOrDefault(building.id, 0) < type.effectiveHousing(building.level)) {
-                    return building.id;
+        return occupied;
+    }
+
+    public int occupants(UUID buildingId) {
+        return homeOccupancy().getOrDefault(buildingId, 0);
+    }
+
+    /** Owned / municipal homes only — not inns. */
+    public UUID findFreeHouse() {
+        return findFreeHouseFor(null);
+    }
+
+    public UUID findFreeHouseFor(CitizenRecord citizen) {
+        Map<UUID, Integer> occupied = homeOccupancy();
+        if (citizen != null && citizen.relatedTo != null) {
+            CitizenRecord kin = citizens.get(citizen.relatedTo);
+            if (kin != null && kin.alive && kin.homeId != null && kin.owns()) {
+                BuildingInstance shared = buildings.get(kin.homeId);
+                BuildingType type = shared == null ? null : shared.type();
+                if (shared != null && shared.status == BuildingStatus.COMPLETE && type != null
+                        && !type.lodging()
+                        && occupied.getOrDefault(shared.id, 0) < type.effectiveHousing(shared.level)) {
+                    return shared.id;
                 }
             }
         }
+        for (BuildingInstance building : buildings.values()) {
+            BuildingType type = building.type();
+            if (building.status != BuildingStatus.COMPLETE || type == null || type.lodging()) {
+                continue;
+            }
+            if (type.effectiveHousing(building.level) <= 0) {
+                continue;
+            }
+            if (occupied.getOrDefault(building.id, 0) < type.effectiveHousing(building.level)) {
+                return building.id;
+            }
+        }
         return null;
+    }
+
+    public UUID findInnBed() {
+        Map<UUID, Integer> occupied = homeOccupancy();
+        for (BuildingInstance building : buildings.values()) {
+            BuildingType type = building.type();
+            if (building.status != BuildingStatus.COMPLETE || type == null || !type.lodging()) {
+                continue;
+            }
+            if (occupied.getOrDefault(building.id, 0) < type.effectiveHousing(building.level)) {
+                return building.id;
+            }
+        }
+        return null;
+    }
+
+    public BuildingInstance inn() {
+        return firstCompleted(ResourceLocation.fromNamespaceAndPath("civitas", "inn"));
+    }
+
+    public boolean isLodging(UUID buildingId) {
+        BuildingInstance building = buildings.get(buildingId);
+        BuildingType type = building == null ? null : building.type();
+        return type != null && type.lodging();
     }
 
     public UUID findFreeHouseExcluding(UUID excluded) {
@@ -155,7 +212,7 @@ public final class Town {
                 continue;
             }
             BuildingType type = building.type();
-            if (building.status == BuildingStatus.COMPLETE && type != null
+            if (building.status == BuildingStatus.COMPLETE && type != null && !type.lodging()
                     && type.effectiveHousing(building.level) > 0) {
                 if (occupied.getOrDefault(building.id, 0) < type.effectiveHousing(building.level)) {
                     return building.id;
@@ -413,6 +470,7 @@ public final class Town {
         tag.putLong("totalContribution", totalContribution);
         tag.putInt("nextVariant", nextCitizenVariant);
         tag.putBoolean("stockMigrated", stockMigrated);
+        tag.putInt("innNightlyRate", innNightlyRate);
 
         ListTag memberList = new ListTag();
         members.values().forEach(member -> memberList.add(member.save()));
@@ -458,6 +516,9 @@ public final class Town {
         town.totalContribution = tag.getLong("totalContribution");
         town.nextCitizenVariant = tag.getInt("nextVariant");
         town.stockMigrated = tag.getBoolean("stockMigrated");
+        town.innNightlyRate = tag.contains("innNightlyRate")
+                ? tag.getInt("innNightlyRate")
+                : CivitasData.rules().innNightlyRateDefault();
 
         for (var element : tag.getList("members", 10)) {
             Member member = Member.load((CompoundTag) element);

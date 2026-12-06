@@ -17,13 +17,30 @@ public final class CitizenRecord {
     public long contribution;
     public boolean alive = true;
     public int variant;
-    /** Personal savings, counted in civitas:coin. Not carried inventory. */
+    /** Personal savings, counted in yuan notes. Not carried inventory. */
     public int savings;
+    /** OWN = bought land home, RENT = inn lodging, empty = undecided. */
+    public String tenure = "";
+    /** Linked citizen (relative / friend / colleague). */
+    public UUID relatedTo;
+    /** relative | friend | colleague */
+    public String relation = "";
+    /** Desire to upgrade living standards (0-100), raised by nearby fine homes. */
+    public int aspiration;
+    public long lastRentDay = -1;
 
     public CitizenRecord(UUID entityId, String name, int variant) {
         this.entityId = entityId;
         this.name = name;
         this.variant = variant;
+    }
+
+    public boolean rents() {
+        return "RENT".equals(tenure);
+    }
+
+    public boolean owns() {
+        return "OWN".equals(tenure);
     }
 
     public CompoundTag save() {
@@ -42,6 +59,13 @@ public final class CitizenRecord {
         tag.putBoolean("alive", alive);
         tag.putInt("variant", variant);
         tag.putInt("savings", Math.max(0, savings));
+        tag.putString("tenure", tenure == null ? "" : tenure);
+        if (relatedTo != null) {
+            tag.putUUID("relatedTo", relatedTo);
+        }
+        tag.putString("relation", relation == null ? "" : relation);
+        tag.putInt("aspiration", Math.max(0, Math.min(100, aspiration)));
+        tag.putLong("lastRentDay", lastRentDay);
         return tag;
     }
 
@@ -56,6 +80,11 @@ public final class CitizenRecord {
         record.contribution = tag.getLong("contribution");
         record.alive = !tag.contains("alive") || tag.getBoolean("alive");
         record.savings = tag.getInt("savings");
+        record.tenure = tag.contains("tenure") ? tag.getString("tenure") : "";
+        record.relatedTo = tag.contains("relatedTo") ? tag.getUUID("relatedTo") : null;
+        record.relation = tag.contains("relation") ? tag.getString("relation") : "";
+        record.aspiration = tag.contains("aspiration") ? tag.getInt("aspiration") : 0;
+        record.lastRentDay = tag.contains("lastRentDay") ? tag.getLong("lastRentDay") : -1L;
         return record;
     }
 }

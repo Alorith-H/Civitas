@@ -26,9 +26,10 @@ public final class JobType {
     private final Action action;
     private final int workInterval;
     private final Map<String, Integer> produce;
+    private final int dailyWage;
 
     private JobType(ResourceLocation id, String name, String description, ResourceLocation building,
-                    Action action, int workInterval, Map<String, Integer> produce) {
+                    Action action, int workInterval, Map<String, Integer> produce, int dailyWage) {
         this.id = id;
         this.name = name;
         this.description = description;
@@ -36,6 +37,7 @@ public final class JobType {
         this.action = action;
         this.workInterval = workInterval;
         this.produce = produce;
+        this.dailyWage = dailyWage;
     }
 
     public static JobType parse(ResourceLocation id, JsonObject json) {
@@ -64,8 +66,9 @@ public final class JobType {
                 }
             }
         }
+        int dailyWage = json.has("daily_wage") ? json.get("daily_wage").getAsInt() : 0;
         return new JobType(id, name, description, building, action, Math.max(20, workInterval),
-                Collections.unmodifiableMap(produce));
+                Collections.unmodifiableMap(produce), Math.max(0, dailyWage));
     }
 
     public ResourceLocation id() {
@@ -94,5 +97,9 @@ public final class JobType {
 
     public Map<String, Integer> produce() {
         return produce;
+    }
+
+    public int dailyWage() {
+        return dailyWage;
     }
 }

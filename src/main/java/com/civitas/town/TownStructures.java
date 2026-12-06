@@ -1119,8 +1119,19 @@ public final class TownStructures {
         int[] size = type.rotateSize(building.facing);
         int baseY = building.originY;
         int roofY = baseY + type.sizeY();
+        boolean housing = "housing".equals(type.category());
         BlockState trim = upgradeTrim(type);
         BlockState slab = upgradeSlab(type);
+        if (housing && targetLevel >= 2) {
+            // Mid-tier home: pale trim, window flower boxes, porch lamps — more refined.
+            trim = Blocks.SMOOTH_STONE.defaultBlockState();
+            slab = Blocks.SMOOTH_STONE_SLAB.defaultBlockState();
+        }
+        if (housing && targetLevel >= 3) {
+            // High-tier home: quartz modern silhouette.
+            trim = Blocks.QUARTZ_BLOCK.defaultBlockState();
+            slab = Blocks.QUARTZ_SLAB.defaultBlockState();
+        }
         if (targetLevel >= 2) {
             for (int x = 0; x < size[0]; x++) {
                 for (int z = 0; z < size[1]; z++) {
@@ -1133,13 +1144,24 @@ public final class TownStructures {
                     result.add(target(pos, corner ? trim : slab));
                 }
             }
-            // Corner lanterns on the parapet for a clearer village silhouette.
             result.add(target(new BlockPos(building.originX, roofY + 1, building.originZ),
                     Blocks.LANTERN.defaultBlockState()));
             result.add(target(new BlockPos(building.originX + size[0] - 1, roofY + 1,
                     building.originZ + size[1] - 1), Blocks.LANTERN.defaultBlockState()));
-            BlockPos barrel = new BlockPos(building.originX + 1, baseY + 1, building.originZ + 1);
-            result.add(target(barrel, Blocks.BARREL.defaultBlockState()));
+            if (housing) {
+                // Flower boxes under side windows and a bookshelf nook.
+                result.add(target(new BlockPos(building.originX + 1, baseY + 2, building.originZ),
+                        Blocks.FLOWER_POT.defaultBlockState()));
+                result.add(target(new BlockPos(building.originX + size[0] - 2, baseY + 2,
+                        building.originZ + size[1] - 1), Blocks.FLOWER_POT.defaultBlockState()));
+                result.add(target(new BlockPos(building.originX + size[0] / 2, baseY + 1,
+                        building.originZ + 1), Blocks.BOOKSHELF.defaultBlockState()));
+                result.add(target(new BlockPos(building.originX + 1, baseY + 1,
+                        building.originZ + size[1] / 2), Blocks.WHITE_CARPET.defaultBlockState()));
+            } else {
+                BlockPos barrel = new BlockPos(building.originX + 1, baseY + 1, building.originZ + 1);
+                result.add(target(barrel, Blocks.BARREL.defaultBlockState()));
+            }
         }
         if (targetLevel >= 3) {
             int cx = building.originX + size[0] / 2;
@@ -1153,14 +1175,29 @@ public final class TownStructures {
                     result.add(target(pos, trim));
                 }
             }
-            result.add(target(new BlockPos(cx, roofY + 1, cz), Blocks.GLASS.defaultBlockState()));
+            result.add(target(new BlockPos(cx, roofY + 1, cz),
+                    housing ? Blocks.GLASS.defaultBlockState() : Blocks.GLASS.defaultBlockState()));
             result.add(target(new BlockPos(cx, roofY + 2, cz), Blocks.LANTERN.defaultBlockState()));
-            BlockPos barrel2 = new BlockPos(building.originX + size[0] - 2, baseY + 1,
-                    building.originZ + size[1] - 2);
-            result.add(target(barrel2, Blocks.BARREL.defaultBlockState()));
-            BlockPos barrel3 = new BlockPos(building.originX + size[0] - 2, baseY + 1,
-                    building.originZ + 1);
-            result.add(target(barrel3, Blocks.BARREL.defaultBlockState()));
+            if (housing) {
+                // Front garden lamps and a quartz porch step for a modern look.
+                Direction out = doorFacing(building.facing);
+                BlockPos porch = new BlockPos(cx, baseY, cz).relative(out, size[1] / 2 + 1);
+                result.add(target(porch, Blocks.QUARTZ_STAIRS.defaultBlockState()
+                        .setValue(StairBlock.FACING, out.getOpposite())
+                        .setValue(StairBlock.HALF, Half.BOTTOM)));
+                result.add(target(porch.relative(out.getClockWise()), Blocks.LANTERN.defaultBlockState()));
+                result.add(target(porch.relative(out.getCounterClockWise()),
+                        Blocks.POTTED_POPPY.defaultBlockState()));
+                result.add(target(new BlockPos(building.originX + 1, baseY + 1,
+                        building.originZ + 1), Blocks.SEA_LANTERN.defaultBlockState()));
+            } else {
+                BlockPos barrel2 = new BlockPos(building.originX + size[0] - 2, baseY + 1,
+                        building.originZ + size[1] - 2);
+                result.add(target(barrel2, Blocks.BARREL.defaultBlockState()));
+                BlockPos barrel3 = new BlockPos(building.originX + size[0] - 2, baseY + 1,
+                        building.originZ + 1);
+                result.add(target(barrel3, Blocks.BARREL.defaultBlockState()));
+            }
         }
         return result;
     }
@@ -1186,6 +1223,7 @@ public final class TownStructures {
     private static BlockState upgradeTrim(BuildingType type) {
         return switch (type.category()) {
             case "housing" -> Blocks.OAK_PLANKS.defaultBlockState();
+            case "lodging" -> Blocks.SPRUCE_PLANKS.defaultBlockState();
             case "civic" -> Blocks.STONE_BRICKS.defaultBlockState();
             case "logistics", "production" -> Blocks.SPRUCE_PLANKS.defaultBlockState();
             case "commercial" -> Blocks.BIRCH_PLANKS.defaultBlockState();
@@ -1197,6 +1235,7 @@ public final class TownStructures {
     private static BlockState upgradeSlab(BuildingType type) {
         return switch (type.category()) {
             case "housing", "construction" -> Blocks.OAK_SLAB.defaultBlockState();
+            case "lodging" -> Blocks.SPRUCE_SLAB.defaultBlockState();
             case "civic" -> Blocks.STONE_BRICK_SLAB.defaultBlockState();
             case "logistics", "production" -> Blocks.SPRUCE_SLAB.defaultBlockState();
             case "commercial" -> Blocks.BIRCH_SLAB.defaultBlockState();

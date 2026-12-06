@@ -30,6 +30,10 @@ public final class BuildingInstance {
     public boolean containersReady;
     public final Map<String, Integer> buffer = new LinkedHashMap<>();
     public final Map<String, Integer> paidMaterials = new LinkedHashMap<>();
+    /** True after land fee paid (or municipal starter). */
+    public boolean landPaid;
+    /** Primary owner citizen UUID when land was bought; null for municipal. */
+    public UUID ownerId;
 
     public BuildingInstance(UUID id, ResourceLocation typeId, int originX, int originY, int originZ,
                             int facing, BuildingStatus status) {
@@ -135,6 +139,10 @@ public final class BuildingInstance {
         tag.putInt("upgradePlaced", upgradePlaced);
         tag.putInt("upgradeTotal", upgradeTotal);
         tag.putBoolean("containersReady", containersReady);
+        tag.putBoolean("landPaid", landPaid);
+        if (ownerId != null) {
+            tag.putUUID("ownerId", ownerId);
+        }
         CompoundTag bufferTag = new CompoundTag();
         buffer.forEach(bufferTag::putInt);
         tag.put("buffer", bufferTag);
@@ -164,6 +172,8 @@ public final class BuildingInstance {
         building.upgradePlaced = tag.getInt("upgradePlaced");
         building.upgradeTotal = tag.getInt("upgradeTotal");
         building.containersReady = tag.getBoolean("containersReady");
+        building.landPaid = tag.getBoolean("landPaid");
+        building.ownerId = tag.contains("ownerId") ? tag.getUUID("ownerId") : null;
         CompoundTag bufferTag = tag.getCompound("buffer");
         for (String key : bufferTag.getAllKeys()) {
             building.buffer.put(key, bufferTag.getInt(key));
