@@ -1102,6 +1102,47 @@ public final class TownStructures {
     }
 
     /** Build a small original quarry with real ores inside the mine's claimed area. */
+
+    /** Cobble and coal stacks beside the mine for a yard look. */
+    public static void decorateMineYard(ServerLevel level, Town town, BuildingInstance mine) {
+        BuildingType type = mine.type();
+        if (type == null) {
+            return;
+        }
+        int[] size = type.rotateSize(mine.facing);
+        Direction side = doorFacing(mine.facing).getCounterClockWise();
+        int baseX = mine.originX + size[0] / 2 + side.getStepX() * (size[0] / 2 + 2);
+        int baseZ = mine.originZ + size[1] / 2 + side.getStepZ() * (size[1] / 2 + 2);
+        BlockState[] stack = {
+                Blocks.COBBLESTONE.defaultBlockState(),
+                Blocks.COAL_ORE.defaultBlockState(),
+                Blocks.COBBLESTONE.defaultBlockState(),
+                Blocks.COAL_BLOCK.defaultBlockState()
+        };
+        int i = 0;
+        for (int w = 0; w < 2; w++) {
+            for (int h = 0; h < 2; h++) {
+                int x = baseX + side.getClockWise().getStepX() * w;
+                int z = baseZ + side.getClockWise().getStepZ() * w;
+                if (!level.hasChunkAt(new BlockPos(x, mine.originY, z))) {
+                    continue;
+                }
+                int surface = surfaceY(level, x, z);
+                BlockPos pos = new BlockPos(x, surface + h, z);
+                if (containsWorldPosAny(town, pos) || containsWorldPosAny(town, pos.below())) {
+                    continue;
+                }
+                BlockState existing = level.getBlockState(pos);
+                if (!existing.isAir() && !existing.canBeReplaced()
+                        && !(existing.is(Blocks.SHORT_GRASS) || existing.is(Blocks.TALL_GRASS))) {
+                    continue;
+                }
+                level.setBlock(pos, stack[i % stack.length], 2);
+                i++;
+            }
+        }
+    }
+
     public static void prepareMine(ServerLevel level, Town town, BuildingInstance mine) {
         if (mine == null) {
             return;
@@ -1110,6 +1151,7 @@ public final class TownStructures {
         if (type == null) {
             return;
         }
+        decorateMineYard(level, town, mine);
         int[] size = type.rotateSize(mine.facing);
         Direction front = doorFacing(mine.facing).getOpposite();
         int cx = mine.originX + size[0] / 2 + front.getStepX() * (size[0] / 2 + 3);
@@ -1202,10 +1244,49 @@ public final class TownStructures {
     }
 
     /** Plant an original small grove only when no natural trees remain nearby. */
+
+    /** A couple of log stacks beside the lumber camp for a yard look. */
+    public static void decorateLumberYard(ServerLevel level, Town town, BuildingInstance camp) {
+        BuildingType type = camp.type();
+        if (type == null) {
+            return;
+        }
+        int[] size = type.rotateSize(camp.facing);
+        Direction side = doorFacing(camp.facing).getClockWise();
+        int baseX = camp.originX + size[0] / 2 + side.getStepX() * (size[0] / 2 + 2);
+        int baseZ = camp.originZ + size[1] / 2 + side.getStepZ() * (size[1] / 2 + 2);
+        for (int stack = 0; stack < 2; stack++) {
+            int x = baseX + side.getClockWise().getStepX() * stack * 2;
+            int z = baseZ + side.getClockWise().getStepZ() * stack * 2;
+            if (!level.hasChunkAt(new BlockPos(x, camp.originY, z))) {
+                continue;
+            }
+            int surface = surfaceY(level, x, z);
+            for (int h = 0; h < 2; h++) {
+                for (int w = 0; w < 2; w++) {
+                    BlockPos pos = new BlockPos(
+                            x + side.getClockWise().getStepX() * w,
+                            surface + h,
+                            z + side.getClockWise().getStepZ() * w);
+                    if (containsWorldPosAny(town, pos) || containsWorldPosAny(town, pos.below())) {
+                        continue;
+                    }
+                    BlockState existing = level.getBlockState(pos);
+                    if (!existing.isAir() && !existing.canBeReplaced()
+                            && !(existing.is(Blocks.SHORT_GRASS) || existing.is(Blocks.TALL_GRASS))) {
+                        continue;
+                    }
+                    level.setBlock(pos, Blocks.OAK_LOG.defaultBlockState(), 2);
+                }
+            }
+        }
+    }
+
     public static int ensureLumberGrove(ServerLevel level, Town town, BuildingInstance camp) {
         if (camp == null) {
             return 0;
         }
+        decorateLumberYard(level, town, camp);
         BuildingType type = camp.type();
         if (type == null) {
             return 0;
