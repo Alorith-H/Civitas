@@ -188,6 +188,10 @@ public final class TownManager {
         stock.put("minecraft:smooth_stone", 32);
         stock.put("minecraft:glass", 16);
         stock.put("minecraft:lantern", 16);
+        stock.put("minecraft:oak_slab", 48);
+        stock.put("minecraft:spruce_slab", 32);
+        stock.put("minecraft:birch_slab", 24);
+        stock.put("minecraft:stone_brick_slab", 24);
         stock.put("minecraft:campfire", 8);
         stock.put("minecraft:stonecutter", 2);
         stock.put("minecraft:oak_fence", 48);
@@ -1925,6 +1929,10 @@ public final class TownManager {
         addStockToTown(level, town, "minecraft:smooth_stone", 64);
         addStockToTown(level, town, "minecraft:glass", 64);
         addStockToTown(level, town, "minecraft:lantern", 12);
+        addStockToTown(level, town, "minecraft:oak_slab", 32);
+        addStockToTown(level, town, "minecraft:spruce_slab", 24);
+        addStockToTown(level, town, "minecraft:birch_slab", 16);
+        addStockToTown(level, town, "minecraft:stone_brick_slab", 16);
         addStockToTown(level, town, "minecraft:campfire", 6);
         addStockToTown(level, town, "minecraft:stonecutter", 1);
         addStockToTown(level, town, "minecraft:oak_fence", 32);

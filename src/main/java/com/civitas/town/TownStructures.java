@@ -930,17 +930,24 @@ public final class TownStructures {
         int baseY = building.originY;
         int roofY = baseY + type.sizeY();
         BlockState trim = upgradeTrim(type);
+        BlockState slab = upgradeSlab(type);
         if (targetLevel >= 2) {
             for (int x = 0; x < size[0]; x++) {
                 for (int z = 0; z < size[1]; z++) {
-                    if (x != 0 && x != size[0] - 1 && z != 0 && z != size[1] - 1) {
+                    boolean edge = x == 0 || x == size[0] - 1 || z == 0 || z == size[1] - 1;
+                    if (!edge) {
                         continue;
                     }
                     BlockPos pos = new BlockPos(building.originX + x, roofY, building.originZ + z);
-                    result.add(target(pos, trim));
+                    boolean corner = (x == 0 || x == size[0] - 1) && (z == 0 || z == size[1] - 1);
+                    result.add(target(pos, corner ? trim : slab));
                 }
             }
-            // An extra barrel in a back interior corner. It is real storage.
+            // Corner lanterns on the parapet for a clearer village silhouette.
+            result.add(target(new BlockPos(building.originX, roofY + 1, building.originZ),
+                    Blocks.LANTERN.defaultBlockState()));
+            result.add(target(new BlockPos(building.originX + size[0] - 1, roofY + 1,
+                    building.originZ + size[1] - 1), Blocks.LANTERN.defaultBlockState()));
             BlockPos barrel = new BlockPos(building.originX + 1, baseY + 1, building.originZ + 1);
             result.add(target(barrel, Blocks.BARREL.defaultBlockState()));
         }
@@ -957,7 +964,7 @@ public final class TownStructures {
                 }
             }
             result.add(target(new BlockPos(cx, roofY + 1, cz), Blocks.GLASS.defaultBlockState()));
-            result.add(target(new BlockPos(cx, roofY + 2, cz), Blocks.GLASS.defaultBlockState()));
+            result.add(target(new BlockPos(cx, roofY + 2, cz), Blocks.LANTERN.defaultBlockState()));
             BlockPos barrel2 = new BlockPos(building.originX + size[0] - 2, baseY + 1,
                     building.originZ + size[1] - 2);
             result.add(target(barrel2, Blocks.BARREL.defaultBlockState()));
@@ -989,9 +996,21 @@ public final class TownStructures {
     private static BlockState upgradeTrim(BuildingType type) {
         return switch (type.category()) {
             case "housing" -> Blocks.OAK_PLANKS.defaultBlockState();
-            case "civic", "logistics", "commercial" -> Blocks.STONE_BRICKS.defaultBlockState();
-            case "construction" -> Blocks.SPRUCE_PLANKS.defaultBlockState();
+            case "civic" -> Blocks.STONE_BRICKS.defaultBlockState();
+            case "logistics", "production" -> Blocks.SPRUCE_PLANKS.defaultBlockState();
+            case "commercial" -> Blocks.BIRCH_PLANKS.defaultBlockState();
+            case "construction" -> Blocks.OAK_PLANKS.defaultBlockState();
             default -> Blocks.COBBLESTONE.defaultBlockState();
+        };
+    }
+
+    private static BlockState upgradeSlab(BuildingType type) {
+        return switch (type.category()) {
+            case "housing", "construction" -> Blocks.OAK_SLAB.defaultBlockState();
+            case "civic" -> Blocks.STONE_BRICK_SLAB.defaultBlockState();
+            case "logistics", "production" -> Blocks.SPRUCE_SLAB.defaultBlockState();
+            case "commercial" -> Blocks.BIRCH_SLAB.defaultBlockState();
+            default -> Blocks.COBBLESTONE_SLAB.defaultBlockState();
         };
     }
 
