@@ -152,14 +152,14 @@ public final class SitePlots {
     public static BlockPos chestAnchor(ServerLevel level, BuildingInstance building) {
         Direction out = TownStructures.doorFacing(building.facing);
         BlockPos outside = gapCell(building).relative(out);
-        int ground = TownStructures.surfaceBlockY(level, outside.getX(), outside.getZ());
+        int ground = TownStructures.terrainTop(level, outside.getX(), outside.getZ());
         return new BlockPos(outside.getX(), ground + 1, outside.getZ());
     }
 
     public static BlockPos stationAnchor(ServerLevel level, BuildingInstance building) {
         Direction out = TownStructures.doorFacing(building.facing);
         BlockPos beside = gapCell(building).relative(out).relative(out.getClockWise());
-        int ground = TownStructures.surfaceBlockY(level, beside.getX(), beside.getZ());
+        int ground = TownStructures.terrainTop(level, beside.getX(), beside.getZ());
         return new BlockPos(beside.getX(), ground + 1, beside.getZ());
     }
 
@@ -184,10 +184,13 @@ public final class SitePlots {
                 if (x != minX && x != maxX && z != minZ && z != maxZ) {
                     continue;
                 }
-                int ground = TownStructures.surfaceBlockY(level, x, z);
-                BlockPos post = new BlockPos(x, ground + 1, z);
-                if (level.getBlockState(post).is(CivitasRegistry.SITE_FENCE.get())) {
-                    level.setBlock(post, Blocks.AIR.defaultBlockState(), 2);
+                int top = TownStructures.surfaceY(level, x, z) + 3;
+                int bottom = Math.max(level.getMinBuildHeight(), top - 32);
+                for (int y = top; y >= bottom; y--) {
+                    BlockPos post = new BlockPos(x, y, z);
+                    if (level.getBlockState(post).is(CivitasRegistry.SITE_FENCE.get())) {
+                        level.setBlock(post, Blocks.AIR.defaultBlockState(), 2);
+                    }
                 }
             }
         }
@@ -322,11 +325,11 @@ public final class SitePlots {
                 if (!level.hasChunkAt(new BlockPos(x, building.originY, z))) {
                     continue;
                 }
-                int groundY = TownStructures.surfaceBlockY(level, x, z);
+                int groundY = TownStructures.terrainTop(level, x, z);
                 BlockPos ground = new BlockPos(x, groundY, z);
                 BlockPos stand = ground.above();
                 boolean gate = isEntrance(building, x, z);
-                if (!gate && canPave(level, ground, gentle)) {
+                if (!hoarding && !gate && canPave(level, ground, gentle)) {
                     level.setBlock(ground, paving, 2);
                 }
                 if (gate) {
@@ -388,6 +391,66 @@ public final class SitePlots {
                 || state.is(CivitasRegistry.SITE_FENCE.get())
                 || state.is(Blocks.OAK_FENCE) || state.is(Blocks.SPRUCE_FENCE) || state.is(Blocks.BIRCH_FENCE)
                 || state.is(Blocks.COBBLESTONE_WALL);
+    }
+
+    /** A crafting table or furnace already standing outside the footprint. */
+    public static BlockPos findWorkBlock(ServerLevel level, BuildingInstance site,
+                                         net.minecraft.world.level.block.Block block, int radius) {
+        if (level == null || site == null || block == null) {
+            return null;
+        }
+        BlockPos origin = site.hasSiteChest
+                ? new BlockPos(site.siteChestX, site.siteChestY, site.siteChestZ)
+                : chestAnchor(level, site);
+        for (int dx = -radius; dx <= radius; dx++) {
+            for (int dy = -2; dy <= 3; dy++) {
+                for (int dz = -radius; dz <= radius; dz++) {
+                    BlockPos pos = origin.offset(dx, dy, dz);
+                    if (!level.hasChunkAt(pos) || !level.getBlockState(pos).is(block)) {
+                        continue;
+                    }
+                    if (site.contains(pos) || marginContains(site, pos.getX(), pos.getZ())) {
+                        continue;
+                    }
+                    return pos;
+                }
+            }
+        }
+        return null;
+    }
+
+    public static int countWorkBlocks(ServerLevel level, BuildingInstance site,
+                                      net.minecraft.world.level.block.Block block, int radius) {
+        int count = 0;
+        BlockPos origin = site == null ? BlockPos.ZERO : (site.hasSiteChest
+                ? new BlockPos(site.siteChestX, site.siteChestY, site.siteChestZ)
+                : chestAnchor(level, site));
+        if (level == null || site == null) {
+            return 0;
+        }
+        for (int dx = -radius; dx <= radius; dx++) {
+            for (int dy = -2; dy <= 3; dy++) {
+                for (int dz = -radius; dz <= radius; dz++) {
+                    BlockPos pos = origin.offset(dx, dy, dz);
+                    if (level.getBlockState(pos).is(block) && !site.contains(pos)) {
+                        count++;
+                    }
+                }
+            }
+        }
+        return count;
+    }
+
+    public static boolean claimStation(BuildingInstance site, java.util.UUID citizenId, long now) {
+        if (site == null || citizenId == null) {
+            return false;
+        }
+        if (site.stationLock != null && !site.stationLock.equals(citizenId) && site.stationLockUntil > now) {
+            return false;
+        }
+        site.stationLock = citizenId;
+        site.stationLockUntil = now + 60L;
+        return true;
     }
 
     /** Single chest, not a double, so the site bill stays in one inventory. */

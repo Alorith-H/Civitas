@@ -117,7 +117,7 @@ public final class CitizenEntity extends PathfinderMob {
         AABB box = getBoundingBox().inflate(1.6D, 0.75D, 1.6D);
         for (net.minecraft.world.entity.item.ItemEntity item
                 : level().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, box)) {
-            if (!item.isAlive() || item.hasPickUpDelay()) {
+            if (!item.isAlive() || item.hasPickUpDelay() || CitizenBlocks.isPlayerDrop(item)) {
                 continue;
             }
             ItemStack stack = item.getItem();
@@ -158,9 +158,13 @@ public final class CitizenEntity extends PathfinderMob {
         serverPlayer.sendSystemMessage(Component.literal("§7存款：" + savings + " 元  活动："
                 + (activity == null ? "-" : activity)));
         serverPlayer.sendSystemMessage(Component.literal("§7背包：" + carriedSummary()));
-        serverPlayer.openMenu(new net.minecraft.world.SimpleMenuProvider(
-                (id, inv, p) -> net.minecraft.world.inventory.ChestMenu.threeRows(id, inv, inventory),
-                Component.literal(citizenName + " 的背包")));
+        ((net.neoforged.neoforge.common.extensions.IPlayerExtension) serverPlayer).openMenu(
+                new net.minecraft.world.SimpleMenuProvider(
+                        (id, inv, p) -> new CitizenMenu(id, inv, this),
+                        Component.literal(citizenName + " 的背包")),
+                buf -> {
+                    buf.writeVarInt(getId());
+                });
         return net.minecraft.world.InteractionResult.CONSUME;
     }
 

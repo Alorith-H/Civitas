@@ -5,6 +5,7 @@ import com.civitas.block.BlueprintMarkerBlock;
 import com.civitas.block.SiteFenceBlock;
 import com.civitas.block.TownCoreBlock;
 import com.civitas.entity.CitizenEntity;
+import com.civitas.entity.CitizenMenu;
 import com.civitas.item.CoinItem;
 import com.civitas.item.NoteItem;
 import com.civitas.item.TownCharterItem;
@@ -14,6 +15,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.item.CreativeModeTab;
+import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
@@ -32,6 +34,8 @@ public final class CivitasRegistry {
             DeferredRegister.create(Registries.ENTITY_TYPE, Civitas.MODID);
     public static final DeferredRegister<CreativeModeTab> TABS =
             DeferredRegister.create(Registries.CREATIVE_MODE_TAB, Civitas.MODID);
+    public static final DeferredRegister<MenuType<?>> MENUS =
+            DeferredRegister.create(Registries.MENU, Civitas.MODID);
 
     public static final DeferredBlock<TownCoreBlock> TOWN_CORE = BLOCKS.register("town_core",
             () -> new TownCoreBlock(BlockBehaviour.Properties.of()
@@ -111,10 +115,15 @@ public final class CivitasRegistry {
         return TOWN_CORE.get();
     }
 
+    public static final net.neoforged.neoforge.registries.DeferredHolder<MenuType<?>, MenuType<CitizenMenu>> CITIZEN_MENU =
+            MENUS.register("citizen", () -> net.neoforged.neoforge.common.extensions.IMenuTypeExtension.create(
+                    (windowId, inventory, data) -> CitizenMenu.fromNetwork(windowId, inventory, data)));
+
     public static void register(net.neoforged.bus.api.IEventBus modBus) {
         BLOCKS.register(modBus);
         ITEMS.register(modBus);
         ENTITIES.register(modBus);
         TABS.register(modBus);
+        MENUS.register(modBus);
     }
 }

@@ -1,5 +1,6 @@
 package com.civitas.town;
 
+import com.civitas.city.BuildTask;
 import com.civitas.city.BuildingHistoryEntry;
 import com.civitas.city.Era;
 import com.civitas.data.BuildingType;
@@ -48,6 +49,10 @@ public final class BuildingInstance {
     public int siteChestX;
     public int siteChestY;
     public int siteChestZ;
+    /** One citizen at a time may craft the shared work station. */
+    public UUID stationLock;
+    public long stationLockUntil;
+    public final List<BuildTask> buildTasks = new ArrayList<>();
 
     /** District this building belongs to (city evolution). */
     public UUID districtId;
@@ -199,6 +204,15 @@ public final class BuildingInstance {
             tag.putInt("siteChestY", siteChestY);
             tag.putInt("siteChestZ", siteChestZ);
         }
+        if (stationLock != null) {
+            tag.putUUID("stationLock", stationLock);
+            tag.putLong("stationLockUntil", stationLockUntil);
+        }
+        ListTag taskList = new ListTag();
+        for (BuildTask task : buildTasks) {
+            taskList.add(task.save());
+        }
+        tag.put("buildTasks", taskList);
         if (districtId != null) {
             tag.putUUID("districtId", districtId);
         }
@@ -254,6 +268,15 @@ public final class BuildingInstance {
             building.siteChestX = tag.getInt("siteChestX");
             building.siteChestY = tag.getInt("siteChestY");
             building.siteChestZ = tag.getInt("siteChestZ");
+        }
+        if (tag.contains("stationLock")) {
+            building.stationLock = tag.getUUID("stationLock");
+            building.stationLockUntil = tag.getLong("stationLockUntil");
+        }
+        if (tag.contains("buildTasks")) {
+            for (var element : tag.getList("buildTasks", 10)) {
+                building.buildTasks.add(BuildTask.load((CompoundTag) element));
+            }
         }
         building.districtId = tag.contains("districtId") ? tag.getUUID("districtId") : null;
         building.builtEra = Era.parse(tag.getString("builtEra"));

@@ -66,20 +66,7 @@ public final class Planner {
                     }
                     if (!TownStructures.flatEnough(level, type, originX, originY, originZ, useFacing,
                             rules.flatnessTolerance())) {
-                        int graded = TownStructures.gradeBuildingPad(level, type, originX, originY, originZ, useFacing);
-                        if (graded < 0) {
-                            continue;
-                        }
-                        if (graded > 0) {
-                            int again = TownStructures.groundY(level, cx, cz);
-                            if (again > originY) {
-                                originY = again;
-                            }
-                        }
-                        if (!TownStructures.flatEnough(level, type, originX, originY, originZ, useFacing,
-                                rules.flatnessTolerance())) {
-                            continue;
-                        }
+                        continue;
                     }
                     if (!TownStructures.siteUsable(level, town, type, originX, originY, originZ, useFacing)) {
                         continue;

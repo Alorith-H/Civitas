@@ -204,6 +204,17 @@ public final class CivitasCommands {
                             TownManager.giveSupplies(player, town);
                             return 1;
                         }))
+                .then(Commands.literal("resite")
+                        .requires(source -> source.hasPermission(2))
+                        .executes(ctx -> {
+                            ServerPlayer player = ctx.getSource().getPlayerOrException();
+                            Town town = ownedTown(player);
+                            if (town == null) {
+                                TownManager.msg(player, "§c附近没有你的城镇。");
+                                return 0;
+                            }
+                            return TownManager.resiteTown(player, town);
+                        }))
                 .then(Commands.literal("relayout")
                         .requires(source -> source.hasPermission(2))
                         .executes(ctx -> {

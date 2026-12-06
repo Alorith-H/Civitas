@@ -42,6 +42,227 @@ public final class TownStructures {
     }
 
     /**
+     * The block a person would stand on: skips leaves, grass, flowers and logs
+     * so a tree does not count as the ground. Does not climb toward distant grass.
+     */
+    public static int terrainTop(ServerLevel level, int x, int z) {
+        int hint = surfaceY(level, x, z);
+        int y = Math.min(level.getMaxBuildHeight() - 1, hint + 1);
+        int bottom = level.getMinBuildHeight();
+        for (; y >= bottom; y--) {
+            BlockPos pos = new BlockPos(x, y, z);
+            BlockState state = level.getBlockState(pos);
+            if (isCover(state) || state.is(net.minecraft.tags.BlockTags.LOGS)
+                    || state.is(net.minecraft.tags.BlockTags.LEAVES)) {
+                continue;
+            }
+            if (!state.getFluidState().isEmpty()) {
+                return y;
+            }
+            if (state.blocksMotion() || !state.canBeReplaced()) {
+                return y;
+            }
+        }
+        return Math.max(bottom, hint - 1);
+    }
+
+    private static boolean isCover(BlockState state) {
+        return state.isAir() || state.canBeReplaced()
+                || state.is(net.minecraft.tags.BlockTags.FLOWERS)
+                || state.is(net.minecraft.tags.BlockTags.SAPLINGS)
+                || state.is(Blocks.SHORT_GRASS) || state.is(Blocks.TALL_GRASS)
+                || state.is(Blocks.FERN) || state.is(Blocks.LARGE_FERN)
+                || state.is(Blocks.SNOW) || state.is(Blocks.VINE) || state.is(Blocks.DEAD_BUSH);
+    }
+
+    public static boolean isSoil(BlockState state) {
+        return state.is(Blocks.DIRT) || state.is(Blocks.GRASS_BLOCK) || state.is(Blocks.COARSE_DIRT)
+                || state.is(Blocks.PODZOL) || state.is(Blocks.ROOTED_DIRT);
+    }
+
+    /** Grass and dirt (and the other soft soils) count as the same block. Facing still matters. */
+    public static boolean equivalent(BlockState existing, BlockState wanted) {
+        if (existing == null || wanted == null || existing.isAir() || wanted.isAir()) {
+            return false;
+        }
+        if (isSoil(existing) && isSoil(wanted)) {
+            return true;
+        }
+        if (existing.getBlock() != wanted.getBlock()) {
+            return false;
+        }
+        if (existing.getBlock() instanceof StairBlock) {
+            return existing.getValue(StairBlock.FACING) == wanted.getValue(StairBlock.FACING)
+                    && existing.getValue(StairBlock.HALF) == wanted.getValue(StairBlock.HALF);
+        }
+        if (existing.getBlock() instanceof DoorBlock) {
+            return existing.getValue(DoorBlock.FACING) == wanted.getValue(DoorBlock.FACING);
+        }
+        if (existing.hasProperty(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING)
+                && wanted.hasProperty(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING)) {
+            return existing.getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING)
+                    .equals(wanted.getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING));
+        }
+        return true;
+    }
+
+    public static int medianTerrain(ServerLevel level, int x0, int z0, int x1, int z1) {
+        java.util.ArrayList<Integer> samples = new java.util.ArrayList<>();
+        for (int x = x0; x <= x1; x++) {
+            for (int z = z0; z <= z1; z++) {
+                if (!level.hasChunkAt(new BlockPos(x, 64, z))) {
+                    continue;
+                }
+                samples.add(terrainTop(level, x, z));
+            }
+        }
+        if (samples.isEmpty()) {
+            return 64;
+        }
+        java.util.Collections.sort(samples);
+        return samples.get(samples.size() / 2);
+    }
+
+    /** Inclusive local x/z of the blocks this level actually occupies. */
+    public static int[] occupiedLocal(BuildingType type, int level) {
+        int minX = Integer.MAX_VALUE;
+        int minZ = Integer.MAX_VALUE;
+        int maxX = Integer.MIN_VALUE;
+        int maxZ = Integer.MIN_VALUE;
+        if (type != null) {
+            for (BuildingType.BuildStep step : type.buildSteps(Math.max(1, level))) {
+                if (step.state().isAir()) {
+                    continue;
+                }
+                minX = Math.min(minX, step.x());
+                minZ = Math.min(minZ, step.z());
+                maxX = Math.max(maxX, step.x());
+                maxZ = Math.max(maxZ, step.z());
+            }
+        }
+        if (minX == Integer.MAX_VALUE) {
+            int sx = type == null ? 1 : Math.max(1, type.sizeX());
+            int sz = type == null ? 1 : Math.max(1, type.sizeZ());
+            return new int[]{0, 0, sx - 1, sz - 1};
+        }
+        return new int[]{minX, minZ, maxX, maxZ};
+    }
+
+    public static boolean footprintWet(ServerLevel level, int x0, int z0, int x1, int z1) {
+        for (int x = x0; x <= x1; x++) {
+            for (int z = z0; z <= z1; z++) {
+                if (!level.hasChunkAt(new BlockPos(x, 64, z))) {
+                    return true;
+                }
+                int y = terrainTop(level, x, z);
+                BlockState state = level.getBlockState(new BlockPos(x, y, z));
+                if (!state.getFluidState().isEmpty() || state.is(Blocks.WATER) || state.is(Blocks.LAVA)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Buildings, their fence margin, pending proposals, and road surfaces. */
+    public static boolean gatherForbidden(ServerLevel level, Town town, BlockPos pos) {
+        if (pos == null) {
+            return true;
+        }
+        if (town != null) {
+            if (containsWorldPosAny(town, pos)) {
+                return true;
+            }
+            if (SitePlots.reservedGround(town, pos.getX(), pos.getZ())) {
+                return true;
+            }
+            for (Proposal proposal : town.proposals.values()) {
+                BuildingType type = proposal.type();
+                if (type == null) {
+                    continue;
+                }
+                int[] size = type.rotateSize(proposal.facing);
+                if (pos.getX() >= proposal.originX && pos.getX() < proposal.originX + size[0]
+                        && pos.getZ() >= proposal.originZ && pos.getZ() < proposal.originZ + size[1]
+                        && pos.getY() >= proposal.originY - 1 && pos.getY() < proposal.originY + type.sizeY() + 2) {
+                    return true;
+                }
+            }
+        }
+        if (level != null && level.hasChunkAt(pos)) {
+            int ground = terrainTop(level, pos.getX(), pos.getZ());
+            BlockState surface = level.getBlockState(new BlockPos(pos.getX(), ground, pos.getZ()));
+            if (surface.is(Blocks.DIRT_PATH) || surface.is(Blocks.GRAVEL) || surface.is(Blocks.STONE_BRICKS)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Shave soil and site-fence posts that sit above the median of the ring
+     * a few blocks outside the footprint. Stops at stone. Used by /civitas resite.
+     */
+    public static int shaveAboveMedian(ServerLevel level, int x0, int z0, int x1, int z1) {
+        java.util.ArrayList<Integer> ring = new java.util.ArrayList<>();
+        for (int x = x0 - 6; x <= x1 + 6; x++) {
+            for (int z = z0 - 6; z <= z1 + 6; z++) {
+                boolean outside = x < x0 - 4 || x > x1 + 4 || z < z0 - 4 || z > z1 + 4;
+                if (!outside || !level.hasChunkAt(new BlockPos(x, 64, z))) {
+                    continue;
+                }
+                ring.add(terrainTop(level, x, z));
+            }
+        }
+        if (ring.isEmpty()) {
+            return 0;
+        }
+        java.util.Collections.sort(ring);
+        int median = ring.get(ring.size() / 2);
+        int changed = 0;
+        for (int x = x0 - 1; x <= x1 + 1; x++) {
+            for (int z = z0 - 1; z <= z1 + 1; z++) {
+                if (!level.hasChunkAt(new BlockPos(x, median, z))) {
+                    continue;
+                }
+                int y = Math.min(level.getMaxBuildHeight() - 1, surfaceY(level, x, z) + 2);
+                while (y > median && y > level.getMinBuildHeight()) {
+                    BlockPos pos = new BlockPos(x, y, z);
+                    BlockState state = level.getBlockState(pos);
+                    boolean fence = state.is(CivitasRegistry.SITE_FENCE.get());
+                    if (!fence && !isSoil(state) && !isCover(state) && !state.is(Blocks.DIRT_PATH)) {
+                        break;
+                    }
+                    if (!state.isAir()) {
+                        level.setBlock(pos, Blocks.AIR.defaultBlockState(), 2);
+                        changed++;
+                    }
+                    y--;
+                }
+            }
+        }
+        com.civitas.Civitas.LOGGER.info("Shaved {} blocks above median {} at {},{} {},{}",
+                changed, median, x0, z0, x1, z1);
+        return changed;
+    }
+
+    public static int terrainSpan(ServerLevel level, int x0, int z0, int x1, int z1) {
+        int min = Integer.MAX_VALUE;
+        int max = Integer.MIN_VALUE;
+        for (int x = x0; x <= x1; x++) {
+            for (int z = z0; z <= z1; z++) {
+                if (!level.hasChunkAt(new BlockPos(x, 64, z))) {
+                    return 99;
+                }
+                int y = terrainTop(level, x, z);
+                min = Math.min(min, y);
+                max = Math.max(max, y);
+            }
+        }
+        return max == Integer.MIN_VALUE ? 99 : max - min;
+    }
+
+    /**
      * Y of the solid ground block a floor should sit in, flush with the grass.
      * {@code getHeight} is the feet position on most 1.21 builds and the solid
      * block on some heightmap paths, so the block above and below the hint is
@@ -309,9 +530,21 @@ public final class TownStructures {
     public static boolean placeTarget(ServerLevel level, BuildingInstance building, BuildTarget target) {
         BlockPos pos = target.pos();
         BlockState existing = level.getBlockState(pos);
-        boolean sameBlock = existing.getBlock() == target.state().getBlock();
-        if (target.doorLower() || !sameBlock) {
-            applyPlacedTarget(level, target);
+        boolean same = equivalent(existing, target.state());
+        if (!same && !existing.isAir() && !existing.canBeReplaced()) {
+            return false;
+        }
+        if (target.doorLower() || !equivalent(existing, target.state())) {
+            if (existing.isAir() || existing.canBeReplaced() || target.doorLower()) {
+                applyPlacedTarget(level, target);
+            }
+        }
+        if (!building.buildTasks.isEmpty()) {
+            boolean finished = com.civitas.city.ConstructionManager.completeAt(level, building, pos);
+            if (finished) {
+                finish(level, building);
+            }
+            return finished;
         }
         if (building.status == BuildingStatus.UPGRADING) {
             building.upgradePlaced++;
@@ -405,42 +638,65 @@ public final class TownStructures {
 
     public static int gradeBuildingPad(ServerLevel level, BuildingType type,
                                        int originX, int originY, int originZ, int facing) {
-        if (!padAcceptable(level, type, originX, originZ, facing)) {
+        if (type == null) {
             return -1;
         }
         int[] size = type.rotateSize(facing);
-        // Floor block shares the grass block's Y. Do not excavate a ring below it.
-        int floor = originY;
+        int span = terrainSpan(level, originX, originZ, originX + size[0] - 1, originZ + size[1] - 1);
+        if (span > 4) {
+            com.civitas.Civitas.LOGGER.warn("Refuse grade of {} at {},{} — slope {} blocks",
+                    type.id(), originX, originZ, span);
+            return -1;
+        }
+        int floor = medianTerrain(level, originX, originZ, originX + size[0] - 1, originZ + size[1] - 1);
+        if (Math.abs(floor - originY) > 4) {
+            com.civitas.Civitas.LOGGER.warn("Refuse grade of {} — floor {} is {} above the ground {}",
+                    type.id(), originY, originY - floor, floor);
+            floor = originY > floor ? floor + 4 : floor - 4;
+        }
+        int budget = Math.max(16, size[0] * size[1] * 2);
         int changed = 0;
-        for (int x = originX - 1; x <= originX + size[0]; x++) {
-            for (int z = originZ - 1; z <= originZ + size[1]; z++) {
+        for (int x = originX; x < originX + size[0]; x++) {
+            for (int z = originZ; z < originZ + size[1]; z++) {
                 if (!level.hasChunkAt(new BlockPos(x, floor, z))) {
                     continue;
                 }
-                // A player house, chest or bed inside the reserved plot stays put.
-                if (keepPlayerColumn(level, x, z, floor - 1, type.sizeY() + 4)) {
+                int natural = terrainTop(level, x, z);
+                int delta = floor - natural;
+                if (Math.abs(delta) > 4) {
+                    com.civitas.Civitas.LOGGER.warn("Skip column {},{} — would move ground by {}", x, z, delta);
                     continue;
                 }
-                boolean margin = x < originX || z < originZ
-                        || x >= originX + size[0] || z >= originZ + size[1];
-                int natural = groundY(level, x, z);
-                if (margin) {
-                    if (natural > floor) {
-                        continue;
-                    }
-                    if (natural == floor) {
-                        changed += capGrass(level, x, z, natural);
-                        continue;
-                    }
-                    // A missing grass layer (bare dirt one or two down) is filled back
-                    // up to the pad. A real grass hillside only steps up one block.
-                    BlockState top = level.getBlockState(new BlockPos(x, natural, z));
-                    boolean bare = isBareSurface(top) && !top.is(Blocks.GRASS_BLOCK);
-                    int target = (bare || natural >= floor - 1) ? floor : natural + 1;
-                    changed += flattenColumn(level, x, z, target + 1);
+                BlockState top = level.getBlockState(new BlockPos(x, natural, z));
+                if (delta == 0 && (isSoil(top) || top.getBlock() == Blocks.GRASS_BLOCK)) {
                     continue;
                 }
-                changed += flattenColumn(level, x, z, floor + 1);
+                if (changed >= budget) {
+                    com.civitas.Civitas.LOGGER.warn("Stop grade of {} — volume cap {}", type.id(), budget);
+                    return changed;
+                }
+                if (delta > 0) {
+                    for (int y = natural + 1; y <= floor && changed < budget; y++) {
+                        BlockPos pos = new BlockPos(x, y, z);
+                        BlockState existing = level.getBlockState(pos);
+                        if (!existing.isAir() && !existing.canBeReplaced() && !isCover(existing)) {
+                            break;
+                        }
+                        level.setBlock(pos, y == floor ? Blocks.GRASS_BLOCK.defaultBlockState()
+                                : Blocks.DIRT.defaultBlockState(), 2);
+                        changed++;
+                    }
+                } else if (delta < 0) {
+                    for (int y = natural; y > floor && changed < budget; y--) {
+                        BlockPos pos = new BlockPos(x, y, z);
+                        BlockState existing = level.getBlockState(pos);
+                        if (!isSoil(existing) && !isCover(existing)) {
+                            break;
+                        }
+                        level.setBlock(pos, Blocks.AIR.defaultBlockState(), 2);
+                        changed++;
+                    }
+                }
             }
         }
         return changed;
@@ -1632,7 +1888,6 @@ public final class TownStructures {
         building.placedSteps = 0;
         building.status = BuildingStatus.CONSTRUCTION;
         building.containersReady = false;
-        clearSite(level, building, true);
         level.setBlockAndUpdate(coreMarkerPos(building), CivitasRegistry.BLUEPRINT_MARKER.get().defaultBlockState());
         SitePlots.placeSiteFence(level, building);
         if (building.totalSteps == 0) {

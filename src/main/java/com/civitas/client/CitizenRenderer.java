@@ -2,8 +2,12 @@ package com.civitas.client;
 
 import com.civitas.entity.CitizenEntity;
 import com.mojang.blaze3d.vertex.PoseStack;
+import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.model.geom.ModelLayers;
+import net.minecraft.world.entity.HumanoidArm;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
@@ -27,7 +31,27 @@ public final class CitizenRenderer extends LivingEntityRenderer<CitizenEntity, P
                        MultiBufferSource buffer, int packedLight) {
         this.model = entity.isSlim() ? slim : wide;
         this.model.setAllVisible(true);
+        this.model.rightArmPose = HumanoidModel.ArmPose.EMPTY;
+        this.model.leftArmPose = HumanoidModel.ArmPose.EMPTY;
+        ItemStack main = entity.getMainHandItem();
+        ItemStack off = entity.getOffhandItem();
+        boolean rightHanded = entity.getMainArm() == HumanoidArm.RIGHT;
+        poseArm(rightHanded, main);
+        poseArm(!rightHanded, off);
         super.render(entity, entityYaw, partialTick, poseStack, buffer, packedLight);
+    }
+
+    private void poseArm(boolean right, ItemStack stack) {
+        if (stack == null || stack.isEmpty()) {
+            return;
+        }
+        HumanoidModel.ArmPose pose = stack.getItem() instanceof BlockItem
+                ? HumanoidModel.ArmPose.BLOCK : HumanoidModel.ArmPose.ITEM;
+        if (right) {
+            this.model.rightArmPose = pose;
+        } else {
+            this.model.leftArmPose = pose;
+        }
     }
 
     @Override

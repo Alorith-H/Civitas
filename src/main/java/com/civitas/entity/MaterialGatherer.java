@@ -377,7 +377,7 @@ public final class MaterialGatherer {
                 int surface = TownStructures.surfaceY(level, x, z);
                 for (int y = surface + 6; y >= surface - 24 && y >= level.getMinBuildHeight(); y--) {
                     BlockPos pos = new BlockPos(x, y, z);
-                    if (TownStructures.containsWorldPosAny(town, pos)) {
+                    if (TownStructures.gatherForbidden(level, town, pos)) {
                         continue;
                     }
                     BlockState state = level.getBlockState(pos);

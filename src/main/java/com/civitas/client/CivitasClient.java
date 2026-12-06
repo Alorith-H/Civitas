@@ -9,5 +9,6 @@ import net.neoforged.fml.common.Mod;
 public final class CivitasClient {
     public CivitasClient(IEventBus modEventBus) {
         modEventBus.addListener(ClientEvents::registerRenderers);
+        modEventBus.addListener(ClientEvents::registerScreens);
     }
 }

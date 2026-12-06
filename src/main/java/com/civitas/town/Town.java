@@ -32,6 +32,9 @@ public final class Town {
     public BlockPos center;
     public int radius;
     public boolean autoApprove;
+    /** Shared memory of groves and ore patches citizens have already walked to. */
+    public final List<BlockPos> scoutMarks = new ArrayList<>();
+    public long lastScoutNote;
     public String plannerStatus = "尚未规划";
     public long lastPlanTick;
     public long lastMigrationTick;
@@ -548,7 +551,44 @@ public final class Town {
         CompoundTag stockTag = new CompoundTag();
         stock.forEach(stockTag::putInt);
         tag.put("stock", stockTag);
+        ListTag scouts = new ListTag();
+        for (BlockPos mark : scoutMarks) {
+            CompoundTag one = new CompoundTag();
+            one.putInt("x", mark.getX());
+            one.putInt("y", mark.getY());
+            one.putInt("z", mark.getZ());
+            scouts.add(one);
+        }
+        tag.put("scouts", scouts);
         return tag;
+    }
+
+    public void rememberScout(BlockPos pos) {
+        if (pos == null) {
+            return;
+        }
+        for (BlockPos mark : scoutMarks) {
+            if (mark.distSqr(pos) < 256.0D) {
+                return;
+            }
+        }
+        scoutMarks.add(pos.immutable());
+        if (scoutMarks.size() > 24) {
+            scoutMarks.remove(0);
+        }
+    }
+
+    public BlockPos nearestScout(BlockPos from, double maxDistance) {
+        BlockPos best = null;
+        double bestDist = maxDistance * maxDistance;
+        for (BlockPos mark : scoutMarks) {
+            double dist = mark.distSqr(from);
+            if (dist < bestDist) {
+                bestDist = dist;
+                best = mark;
+            }
+        }
+        return best;
     }
 
     public static Town load(CompoundTag tag) {
@@ -606,6 +646,12 @@ public final class Town {
         CompoundTag stockTag = tag.getCompound("stock");
         for (String key : stockTag.getAllKeys()) {
             town.stock.put(key, stockTag.getInt(key));
+        }
+        if (tag.contains("scouts")) {
+            for (var element : tag.getList("scouts", 10)) {
+                CompoundTag one = (CompoundTag) element;
+                town.scoutMarks.add(new BlockPos(one.getInt("x"), one.getInt("y"), one.getInt("z")));
+            }
         }
         return town;
     }
