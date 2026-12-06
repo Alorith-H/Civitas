@@ -135,10 +135,12 @@
   "storage": true,
   "food_source": false,
   "jobs": {
-    "civitas:hauler": 2
+    "civitas:hauler": 2,
+    "civitas:smelter": 1
   },
   "job_bonus_per_level": {
-    "civitas:hauler": 1
+    "civitas:hauler": 1,
+    "civitas:smelter": 1
   },
   "era": "primitive",
   "blueprint_version": 1,

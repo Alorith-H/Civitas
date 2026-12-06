@@ -1,0 +1,9 @@
+{
+  "name": "熔炼工",
+  "description": "接收生产请求后用熔炉/营火把矿砂、沙子等烧成锭与玻璃；成品由搬运工送回仓库。",
+  "building": "civitas:warehouse",
+  "action": "SMELT",
+  "work_interval": 50,
+  "produces": {},
+  "daily_wage": 200
+}

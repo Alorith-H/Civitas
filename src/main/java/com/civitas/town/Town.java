@@ -43,6 +43,8 @@ public final class Town {
     public final Map<UUID, CitizenRecord> citizens = new LinkedHashMap<>();
     public final Map<UUID, BuildingInstance> buildings = new LinkedHashMap<>();
     public final Map<UUID, Proposal> proposals = new LinkedHashMap<>();
+    /** Production requests for specialists (smelter/miner/lumber) + courier delivery. */
+    public final List<SupplyRequest> supplyRequests = new ArrayList<>();
     /** Legacy numeric stock from the first prototype; migrated into real barrels and erased. */
     public final Map<String, Integer> stock = new LinkedHashMap<>();
     public boolean stockMigrated;
@@ -539,6 +541,10 @@ public final class Town {
         proposals.values().forEach(proposal -> proposalList.add(proposal.save()));
         tag.put("proposals", proposalList);
 
+        ListTag supplyList = new ListTag();
+        supplyRequests.forEach(req -> supplyList.add(req.save()));
+        tag.put("supplyRequests", supplyList);
+
         CompoundTag stockTag = new CompoundTag();
         stock.forEach(stockTag::putInt);
         tag.put("stock", stockTag);
@@ -593,6 +599,9 @@ public final class Town {
         for (var element : tag.getList("proposals", 10)) {
             Proposal proposal = Proposal.load((CompoundTag) element);
             town.proposals.put(proposal.id, proposal);
+        }
+        for (var element : tag.getList("supplyRequests", 10)) {
+            town.supplyRequests.add(SupplyRequest.load((CompoundTag) element));
         }
         CompoundTag stockTag = tag.getCompound("stock");
         for (String key : stockTag.getAllKeys()) {

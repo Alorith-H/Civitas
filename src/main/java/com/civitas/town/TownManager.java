@@ -643,6 +643,7 @@ public final class TownManager {
                 case FARM -> 1;
                 case MINE -> 2;
                 case LUMBER -> 3;
+                case SMELT -> 3;
                 case MERCHANT -> 4;
             };
             return base;
@@ -1754,6 +1755,39 @@ public final class TownManager {
                 int banked = MarketManager.bankMarketCurrency(level, town, 16);
                 contribution = moved + banked;
                 msg(player, "§a你给市场补了 " + moved + " 件商品，并把 " + banked + " 元钞票送回仓库。");
+            }
+            case SMELT -> {
+                BuildingInstance workplace = town.warehouse() != null ? town.warehouse() : town.townHall();
+                if (workplace == null) {
+                    msg(player, "§e没有可用的熔炼工位（仓库）。");
+                    return;
+                }
+                String[][] pairs = {
+                        {"minecraft:raw_iron", "minecraft:iron_ingot"},
+                        {"minecraft:sand", "minecraft:glass"},
+                        {"minecraft:cobblestone", "minecraft:smooth_stone"}
+                };
+                int made = 0;
+                for (String[] pair : pairs) {
+                    ItemStack input = TownStorage.extract(TownStorage.warehouseContainers(level, town), pair[0], 8);
+                    if (input.isEmpty()) {
+                        continue;
+                    }
+                    ResourceLocation outId = ResourceLocation.tryParse(pair[1]);
+                    var outItem = outId == null ? null : BuiltInRegistries.ITEM.get(outId);
+                    if (outItem == null) {
+                        TownStorage.insert(TownStorage.warehouseContainers(level, town), input);
+                        continue;
+                    }
+                    ItemStack output = new ItemStack(outItem, input.getCount());
+                    int left = TownStorage.insert(TownStorage.containersFor(level, workplace), output);
+                    made += output.getCount() - left;
+                    if (left > 0) {
+                        player.getInventory().add(output.copyWithCount(left));
+                    }
+                }
+                contribution = made;
+                msg(player, "§a你烧制了 " + made + " 件成品并放进工位容器。");
             }
         }
         if (contribution > 0) {

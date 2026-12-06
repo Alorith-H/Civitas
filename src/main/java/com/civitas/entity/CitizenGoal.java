@@ -6,6 +6,8 @@ import com.civitas.data.CivitasData;
 import com.civitas.data.JobType;
 import com.civitas.town.BuildingInstance;
 import com.civitas.town.BuildingStatus;
+import com.civitas.town.SupplyBoard;
+import com.civitas.town.SupplyRequest;
 import com.civitas.town.Town;
 import com.civitas.town.TownManager;
 import com.civitas.town.TownStorage;
@@ -92,6 +94,10 @@ public final class CitizenGoal extends Goal {
     private int tripCount;
     private boolean triedSidestep;
     private Vec3 lastPosition = Vec3.ZERO;
+    /** Active supply-board request this citizen is couriering or producing. */
+    private java.util.UUID supplyRequestId;
+    /** Haul drop goes to specialist workplace instead of warehouse. */
+    private boolean supplyDeliverToWorkplace;
 
     public CitizenGoal(CitizenEntity citizen) {
         this.citizen = citizen;
@@ -303,6 +309,11 @@ public final class CitizenGoal extends Goal {
                         return;
                     }
                 }
+                case SMELT -> {
+                    if (chooseSmelt(level, town)) {
+                        return;
+                    }
+                }
             }
         }
 
@@ -459,14 +470,25 @@ public final class CitizenGoal extends Goal {
         if (CitizenTools.equipFromInventory(citizen, kind)) {
             return true;
         }
+        // Climb the supply chain for tool mats: sticks/planks/logs/cobble/iron.
+        MaterialGatherer.advanceInventory(citizen, "minecraft:stick");
+        MaterialGatherer.advanceInventory(citizen, "minecraft:oak_planks");
         CitizenTools.Recipe recipe = CitizenTools.chooseRecipe(citizen, level, town, kind);
         if (recipe == null) {
+            // No mats in warehouse either — forage the bottom of the chain.
+            if (startSupply(level, town, "minecraft:oak_log", null)
+                    || startSupply(level, town, "minecraft:cobblestone", null)
+                    || startSupply(level, town, "minecraft:raw_iron", null)) {
+                citizen.setActivity("野外寻找工具材料");
+                return false;
+            }
             citizen.setActivity("缺少工具材料，暂时无法工作");
             decisionCooldown = 100;
             return false;
         }
         BlockPos table = CitizenTools.findCraftingTable(level, town, citizen);
         if (table == null) {
+            // Field-craft sticks/planks already; without a table still try wooden tools later.
             citizen.setActivity("城镇没有可用的工作台");
             decisionCooldown = 100;
             return false;
@@ -485,15 +507,24 @@ public final class CitizenGoal extends Goal {
         int availableMaterial = CitizenTools.countItems(citizen, town, level, recipe.material());
         int availableSticks = CitizenTools.countItems(citizen, town, level, "minecraft:stick");
         int availablePlanks = CitizenTools.countItems(citizen, town, level, "minecraft:oak_planks");
-        if (availableMaterial < recipe.materialCount()
-                || (availableSticks < 2 && availablePlanks < 2)) {
-            citizen.setActivity("缺少工具材料：需 " + recipe.materialCount() + " " + recipe.material()
-                    + " + 2 木棍");
-            decisionCooldown = 100;
-            return false;
+        if (availableMaterial < recipe.materialCount()) {
+            if (startSupply(level, town, recipe.material(), null)) {
+                citizen.setActivity("补给工具材料：" + shortName(recipe.material()));
+                return false;
+            }
+        }
+        if (availableSticks < 2 && availablePlanks < 2) {
+            if (startSupply(level, town, "minecraft:stick", null)) {
+                citizen.setActivity("补给木棍以合成工具");
+                return false;
+            }
         }
         BuildingInstance warehouse = town.warehouse();
         if (warehouse == null || !startTravel(level, warehouse.corePos(), State.MOVING_MATERIALS)) {
+            if (startSupply(level, town, recipe.material(), null)
+                    || startSupply(level, town, "minecraft:oak_log", null)) {
+                return false;
+            }
             citizen.setActivity("没有仓库可领取工具材料");
             decisionCooldown = 100;
             return false;
@@ -536,7 +567,7 @@ public final class CitizenGoal extends Goal {
                     site.type() == null ? Map.of() : site.type().buildMaterials());
             if (!missing.isEmpty()) {
                 String need = missing.keySet().iterator().next();
-                if (startGather(level, town, need, site)) {
+                if (requestOrSupply(level, town, need, site)) {
                     return true;
                 }
                 citizen.setActivity("等待材料：" + site.typeName() + "（缺 " + shortName(need) + "）");
@@ -563,12 +594,12 @@ public final class CitizenGoal extends Goal {
             if (!held.isEmpty()) {
                 releaseHeld(level, town);
             }
-            MaterialGatherer.tryFieldCraft(citizen, itemId);
+            // Climb craft/smelt chain from backpack first (fence ← planks+sticks ← logs…).
+            MaterialGatherer.advanceInventory(citizen, itemId);
             ItemStack fromBackpack = citizen.removeItem(itemId, 1);
             if (!fromBackpack.isEmpty()) {
                 citizen.setMainHandItem(fromBackpack);
             } else if (TownStorage.countWarehouse(level, town, itemId) > 0) {
-                // Walk to warehouse; batch-fetch same material (MineColonies builder chest cadence).
                 BuildingInstance warehouse = town.warehouse();
                 if (warehouse == null || !startTravel(level, warehouse.corePos(), State.MOVING_BUILD_FETCH)) {
                     citizen.setActivity("没有可用仓库领取建材");
@@ -577,12 +608,12 @@ public final class CitizenGoal extends Goal {
                 }
                 pendingBuildItem = itemId;
                 targetBuilding = site;
-                citizen.setActivity("去仓库批量领取 " + shortName(itemId));
+                citizen.setActivity("去仓库装满背包：" + shortName(itemId));
                 return true;
-            } else if (startGather(level, town, itemId, site)) {
+            } else if (requestOrSupply(level, town, itemId, site)) {
                 return true;
             } else {
-                citizen.setActivity("野外找不到 " + shortName(itemId) + "，稍后重试");
+                citizen.setActivity("补给链中断：" + shortName(itemId) + "，稍后重试");
                 decisionCooldown = 80;
                 return false;
             }
@@ -661,9 +692,9 @@ public final class CitizenGoal extends Goal {
         return false;
     }
 
-    /** Count how many consecutive upcoming place steps need the same item (capped). */
-    private static int upcomingSameMaterialCount(BuildingInstance site, String itemId, int cap) {
-        if (site == null || itemId == null || itemId.isBlank() || cap <= 1) {
+    /** Count consecutive upcoming place steps that need the same item. */
+    private static int upcomingSameMaterialCount(BuildingInstance site, String itemId) {
+        if (site == null || itemId == null || itemId.isBlank()) {
             return 1;
         }
         BuildingType type = site.type();
@@ -673,7 +704,7 @@ public final class CitizenGoal extends Goal {
         List<BuildingType.BuildStep> steps = type.buildSteps();
         int start = Math.max(0, site.placedSteps);
         int count = 0;
-        for (int i = start; i < steps.size() && count < cap; i++) {
+        for (int i = start; i < steps.size(); i++) {
             String need = steps.get(i).requiredItem();
             if (need == null || !itemId.equals(need)) {
                 break;
@@ -681,6 +712,32 @@ public final class CitizenGoal extends Goal {
             count++;
         }
         return Math.max(1, count);
+    }
+
+    /** How many of {@code itemId} still fit in the 27-slot backpack (+ empty hand). */
+    private int backpackRoomFor(String itemId) {
+        ResourceLocation id = ResourceLocation.tryParse(itemId);
+        var item = id == null ? null : BuiltInRegistries.ITEM.get(id);
+        if (item == null) {
+            return 1;
+        }
+        int maxStack = Math.min(64, new ItemStack(item).getMaxStackSize());
+        int room = 0;
+        for (int i = 0; i < citizen.inventory().getContainerSize(); i++) {
+            ItemStack stack = citizen.inventory().getItem(i);
+            if (stack.isEmpty()) {
+                room += maxStack;
+            } else if (stack.is(item)) {
+                room += Math.max(0, maxStack - stack.getCount());
+            }
+        }
+        ItemStack hand = citizen.getMainHandItem();
+        if (hand.isEmpty()) {
+            room += maxStack;
+        } else if (hand.is(item)) {
+            room += Math.max(0, maxStack - hand.getCount());
+        }
+        return Math.max(1, room);
     }
 
     private static int constructionPriority(BuildingInstance building, java.util.UUID self) {
@@ -710,11 +767,58 @@ public final class CitizenGoal extends Goal {
     }
 
     private boolean chooseHaul(ServerLevel level, Town town) {
+        SupplyBoard.pruneDone(town);
         BuildingInstance warehouse = town.warehouse();
+        // Courier: deliver smelter inputs from warehouse → workplace.
+        SupplyRequest deliver = SupplyBoard.nextHaulDelivery(town, level);
+        if (deliver != null && warehouse != null) {
+            BuildingInstance workplace = deliver.workplaceId == null ? null
+                    : town.buildings.get(deliver.workplaceId);
+            if (workplace == null) {
+                workplace = SupplyBoard.workplaceFor(town, deliver.kind);
+            }
+            if (workplace != null && !citizen.inventory().isEmpty() && supplyDeliverToWorkplace
+                    && deliver.id.equals(supplyRequestId)) {
+                if (startTravel(level, workplace.corePos(), State.MOVING_HAUL_DROP)) {
+                    targetBuilding = workplace;
+                    citizen.setActivity("送料给" + workplace.typeName() + "：" + shortName(deliver.inputItem));
+                    return true;
+                }
+            }
+            if (workplace != null && TownStorage.countWarehouse(level, town, deliver.inputItem) > 0) {
+                ItemStack taken = TownStorage.extract(TownStorage.warehouseContainers(level, town),
+                        deliver.inputItem, Math.min(32, deliver.amount));
+                if (!taken.isEmpty()) {
+                    citizen.addItem(taken);
+                    supplyRequestId = deliver.id;
+                    supplyDeliverToWorkplace = true;
+                    if (startTravel(level, workplace.corePos(), State.MOVING_HAUL_DROP)) {
+                        targetBuilding = workplace;
+                        citizen.setActivity("送料给" + workplace.typeName() + "：" + shortName(deliver.inputItem));
+                        return true;
+                    }
+                }
+            }
+        }
+        // Courier: pick finished goods from workplace → warehouse.
+        SupplyRequest pickup = SupplyBoard.nextHaulPickup(town, level);
+        if (pickup != null && warehouse != null) {
+            BuildingInstance workplace = pickup.workplaceId == null ? null
+                    : town.buildings.get(pickup.workplaceId);
+            if (workplace == null) {
+                workplace = SupplyBoard.workplaceFor(town, pickup.kind);
+            }
+            if (workplace != null && startTravel(level, workplace.corePos(), State.MOVING_HAUL_PICKUP)) {
+                targetBuilding = workplace;
+                supplyRequestId = pickup.id;
+                supplyDeliverToWorkplace = false;
+                citizen.setActivity("取成品入库：" + shortName(pickup.outputItem));
+                return true;
+            }
+        }
         if (warehouse == null) {
-            // Hall-only start: hall is storage. Still allow forage for builder requests.
             String shortage = firstConstructionShortage(level, town);
-            if (shortage != null && startGather(level, town, shortage, null)) {
+            if (shortage != null && requestOrSupply(level, town, shortage, null)) {
                 return true;
             }
             citizen.setActivity("没有可用仓库");
@@ -722,15 +826,20 @@ public final class CitizenGoal extends Goal {
             return false;
         }
         if (!citizen.inventory().isEmpty()) {
+            supplyDeliverToWorkplace = false;
             if (startTravel(level, warehouse.corePos(), State.MOVING_HAUL_DROP)) {
                 citizen.setActivity("搬运入库：" + citizen.carriedSummary());
                 return true;
             }
         }
-        // MineColonies courier role: supply shortages posted by construction sites.
         String shortage = firstConstructionShortage(level, town);
         if (shortage != null && TownStorage.countWarehouse(level, town, shortage) <= 0) {
-            if (startGather(level, town, shortage, warehouse)) {
+            if (SupplyBoard.requestIfSpecialist(level, town, shortage, 16, pickConstruction(town))) {
+                citizen.setActivity("已向专岗派单：" + shortName(shortage));
+                decisionCooldown = 40;
+                return true;
+            }
+            if (startSupply(level, town, shortage, warehouse)) {
                 return true;
             }
         }
@@ -746,10 +855,110 @@ public final class CitizenGoal extends Goal {
         }
         if (startTravel(level, source.corePos(), State.MOVING_HAUL_PICKUP)) {
             targetBuilding = source;
+            supplyDeliverToWorkplace = false;
             citizen.setActivity("前往取货：" + source.typeName());
             return true;
         }
         return false;
+    }
+
+    /**
+     * Prefer specialist dispatch (smelter/miner/lumber + courier). If none, DIY supply chain.
+     * @return true if the citizen is busy (waiting on order or actively gathering)
+     */
+    private boolean requestOrSupply(ServerLevel level, Town town, String itemId, BuildingInstance site) {
+        MaterialGatherer.advanceInventory(citizen, itemId);
+        if (citizen.countItem(itemId) > 0) {
+            return false;
+        }
+        if (TownStorage.countWarehouse(level, town, itemId) > 0) {
+            return false;
+        }
+        SupplyRequest.Kind kind = SupplyRequest.kindForItem(itemId);
+        if (SupplyBoard.hasSpecialist(town, kind)
+                && SupplyBoard.requestIfSpecialist(level, town, itemId, 16, site)) {
+            citizen.setActivity("已派单：" + shortName(itemId) + "（等专岗/快递）");
+            decisionCooldown = 50;
+            return true;
+        }
+        return startSupply(level, town, itemId, site);
+    }
+
+    private boolean chooseSmelt(ServerLevel level, Town town) {
+        SupplyBoard.pruneDone(town);
+        SupplyRequest req = SupplyBoard.findClaimed(town, citizen.getUUID());
+        if (req == null || req.kind != SupplyRequest.Kind.SMELT) {
+            req = SupplyBoard.claimNext(town, citizen.getUUID(), SupplyRequest.Kind.SMELT);
+        }
+        if (req == null) {
+            citizen.setActivity("熔炼工：暂无烧制订单");
+            decisionCooldown = 80;
+            return false;
+        }
+        supplyRequestId = req.id;
+        BuildingInstance workplace = req.workplaceId == null ? null : town.buildings.get(req.workplaceId);
+        if (workplace == null) {
+            workplace = SupplyBoard.workplaceFor(town, SupplyRequest.Kind.SMELT);
+            if (workplace != null) {
+                req.workplaceId = workplace.id;
+            }
+        }
+        String input = req.inputItem;
+        String output = req.outputItem;
+        if (input == null || input.isBlank()) {
+            input = MaterialGatherer.smeltInputOf(output);
+            req.inputItem = input;
+        }
+        // Pull inputs from workplace chests or backpack, then field-smelt.
+        if (citizen.countItem(input) <= 0 && workplace != null) {
+            ItemStack pulled = TownStorage.extract(TownStorage.containersFor(level, workplace), input, 8);
+            if (!pulled.isEmpty()) {
+                citizen.addItem(pulled);
+            }
+        }
+        if (citizen.countItem(input) <= 0 && TownStorage.countWarehouse(level, town, input) > 0) {
+            ItemStack pulled = TownStorage.extract(TownStorage.warehouseContainers(level, town), input, 8);
+            if (!pulled.isEmpty()) {
+                citizen.addItem(pulled);
+            }
+        }
+        if (citizen.countItem(input) > 0) {
+            req.status = SupplyRequest.Status.PRODUCING;
+            int before = citizen.countItem(output);
+            MaterialGatherer.tryFieldSmelt(citizen, output);
+            int produced = citizen.countItem(output) - before;
+            if (produced > 0 && workplace != null) {
+                for (int i = 0; i < citizen.inventory().getContainerSize(); i++) {
+                    ItemStack stack = citizen.inventory().getItem(i);
+                    if (stack.isEmpty()) {
+                        continue;
+                    }
+                    ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+                    if (id != null && output.equals(id.toString())) {
+                        ItemStack take = citizen.inventory().removeItem(i, stack.getCount());
+                        int left = TownStorage.insert(TownStorage.containersFor(level, workplace), take);
+                        if (left > 0) {
+                            citizen.addItem(take.copyWithCount(left));
+                        }
+                    }
+                }
+                req.status = SupplyRequest.Status.READY;
+                TownManager.addContribution(town, citizen, produced);
+                citizen.setActivity("烧制完成：" + shortName(output) + " ×" + produced + "（待快递）");
+                TownManager.markDirty(level);
+                decisionCooldown = 20;
+                return true;
+            }
+        }
+        // No input yet — ask courier; if none, DIY mine/forage the input.
+        req.status = SupplyRequest.Status.NEED_INPUT;
+        if (startSupply(level, town, input, workplace)) {
+            citizen.setActivity("熔炼工自寻原料：" + shortName(input));
+            return true;
+        }
+        citizen.setActivity("等待快递送来 " + shortName(input));
+        decisionCooldown = 60;
+        return true;
     }
 
     /** First missing item across active/planned construction (request-board lite). */
@@ -784,8 +993,35 @@ public final class CitizenGoal extends Goal {
         return null;
     }
 
+    private SupplyRequest findSupplyRequest(Town town, java.util.UUID id) {
+        if (town == null || id == null) {
+            return null;
+        }
+        for (SupplyRequest req : town.supplyRequests) {
+            if (id.equals(req.id)) {
+                return req;
+            }
+        }
+        return null;
+    }
+
     private boolean chooseMining(ServerLevel level, Town town) {
+        SupplyRequest mineReq = SupplyBoard.findClaimed(town, citizen.getUUID());
+        if (mineReq == null || mineReq.kind != SupplyRequest.Kind.MINE) {
+            mineReq = SupplyBoard.claimNext(town, citizen.getUUID(), SupplyRequest.Kind.MINE);
+        }
+        if (mineReq != null) {
+            supplyRequestId = mineReq.id;
+            mineReq.status = SupplyRequest.Status.PRODUCING;
+            if (citizen.countItem(mineReq.outputItem) >= mineReq.amount) {
+                mineReq.status = SupplyRequest.Status.READY;
+                return startDeposit(level, town, town.mine() != null ? town.mine() : town.warehouse());
+            }
+        }
         if (tripCount >= 8 || inventoryCount() >= 24) {
+            if (mineReq != null && inventoryCount() > 0) {
+                mineReq.status = SupplyRequest.Status.READY;
+            }
             return startDeposit(level, town, town.mine());
         }
         BuildingInstance mine = town.mine();
@@ -804,7 +1040,23 @@ public final class CitizenGoal extends Goal {
     }
 
     private boolean chooseLumber(ServerLevel level, Town town) {
+        SupplyRequest chopReq = SupplyBoard.findClaimed(town, citizen.getUUID());
+        if (chopReq == null || chopReq.kind != SupplyRequest.Kind.CHOP) {
+            chopReq = SupplyBoard.claimNext(town, citizen.getUUID(), SupplyRequest.Kind.CHOP);
+        }
+        if (chopReq != null) {
+            supplyRequestId = chopReq.id;
+            chopReq.status = SupplyRequest.Status.PRODUCING;
+            if (citizen.countItem(chopReq.outputItem) >= Math.min(16, chopReq.amount)) {
+                chopReq.status = SupplyRequest.Status.READY;
+                return startDeposit(level, town,
+                        town.lumberCamp() != null ? town.lumberCamp() : town.warehouse());
+            }
+        }
         if (tripCount >= Math.max(1, CivitasData.rules().maxLogsPerTrip())) {
+            if (chopReq != null && inventoryCount() > 0) {
+                chopReq.status = SupplyRequest.Status.READY;
+            }
             return startDeposit(level, town, town.lumberCamp());
         }
         BuildingInstance camp = town.lumberCamp();
@@ -980,9 +1232,40 @@ public final class CitizenGoal extends Goal {
         return true;
     }
 
+    /**
+     * Climb craft → smelt → forage for a blueprint need (fence needs sticks+planks needs logs…).
+     */
+    private boolean startSupply(ServerLevel level, Town town, String itemId, BuildingInstance site) {
+        if (itemId == null || itemId.isBlank()) {
+            return false;
+        }
+        MaterialGatherer.advanceInventory(citizen, itemId);
+        if (citizen.countItem(itemId) > 0) {
+            return false;
+        }
+        MaterialGatherer.SupplyPlan plan = MaterialGatherer.planSupply(citizen, itemId);
+        if (plan.step() == MaterialGatherer.SupplyStep.HAVE
+                || plan.step() == MaterialGatherer.SupplyStep.CRAFT
+                || plan.step() == MaterialGatherer.SupplyStep.SMELT) {
+            MaterialGatherer.advanceInventory(citizen, itemId);
+            if (citizen.countItem(itemId) > 0) {
+                return false;
+            }
+            // Still need leaf resources for the craft/smelt inputs.
+            plan = MaterialGatherer.planSupply(citizen, itemId);
+        }
+        String gatherId = plan.actionItemId() == null ? itemId : plan.actionItemId();
+        return startGather(level, town, gatherId, itemId, site);
+    }
+
     /** Walk into the wild, break a source block, and convert it toward a blueprint need. */
     private boolean startGather(ServerLevel level, Town town, String itemId, BuildingInstance site) {
-        MaterialGatherer.Spec spec = MaterialGatherer.resolve(itemId);
+        return startGather(level, town, itemId, itemId, site);
+    }
+
+    private boolean startGather(ServerLevel level, Town town, String gatherItemId, String neededItemId,
+                                BuildingInstance site) {
+        MaterialGatherer.Spec spec = MaterialGatherer.resolve(gatherItemId);
         if (spec == null) {
             return false;
         }
@@ -990,17 +1273,19 @@ public final class CitizenGoal extends Goal {
             ensureTool(level, town, CitizenTools.Kind.AXE);
         } else if (spec.tool() == MaterialGatherer.ToolNeed.PICKAXE) {
             ensureTool(level, town, CitizenTools.Kind.PICKAXE);
+        } else if (spec.tool() == MaterialGatherer.ToolNeed.SHOVEL) {
+            // Shovel optional — dig with hand if needed.
         }
         BlockPos origin = site != null ? site.corePos()
                 : (town.center != null ? town.center : citizen.blockPosition());
-        BlockPos found = MaterialGatherer.findTarget(level, town, itemId, origin, 40);
+        BlockPos found = MaterialGatherer.findTarget(level, town, gatherItemId, origin, 40);
         if (found == null) {
-            found = MaterialGatherer.findTarget(level, town, itemId, citizen.blockPosition(), 48);
+            found = MaterialGatherer.findTarget(level, town, gatherItemId, citizen.blockPosition(), 48);
         }
         if (found == null) {
             return false;
         }
-        pendingBuildItem = itemId;
+        pendingBuildItem = neededItemId == null ? gatherItemId : neededItemId;
         targetBuilding = site;
         targetBlock = found;
         BlockPos stand = findStandNearBlock(level, found);
@@ -1018,7 +1303,11 @@ public final class CitizenGoal extends Goal {
             return isMoving();
         }
         triedSidestep = false;
-        citizen.setActivity("野外采集 " + shortName(itemId));
+        if (neededItemId != null && !neededItemId.equals(gatherItemId)) {
+            citizen.setActivity("补给 " + shortName(neededItemId) + " ← 采 " + shortName(gatherItemId));
+        } else {
+            citizen.setActivity("野外采集 " + shortName(gatherItemId));
+        }
         return true;
     }
 
@@ -1110,6 +1399,7 @@ public final class CitizenGoal extends Goal {
                     state = State.IDLE;
                     return;
                 }
+                SupplyRequest pickupReq = findSupplyRequest(town, supplyRequestId);
                 int total = 0;
                 List<Container> containers = TownStorage.containersFor(level, targetBuilding);
                 for (Container container : containers) {
@@ -1117,6 +1407,12 @@ public final class CitizenGoal extends Goal {
                         ItemStack stack = container.getItem(i);
                         if (stack.isEmpty()) {
                             continue;
+                        }
+                        if (pickupReq != null && pickupReq.outputItem != null) {
+                            ResourceLocation sid = BuiltInRegistries.ITEM.getKey(stack.getItem());
+                            if (sid == null || !pickupReq.outputItem.equals(sid.toString())) {
+                                continue;
+                            }
                         }
                         ItemStack taken = container.removeItem(i, stack.getCount());
                         container.setChanged();
@@ -1136,6 +1432,10 @@ public final class CitizenGoal extends Goal {
                 if (total > 0) {
                     TownManager.addContribution(town, citizen, total);
                 }
+                if (pickupReq != null && total > 0) {
+                    pickupReq.status = SupplyRequest.Status.DONE;
+                }
+                supplyDeliverToWorkplace = false;
                 BuildingInstance warehouse = town.warehouse();
                 if (warehouse != null && startTravel(level, warehouse.corePos(), State.MOVING_HAUL_DROP)) {
                     citizen.setActivity("搬运入库：" + citizen.carriedSummary());
@@ -1146,14 +1446,16 @@ public final class CitizenGoal extends Goal {
             }
             case MOVING_HAUL_DROP -> {
                 int total = 0;
-                List<Container> warehouse = TownStorage.warehouseContainers(level, town);
+                List<Container> dest = supplyDeliverToWorkplace && targetBuilding != null
+                        ? TownStorage.containersFor(level, targetBuilding)
+                        : TownStorage.warehouseContainers(level, town);
                 for (int i = 0; i < citizen.inventory().getContainerSize(); i++) {
                     ItemStack stack = citizen.inventory().getItem(i);
                     if (stack.isEmpty()) {
                         continue;
                     }
                     ItemStack taken = citizen.inventory().removeItem(i, stack.getCount());
-                    int leftover = TownStorage.insert(warehouse, taken);
+                    int leftover = TownStorage.insert(dest, taken);
                     if (leftover > 0) {
                         citizen.inventory().setItem(i, taken.copyWithCount(leftover));
                     }
@@ -1162,7 +1464,18 @@ public final class CitizenGoal extends Goal {
                 if (total > 0) {
                     TownManager.addContribution(town, citizen, total);
                 }
-                citizen.setActivity("已完成一次搬运");
+                if (supplyDeliverToWorkplace) {
+                    SupplyRequest req = findSupplyRequest(town, supplyRequestId);
+                    if (req != null) {
+                        req.status = SupplyRequest.Status.PRODUCING;
+                    }
+                    citizen.setActivity("已送达工位原料 ×" + total);
+                    supplyDeliverToWorkplace = false;
+                    supplyRequestId = null;
+                } else {
+                    citizen.setActivity("已完成一次搬运");
+                    supplyRequestId = null;
+                }
                 TownManager.markDirty(level);
                 state = State.IDLE;
                 decisionCooldown = 40;
@@ -1266,7 +1579,7 @@ public final class CitizenGoal extends Goal {
                         }
                     }
                 }
-                MaterialGatherer.tryFieldCraft(citizen, pendingBuildItem);
+                MaterialGatherer.advanceInventory(citizen, pendingBuildItem);
                 // Prefer depositing surplus so AWAITING_MATERIALS can clear.
                 if (citizen.countItem(pendingBuildItem) > 1 || inventoryCount() >= 16) {
                     BuildingInstance warehouse = town.warehouse();
@@ -1287,21 +1600,23 @@ public final class CitizenGoal extends Goal {
                     state = State.IDLE;
                     return;
                 }
-                int batch = upcomingSameMaterialCount(targetBuilding, pendingBuildItem, 8);
+                // Fill backpack — no artificial 8-cap; take until full or stock/steps run out.
+                int want = Math.min(
+                        upcomingSameMaterialCount(targetBuilding, pendingBuildItem),
+                        backpackRoomFor(pendingBuildItem));
                 ItemStack taken = TownStorage.extract(TownStorage.warehouseContainers(level, town),
-                        pendingBuildItem, batch);
+                        pendingBuildItem, want);
                 if (taken.isEmpty()) {
-                    citizen.setActivity("仓库材料被取空，改为野外采集");
+                    citizen.setActivity("仓库材料被取空，改为补给链");
                     String need = pendingBuildItem;
                     pendingBuildItem = null;
-                    if (startGather(level, town, need, targetBuilding)) {
+                    if (requestOrSupply(level, town, need, targetBuilding)) {
                         return;
                     }
                     state = State.IDLE;
                     decisionCooldown = 60;
                     return;
                 }
-                // One in hand for the next place; surplus stays in backpack for follow-up steps.
                 ItemStack hand = taken.copyWithCount(1);
                 if (taken.getCount() > 1) {
                     ItemStack surplus = taken.copyWithCount(taken.getCount() - 1);
