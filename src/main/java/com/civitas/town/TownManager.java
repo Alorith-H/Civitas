@@ -199,6 +199,7 @@ public final class TownManager {
         stock.put("minecraft:composter", 2);
         stock.put("minecraft:hay_block", 8);
         stock.put("minecraft:red_carpet", 24);
+        stock.put("minecraft:brown_carpet", 16);
         stock.put("minecraft:wheat_seeds", 64);
         stock.put("minecraft:dirt", 192);
         stock.put("minecraft:water_bucket", 2);
@@ -1944,6 +1945,7 @@ public final class TownManager {
         addStockToTown(level, town, "minecraft:composter", 2);
         addStockToTown(level, town, "minecraft:hay_block", 4);
         addStockToTown(level, town, "minecraft:red_carpet", 16);
+        addStockToTown(level, town, "minecraft:brown_carpet", 12);
         addStockToTown(level, town, "minecraft:white_wool", 4);
         addStockToTown(level, town, "minecraft:wheat_seeds", 48);
         addStockToTown(level, town, "minecraft:dirt", 96);
