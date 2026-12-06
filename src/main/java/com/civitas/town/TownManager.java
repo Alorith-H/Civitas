@@ -133,6 +133,13 @@ public final class TownManager {
         if (lumber != null) {
             TownStructures.ensureLumberGrove(level, town, lumber);
         }
+        for (BuildingInstance building : town.buildings.values()) {
+            if (building.typeId.equals(id("farm"))) {
+                TownStructures.decorateFarmYard(level, town, building);
+            } else if (building.typeId.equals(id("market"))) {
+                TownStructures.decorateMarketYard(level, town, building);
+            }
+        }
 
         Member founder = new Member(player.getUUID(), player.getName().getString(), Member.Role.FOUNDER);
         founder.joinedAt = level.getGameTime();
@@ -205,6 +212,7 @@ public final class TownManager {
         stock.put("minecraft:stripped_oak_log", 8);
         stock.put("minecraft:cobblestone_wall", 8);
         stock.put("minecraft:chest", 4);
+        stock.put("minecraft:carved_pumpkin", 2);
         stock.put("minecraft:oak_fence", 48);
         stock.put("minecraft:oak_fence_gate", 4);
         stock.put("minecraft:composter", 2);
@@ -500,6 +508,13 @@ public final class TownManager {
         BuildingInstance lumber = town.lumberCamp();
         if (lumber != null) {
             TownStructures.ensureLumberGrove(level, town, lumber);
+        }
+        for (BuildingInstance building : town.buildings.values()) {
+            if (building.typeId.equals(id("farm"))) {
+                TownStructures.decorateFarmYard(level, town, building);
+            } else if (building.typeId.equals(id("market"))) {
+                TownStructures.decorateMarketYard(level, town, building);
+            }
         }
         List<Container> warehouse = TownStorage.warehouseContainers(level, town);
         for (ItemStack stack : saved) {
@@ -1258,6 +1273,10 @@ public final class TownManager {
             TownStructures.prepareMine(level, town, building);
         } else if (building.typeId.equals(id("lumber_camp"))) {
             TownStructures.ensureLumberGrove(level, town, building);
+        } else if (building.typeId.equals(id("farm"))) {
+            TownStructures.decorateFarmYard(level, town, building);
+        } else if (building.typeId.equals(id("market"))) {
+            TownStructures.decorateMarketYard(level, town, building);
         }
         assignJobs(level, town);
         assignHomes(level, town);
@@ -1964,6 +1983,7 @@ public final class TownManager {
         addStockToTown(level, town, "minecraft:stripped_oak_log", 4);
         addStockToTown(level, town, "minecraft:cobblestone_wall", 4);
         addStockToTown(level, town, "minecraft:chest", 2);
+        addStockToTown(level, town, "minecraft:carved_pumpkin", 1);
         addStockToTown(level, town, "minecraft:oak_fence", 32);
         addStockToTown(level, town, "minecraft:oak_fence_gate", 2);
         addStockToTown(level, town, "minecraft:composter", 2);

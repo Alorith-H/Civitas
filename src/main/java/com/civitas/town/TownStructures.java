@@ -1186,6 +1186,77 @@ public final class TownStructures {
         };
     }
 
+    /** Hay-bale scarecrow beside the farm shed for a lived-in field look. */
+    public static void decorateFarmYard(ServerLevel level, Town town, BuildingInstance farm) {
+        BuildingType type = farm.type();
+        if (type == null) {
+            return;
+        }
+        int[] size = type.rotateSize(farm.facing);
+        Direction side = doorFacing(farm.facing).getClockWise();
+        int x = farm.originX + size[0] / 2 + side.getStepX() * (size[0] / 2 + 2);
+        int z = farm.originZ + size[1] / 2 + side.getStepZ() * (size[1] / 2 + 2);
+        if (!level.hasChunkAt(new BlockPos(x, farm.originY, z))) {
+            return;
+        }
+        int surface = surfaceY(level, x, z);
+        BlockPos post = new BlockPos(x, surface, z);
+        BlockPos head = post.above();
+        if (containsWorldPosAny(town, post) || containsWorldPosAny(town, head)) {
+            return;
+        }
+        if ((!level.getBlockState(post).isAir() && !level.getBlockState(post).canBeReplaced())
+                || (!level.getBlockState(head).isAir() && !level.getBlockState(head).canBeReplaced())) {
+            return;
+        }
+        level.setBlock(post, Blocks.OAK_FENCE.defaultBlockState(), 2);
+        level.setBlock(head, Blocks.HAY_BLOCK.defaultBlockState(), 2);
+        BlockPos pumpkin = head.above();
+        if (level.getBlockState(pumpkin).isAir() || level.getBlockState(pumpkin).canBeReplaced()) {
+            level.setBlock(pumpkin, Blocks.CARVED_PUMPKIN.defaultBlockState()
+                    .setValue(net.minecraft.world.level.block.CarvedPumpkinBlock.FACING,
+                            doorFacing(farm.facing)), 2);
+        }
+    }
+
+    /** Small birch-plank crate stack beside the market. */
+    public static void decorateMarketYard(ServerLevel level, Town town, BuildingInstance market) {
+        BuildingType type = market.type();
+        if (type == null) {
+            return;
+        }
+        int[] size = type.rotateSize(market.facing);
+        Direction side = doorFacing(market.facing).getCounterClockWise();
+        int baseX = market.originX + size[0] / 2 + side.getStepX() * (size[0] / 2 + 2);
+        int baseZ = market.originZ + size[1] / 2 + side.getStepZ() * (size[1] / 2 + 2);
+        BlockState[] stack = {
+                Blocks.BIRCH_PLANKS.defaultBlockState(),
+                Blocks.BARREL.defaultBlockState(),
+                Blocks.BIRCH_PLANKS.defaultBlockState()
+        };
+        int i = 0;
+        for (int w = 0; w < 2; w++) {
+            for (int h = 0; h < 2 && i < stack.length; h++) {
+                int x = baseX + side.getClockWise().getStepX() * w;
+                int z = baseZ + side.getClockWise().getStepZ() * w;
+                if (!level.hasChunkAt(new BlockPos(x, market.originY, z))) {
+                    continue;
+                }
+                int surface = surfaceY(level, x, z);
+                BlockPos pos = new BlockPos(x, surface + h, z);
+                if (containsWorldPosAny(town, pos) || containsWorldPosAny(town, pos.below())) {
+                    continue;
+                }
+                BlockState existing = level.getBlockState(pos);
+                if (!existing.isAir() && !existing.canBeReplaced()
+                        && !existing.is(Blocks.SHORT_GRASS) && !existing.is(Blocks.TALL_GRASS)) {
+                    continue;
+                }
+                level.setBlock(pos, stack[i++], 2);
+            }
+        }
+    }
+
     /** Build a small original quarry with real ores inside the mine's claimed area. */
 
     /** Cobble and coal stacks beside the mine for a yard look. */
