@@ -142,6 +142,8 @@ public final class TownManager {
                 TownStructures.decorateWarehouseYard(level, town, building);
             } else if (building.typeId.equals(id("builder_hut"))) {
                 TownStructures.decorateBuilderYard(level, town, building);
+            } else if (building.typeId.equals(id("house"))) {
+                TownStructures.decorateHouseYard(level, town, building);
             }
         }
 
@@ -524,6 +526,8 @@ public final class TownManager {
                 TownStructures.decorateWarehouseYard(level, town, building);
             } else if (building.typeId.equals(id("builder_hut"))) {
                 TownStructures.decorateBuilderYard(level, town, building);
+            } else if (building.typeId.equals(id("house"))) {
+                TownStructures.decorateHouseYard(level, town, building);
             }
         }
         List<Container> warehouse = TownStorage.warehouseContainers(level, town);
@@ -1291,6 +1295,8 @@ public final class TownManager {
             TownStructures.decorateWarehouseYard(level, town, building);
         } else if (building.typeId.equals(id("builder_hut"))) {
             TownStructures.decorateBuilderYard(level, town, building);
+        } else if (building.typeId.equals(id("house"))) {
+            TownStructures.decorateHouseYard(level, town, building);
         }
         assignJobs(level, town);
         assignHomes(level, town);

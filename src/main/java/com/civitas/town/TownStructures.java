@@ -1192,6 +1192,39 @@ public final class TownStructures {
         };
     }
 
+    /** Fence-post planter beside the house porch. */
+    public static void decorateHouseYard(ServerLevel level, Town town, BuildingInstance house) {
+        BuildingType type = house.type();
+        if (type == null) {
+            return;
+        }
+        for (BuildingType.BuildStep step : type.buildSteps()) {
+            if (!step.door()) {
+                continue;
+            }
+            BlockPos door = worldPos(house, step.x(), step.y(), step.z());
+            Direction out = doorFacing(house.facing);
+            Direction side = out.getCounterClockWise();
+            BlockPos post = door.relative(out, 2).relative(side);
+            if (!level.hasChunkAt(post)) {
+                return;
+            }
+            int surface = surfaceY(level, post.getX(), post.getZ());
+            BlockPos base = new BlockPos(post.getX(), surface, post.getZ());
+            BlockPos pot = base.above();
+            if (containsWorldPosAny(town, base) || containsWorldPosAny(town, pot)) {
+                return;
+            }
+            if ((!level.getBlockState(base).isAir() && !level.getBlockState(base).canBeReplaced())
+                    || (!level.getBlockState(pot).isAir() && !level.getBlockState(pot).canBeReplaced())) {
+                return;
+            }
+            level.setBlock(base, Blocks.OAK_FENCE.defaultBlockState(), 2);
+            level.setBlock(pot, Blocks.POTTED_POPPY.defaultBlockState(), 2);
+            return;
+        }
+    }
+
     /** Cobble and plank scrap pile beside the builder hut. */
     public static void decorateBuilderYard(ServerLevel level, Town town, BuildingInstance hut) {
         BuildingType type = hut.type();
