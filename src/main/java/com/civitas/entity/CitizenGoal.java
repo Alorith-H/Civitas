@@ -22,6 +22,7 @@ import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.phys.AABB;
@@ -979,7 +980,12 @@ public final class CitizenGoal extends Goal {
             case MOVING_WANDER -> {
                 state = State.WANDERING;
                 actionTicks = 60 + random.nextInt(100);
-                citizen.setActivity("在城镇内闲逛");
+                if (restOnNearbyBench(level)) {
+                    citizen.setActivity("坐在广场休息");
+                    citizen.adjustSatisfaction(1);
+                } else {
+                    citizen.setActivity(preferStreet(level, citizen.blockPosition()) ? "沿街散步" : "在城镇内闲逛");
+                }
             }
             case MOVING_MATERIALS -> {
                 if (craftRecipe == null || craftingTable == null) {
@@ -1353,6 +1359,27 @@ public final class CitizenGoal extends Goal {
     }
 
 
+
+    private boolean restOnNearbyBench(ServerLevel level) {
+        BlockPos feet = citizen.blockPosition();
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                BlockPos pos = feet.offset(dx, 0, dz);
+                BlockState state = level.getBlockState(pos);
+                if (!(state.getBlock() instanceof StairBlock)) {
+                    continue;
+                }
+                if (!state.is(Blocks.OAK_STAIRS) && !state.is(Blocks.SPRUCE_STAIRS)
+                        && !state.is(Blocks.BIRCH_STAIRS)) {
+                    continue;
+                }
+                citizen.getNavigation().stop();
+                return true;
+            }
+        }
+        return false;
+    }
+
     private boolean preferStreet(ServerLevel level, BlockPos stand) {
         BlockState below = level.getBlockState(stand.below());
         return below.is(Blocks.DIRT_PATH) || below.is(Blocks.STONE_BRICKS)
@@ -1361,8 +1388,16 @@ public final class CitizenGoal extends Goal {
 
     private boolean startWander(ServerLevel level, Town town) {
         for (int attempt = 0; attempt < 10; attempt++) {
-            int radius = 4 + random.nextInt(16);
-            double angle = random.nextDouble() * Math.PI * 2.0D;
+            int radius;
+            double angle;
+            if (attempt < 3 && random.nextBoolean()) {
+                // Often stroll toward the civic plaza first.
+                radius = 1 + random.nextInt(4);
+                angle = random.nextDouble() * Math.PI * 2.0D;
+            } else {
+                radius = 4 + random.nextInt(16);
+                angle = random.nextDouble() * Math.PI * 2.0D;
+            }
             int x = town.center.getX() + (int) Math.round(Math.cos(angle) * radius);
             int z = town.center.getZ() + (int) Math.round(Math.sin(angle) * radius);
             if (!level.hasChunkAt(new BlockPos(x, town.center.getY(), z))) {
