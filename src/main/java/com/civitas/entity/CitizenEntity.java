@@ -23,6 +23,7 @@ import net.minecraft.world.entity.ai.goal.FloatGoal;
 import net.minecraft.world.entity.ai.goal.OpenDoorGoal;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
 
 import java.util.UUID;
 
@@ -73,10 +74,84 @@ public final class CitizenEntity extends PathfinderMob {
             for (int step = 1; step < com.civitas.Civitas.DEV_SPEED && !navigation.isDone(); step++) {
                 navigation.tick();
             }
+            if (tickCount % 10 == 0) {
+                pickupNearbyItems();
+            }
             if (tickCount % 20 == 0) {
                 TownManager.syncCitizen(this);
             }
+            // Sprint when far from navigation target; crouch near doors.
+            if (!navigation.isDone() && navigation.getTargetPos() != null) {
+                double distSq = distanceToSqr(navigation.getTargetPos().getX() + 0.5D,
+                        getY(), navigation.getTargetPos().getZ() + 0.5D);
+                setSprinting(distSq > 64.0D && energy > 20);
+                boolean nearDoor = level().getBlockState(blockPosition())
+                        .getBlock() instanceof net.minecraft.world.level.block.DoorBlock
+                        || level().getBlockState(blockPosition().above())
+                        .getBlock() instanceof net.minecraft.world.level.block.DoorBlock;
+                setShiftKeyDown(nearDoor);
+                if (horizontalCollision && onGround() && distSq > 4.0D) {
+                    getJumpControl().jump();
+                }
+            } else {
+                setSprinting(false);
+                setShiftKeyDown(false);
+            }
         }
+    }
+
+    private void pickupNearbyItems() {
+        if (!(level() instanceof ServerLevel)) {
+            return;
+        }
+        AABB box = getBoundingBox().inflate(1.6D, 0.75D, 1.6D);
+        for (net.minecraft.world.entity.item.ItemEntity item
+                : level().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, box)) {
+            if (!item.isAlive() || item.hasPickUpDelay()) {
+                continue;
+            }
+            ItemStack stack = item.getItem();
+            if (stack.isEmpty()) {
+                continue;
+            }
+            ItemStack copy = stack.copy();
+            ItemStack leftover = addItem(copy);
+            int taken = copy.getCount() - (leftover.isEmpty() ? 0 : leftover.getCount());
+            if (taken <= 0) {
+                continue;
+            }
+            stack.shrink(taken);
+            if (stack.isEmpty()) {
+                item.discard();
+            } else {
+                item.setItem(stack);
+            }
+            setActivity("拾取地面物品");
+        }
+    }
+
+    @Override
+    public net.minecraft.world.InteractionResult mobInteract(
+            net.minecraft.world.entity.player.Player player, net.minecraft.world.InteractionHand hand) {
+        if (level().isClientSide) {
+            return net.minecraft.world.InteractionResult.SUCCESS;
+        }
+        if (!(player instanceof net.minecraft.server.level.ServerPlayer serverPlayer)) {
+            return net.minecraft.world.InteractionResult.PASS;
+        }
+        JobType job = CivitasData.jobOrNull(jobId);
+        String jobName = job == null ? (jobId == null || jobId.isBlank() ? "待业" : jobId) : job.name();
+        serverPlayer.sendSystemMessage(Component.literal("§6=== " + citizenName + " ==="));
+        serverPlayer.sendSystemMessage(Component.literal("§7职业：" + jobName
+                + "  饥饿：" + hunger + "  精力：" + energy
+                + "  满意度：" + satisfaction));
+        serverPlayer.sendSystemMessage(Component.literal("§7存款：" + savings + " 元  活动："
+                + (activity == null ? "-" : activity)));
+        serverPlayer.sendSystemMessage(Component.literal("§7背包：" + carriedSummary()));
+        serverPlayer.openMenu(new net.minecraft.world.SimpleMenuProvider(
+                (id, inv, p) -> net.minecraft.world.inventory.ChestMenu.threeRows(id, inv, inventory),
+                Component.literal(citizenName + " 的背包")));
+        return net.minecraft.world.InteractionResult.CONSUME;
     }
 
     @Override

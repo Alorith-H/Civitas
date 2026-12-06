@@ -9,15 +9,13 @@ import net.minecraft.nbt.ListTag;
 
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
+/**
+ * City districts and zoning policy. Persisted on {@link Town#districts}.
+ */
 public final class DistrictManager {
-    private static final Map<UUID, List<District>> TOWN_DISTRICTS = new LinkedHashMap<>();
-    private static final Map<UUID, UUID> BUILDING_DISTRICT = new LinkedHashMap<>();
-
     private DistrictManager() {
     }
 
@@ -25,36 +23,121 @@ public final class DistrictManager {
         if (town == null) {
             return List.of();
         }
-        return TOWN_DISTRICTS.computeIfAbsent(town.id, id -> new ArrayList<>());
+        return town.districts;
     }
 
     public static void ensureDefaultDistricts(Town town) {
         if (town == null) {
             return;
         }
-        List<District> list = districts(town);
-        if (!list.isEmpty()) {
+        if (!town.districts.isEmpty()) {
             return;
         }
         BlockPos center = town.center;
+        Era era = EraManager.getEra(town);
 
         District civic = new District(UUID.randomUUID(), DistrictType.CIVIC, "市政核心", center, 16);
         District.seedDefaultCategories(civic);
-        civic.stylePreference = EraManager.getEra(town);
-        list.add(civic);
+        civic.stylePreference = era;
+        civic.protectionLevel = 80;
+        civic.allowDemolition = false;
+        town.districts.add(civic);
 
-        int residentialRadius = Math.min(Math.max(town.radius, 24), 48);
         District residential = new District(UUID.randomUUID(), DistrictType.RESIDENTIAL, "内环住宅", center,
-                residentialRadius);
+                Math.min(Math.max(town.radius, 24), 48));
         District.seedDefaultCategories(residential);
-        list.add(residential);
+        residential.stylePreference = era;
+        town.districts.add(residential);
 
         District agricultural = new District(UUID.randomUUID(), DistrictType.AGRICULTURAL, "外围农业", center,
                 Math.max(town.radius, 56));
         District.seedDefaultCategories(agricultural);
-        list.add(agricultural);
+        agricultural.stylePreference = era;
+        town.districts.add(agricultural);
 
-        TOWN_DISTRICTS.put(town.id, list);
+        if (era.rank() >= Era.TRADITIONAL.rank()) {
+            District commercial = new District(UUID.randomUUID(), DistrictType.COMMERCIAL, "市集商业", center, 28);
+            District.seedDefaultCategories(commercial);
+            commercial.stylePreference = era;
+            town.districts.add(commercial);
+        }
+        if (era.rank() >= Era.INDUSTRIAL.rank()) {
+            District industrial = new District(UUID.randomUUID(), DistrictType.INDUSTRIAL, "工业园区",
+                    center.offset(40, 0, 0), 32);
+            District.seedDefaultCategories(industrial);
+            industrial.stylePreference = era;
+            industrial.preferInPlace = false;
+            industrial.allowDemolition = true;
+            town.districts.add(industrial);
+        }
+        if (era.rank() >= Era.MODERN.rank()) {
+            District neu = new District(UUID.randomUUID(), DistrictType.NEW_DEVELOPMENT, "新开发区",
+                    center.offset(-40, 0, 40), 36);
+            District.seedDefaultCategories(neu);
+            neu.stylePreference = Era.MODERN;
+            town.districts.add(neu);
+            // Old core becomes protected old town.
+            civic.type = DistrictType.OLD_TOWN;
+            civic.name = "老城区";
+            civic.protectionLevel = 95;
+            civic.allowDemolition = false;
+        }
+    }
+
+    public static void onEraAdvanced(Town town, Era previous, Era next) {
+        if (town == null || next == null) {
+            return;
+        }
+        // Preserve existing districts; append era-specific zones and raise style prefs.
+        for (District district : town.districts) {
+            if (district.stylePreference == null || district.stylePreference.rank() < next.rank()) {
+                if (district.type != DistrictType.OLD_TOWN && district.protectionLevel < 80) {
+                    district.stylePreference = next;
+                }
+            }
+        }
+        if (next == Era.TRADITIONAL && town.districts.stream().noneMatch(d -> d.type == DistrictType.COMMERCIAL)) {
+            District commercial = new District(UUID.randomUUID(), DistrictType.COMMERCIAL, "市集商业",
+                    town.center, 28);
+            District.seedDefaultCategories(commercial);
+            commercial.stylePreference = next;
+            town.districts.add(commercial);
+        }
+        if (next == Era.INDUSTRIAL && town.districts.stream().noneMatch(d -> d.type == DistrictType.INDUSTRIAL)) {
+            District industrial = new District(UUID.randomUUID(), DistrictType.INDUSTRIAL, "工业园区",
+                    town.center.offset(40, 0, 0), 32);
+            District.seedDefaultCategories(industrial);
+            industrial.stylePreference = next;
+            industrial.preferInPlace = false;
+            industrial.allowDemolition = true;
+            town.districts.add(industrial);
+        }
+        if (next == Era.MODERN) {
+            for (District district : town.districts) {
+                if (district.type == DistrictType.CIVIC && district.protectionLevel >= 70) {
+                    district.type = DistrictType.OLD_TOWN;
+                    district.name = "老城区";
+                    district.allowDemolition = false;
+                    district.protectionLevel = Math.max(district.protectionLevel, 90);
+                }
+            }
+            if (town.districts.stream().noneMatch(d -> d.type == DistrictType.NEW_DEVELOPMENT)) {
+                District neu = new District(UUID.randomUUID(), DistrictType.NEW_DEVELOPMENT, "新开发区",
+                        town.center.offset(-40, 0, 40), 36);
+                District.seedDefaultCategories(neu);
+                neu.stylePreference = Era.MODERN;
+                town.districts.add(neu);
+            }
+            // Mark long-lived civic buildings historical.
+            for (BuildingInstance building : town.buildings.values()) {
+                if (building.isOperational() && building.type() != null
+                        && "civic".equals(building.type().category())
+                        && building.builtEra != null
+                        && building.builtEra.rank() <= Era.TRADITIONAL.rank()) {
+                    BuildingLifecycleManager.protectHistorical(building);
+                }
+            }
+        }
     }
 
     public static District findDistrict(Town town, int x, int z) {
@@ -62,7 +145,7 @@ public final class DistrictManager {
             return null;
         }
         ensureDefaultDistricts(town);
-        List<District> ordered = new ArrayList<>(districts(town));
+        List<District> ordered = new ArrayList<>(town.districts);
         ordered.sort(Comparator.comparingInt(d -> d.radius));
         District best = null;
         for (District district : ordered) {
@@ -77,6 +160,13 @@ public final class DistrictManager {
         if (building == null) {
             return null;
         }
+        if (building.districtId != null) {
+            for (District district : districts(town)) {
+                if (district.id.equals(building.districtId)) {
+                    return district;
+                }
+            }
+        }
         BlockPos core = building.corePos();
         return findDistrict(town, core.getX(), core.getZ());
     }
@@ -85,25 +175,19 @@ public final class DistrictManager {
         if (town == null || building == null) {
             return;
         }
-        District district = findDistrict(town, building);
+        District district = findDistrict(town, building.corePos().getX(), building.corePos().getZ());
         if (district != null) {
-            BUILDING_DISTRICT.put(building.id, district.id);
+            building.districtId = district.id;
         }
     }
 
-    public static District districtOfBuilding(BuildingInstance building) {
-        if (building == null) {
+    public static District byId(Town town, UUID districtId) {
+        if (town == null || districtId == null) {
             return null;
         }
-        UUID districtId = BUILDING_DISTRICT.get(building.id);
-        if (districtId == null) {
-            return null;
-        }
-        for (List<District> list : TOWN_DISTRICTS.values()) {
-            for (District district : list) {
-                if (district.id.equals(districtId)) {
-                    return district;
-                }
+        for (District district : town.districts) {
+            if (district.id.equals(districtId)) {
+                return district;
             }
         }
         return null;
@@ -114,7 +198,7 @@ public final class DistrictManager {
             return true;
         }
         if (!district.allowedCategories.isEmpty()
-                && !district.allowedCategories.contains(type.category().toLowerCase())) {
+                && !containsCategory(district, type.category())) {
             return false;
         }
         return BlueprintRegistry.eraOf(type).rank() <= district.stylePreference.rank();
@@ -124,11 +208,13 @@ public final class DistrictManager {
         if (type == null) {
             return false;
         }
-        if (district == null) {
-            return EraManager.categoryUnlocked(town, type.category());
+        if (!EraManager.categoryUnlocked(town, type.category())) {
+            return false;
         }
-        if (!district.allowedCategories.isEmpty()
-                && !containsCategory(district, type.category())) {
+        if (district == null) {
+            return EraManager.blueprintEraAllowed(town, BlueprintRegistry.eraOf(type));
+        }
+        if (!district.allowedCategories.isEmpty() && !containsCategory(district, type.category())) {
             return false;
         }
         Era townEra = EraManager.getEra(town);
@@ -149,10 +235,8 @@ public final class DistrictManager {
         if (townTag == null || town == null) {
             return;
         }
-        EraManager.saveTown(townTag, town);
-        List<District> list = districts(town);
         ListTag districtList = new ListTag();
-        for (District district : list) {
+        for (District district : town.districts) {
             districtList.add(district.save());
         }
         townTag.put("districts", districtList);
@@ -162,16 +246,17 @@ public final class DistrictManager {
         if (townTag == null || town == null) {
             return;
         }
-        EraManager.loadTown(townTag, town);
-        List<District> list = new ArrayList<>();
+        town.districts.clear();
         for (var element : townTag.getList("districts", 10)) {
-            list.add(District.load((CompoundTag) element));
+            town.districts.add(District.load((CompoundTag) element));
         }
-        if (!list.isEmpty()) {
-            TOWN_DISTRICTS.put(town.id, list);
+        if (town.districts.isEmpty()) {
+            ensureDefaultDistricts(town);
         }
         for (BuildingInstance building : town.buildings.values()) {
-            assignBuilding(town, building);
+            if (building.districtId == null) {
+                assignBuilding(town, building);
+            }
         }
     }
 }

@@ -111,5 +111,8 @@
   },
   "job_bonus_per_level": {
     "civitas:miner": 1
-  }
+  },
+  "era": "primitive",
+  "blueprint_version": 1,
+  "historical_value": 5
 }

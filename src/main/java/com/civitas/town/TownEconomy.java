@@ -67,13 +67,9 @@ public final class TownEconomy {
         if (yuan <= 0) {
             return;
         }
-        List<Container> treasury = TownStorage.warehouseContainers(level, town);
-        Banknotes.pour(treasury, yuan);
-        // Seed a little cash into the market so it can make change.
-        BuildingInstance market = town.market();
-        if (market != null) {
-            Banknotes.pour(TownStorage.containersFor(level, market), Math.min(500, yuan / 50));
-        }
+        town.creditTreasury(yuan);
+        // Absorb any leftover physical notes from older saves into the ledger.
+        TownStorage.absorbNotesIntoTreasury(level, town);
     }
 
     /**
@@ -114,8 +110,7 @@ public final class TownEconomy {
             }
             remaining -= pay;
         }
-        List<Container> treasury = TownStorage.warehouseContainers(level, town);
-        Banknotes.pour(treasury, cost);
+        town.creditTreasury(cost);
         building.landPaid = true;
         building.ownerId = buyers.get(0).entityId;
         for (CitizenRecord buyer : buyers) {
@@ -188,7 +183,6 @@ public final class TownEconomy {
     public static void collectInnRent(ServerLevel level, Town town) {
         long day = Banknotes.wageSlot(level.getDayTime());
         int rate = Math.max(1, town.innNightlyRate);
-        List<Container> treasury = TownStorage.warehouseContainers(level, town);
         for (CitizenRecord record : town.aliveCitizens()) {
             if (!record.rents() || record.homeId == null || !town.isLodging(record.homeId)) {
                 continue;
@@ -199,7 +193,7 @@ public final class TownEconomy {
             record.lastRentDay = day;
             if (record.savings >= rate) {
                 record.savings -= rate;
-                Banknotes.pour(treasury, rate);
+                town.creditTreasury(rate);
                 CitizenEntity entity = TownManager.getCitizenPublic(level, record.entityId);
                 if (entity != null) {
                     entity.setSavings(record.savings);
@@ -313,7 +307,7 @@ public final class TownEconomy {
         }
         owner.activity = "出资升级住宅至 " + target + " 级";
         owner.aspiration = Math.max(0, owner.aspiration - 25);
-        Banknotes.pour(TownStorage.warehouseContainers(level, town), materialCost);
+        town.creditTreasury(materialCost);
         stockUpgradeMaterials(level, town, materials);
         TownStructures.startUpgrade(level, building, target);
         return true;

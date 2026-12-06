@@ -86,13 +86,13 @@ public final class District {
 
     public static void seedDefaultCategories(District district) {
         Set<String> defaults = switch (district.type) {
-            case CIVIC -> Set.of("civic", "construction");
+            case CIVIC -> Set.of("civic", "construction", "logistics");
             case RESIDENTIAL -> Set.of("housing", "lodging");
-            case INDUSTRIAL -> Set.of("production", "logistics");
+            case INDUSTRIAL -> Set.of("production", "logistics", "industrial", "transport");
             case COMMERCIAL -> Set.of("commercial", "lodging");
-            case AGRICULTURAL -> Set.of("production", "commercial");
-            case OLD_TOWN -> Set.of("civic", "housing", "commercial");
-            case NEW_DEVELOPMENT -> Set.of("housing", "commercial", "construction");
+            case AGRICULTURAL -> Set.of("production", "food", "logistics");
+            case OLD_TOWN -> Set.of("civic", "housing", "commercial", "lodging");
+            case NEW_DEVELOPMENT -> Set.of("housing", "commercial", "construction", "civic", "logistics");
         };
         district.allowedCategories.addAll(defaults);
     }

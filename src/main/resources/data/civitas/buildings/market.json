@@ -125,5 +125,8 @@
   },
   "job_bonus_per_level": {
     "civitas:merchant": 1
-  }
+  },
+  "era": "traditional",
+  "blueprint_version": 1,
+  "historical_value": 15
 }

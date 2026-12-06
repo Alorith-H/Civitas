@@ -115,5 +115,8 @@
   },
   "job_bonus_per_level": {
     "civitas:lumberjack": 1
-  }
+  },
+  "era": "primitive",
+  "blueprint_version": 1,
+  "historical_value": 5
 }

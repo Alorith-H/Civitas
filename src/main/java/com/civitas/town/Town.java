@@ -1,5 +1,9 @@
 package com.civitas.town;
 
+import com.civitas.city.District;
+import com.civitas.city.DistrictManager;
+import com.civitas.city.Era;
+import com.civitas.city.EraManager;
 import com.civitas.data.BuildingType;
 import com.civitas.data.CivitasData;
 import com.civitas.data.JobType;
@@ -44,6 +48,15 @@ public final class Town {
     public boolean stockMigrated;
     /** Mayor-adjustable inn nightly rate in yuan. */
     public int innNightlyRate;
+    /**
+     * Town treasury in yuan. Abstract ledger — never poured as physical note items.
+     * Citizen savings and this field are the only money of record for the simulation.
+     */
+    public int treasuryYuan;
+    /** Current city era (primitive → modern). Never force-replaces existing buildings. */
+    public Era cityEra = Era.PRIMITIVE;
+    /** Persisted districts for city evolution policies. */
+    public final List<District> districts = new ArrayList<>();
 
     public Town(UUID id, String name, UUID founder, ResourceKey<Level> dimension, BlockPos center) {
         this.id = id;
@@ -53,6 +66,24 @@ public final class Town {
         this.center = center;
         this.radius = CivitasData.rules().territoryRadius();
         this.innNightlyRate = CivitasData.rules().innNightlyRateDefault();
+        this.cityEra = Era.PRIMITIVE;
+    }
+
+    public void creditTreasury(int yuan) {
+        if (yuan > 0) {
+            this.treasuryYuan = Math.max(0, this.treasuryYuan + yuan);
+        }
+    }
+
+    public boolean debitTreasury(int yuan) {
+        if (yuan <= 0) {
+            return true;
+        }
+        if (this.treasuryYuan < yuan) {
+            return false;
+        }
+        this.treasuryYuan -= yuan;
+        return true;
     }
 
     public Optional<Member> member(UUID playerId) {
@@ -92,7 +123,7 @@ public final class Town {
         int capacity = 0;
         for (BuildingInstance building : buildings.values()) {
             BuildingType type = building.type();
-            if (building.status == BuildingStatus.COMPLETE && type != null) {
+            if (building.isOperational() && type != null) {
                 capacity += type.effectiveHousing(building.level);
             }
         }
@@ -158,7 +189,7 @@ public final class Town {
         }
         for (BuildingInstance building : buildings.values()) {
             BuildingType type = building.type();
-            if (building.status != BuildingStatus.COMPLETE || type == null || type.lodging()) {
+            if (!building.isOperational() || type == null || type.lodging()) {
                 continue;
             }
             if (type.effectiveHousing(building.level) <= 0) {
@@ -175,7 +206,7 @@ public final class Town {
         Map<UUID, Integer> occupied = homeOccupancy();
         for (BuildingInstance building : buildings.values()) {
             BuildingType type = building.type();
-            if (building.status != BuildingStatus.COMPLETE || type == null || !type.lodging()) {
+            if (!building.isOperational() || type == null || !type.lodging()) {
                 continue;
             }
             if (occupied.getOrDefault(building.id, 0) < type.effectiveHousing(building.level)) {
@@ -212,7 +243,7 @@ public final class Town {
                 continue;
             }
             BuildingType type = building.type();
-            if (building.status == BuildingStatus.COMPLETE && type != null && !type.lodging()
+            if (building.isOperational() && type != null && !type.lodging()
                     && type.effectiveHousing(building.level) > 0) {
                 if (occupied.getOrDefault(building.id, 0) < type.effectiveHousing(building.level)) {
                     return building.id;
@@ -226,7 +257,7 @@ public final class Town {
         int slots = 0;
         for (BuildingInstance building : buildings.values()) {
             BuildingType type = building.type();
-            if (building.status == BuildingStatus.COMPLETE && type != null) {
+            if (building.isOperational() && type != null) {
                 slots += type.effectiveJobs(building.level).getOrDefault(jobId, 0);
             }
         }
@@ -273,7 +304,7 @@ public final class Town {
     public List<BuildingInstance> completedOfType(ResourceLocation typeId) {
         List<BuildingInstance> result = new ArrayList<>();
         for (BuildingInstance building : buildings.values()) {
-            if (building.status == BuildingStatus.COMPLETE && building.typeId.equals(typeId)) {
+            if (building.isOperational() && building.typeId.equals(typeId)) {
                 result.add(building);
             }
         }
@@ -285,7 +316,7 @@ public final class Town {
         List<BuildingInstance> result = new ArrayList<>();
         for (BuildingInstance building : buildings.values()) {
             BuildingType type = building.type();
-            if (building.status == BuildingStatus.COMPLETE && type != null) {
+            if (building.isOperational() && type != null) {
                 ResourceLocation job = ResourceLocation.tryParse(jobId);
                 if (job != null && type.jobs().containsKey(job)) {
                     result.add(building);
@@ -304,7 +335,7 @@ public final class Town {
     public BuildingInstance warehouse() {
         for (BuildingInstance building : buildings.values()) {
             BuildingType type = building.type();
-            if (building.status == BuildingStatus.COMPLETE && type != null && type.storage()) {
+            if (building.isOperational() && type != null && type.storage()) {
                 return building;
             }
         }
@@ -329,7 +360,7 @@ public final class Town {
 
     public BuildingInstance findBuildingAt(BlockPos pos) {
         for (BuildingInstance building : buildings.values()) {
-            if (building.status == BuildingStatus.COMPLETE && building.corePos().equals(pos)) {
+            if (building.isOperational() && building.corePos().equals(pos)) {
                 return building;
             }
         }
@@ -471,6 +502,9 @@ public final class Town {
         tag.putInt("nextVariant", nextCitizenVariant);
         tag.putBoolean("stockMigrated", stockMigrated);
         tag.putInt("innNightlyRate", innNightlyRate);
+        tag.putInt("treasuryYuan", Math.max(0, treasuryYuan));
+        EraManager.saveTown(tag, this);
+        DistrictManager.saveTown(tag, this);
 
         ListTag memberList = new ListTag();
         members.values().forEach(member -> memberList.add(member.save()));
@@ -519,6 +553,9 @@ public final class Town {
         town.innNightlyRate = tag.contains("innNightlyRate")
                 ? tag.getInt("innNightlyRate")
                 : CivitasData.rules().innNightlyRateDefault();
+        town.treasuryYuan = Math.max(0, tag.getInt("treasuryYuan"));
+        EraManager.loadTown(tag, town);
+        DistrictManager.loadTown(tag, town);
 
         for (var element : tag.getList("members", 10)) {
             Member member = Member.load((CompoundTag) element);

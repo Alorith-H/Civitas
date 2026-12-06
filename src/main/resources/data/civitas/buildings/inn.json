@@ -134,5 +134,8 @@
   "storage": false,
   "food_source": false,
   "jobs": {},
-  "job_bonus_per_level": {}
+  "job_bonus_per_level": {},
+  "era": "traditional",
+  "blueprint_version": 1,
+  "historical_value": 15
 }

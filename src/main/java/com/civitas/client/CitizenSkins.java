@@ -15,12 +15,15 @@ import java.util.UUID;
  * Offline, original 64x64 player-skin generator. It never downloads a skin and
  * never uses a real player's texture. The UUID seeds skin tone, hair, clothes and
  * small details; the same UUID plus job therefore always produces the same skin.
+ *
+ * <p>NativeImage packed ints are ABGR on little-endian (setPixelRGBA naming is
+ * historical). Writing 0xAARRGGBB made peach tones render as light blue.
  */
 public final class CitizenSkins {
     private static final Map<String, ResourceLocation> CACHE = new HashMap<>();
 
     private static final int[] SKIN_TONES = {
-            // Natural human complexions only (fair peach to deep brown, no gray/green/orange).
+            // Natural human complexions only (fair peach to deep brown).
             0xFFF3D2B5, 0xFFE6C09A, 0xFFD4A57A, 0xFFC08B5E, 0xFF9E6A42, 0xFF6F4A30
     };
     private static final int[] HAIR_COLORS = {
@@ -39,23 +42,22 @@ public final class CitizenSkins {
 
     public static ResourceLocation texture(CitizenEntity entity) {
         boolean slim = entity.isSlim();
-        String key = entity.getUUID() + "|" + (slim ? "slim" : "wide") + "|" + entity.jobId();
+        String key = entity.getUUID() + "|" + (slim ? "slim" : "wide") + "|" + entity.jobId() + "|abgr2";
         return CACHE.computeIfAbsent(key, k -> create(entity.getUUID(), slim, entity.jobId()));
     }
 
     private static ResourceLocation create(UUID uuid, boolean slim, String jobId) {
         Random random = new Random(seed(uuid));
-        int skin = SKIN_TONES[random.nextInt(SKIN_TONES.length)];
+        int skin = rgba(SKIN_TONES[random.nextInt(SKIN_TONES.length)]);
         int skinShade = darken(skin, 0.82F);
-        int hair = HAIR_COLORS[random.nextInt(HAIR_COLORS.length)];
-        int accent = jobAccent(jobId);
-        // Shirt leans on the job color so roles read at a glance; UUID still adds variety.
-        int shirtBase = SHIRT_COLORS[random.nextInt(SHIRT_COLORS.length)];
+        int hair = rgba(HAIR_COLORS[random.nextInt(HAIR_COLORS.length)]);
+        int accent = rgba(jobAccent(jobId));
+        int shirtBase = rgba(SHIRT_COLORS[random.nextInt(SHIRT_COLORS.length)]);
         int shirt = blend(shirtBase, accent, 0.55F);
-        int pants = PANTS_COLORS[random.nextInt(PANTS_COLORS.length)];
+        int pants = rgba(PANTS_COLORS[random.nextInt(PANTS_COLORS.length)]);
         int shoes = darken(pants, 0.55F);
-        int eye = 0xFF243447;
-        int white = 0xFFF5F5F5;
+        int eye = rgba(0xFF243447);
+        int white = rgba(0xFFF5F5F5);
 
         NativeImage image = new NativeImage(64, 64, true);
         image.fillRect(0, 0, 64, 64, 0);
@@ -74,7 +76,6 @@ public final class CitizenSkins {
         image.fillRect(8, 11, 1, 1, white);
         image.fillRect(14, 11, 1, 1, white);
         image.fillRect(11, 14, 2, 1, darken(skin, 0.65F));
-        // A stable little facial detail: freckles, scar or beard shadow.
         if ((random.nextInt(4)) == 0) {
             image.fillRect(10, 13, 1, 1, skinShade);
             image.fillRect(13, 13, 1, 1, skinShade);
@@ -92,21 +93,17 @@ public final class CitizenSkins {
         image.fillRect(28, 16, 8, 4, shirt);
         image.fillRect(20, 20, 8, 2, accent);     // collar
         image.fillRect(23, 22, 2, 6, darken(shirt, 0.8F)); // placket
-        // Tool belt or apron detail.
         if (random.nextBoolean()) {
             image.fillRect(20, 29, 8, 2, darken(shirt, 0.55F));
         } else {
             image.fillRect(20, 28, 8, 1, accent);
         }
 
-        // Arms: sleeves on top, bare forearms, hands.
         paintArm(image, 44, 20, shirt, skin, slim);
         paintArm(image, 36, 52, shirt, skin, slim);
-        // Legs and shoes.
         paintLeg(image, 4, 20, pants, shoes);
         paintLeg(image, 20, 52, pants, shoes);
 
-        // Small stable hat / bandana / hair clip details, but always a player outfit.
         if (random.nextInt(4) == 0) {
             image.fillRect(8, 8, 8, 1, accent);
         }
@@ -120,6 +117,15 @@ public final class CitizenSkins {
                         + "_" + Integer.toHexString(jobId == null ? 0 : jobId.hashCode()));
         Minecraft.getInstance().getTextureManager().register(id, new DynamicTexture(image));
         return id;
+    }
+
+    /** Convert 0xAARRGGBB authoring colors to NativeImage's packed ABGR. */
+    private static int rgba(int argb) {
+        int a = (argb >>> 24) & 0xFF;
+        int r = (argb >> 16) & 0xFF;
+        int g = (argb >> 8) & 0xFF;
+        int b = argb & 0xFF;
+        return (a << 24) | (b << 16) | (g << 8) | r;
     }
 
     private static void paintArm(NativeImage image, int u, int v, int shirt, int skin, boolean slim) {
@@ -182,24 +188,24 @@ public final class CitizenSkins {
     private static int blend(int a, int b, float towardB) {
         float t = Math.max(0.0F, Math.min(1.0F, towardB));
         int aa = (a >>> 24) & 0xFF;
-        int ar = (a >> 16) & 0xFF;
+        int ar = a & 0xFF;
         int ag = (a >> 8) & 0xFF;
-        int ab = a & 0xFF;
-        int br = (b >> 16) & 0xFF;
+        int ab = (a >> 16) & 0xFF;
+        int br = b & 0xFF;
         int bg = (b >> 8) & 0xFF;
-        int bb = b & 0xFF;
+        int bb = (b >> 16) & 0xFF;
         int r = Math.round(ar + (br - ar) * t);
         int g = Math.round(ag + (bg - ag) * t);
         int bl = Math.round(ab + (bb - ab) * t);
-        return (aa << 24) | (r << 16) | (g << 8) | bl;
+        return (aa << 24) | (bl << 16) | (g << 8) | r;
     }
 
     private static int darken(int color, float factor) {
         int a = (color >>> 24) & 0xFF;
-        int r = (int) (((color >> 16) & 0xFF) * factor);
+        int r = (int) ((color & 0xFF) * factor);
         int g = (int) (((color >> 8) & 0xFF) * factor);
-        int b = (int) ((color & 0xFF) * factor);
-        return (a << 24) | (Math.max(0, Math.min(255, r)) << 16)
-                | (Math.max(0, Math.min(255, g)) << 8) | Math.max(0, Math.min(255, b));
+        int b = (int) (((color >> 16) & 0xFF) * factor);
+        return (a << 24) | (Math.max(0, Math.min(255, b)) << 16)
+                | (Math.max(0, Math.min(255, g)) << 8) | Math.max(0, Math.min(255, r));
     }
 }

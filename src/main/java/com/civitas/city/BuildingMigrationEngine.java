@@ -126,15 +126,14 @@ public final class BuildingMigrationEngine {
     }
 
     private static boolean isHistorical(BuildingInstance building, District district) {
-        if (district != null && district.type == DistrictType.OLD_TOWN) {
+        if (building.historical || building.status == BuildingStatus.HISTORICAL) {
+            return true;
+        }
+        if (district != null && (district.type == DistrictType.OLD_TOWN || district.protectionLevel >= 85)) {
             return true;
         }
         ResourceLocation id = building.typeId;
-        if (id == null) {
-            return false;
-        }
-        String path = id.getPath();
-        return "town_hall".equals(path) || district != null && district.protectionLevel >= 85;
+        return id != null && "town_hall".equals(id.getPath());
     }
 
     private static boolean sameCategory(BuildingInstance building, BuildingType target) {

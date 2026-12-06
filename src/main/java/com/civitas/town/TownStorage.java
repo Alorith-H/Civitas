@@ -21,10 +21,36 @@ import java.util.Map;
 
 /**
  * Every logistics operation goes through real block containers. There is deliberately no
- * numeric town stock: a missing barrel means a missing item.
+ * numeric town stock: a missing chest means a missing item. Town money lives on
+ * {@link Town#treasuryYuan}, not as note items in these chests.
  */
 public final class TownStorage {
     private TownStorage() {
+    }
+
+    /** Convert any legacy physical notes in storage into the abstract treasury ledger. */
+    public static int absorbNotesIntoTreasury(ServerLevel level, Town town) {
+        int absorbed = 0;
+        List<Container> containers = new ArrayList<>(warehouseContainers(level, town));
+        containers.addAll(marketContainers(level, town));
+        for (Container container : containers) {
+            for (int i = 0; i < container.getContainerSize(); i++) {
+                ItemStack stack = container.getItem(i);
+                int yuan = Banknotes.valueOf(stack);
+                if (yuan <= 0) {
+                    continue;
+                }
+                absorbed += yuan;
+                container.setItem(i, ItemStack.EMPTY);
+                container.setChanged();
+            }
+        }
+        if (absorbed > 0) {
+            town.creditTreasury(absorbed);
+            Civitas.LOGGER.info("Absorbed {} yuan of physical notes into town {} treasury",
+                    absorbed, town.name);
+        }
+        return absorbed;
     }
 
     public static List<Container> containersOf(ServerLevel level, BuildingInstance building) {
@@ -72,7 +98,7 @@ public final class TownStorage {
         return building == null ? List.of() : containersOf(level, building);
     }
 
-    /** Create the real barrels for a building. Existing containers are never replaced. */
+    /** Create the real chests for a building. Existing containers are never replaced. */
     public static void ensureContainers(ServerLevel level, Town town, BuildingInstance building) {
         BuildingType type = building.type();
         if (type == null || type.containerPositions().isEmpty()) {
@@ -90,13 +116,13 @@ public final class TownStorage {
             if (level.getBlockEntity(pos) instanceof Container) {
                 continue;
             }
-            if (state.isAir() || state.canBeReplaced()) {
-                level.setBlockAndUpdate(pos, Blocks.BARREL.defaultBlockState());
+            if (state.isAir() || state.canBeReplaced() || state.is(Blocks.BARREL)) {
+                level.setBlockAndUpdate(pos, Blocks.CHEST.defaultBlockState());
             }
         }
         if (containersOf(level, building).isEmpty()) {
-            // Legacy saves may have crops or other blocks where the new blueprint puts a barrel.
-            // Find any accessible interior air cell and make one real barrel there.
+            // Legacy saves may have crops or other blocks where the new blueprint puts a chest.
+            // Find any accessible interior air cell and make one real chest there.
             int[] size = type.rotateSize(building.facing);
             outer:
             for (int y = 1; y < type.sizeY(); y++) {
@@ -107,8 +133,9 @@ public final class TownStorage {
                             continue;
                         }
                         BlockState state = level.getBlockState(pos);
-                        if (state.isAir() && !level.getBlockState(pos.below()).isAir()) {
-                            level.setBlockAndUpdate(pos, Blocks.BARREL.defaultBlockState());
+                        if ((state.isAir() || state.is(Blocks.BARREL))
+                                && !level.getBlockState(pos.below()).isAir()) {
+                            level.setBlockAndUpdate(pos, Blocks.CHEST.defaultBlockState());
                             break outer;
                         }
                     }
@@ -118,6 +145,7 @@ public final class TownStorage {
         building.containersReady = true;
         if (town != null) {
             migrateLegacyStock(level, town);
+            absorbNotesIntoTreasury(level, town);
         }
     }
 
@@ -163,7 +191,7 @@ public final class TownStorage {
         }
         town.stockMigrated = true;
         TownManager.markDirty(level);
-        Civitas.LOGGER.info("Migrated legacy numeric stock into real warehouse barrels for town {}", town.name);
+        Civitas.LOGGER.info("Migrated legacy numeric stock into real warehouse chests for town {}", town.name);
     }
 
     public static int count(List<Container> containers, String itemId) {

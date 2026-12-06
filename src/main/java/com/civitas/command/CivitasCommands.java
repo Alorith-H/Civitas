@@ -62,17 +62,69 @@ public final class CivitasCommands {
                                     + "  人口：" + town.citizenCount() + "  成员：" + town.members.size()
                                     + "  床位：" + town.bedsUsed() + "/" + town.housingCapacity()));
                             player.sendSystemMessage(Component.literal("§7食物：" + TownManager.foodCount(player.serverLevel(), town)
-                                    + "  仓库实体物品：" + TownManager.stockTotal(player.serverLevel(), town)
-                                    + "  货币：" + com.civitas.town.Banknotes.valueIn(
-                                    com.civitas.town.TownStorage.warehouseContainers(player.serverLevel(), town))
-                                    + "元"
+                                    + "  仓库物品：" + TownManager.stockTotal(player.serverLevel(), town)
+                                    + "  金库：" + town.treasuryYuan + "元"
                                     + "  自动审批：" + (town.autoApprove ? "开" : "关")));
-                            player.sendSystemMessage(Component.literal("§7建筑：" + town.buildings.size()
-                                    + "  待审批：" + town.proposals.size() + "  规划：" + town.plannerStatus));
+                            player.sendSystemMessage(Component.literal("§7时代："
+                                    + com.civitas.city.EraManager.getEra(town).display()
+                                    + "  城区：" + town.districts.size()
+                                    + "  建筑：" + town.buildings.size()
+                                    + "  待审批：" + town.proposals.size()));
+                            player.sendSystemMessage(Component.literal("§7规划：" + town.plannerStatus));
                             for (var proposal : town.proposalList()) {
                                 player.sendSystemMessage(Component.literal("§e - " + proposal.typeName() + " @ "
                                         + proposal.originX + "," + proposal.originY + "," + proposal.originZ
                                         + "：" + proposal.reason));
+                            }
+                            return 1;
+                        }))
+                .then(Commands.literal("era")
+                        .executes(ctx -> {
+                            ServerPlayer player = ctx.getSource().getPlayerOrException();
+                            Town town = ownedTown(player);
+                            if (town == null) {
+                                return 0;
+                            }
+                            com.civitas.city.Era era = com.civitas.city.EraManager.getEra(town);
+                            TownManager.msg(player, "§e当前时代：§f" + era.display()
+                                    + "§e。人口 " + town.citizenCount()
+                                    + "，金库 " + town.treasuryYuan + " 元。");
+                            if (com.civitas.city.EraManager.canAdvance(town)) {
+                                TownManager.msg(player, "§a已满足演进条件，下一次规划时会自动尝试晋级。");
+                            }
+                            return 1;
+                        })
+                        .then(Commands.literal("advance")
+                                .requires(source -> source.hasPermission(2))
+                                .executes(ctx -> {
+                                    ServerPlayer player = ctx.getSource().getPlayerOrException();
+                                    Town town = ownedTown(player);
+                                    if (town == null) {
+                                        return 0;
+                                    }
+                                    if (com.civitas.city.EraManager.tryAdvance(town)) {
+                                        TownManager.msg(player, "§a时代已演进至 §f"
+                                                + com.civitas.city.EraManager.getEra(town).display());
+                                        TownManager.markDirty(player.serverLevel());
+                                        return 1;
+                                    }
+                                    TownManager.msg(player, "§c尚不满足演进条件（人口/金库）。");
+                                    return 0;
+                                })))
+                .then(Commands.literal("districts")
+                        .executes(ctx -> {
+                            ServerPlayer player = ctx.getSource().getPlayerOrException();
+                            Town town = ownedTown(player);
+                            if (town == null) {
+                                return 0;
+                            }
+                            com.civitas.city.DistrictManager.ensureDefaultDistricts(town);
+                            TownManager.msg(player, "§6=== 城区 ===");
+                            for (com.civitas.city.District d : town.districts) {
+                                TownManager.msg(player, "§e" + d.name + "§7 [" + d.type.name()
+                                        + "] r=" + d.radius
+                                        + " 保护=" + d.protectionLevel
+                                        + " 风格=" + d.stylePreference.display());
                             }
                             return 1;
                         }))

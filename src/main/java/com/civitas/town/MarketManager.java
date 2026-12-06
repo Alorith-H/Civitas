@@ -209,29 +209,13 @@ public final class MarketManager {
         if (goods.isEmpty()) {
             return false;
         }
-        Banknotes.Cash money = withdrawPayment(citizen, total);
-        if (money == null || money.paidYuan() < total) {
+        // Abstract payment: savings → town treasury. No physical notes moved into market chests.
+        if (citizen.savings() < total) {
             TownStorage.insert(TownStorage.marketContainers(level, town), goods);
-            if (money != null) {
-                for (ItemStack stack : money.paid()) {
-                    depositToSavings(citizen, stack);
-                }
-            }
             return false;
         }
-        List<ItemStack> unfitted = Banknotes.put(TownStorage.marketContainers(level, town), money.paid());
-        for (ItemStack stack : unfitted) {
-            ItemStack back = citizen.addItem(stack);
-            if (!back.isEmpty()) {
-                net.minecraft.world.level.block.Block.popResource(level, citizen.blockPosition(), back);
-            }
-        }
-        for (ItemStack stack : money.looseChange()) {
-            ItemStack back = citizen.addItem(stack);
-            if (!back.isEmpty()) {
-                net.minecraft.world.level.block.Block.popResource(level, citizen.blockPosition(), back);
-            }
-        }
+        citizen.addSavings(-total);
+        town.creditTreasury(total);
         ItemStack leftover = citizen.addItem(goods);
         if (!leftover.isEmpty()) {
             net.minecraft.world.level.block.Block.popResource(level, citizen.blockPosition(), leftover);

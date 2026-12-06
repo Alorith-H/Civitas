@@ -96,10 +96,23 @@ public final class TownStructures {
                     .setValue(BedBlock.FACING, head)
                     .setValue(BedBlock.PART, BedPart.FOOT);
         } else if (state.getBlock() instanceof StairBlock stairs) {
-            Direction outward = rotateLocal(localStairOutward(building.type(), step.x(), step.y(), step.z()), building.facing);
+            BuildingType type = building.type();
+            Direction local = localStairOutward(type, step.x(), step.y(), step.z());
+            Half half = localStairHalf(type, step.x(), step.y(), step.z());
+            // Soffit / eave stairs face inward under the overhang; roof slopes face open air.
+            Direction facingDir = half == Half.TOP ? local.getOpposite() : local;
             state = stairs.defaultBlockState()
-                    .setValue(StairBlock.FACING, outward)
-                    .setValue(StairBlock.HALF, Half.BOTTOM);
+                    .setValue(StairBlock.FACING, rotateLocal(facingDir, building.facing))
+                    .setValue(StairBlock.HALF, half);
+        } else if (state.getBlock() instanceof net.minecraft.world.level.block.TrapDoorBlock trap) {
+            Direction outward = rotateLocal(com.civitas.util.StairFacing.localOutward(
+                    building.type(), step.x(), step.y(), step.z()), building.facing);
+            state = trap.defaultBlockState()
+                    .setValue(net.minecraft.world.level.block.TrapDoorBlock.FACING, outward)
+                    .setValue(net.minecraft.world.level.block.TrapDoorBlock.OPEN, false)
+                    .setValue(net.minecraft.world.level.block.TrapDoorBlock.HALF, Half.BOTTOM)
+                    .setValue(net.minecraft.world.level.block.TrapDoorBlock.POWERED, false)
+                    .setValue(net.minecraft.world.level.block.TrapDoorBlock.WATERLOGGED, false);
         } else if (state.getBlock() instanceof FenceGateBlock gate) {
             state = gate.defaultBlockState()
                     .setValue(FenceGateBlock.FACING, doorFacing(building.facing))
@@ -493,6 +506,34 @@ public final class TownStructures {
         return com.civitas.util.StairFacing.localOutward(type, x, y, z);
     }
 
+    /**
+     * Upside-down stairs for eaves/soffits (official building tip: invert stairs under
+     * the overhang). Detected when a stair sits under another stair or a solid plate
+     * at the perimeter.
+     */
+    private static Half localStairHalf(BuildingType type, int x, int y, int z) {
+        if (type == null) {
+            return Half.BOTTOM;
+        }
+        BlockState above = type.stateAt(x, y + 1, z);
+        if (above != null && above.getBlock() instanceof StairBlock) {
+            return Half.TOP;
+        }
+        if (above != null && !above.isAir()) {
+            boolean open = isAirLocal(type, x, y, z - 1) || isAirLocal(type, x, y, z + 1)
+                    || isAirLocal(type, x - 1, y, z) || isAirLocal(type, x + 1, y, z);
+            if (open) {
+                return Half.TOP;
+            }
+        }
+        return Half.BOTTOM;
+    }
+
+    private static boolean isAirLocal(BuildingType type, int x, int y, int z) {
+        BlockState state = type.stateAt(x, y, z);
+        return state == null || state.isAir();
+    }
+
     /** True if another building occupies the blocks immediately outside the door. */
     public static boolean doorBlocked(Town town, BuildingType type, int originX, int originY, int originZ, int facing) {
         if (type == null) {
@@ -597,7 +638,10 @@ public final class TownStructures {
         level.setBlock(spot, flower.defaultBlockState(), 2);
     }
 
-    /** Lay a dirt-path strip from each door toward the town center. */
+    /**
+     * Lay a natural dirt path from each door toward the town center or nearest road.
+     * Style: vanilla village — terrain-matching, 1–2 wide, occasional grass gaps, slight meander.
+     */
     public static void paveRoadToCenter(ServerLevel level, Town town, BuildingInstance building) {
         BuildingType type = building.type();
         if (type == null || town == null || town.center == null) {
@@ -620,32 +664,51 @@ public final class TownStructures {
             int x = x0;
             int z = z0;
             int stepIndex = 0;
+            long seed = building.id.getMostSignificantBits() ^ ((long) x0 << 16) ^ z0;
             while (true) {
-                pavePathCell(level, town, x, z);
-                // Widen to a 3-wide path for nicer streets.
-                if (dx >= dz) {
-                    pavePathCell(level, town, x, z - 1);
-                    pavePathCell(level, town, x, z + 1);
-                } else {
-                    pavePathCell(level, town, x - 1, z);
-                    pavePathCell(level, town, x + 1, z);
+                // Occasional grass break so paths don't look poured.
+                if (Math.floorMod(seed + stepIndex * 31L, 11) != 0) {
+                    pavePathCell(level, town, x, z);
+                    // Mostly 2-wide, not a rigid 3-wide boulevard.
+                    if (Math.floorMod(seed + stepIndex, 3) != 0) {
+                        if (dx >= dz) {
+                            pavePathCell(level, town, x, z + ((seed & 1) == 0 ? 1 : -1));
+                        } else {
+                            pavePathCell(level, town, x + ((seed & 1) == 0 ? 1 : -1), z);
+                        }
+                    }
                 }
-                if (stepIndex > 0 && stepIndex % 6 == 0) {
+                if (stepIndex > 0 && stepIndex % 8 == 0) {
                     placeStreetLamp(level, town, x, z, dx >= dz);
                 }
                 if (x == x1 && z == z1) {
                     break;
                 }
                 int e2 = 2 * err;
+                boolean stepX = false;
+                boolean stepZ = false;
                 if (e2 > -dz) {
                     err -= dz;
                     x += sx;
+                    stepX = true;
                 }
                 if (e2 < dx) {
                     err += dx;
                     z += sz;
+                    stepZ = true;
+                }
+                // Soft meander: nudge sideways every few steps.
+                if (stepIndex % 5 == 4) {
+                    if (stepX && !stepZ) {
+                        z += ((seed >> (stepIndex % 7)) & 1) == 0 ? 1 : -1;
+                    } else if (stepZ && !stepX) {
+                        x += ((seed >> (stepIndex % 5)) & 1) == 0 ? 1 : -1;
+                    }
                 }
                 stepIndex++;
+                if (stepIndex > 512) {
+                    break;
+                }
             }
         }
     }
@@ -848,37 +911,13 @@ public final class TownStructures {
         }
         int cx = town.center.getX();
         int cz = town.center.getZ();
-        for (int dx = -4; dx <= 4; dx++) {
-            for (int dz = -4; dz <= 4; dz++) {
-                if (dx * dx + dz * dz > 18) {
+        // Small dirt-path gathering patch — not a stone-brick stadium disk.
+        for (int dx = -2; dx <= 2; dx++) {
+            for (int dz = -2; dz <= 2; dz++) {
+                if (dx * dx + dz * dz > 6) {
                     continue;
                 }
-                int x = cx + dx;
-                int z = cz + dz;
-                BlockPos probe = new BlockPos(x, town.center.getY(), z);
-                if (!level.hasChunkAt(probe) || containsWorldPosAny(town, probe)) {
-                    continue;
-                }
-                int surface = surfaceY(level, x, z);
-                BlockPos ground = new BlockPos(x, surface - 1, z);
-                BlockState below = level.getBlockState(ground);
-                if (below.isAir() || !below.getFluidState().isEmpty()
-                        || below.is(CivitasRegistry.TOWN_CORE.get())
-                        || below.getBlock() instanceof DoorBlock
-                        || below.getBlock() instanceof BedBlock
-                        || below.is(Blocks.BARREL) || below.is(Blocks.CHEST)) {
-                    continue;
-                }
-                level.setBlock(ground, Blocks.STONE_BRICKS.defaultBlockState(), 2);
-                BlockPos stand = ground.above();
-                BlockState air = level.getBlockState(stand);
-                if (!air.isAir() && (air.is(Blocks.SHORT_GRASS) || air.is(Blocks.TALL_GRASS)
-                        || air.is(Blocks.FERN) || air.is(Blocks.DEAD_BUSH)
-                        || air.is(Blocks.POPPY) || air.is(Blocks.DANDELION)
-                        || air.is(Blocks.CORNFLOWER) || air.is(Blocks.AZURE_BLUET)
-                        || air.is(Blocks.OXEYE_DAISY))) {
-                    level.setBlock(stand, Blocks.AIR.defaultBlockState(), 2);
-                }
+                pavePathCell(level, town, cx + dx, cz + dz);
             }
         }
         placePlazaWell(level, town, cx, cz);

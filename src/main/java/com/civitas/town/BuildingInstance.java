@@ -1,5 +1,7 @@
 package com.civitas.town;
 
+import com.civitas.city.BuildingHistoryEntry;
+import com.civitas.city.Era;
 import com.civitas.data.BuildingType;
 import com.civitas.data.CivitasData;
 import net.minecraft.core.BlockPos;
@@ -7,7 +9,9 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.resources.ResourceLocation;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -35,6 +39,24 @@ public final class BuildingInstance {
     /** Primary owner citizen UUID when land was bought; null for municipal. */
     public UUID ownerId;
 
+    /** District this building belongs to (city evolution). */
+    public UUID districtId;
+    /** Era style the blueprint was built under. */
+    public Era builtEra = Era.PRIMITIVE;
+    /** Blueprint schema version for migration compatibility. */
+    public int blueprintVersion = 1;
+    /** Player-facing custom name; empty uses type name. */
+    public String customName = "";
+    /** Historical protection — cannot be auto-demolished. */
+    public boolean historical;
+    /** Target type id while relocation is pending. */
+    public ResourceLocation relocateTypeId;
+    public int relocateOriginX;
+    public int relocateOriginY;
+    public int relocateOriginZ;
+    public int relocateFacing = -1;
+    public final List<BuildingHistoryEntry> history = new ArrayList<>();
+
     public BuildingInstance(UUID id, ResourceLocation typeId, int originX, int originY, int originZ,
                             int facing, BuildingStatus status) {
         this.id = id;
@@ -51,6 +73,9 @@ public final class BuildingInstance {
     }
 
     public String typeName() {
+        if (customName != null && !customName.isBlank()) {
+            return customName;
+        }
         BuildingType type = type();
         return type == null ? typeId.toString() : type.name();
     }
@@ -91,11 +116,16 @@ public final class BuildingInstance {
                 && pos.getY() >= originY && pos.getY() < originY + type.sizeY();
     }
 
+    public boolean isOperational() {
+        return status != null && status.operational();
+    }
+
     public double progress() {
-        if (status == BuildingStatus.COMPLETE) {
+        if (isOperational() && status != BuildingStatus.UPGRADING
+                && status != BuildingStatus.UNDER_RENOVATION) {
             return 1.0D;
         }
-        if (status == BuildingStatus.UPGRADING) {
+        if (status == BuildingStatus.UPGRADING || status == BuildingStatus.UNDER_RENOVATION) {
             return upgradeTotal <= 0 ? 0.0D : Math.min(1.0D, upgradePlaced / (double) upgradeTotal);
         }
         return totalSteps <= 0 ? 0.0D : Math.min(1.0D, placedSteps / (double) totalSteps);
@@ -103,7 +133,14 @@ public final class BuildingInstance {
 
     public boolean canUpgrade() {
         BuildingType type = type();
-        return status == BuildingStatus.COMPLETE && type != null && level < type.maxLevel();
+        return isOperational() && !historical && type != null && level < type.maxLevel();
+    }
+
+    public void recordHistory(long tick, String event, String detail) {
+        history.add(new BuildingHistoryEntry(tick, event, detail == null ? "" : detail));
+        if (history.size() > 64) {
+            history.remove(0);
+        }
     }
 
     public void addBuffer(String itemId, int count) {
@@ -143,23 +180,37 @@ public final class BuildingInstance {
         if (ownerId != null) {
             tag.putUUID("ownerId", ownerId);
         }
+        if (districtId != null) {
+            tag.putUUID("districtId", districtId);
+        }
+        tag.putString("builtEra", builtEra == null ? Era.PRIMITIVE.saveId() : builtEra.saveId());
+        tag.putInt("blueprintVersion", blueprintVersion);
+        tag.putString("customName", customName == null ? "" : customName);
+        tag.putBoolean("historical", historical);
+        if (relocateTypeId != null) {
+            tag.putString("relocateType", relocateTypeId.toString());
+            tag.putInt("relocateX", relocateOriginX);
+            tag.putInt("relocateY", relocateOriginY);
+            tag.putInt("relocateZ", relocateOriginZ);
+            tag.putInt("relocateFacing", relocateFacing);
+        }
         CompoundTag bufferTag = new CompoundTag();
         buffer.forEach(bufferTag::putInt);
         tag.put("buffer", bufferTag);
         CompoundTag paidTag = new CompoundTag();
         paidMaterials.forEach(paidTag::putInt);
         tag.put("paid", paidTag);
+        ListTag historyList = new ListTag();
+        for (BuildingHistoryEntry entry : history) {
+            historyList.add(entry.save());
+        }
+        tag.put("history", historyList);
         return tag;
     }
 
     public static BuildingInstance load(CompoundTag tag) {
         ResourceLocation typeId = ResourceLocation.tryParse(tag.getString("type"));
-        BuildingStatus status;
-        try {
-            status = BuildingStatus.valueOf(tag.getString("status"));
-        } catch (IllegalArgumentException ex) {
-            status = BuildingStatus.AWAITING_MATERIALS;
-        }
+        BuildingStatus status = BuildingStatus.fromSaved(tag.getString("status"));
         BuildingInstance building = new BuildingInstance(tag.getUUID("id"),
                 typeId == null ? ResourceLocation.fromNamespaceAndPath("civitas", "house") : typeId,
                 tag.getInt("x"), tag.getInt("y"), tag.getInt("z"), tag.getInt("facing"), status);
@@ -174,6 +225,18 @@ public final class BuildingInstance {
         building.containersReady = tag.getBoolean("containersReady");
         building.landPaid = tag.getBoolean("landPaid");
         building.ownerId = tag.contains("ownerId") ? tag.getUUID("ownerId") : null;
+        building.districtId = tag.contains("districtId") ? tag.getUUID("districtId") : null;
+        building.builtEra = Era.parse(tag.getString("builtEra"));
+        building.blueprintVersion = tag.contains("blueprintVersion") ? tag.getInt("blueprintVersion") : 1;
+        building.customName = tag.getString("customName");
+        building.historical = tag.getBoolean("historical");
+        if (tag.contains("relocateType")) {
+            building.relocateTypeId = ResourceLocation.tryParse(tag.getString("relocateType"));
+            building.relocateOriginX = tag.getInt("relocateX");
+            building.relocateOriginY = tag.getInt("relocateY");
+            building.relocateOriginZ = tag.getInt("relocateZ");
+            building.relocateFacing = tag.getInt("relocateFacing");
+        }
         CompoundTag bufferTag = tag.getCompound("buffer");
         for (String key : bufferTag.getAllKeys()) {
             building.buffer.put(key, bufferTag.getInt(key));
@@ -181,6 +244,9 @@ public final class BuildingInstance {
         CompoundTag paidTag = tag.getCompound("paid");
         for (String key : paidTag.getAllKeys()) {
             building.paidMaterials.put(key, paidTag.getInt(key));
+        }
+        for (var element : tag.getList("history", 10)) {
+            building.history.add(BuildingHistoryEntry.load((CompoundTag) element));
         }
         return building;
     }

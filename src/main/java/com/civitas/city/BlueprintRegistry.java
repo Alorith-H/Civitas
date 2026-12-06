@@ -4,7 +4,6 @@ import com.civitas.data.BuildingType;
 import com.civitas.data.CivitasData;
 import net.minecraft.resources.ResourceLocation;
 
-import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -67,33 +66,10 @@ public final class BlueprintRegistry {
         return toArea <= fromArea * 1.5D;
     }
 
-    static Era eraOf(BuildingType type) {
+    public static Era eraOf(BuildingType type) {
         if (type == null) {
             return Era.PRIMITIVE;
         }
-        try {
-            Method eraMethod = type.getClass().getMethod("era");
-            Object value = eraMethod.invoke(type);
-            if (value instanceof Era era) {
-                return era;
-            }
-            if (value instanceof String raw) {
-                return Era.parse(raw);
-            }
-        } catch (ReflectiveOperationException ignored) {
-            // BuildingType.era() will be added when data packs tag buildings by era.
-        }
-        return inferEraFromCategory(type.category());
-    }
-
-    private static Era inferEraFromCategory(String category) {
-        if (category == null) {
-            return Era.PRIMITIVE;
-        }
-        return switch (category.toLowerCase()) {
-            case "commercial" -> Era.TRADITIONAL;
-            case "production", "logistics" -> Era.INDUSTRIAL;
-            default -> Era.PRIMITIVE;
-        };
+        return type.era() == null ? Era.PRIMITIVE : type.era();
     }
 }

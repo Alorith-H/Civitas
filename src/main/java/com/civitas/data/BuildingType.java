@@ -1,6 +1,7 @@
 package com.civitas.data;
 
 import com.civitas.Civitas;
+import com.civitas.city.Era;
 import com.civitas.registry.CivitasRegistry;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -50,6 +51,9 @@ public final class BuildingType {
     private final Map<ResourceLocation, Integer> jobBonus;
     private final int housingPerLevel;
     private final boolean lodging;
+    private final Era era;
+    private final int blueprintVersion;
+    private final int historicalValue;
     private final List<BlockPos> containerPositions;
     private final Map<String, Integer> buildMaterials;
     private final List<BuildStep> buildSteps;
@@ -60,7 +64,7 @@ public final class BuildingType {
                          Map<String, Integer> materials, Map<ResourceLocation, Integer> jobs,
                          int housing, int priority, boolean storage, boolean foodSource,
                          int maxLevel, Map<ResourceLocation, Integer> jobBonus, int housingPerLevel,
-                         boolean lodging) {
+                         boolean lodging, Era era, int blueprintVersion, int historicalValue) {
         this.id = id;
         this.name = name;
         this.description = description;
@@ -83,6 +87,9 @@ public final class BuildingType {
         this.jobBonus = jobBonus;
         this.housingPerLevel = housingPerLevel;
         this.lodging = lodging;
+        this.era = era == null ? Era.PRIMITIVE : era;
+        this.blueprintVersion = Math.max(1, blueprintVersion);
+        this.historicalValue = Math.max(0, Math.min(100, historicalValue));
         this.containerPositions = findContainerPositions();
         this.buildSteps = createBuildSteps();
         this.buildMaterials = collectBuildMaterials();
@@ -100,6 +107,9 @@ public final class BuildingType {
         int housingPerLevel = Math.max(0, integer(json, "housing_per_level", 0));
         boolean lodging = bool(json, "lodging", false)
                 || "lodging".equalsIgnoreCase(category);
+        Era era = Era.parse(string(json, "era", "primitive"));
+        int blueprintVersion = Math.max(1, integer(json, "blueprint_version", 1));
+        int historicalValue = integer(json, "historical_value", 0);
 
         Map<ResourceLocation, Integer> jobBonus = new LinkedHashMap<>();
         JsonObject bonusJson = json.getAsJsonObject("job_bonus_per_level");
@@ -214,7 +224,8 @@ public final class BuildingType {
         return new BuildingType(id, name, description, category, sizeX, sizeY, sizeZ,
                 coreX, coreY, coreZ, rawLayers.toArray(new String[0][]), palette,
                 materials, jobs, housing, priority, storage, foodSource,
-                maxLevel, Collections.unmodifiableMap(jobBonus), housingPerLevel, lodging);
+                maxLevel, Collections.unmodifiableMap(jobBonus), housingPerLevel, lodging,
+                era, blueprintVersion, historicalValue);
     }
 
     private List<BlockPos> findContainerPositions() {
@@ -406,6 +417,18 @@ public final class BuildingType {
 
     public boolean lodging() {
         return lodging;
+    }
+
+    public Era era() {
+        return era;
+    }
+
+    public int blueprintVersion() {
+        return blueprintVersion;
+    }
+
+    public int historicalValue() {
+        return historicalValue;
     }
 
     /** Footprint area used for land pricing. */

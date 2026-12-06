@@ -109,63 +109,46 @@ public final class TownManager {
         if (townName.length() > 32) {
             townName = townName.substring(0, 32);
         }
-        prepareTownSite(level, center, 40, centerY);
         Town town = new Town(UUID.randomUUID(), townName, player.getUUID(), level.dimension(), center);
         PlanningRules rules = CivitasData.rules();
         town.radius = rules.territoryRadius();
 
+        // Only grade under the hall footprint — no giant flat disk (vanilla village style).
         if (!placeStarterLayout(level, town)) {
-            msg(player, "§c初始建筑摆放失败，请换一块更开阔平整的地方。");
+            msg(player, "§c初始大厅摆放失败，请换一块稍平整的地方。");
             return false;
         }
         BuildingInstance hallBuilding = town.townHall();
         if (hallBuilding == null) {
-            msg(player, "§c大厅建造失败，请换一块更平整的地方。");
+            msg(player, "§c大厅建造失败，请换一块稍平整的地方。");
             return false;
         }
 
+        com.civitas.city.DistrictManager.ensureDefaultDistricts(town);
+        com.civitas.city.EraManager.setEra(town, com.civitas.city.Era.PRIMITIVE);
+        hallBuilding.builtEra = com.civitas.city.Era.PRIMITIVE;
+        hallBuilding.blueprintVersion = hallBuilding.type() == null ? 1 : hallBuilding.type().blueprintVersion();
+        hallBuilding.recordHistory(level.getGameTime(), "founded", "starter town hall");
+        com.civitas.city.DistrictManager.assignBuilding(town, hallBuilding);
+
         seedStarterStock(level, town);
         TownEconomy.seedStarterTreasury(level, town);
-        BuildingInstance mine = town.mine();
-        if (mine != null) {
-            TownStructures.prepareMine(level, town, mine);
-        }
-        BuildingInstance lumber = town.lumberCamp();
-        if (lumber != null) {
-            TownStructures.ensureLumberGrove(level, town, lumber);
-        }
-        for (BuildingInstance building : town.buildings.values()) {
-            if (building.typeId.equals(id("farm"))) {
-                TownStructures.decorateFarmYard(level, town, building);
-            } else if (building.typeId.equals(id("market"))) {
-                TownStructures.decorateMarketYard(level, town, building);
-            } else if (building.typeId.equals(id("warehouse"))) {
-                TownStructures.decorateWarehouseYard(level, town, building);
-            } else if (building.typeId.equals(id("builder_hut"))) {
-                TownStructures.decorateBuilderYard(level, town, building);
-            } else if (building.type() != null && "housing".equals(building.type().category())) {
-                TownStructures.decorateHouseYard(level, town, building);
-            }
-        }
+        TownStructures.decorateHouseYard(level, town, hallBuilding);
 
         Member founder = new Member(player.getUUID(), player.getName().getString(), Member.Role.FOUNDER);
         founder.joinedAt = level.getGameTime();
-        UUID playerHome = town.findFreeHouse();
-        founder.homeId = playerHome;
+        founder.homeId = null;
         town.members.put(player.getUUID(), founder);
 
+        // Skeleton crew only — other buildings and jobs grow via planning + NPC construction.
         int spawned = 0;
-        spawned += spawnCitizen(level, town, "civitas:farmer", "初始农民") != null ? 1 : 0;
+        spawned += spawnCitizen(level, town, "civitas:builder", "初始建筑工") != null ? 1 : 0;
         spawned += spawnCitizen(level, town, "civitas:builder", "初始建筑工") != null ? 1 : 0;
         spawned += spawnCitizen(level, town, "civitas:hauler", "初始搬运工") != null ? 1 : 0;
-        spawned += spawnCitizen(level, town, "civitas:miner", "初始矿工") != null ? 1 : 0;
-        spawned += spawnCitizen(level, town, "civitas:lumberjack", "初始伐木工") != null ? 1 : 0;
-        spawned += spawnCitizen(level, town, "civitas:merchant", "初始商人") != null ? 1 : 0;
         TownEconomy.linkStarterRelations(town);
         for (CitizenRecord record : town.aliveCitizens()) {
             record.homeId = null;
             record.tenure = "";
-            TownEconomy.assignHomeSmart(level, town, record);
         }
 
         town.lastWageDay = Banknotes.wageSlot(level.getDayTime());
@@ -176,12 +159,13 @@ public final class TownManager {
         data.setDirty();
 
         msg(player, "§a城镇 “" + town.name + "” 已奠基！");
+        msg(player, "§7目前只有 §f市政厅§7。其余建筑由规划提案提出、市民自行建造（仿模拟殖民地）。");
         msg(player, "§7大厅位于 §f" + hallBuilding.corePos().getX() + ", "
                 + hallBuilding.corePos().getY() + ", " + hallBuilding.corePos().getZ()
-                + "§7。右键城镇核心或使用 §f城镇手册 §7打开总览。");
-        msg(player, "§7已生成 " + spawned + " 名市民；仓库存有初始物资。先用 §f/civitas supplies §7可再补一批。");
-        msg(player, "§7仓库与市场都是真实木桶，可直接打开存取；市民会自己合成工具并工作。");
-        Civitas.LOGGER.info("Town {} founded at {} by {}", town.name, center, player.getName().getString());
+                + "§7。初始物资在大厅箱子里；金库为账面资金，不是实体钞票。");
+        msg(player, "§7已生成 " + spawned + " 名起步市民。打开 §f/civitas gui §7审批提案。");
+        Civitas.LOGGER.info("Town {} founded at {} by {} (hall-only start)", town.name, center,
+                player.getName().getString());
         openOverview(player, town);
         return true;
     }
@@ -277,35 +261,11 @@ public final class TownManager {
                         new ItemStack(item, leftover)));
             }
         }
-        Banknotes.pour(warehouse, 128);
-        // Market stock is real too: take food out of the warehouse and put it in market barrels.
-        Map<String, Integer> marketSeed = new LinkedHashMap<>();
-        marketSeed.put("minecraft:bread", 4);
-        marketSeed.put("minecraft:wheat", 4);
-        marketSeed.put("minecraft:carrot", 4);
-        marketSeed.put("minecraft:oak_log", 4);
-        marketSeed.put("minecraft:coal", 4);
-        marketSeed.put("minecraft:iron_ingot", 2);
-        List<Container> marketContainers = TownStorage.marketContainers(level, town);
-        for (Map.Entry<String, Integer> entry : marketSeed.entrySet()) {
-            ItemStack goods = TownStorage.extract(warehouse, entry.getKey(), entry.getValue());
-            if (goods.isEmpty()) {
-                continue;
-            }
-            int leftover = TownStorage.insert(marketContainers, goods);
-            if (leftover > 0) {
-                TownStorage.insert(warehouse, goods.copyWithCount(leftover));
-            }
-        }
-        Banknotes.Cash floatCash = Banknotes.take(warehouse, 20);
-        if (floatCash != null) {
-            List<ItemStack> unfitted = Banknotes.put(marketContainers, floatCash.paid());
-            Banknotes.put(warehouse, unfitted);
-            Banknotes.put(warehouse, floatCash.looseChange());
-        }
+        // Market goods (if a market exists later) stay as items; money is town.treasuryYuan only.
         town.stockMigrated = true;
-        Civitas.LOGGER.info("Seeded real starter barrels for town {} ({} warehouse slots, {} market slots)",
-                town.name, warehouse.size(), marketContainers.size());
+        TownStorage.absorbNotesIntoTreasury(level, town);
+        Civitas.LOGGER.info("Seeded real starter chests for town {} ({} storage slots)",
+                town.name, warehouse.size());
     }
 
     private static BuildingInstance instantBuildAtOffset(ServerLevel level, Town town, String path,
@@ -476,30 +436,18 @@ public final class TownManager {
         if (hall == null) {
             return false;
         }
-        if (instantBuild(level, town, hall, town.center.getX(), town.center.getZ(), 0, "初始大厅") == null) {
+        // Grade only the hall pad to local terrain — buildings may sit at different heights later.
+        int cx = town.center.getX();
+        int cz = town.center.getZ();
+        int originY = TownStructures.groundY(level, cx, cz);
+        int[] size = hall.rotateSize(0);
+        int originX = cx - size[0] / 2;
+        int originZ = cz - size[1] / 2;
+        TownStructures.gradeBuildingPad(level, hall, originX, originY, originZ, 0);
+        if (instantBuild(level, town, hall, cx, cz, 0, "初始大厅") == null) {
             return false;
         }
-        // Doors face the central paths. Gaps are large enough that footprints never touch.
-        Object[][] layout = {
-                {"house", -20, 10, 1, "初始橡木双人宅"},
-                {"house_birch", 20, 10, 3, "初始白桦小宅"},
-                {"house_spruce", -22, -10, 1, "初始云杉木屋"},
-                {"house_stone", 22, -10, 3, "初始石砖雅居"},
-                {"house_family", 0, -28, 0, "初始四人宅"},
-                {"inn", 0, 28, 2, "初始旅馆"},
-                {"warehouse", -28, -28, 0, "初始仓库"},
-                {"farm", 28, 28, 2, "初始农田"},
-                {"builder_hut", 28, -28, 0, "初始建造工棚"},
-                {"market", -28, 28, 2, "初始市场"},
-                {"mine", 32, 0, 3, "初始矿场"},
-                {"lumber_camp", -32, 0, 1, "初始伐木场"},
-        };
-        for (Object[] row : layout) {
-            if (instantBuildAtOffset(level, town, (String) row[0], (Integer) row[1], (Integer) row[2],
-                    (Integer) row[3], (String) row[4]) == null) {
-                Civitas.LOGGER.warn("Starter {} could not be placed", row[0]);
-            }
-        }
+        // Short natural stub path from the hall door — not a star of roads.
         TownStructures.paveTownRoads(level, town);
         TownStructures.paveTownPlaza(level, town);
         return town.townHall() != null;
@@ -976,57 +924,49 @@ public final class TownManager {
             town.plannerStatus = "提案已满，等待审批";
             return;
         }
-        BuildingType target = null;
-        String reason = "";
-        if (town.warehouse() == null && !pendingOrBuilding(town, id("warehouse"))) {
-            target = CivitasData.buildingOrNull(id("warehouse"));
-            reason = "物流中心缺失，需要一个仓库";
-        } else if (town.firstCompleted(id("builder_hut")) == null
-                && !pendingOrBuilding(town, id("builder_hut"))) {
-            target = CivitasData.buildingOrNull(id("builder_hut"));
-            reason = "没有建造工棚，需要一处施工基地";
-        } else if (town.freeBeds() <= rules.housingBuffer()) {
-            ResourceLocation housingId = TownEconomy.pickHousingType(town);
-            BuildingType housing = CivitasData.buildingOrNull(housingId);
-            int cost = TownEconomy.landCost(housing);
-            if (housing != null && !pendingOrBuilding(town, housingId)
-                    && !TownEconomy.pickLandBuyers(town, cost).isEmpty()) {
-                target = housing;
-                reason = "住房不足：已用 " + town.bedsUsed() + "/" + town.housingCapacity()
-                        + "，拟建" + housing.name() + "（地价约 " + cost + " 元）";
-            } else if (town.inn() == null && !pendingOrBuilding(town, id("inn"))) {
-                target = CivitasData.buildingOrNull(id("inn"));
-                reason = "市民买不起宅基地，需要扩建旅馆";
-            }
-        } else if (foodCount(level, town) < Math.max(4, town.citizenCount() * rules.foodReservePerCitizen())
-                && !pendingOrBuilding(town, id("farm"))) {
-            target = CivitasData.buildingOrNull(id("farm"));
-            reason = "食物储备偏低：现有 " + foodCount(level, town) + " 份";
-        } else if (town.mine() == null && !pendingOrBuilding(town, id("mine"))) {
-            target = CivitasData.buildingOrNull(id("mine"));
-            reason = "没有矿场，缺少石料与矿石来源";
-        } else if (town.lumberCamp() == null && !pendingOrBuilding(town, id("lumber_camp"))) {
-            target = CivitasData.buildingOrNull(id("lumber_camp"));
-            reason = "没有伐木场，缺少原木来源";
-        } else if (town.market() == null && !pendingOrBuilding(town, id("market"))) {
-            target = CivitasData.buildingOrNull(id("market"));
-            reason = "没有市场，市民无法买卖，经济循环不完整";
+        com.civitas.city.DistrictManager.ensureDefaultDistricts(town);
+        if (com.civitas.city.EraManager.tryAdvance(town)) {
+            notifyTown(level, town, "§a城镇时代演进至 §f"
+                    + com.civitas.city.EraManager.getEra(town).display()
+                    + "§a。新区将使用新时代蓝图，旧建筑不会被强制替换。");
+            markDirty(level);
         }
 
+        BuildingType target = com.civitas.city.CityPlanner.nextNeed(level, town);
+        String reason = town.plannerStatus;
         if (target == null) {
             town.plannerStatus = "当前需求已满足，等待人口或物资变化";
             return;
         }
+        if (!com.civitas.city.EraManager.categoryUnlocked(town, target.category())
+                || !com.civitas.city.EraManager.blueprintEraAllowed(town,
+                com.civitas.city.BlueprintRegistry.eraOf(target))) {
+            town.plannerStatus = "时代未解锁：" + target.name();
+            return;
+        }
+        reason = "时代 " + com.civitas.city.EraManager.getEra(town).display()
+                + " 规划需求：" + target.name();
+
         Proposal proposal = Planner.propose(level, town, target, reason);
         if (proposal == null) {
-            // Core is full or outer ring is too rough: expand the flat pad and try once more.
-            int expand = Math.min(town.radius - 2, 48);
-            prepareTownSite(level, town.center, expand, town.center.getY());
+            // Local pad only — never re-flatten the whole town (vanilla village style).
+            int[] size = target.rotateSize(0);
+            int ox = town.center.getX() - size[0] / 2;
+            int oz = town.center.getZ() - size[1] / 2;
+            int oy = TownStructures.groundY(level, town.center.getX(), town.center.getZ());
+            TownStructures.gradeBuildingPad(level, target, ox, oy, oz, 0);
             proposal = Planner.propose(level, town, target, reason);
         }
         if (proposal == null) {
-            town.plannerStatus = "找不到合法地块；请清理周边或扩大可用平地";
+            town.plannerStatus = "找不到合法地块；请清理周边或换缓坡地形";
             Civitas.LOGGER.warn("Planner failed to find a site for {} in town {}", target.id(), town.name);
+            return;
+        }
+        com.civitas.city.District siteDistrict = com.civitas.city.DistrictManager.findDistrict(town,
+                proposal.originX + target.sizeX() / 2, proposal.originZ + target.sizeZ() / 2);
+        if (siteDistrict != null
+                && !com.civitas.city.DistrictManager.policyAllows(town, target, siteDistrict)) {
+            town.plannerStatus = "城区政策不允许在此建造 " + target.name();
             return;
         }
         town.proposals.put(proposal.id, proposal);
@@ -1057,10 +997,8 @@ public final class TownManager {
     }
 
     /**
-     * Daily wage is real currency taken from warehouse barrels and credited to
-     * the worker's personal savings (or the player's inventory). The coins stay
-     * conserved: they leave the treasury and enter the account. If the treasury
-     * is empty, nobody is paid.
+     * Daily wage is drawn from the abstract town treasury into personal savings.
+     * No physical note items are created or destroyed.
      */
     private static void distributeWages(ServerLevel level, Town town) {
         long day = Banknotes.wageSlot(level.getDayTime());
@@ -1068,6 +1006,7 @@ public final class TownManager {
             return;
         }
         town.lastWageDay = day;
+        TownStorage.absorbNotesIntoTreasury(level, town);
         int paid = 0;
         int due = 0;
         for (CitizenRecord record : town.aliveCitizens()) {
@@ -1080,29 +1019,19 @@ public final class TownManager {
             }
             due++;
             CitizenEntity citizen = getCitizen(level, record.entityId);
-            List<Container> treasury = TownStorage.warehouseContainers(level, town);
-            Banknotes.Cash money = Banknotes.take(treasury, wage);
-            if (money != null) {
-                int yuan = money.paidYuan();
+            if (town.debitTreasury(wage)) {
                 if (citizen != null) {
-                    citizen.addSavings(yuan);
+                    citizen.addSavings(wage);
                     record.savings = citizen.savings();
-                    for (ItemStack loose : money.looseChange()) {
-                        ItemStack left = citizen.addItem(loose);
-                        if (!left.isEmpty()) {
-                            net.minecraft.world.level.block.Block.popResource(level, citizen.blockPosition(), left);
-                        }
-                    }
                 } else {
-                    record.savings = Math.max(0, record.savings) + yuan;
-                    Banknotes.put(treasury, money.looseChange());
+                    record.savings = Math.max(0, record.savings) + wage;
                 }
                 record.satisfaction = Math.min(100, record.satisfaction + 2);
-                record.activity = "领到工资 " + yuan + " 元，已存入存款";
+                record.activity = "领到工资 " + wage + " 元，已存入存款";
                 paid++;
             } else {
                 record.satisfaction = Math.max(0, record.satisfaction - 8);
-                record.activity = "未领到工资：仓库没有钞票";
+                record.activity = "未领到工资：城镇金库不足";
             }
         }
         for (Member member : town.members.values()) {
@@ -1118,18 +1047,10 @@ public final class TownManager {
             if (player == null) {
                 continue;
             }
-            Banknotes.Cash money = Banknotes.take(TownStorage.warehouseContainers(level, town), wage);
-            if (money != null) {
-                for (ItemStack stack : money.paid()) {
-                    if (!player.getInventory().add(stack)) {
-                        player.drop(stack, false);
-                    }
-                }
-                for (ItemStack stack : money.looseChange()) {
-                    if (!player.getInventory().add(stack)) {
-                        player.drop(stack, false);
-                    }
-                }
+            if (town.debitTreasury(wage)) {
+                // Credit as abstract message; optional notes only if player already holds them.
+                player.sendSystemMessage(net.minecraft.network.chat.Component.literal(
+                        "§a已从城镇金库领取工资 §f" + wage + " §a元（记入城镇账目）。"));
                 paid++;
             }
         }
@@ -1322,9 +1243,18 @@ public final class TownManager {
 
     public static void onBuildingCompleted(ServerLevel level, Town town, BuildingInstance building,
                                            CitizenEntity builder) {
-        if (building.status != BuildingStatus.COMPLETE) {
+        if (!building.isOperational() && building.status != BuildingStatus.COMPLETE
+                && building.status != BuildingStatus.ACTIVE) {
             return;
         }
+        building.status = BuildingStatus.COMPLETE;
+        building.builtEra = com.civitas.city.EraManager.getEra(town);
+        if (building.type() != null) {
+            building.blueprintVersion = building.type().blueprintVersion();
+        }
+        building.recordHistory(level.getGameTime(), "completed", building.typeId.toString());
+        com.civitas.city.DistrictManager.assignBuilding(town, building);
+        com.civitas.city.BuildingInspector.validateComplete(level, building);
         markDirty(level);
         notifyTown(level, town, "§a建筑完工：" + building.typeName() + "。岗位/容量已生效。");
         TownStorage.ensureContainers(level, town, building);
@@ -2042,10 +1972,19 @@ public final class TownManager {
             msg(player, "§e升级 " + best.typeName() + " 到 " + target + " 级缺少材料：" + formatMaterials(missing));
             return;
         }
-        TownStructures.startUpgrade(level, best, target);
+        if (best.historical) {
+            msg(player, "§c历史保护建筑不能强制拆除重建，仅允许原地修缮。");
+        }
+        com.civitas.city.UpgradeMode mode = com.civitas.city.BuildingMigrationEngine.decideMode(
+                town, best, best.type());
+        if (mode == com.civitas.city.UpgradeMode.REBUILD && !best.historical) {
+            com.civitas.city.BuildingMigrationEngine.beginRebuild(level, town, best, best.type());
+        } else {
+            com.civitas.city.ConstructionManager.startUpgrade(level, town, best, target);
+        }
         markDirty(level);
         notifyTown(level, town, "§a开始升级 " + best.typeName() + " 至 " + target
-                + " 级；建筑工会逐块取料施工。");
+                + " 级（模式 " + mode.name() + "）；建筑工会逐块取料施工。");
     }
 
     public static void giveSupplies(ServerPlayer player, Town town) {
@@ -2287,7 +2226,9 @@ public final class TownManager {
         tag.putString("currency", MarketManager.currency());
         tag.putString("currencyName", MarketManager.currencyName());
         tag.putInt("playerCurrency", Banknotes.valueIn(List.of(player.getInventory())));
-        tag.putInt("treasuryYuan", Banknotes.valueIn(warehouse));
+        tag.putInt("treasuryYuan", Math.max(0, town.treasuryYuan));
+        tag.putString("cityEra", com.civitas.city.EraManager.getEra(town).saveId());
+        tag.putInt("districtCount", town.districts.size());
 
         tag.put("stock", itemList(TownStorage.aggregate(warehouse)));
 

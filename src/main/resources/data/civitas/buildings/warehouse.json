@@ -1,108 +1,136 @@
 {
   "name": "仓库",
-  "description": "云杉仓房。中间留出通道，两侧木桶可打开存取，过道旁有楼梯货架，后墙有梯子。东西向人字坡，脊上有烟囱，南门与地面齐平。过道铺棕色地毯。",
+  "description": "云杉仓房：石砖基座、木柱框架、两侧成排箱子（非木桶）、挑檐屋顶与装卸雨棚。",
   "category": "logistics",
   "priority": 95,
   "max_level": 3,
   "size": [
+    11,
     9,
-    7,
-    7
+    9
   ],
   "palette": {
-    "A": "minecraft:cobblestone",
+    "A": "minecraft:stone_bricks",
+    "D": "minecraft:andesite",
     "L": "minecraft:spruce_log",
+    "W": "minecraft:stripped_spruce_log",
     "B": "minecraft:spruce_planks",
     "P": "minecraft:glass_pane",
     "S": "minecraft:spruce_stairs",
+    "V": "minecraft:spruce_slab",
+    "T": "minecraft:spruce_trapdoor",
     "O": "minecraft:spruce_door",
-    "U": "minecraft:barrel",
+    "U": "minecraft:chest",
     "K": "minecraft:crafting_table",
     "H": "minecraft:lantern",
     "M": "minecraft:campfire",
     "C": "civitas:town_core",
     "R": "minecraft:brown_carpet",
-    "D": "minecraft:ladder"
+    "G": "minecraft:spruce_fence",
+    "J": "minecraft:spruce_stairs"
   },
   "layers": [
     [
-      "AAAAAAAAA",
-      "ABBBBBBBA",
-      "ABBBBBBBA",
-      "ABBBBCBBA",
-      "ABBBBBBBA",
-      "ABBBBBBBA",
-      "AAAAAAAAA"
+      ".AAAAAAAAA.",
+      "ADAAAAAAADA",
+      "AAAAAAAAAAA",
+      "AAAAAAAAAAA",
+      "AAAAACAAAAA",
+      "AAAAAAAAAAA",
+      "AAAAAAAAAAA",
+      "ADAAAAAAADA",
+      "..JJJJJJJ.."
     ],
     [
-      "LBBBBBBBL",
-      "BUURRRUUB",
-      "BU.RRR.UB",
-      "BK.RRR.UB",
-      "BU.RRR.UB",
-      "BS.RRR.SB",
-      "LBBBOBBBL"
+      "LWBWBWBWBWL",
+      "WBUURRRUUBW",
+      "BU.RRR.R.UB",
+      "BK.RRR.R.UB",
+      "BU.RRR.R.UB",
+      "BU.RRR.R.UB",
+      "BU.......UB",
+      "WBBBBB.BBBW",
+      "LWBWBBOBBWL"
     ],
     [
-      "LBBBBBBBL",
-      "B..D.H..B",
-      "BP.....PB",
-      "B.......B",
-      "BP.....PB",
-      "B.......B",
-      "LBP.P.PBL"
+      "LWBWBWBWBWL",
+      "WBBBBBBBBBW",
+      "BTP.....PTB",
+      "BP...H...PB",
+      "BTP.....PTB",
+      "BP.......PB",
+      "BTP.....PTB",
+      "WBBBBB.BBBW",
+      "LWBWB.BWBWL"
     ],
     [
-      "SSSSSSSSS",
-      "LBBBBBBBL",
-      "BBBBBBBBB",
-      "BBBBBBBBB",
-      "BBBBBBBBB",
-      "LBBBBBBBL",
-      "SSSSSSSSS"
+      "LWWWWWWWWWL",
+      "WBBBBBBBBBW",
+      "BP.......PB",
+      "B.........B",
+      "BP.......PB",
+      "B.........B",
+      "BP.......PB",
+      "WBBBBBBBBBW",
+      "LWWWWWWWWWL"
     ],
     [
-      ".........",
-      "SSSSSSSSS",
-      "LBBBBBBBL",
-      "BBBBBBBBB",
-      "LBBBBBBBL",
-      "SSSSSSSSS",
-      "........."
+      "SWWWWWWWWWS",
+      "SLLLLLLLLLS",
+      "SLBBBBBBBLS",
+      "SLBBBBBBBLS",
+      "SLBBBABBBSL",
+      "SLBBBBBBBLS",
+      "SLBBBBBBBLS",
+      "SLLLLLLLLLS",
+      "SWWWWWWWWWS"
     ],
     [
-      ".........",
-      ".........",
-      ".SSSSSSS.",
-      ".LBBABBL.",
-      ".SSSSSSS.",
-      ".........",
-      "........."
+      "SSSSSSSSSSS",
+      "S.........S",
+      "S.WWWWWWW.S",
+      "S.WBBBBBW.S",
+      "S.WBBABBW.S",
+      "S.WBBBBBW.S",
+      "S.WWWWWWW.S",
+      "S.........S",
+      "SSSSSSSSSSS"
     ],
     [
-      ".........",
-      ".........",
-      ".........",
-      "....M....",
-      ".........",
-      ".........",
-      "........."
+      "...........",
+      "SSSSSSSSSSS",
+      "S.........S",
+      "S.WWWWWWW.S",
+      "S.WWWAVWWS.",
+      "S.WWWWWWW.S",
+      "S.........S",
+      "SSSSSSSSSSS",
+      "..........."
+    ],
+    [
+      "...........",
+      "...........",
+      "SSSSSSSSSSS",
+      "SVVVVVVVVVS",
+      "SVVVAVVVVVS",
+      "SVVVVVVVVVS",
+      "SSSSSSSSSSS",
+      "...........",
+      "..........."
+    ],
+    [
+      "...........",
+      "...........",
+      "...........",
+      "...........",
+      ".....M.....",
+      "...........",
+      "...........",
+      "...........",
+      "..........."
     ]
   ],
-  "materials": {
-    "minecraft:cobblestone": 30,
-    "minecraft:spruce_log": 28,
-    "minecraft:spruce_planks": 78,
-    "minecraft:glass_pane": 10,
-    "minecraft:spruce_stairs": 44,
-    "minecraft:spruce_door": 1,
-    "minecraft:barrel": 8,
-    "minecraft:crafting_table": 1,
-    "minecraft:lantern": 1,
-    "minecraft:campfire": 1,
-    "minecraft:brown_carpet": 10,
-    "minecraft:ladder": 1
-  },
+  "materials": {},
   "housing": 0,
   "storage": true,
   "food_source": false,
@@ -111,5 +139,8 @@
   },
   "job_bonus_per_level": {
     "civitas:hauler": 1
-  }
+  },
+  "era": "primitive",
+  "blueprint_version": 1,
+  "historical_value": 5
 }
