@@ -509,6 +509,7 @@ public final class TownManager {
         building.totalSteps = hall.buildSteps(1).size();
         building.createdTick = level.getGameTime();
         building.landPaid = true;
+        TownEconomy.assignMayorIfPublic(town, building);
         town.buildings.put(building.id, building);
         SitePlots.placeSiteFence(level, building);
         return true;
@@ -647,6 +648,7 @@ public final class TownManager {
             int x1 = building.originX + size[0] - 1;
             int z1 = building.originZ + size[1] - 1;
             SitePlots.removeSiteFence(level, building);
+            SitePlots.forgetRing(building);
             shaved += TownStructures.shaveAboveMedian(level, x0, z0, x1, z1);
             building.originY = TownStructures.medianTerrain(level, x0, z0, x1, z1);
             SitePlots.placeSiteFence(level, building);
@@ -766,6 +768,7 @@ public final class TownManager {
         building.createdTick = level.getGameTime();
         TownStructures.placeInstant(level, building);
         building.landPaid = true; // municipal / starter — no citizen land fee
+        TownEconomy.assignMayorIfPublic(town, building);
         town.buildings.put(building.id, building);
         Civitas.LOGGER.info("Placed starter {} for town at {}", type.name(), building.corePos());
         return building;
@@ -1374,7 +1377,7 @@ public final class TownManager {
         }
     }
 
-    static CitizenEntity getCitizenPublic(ServerLevel level, UUID uuid) {
+    public static CitizenEntity getCitizenPublic(ServerLevel level, UUID uuid) {
         return getCitizen(level, uuid);
     }
 
@@ -1467,6 +1470,7 @@ public final class TownManager {
             building.landPaid = true;
         }
         town.proposals.remove(proposal.id);
+        TownEconomy.assignMayorIfPublic(town, building);
         town.buildings.put(building.id, building);
         SitePlots.placeSiteFence(level, building);
         Map<String, Integer> missing = missingMaterials(level, town, building, type.buildMaterials());
@@ -2254,6 +2258,8 @@ public final class TownManager {
         if (!progress.isEmpty()) {
             msg(player, "§7" + progress);
         }
+        town.guiTab = 5;
+        openOverview(player, town);
         if (missing.isEmpty()) {
             msg(player, "§a" + site.typeName() + " 工地箱和仓库里的材料已经够当前清单。");
         } else {
@@ -2606,6 +2612,8 @@ public final class TownManager {
         CompoundTag tag = new CompoundTag();
         Member member = town.members.get(player.getUUID());
         tag.putString("townName", town.name);
+        tag.putInt("openTab", town.guiTab);
+        town.guiTab = 0;
         tag.putBoolean("member", member != null);
         tag.putString("role", member == null ? "访客" : member.role.display());
         tag.putBoolean("canManage", member != null && member.role.canManage());
@@ -2692,6 +2700,48 @@ public final class TownManager {
             buildingList.add(entry);
         }
         tag.put("buildings", buildingList);
+        ListTag siteList = new ListTag();
+        for (BuildingInstance building : town.buildingList()) {
+            if (building.type() == null) {
+                continue;
+            }
+            if (building.status == BuildingStatus.COMPLETE || building.status == BuildingStatus.ACTIVE) {
+                continue;
+            }
+            CompoundTag site = new CompoundTag();
+            site.putString("name", building.typeName());
+            site.putInt("level", building.level);
+            site.putInt("progress", (int) Math.round(building.progress() * 100));
+            site.putString("status", building.status.display());
+            site.putString("owner", TownEconomy.ownerLabel(town, building));
+            site.putString("phase", com.civitas.city.ConstructionManager.statusLine(town, building));
+            ListTag workers = new ListTag();
+            for (CitizenRecord record : town.aliveCitizens()) {
+                CompoundTag worker = new CompoundTag();
+                worker.putString("name", record.name == null ? "市民" : record.name);
+                worker.putString("job", town.jobDisplayName(record.jobId));
+                worker.putString("activity", record.activity == null ? "" : record.activity);
+                workers.add(worker);
+            }
+            site.put("workers", workers);
+            Map<String, Integer> bill = building.status == BuildingStatus.UPGRADING
+                    ? TownStructures.upgradeMaterials(building, Math.max(building.level + 1, building.upgradeTarget))
+                    : building.type().buildMaterials();
+            ListTag mats = new ListTag();
+            Map<String, Integer> missing = missingMaterials(level, town, building, bill);
+            for (Map.Entry<String, Integer> material : bill.entrySet()) {
+                CompoundTag mat = new CompoundTag();
+                mat.putString("item", material.getKey());
+                mat.putInt("need", material.getValue());
+                int have = material.getValue() - missing.getOrDefault(material.getKey(), 0);
+                mat.putInt("have", Math.max(0, have));
+                mat.putInt("lack", missing.getOrDefault(material.getKey(), 0));
+                mats.add(mat);
+            }
+            site.put("materials", mats);
+            siteList.add(site);
+        }
+        tag.put("sites", siteList);
 
         ListTag citizenList = new ListTag();
         for (CitizenRecord record : town.citizenList()) {

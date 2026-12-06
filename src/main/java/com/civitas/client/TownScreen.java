@@ -34,6 +34,10 @@ public final class TownScreen extends Screen {
     public TownScreen(CompoundTag snapshot) {
         super(Component.literal("Civitas"));
         this.snapshot = snapshot;
+        int open = snapshot.getInt("openTab");
+        if (open >= 0 && open <= 5) {
+            this.tab = open;
+        }
     }
 
     public void update(CompoundTag snapshot) {
@@ -57,7 +61,7 @@ public final class TownScreen extends Screen {
         top = (height - panelHeight) / 2;
 
         int tabY = top + 24;
-        String[] labels = {"总览", "提案", "市民", "工作", "市场"};
+        String[] labels = {"总览", "提案", "市民", "工作", "市场", "工地"};
         int tabWidth = (panelWidth - 24) / labels.length;
         for (int i = 0; i < labels.length; i++) {
             final int index = i;
@@ -74,6 +78,7 @@ public final class TownScreen extends Screen {
             case 2 -> initCitizens();
             case 3 -> initJobs();
             case 4 -> initMarket();
+            case 5 -> initSites();
             default -> {
             }
         }
@@ -177,6 +182,69 @@ public final class TownScreen extends Screen {
         }
     }
 
+    private void initSites() {
+        addRenderableWidget(Button.builder(Component.literal("刷新工地"), b -> sendAction("refresh", "", ""))
+                .bounds(left + 10, top + panelHeight - 28, 82, 18).build());
+    }
+
+    private void renderSites(GuiGraphics graphics) {
+        ListTag sites = snapshot.getList("sites", 10);
+        int y = top + 52;
+        if (sites.isEmpty()) {
+            graphics.drawString(font, "§7当前没有在建工地。", left + 12, y, 0xFFFFFF, false);
+            return;
+        }
+        int shown = 0;
+        for (int i = 0; i < sites.size() && shown < 2; i++) {
+            CompoundTag site = sites.getCompound(i);
+            graphics.drawString(font, "§6" + site.getString("name") + " §f" + site.getInt("level") + " 级  "
+                    + site.getInt("progress") + "%  §7" + site.getString("status"), left + 12, y, 0xFFFFFF, false);
+            y += 12;
+            graphics.drawString(font, "§7所有人 " + site.getString("owner"), left + 12, y, 0xFFFFFF, false);
+            y += 12;
+            String phase = site.getString("phase");
+            if (!phase.isEmpty()) {
+                graphics.drawString(font, "§e" + font.plainSubstrByWidth(phase, panelWidth - 28), left + 12, y, 0xFFFFFF, false);
+                y += 12;
+            }
+            ListTag workers = site.getList("workers", 10);
+            int people = 0;
+            for (int w = 0; w < workers.size() && people < 4; w++) {
+                CompoundTag worker = workers.getCompound(w);
+                String activity = worker.getString("activity");
+                if (activity.isEmpty()) {
+                    continue;
+                }
+                graphics.drawString(font, "§f" + worker.getString("name") + "§7[" + worker.getString("job") + "] "
+                        + font.plainSubstrByWidth(activity, panelWidth - 120), left + 12, y, 0xFFFFFF, false);
+                y += 11;
+                people++;
+            }
+            ListTag mats = site.getList("materials", 10);
+            int rows = 0;
+            for (int m = 0; m < mats.size() && rows < 5; m++) {
+                CompoundTag mat = mats.getCompound(m);
+                if (mat.getInt("lack") <= 0) {
+                    continue;
+                }
+                String item = mat.getString("item");
+                int slash = item.lastIndexOf(':');
+                String label = slash >= 0 ? item.substring(slash + 1) : item;
+                graphics.drawString(font, "§c缺 " + label + " " + mat.getInt("lack")
+                        + " §7(要 " + mat.getInt("need") + " / 有 " + mat.getInt("have") + ")",
+                        left + 12, y, 0xFFFFFF, false);
+                y += 11;
+                rows++;
+            }
+            if (rows == 0) {
+                graphics.drawString(font, "§a材料已齐，或还没列出清单。", left + 12, y, 0xFFFFFF, false);
+                y += 11;
+            }
+            y += 8;
+            shown++;
+        }
+    }
+
     private void initMarket() {
         ListTag market = snapshot.getList("market", 10);
         int perPage = 6;
@@ -250,6 +318,7 @@ public final class TownScreen extends Screen {
             case 2 -> renderCitizens(graphics, mouseX, mouseY);
             case 3 -> renderJobs(graphics);
             case 4 -> renderMarket(graphics, mouseX, mouseY);
+            case 5 -> renderSites(graphics);
             default -> {
             }
         }

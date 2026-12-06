@@ -52,7 +52,7 @@ public final class TownStructures {
         for (; y >= bottom; y--) {
             BlockPos pos = new BlockPos(x, y, z);
             BlockState state = level.getBlockState(pos);
-            if (isCover(state) || state.is(net.minecraft.tags.BlockTags.LOGS)
+            if (isCover(state) || isPost(state) || state.is(net.minecraft.tags.BlockTags.LOGS)
                     || state.is(net.minecraft.tags.BlockTags.LEAVES)) {
                 continue;
             }
@@ -64,6 +64,13 @@ public final class TownStructures {
             }
         }
         return Math.max(bottom, hint - 1);
+    }
+
+    /** Fences and walls are not the ground. Counting them makes the next post stack on top. */
+    private static boolean isPost(BlockState state) {
+        return state.is(CivitasRegistry.SITE_FENCE.get())
+                || state.is(Blocks.OAK_FENCE) || state.is(Blocks.SPRUCE_FENCE) || state.is(Blocks.BIRCH_FENCE)
+                || state.is(Blocks.COBBLESTONE_WALL);
     }
 
     private static boolean isCover(BlockState state) {

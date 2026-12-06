@@ -33,13 +33,57 @@ public final class CitizenBlocks {
             return false;
         }
         Vec3 eye = citizen.getEyePosition();
-        Vec3 center = Vec3.atCenterOf(pos);
-        if (eye.distanceTo(center) > REACH) {
+        Vec3 closest = closestOnBlock(eye, pos);
+        if (eye.distanceToSqr(closest) > REACH * REACH) {
             return false;
         }
-        BlockHitResult hit = level.clip(new ClipContext(eye, center, ClipContext.Block.COLLIDER,
-                ClipContext.Fluid.NONE, citizen));
-        return hit.getType() == HitResult.Type.MISS || pos.equals(hit.getBlockPos());
+        Vec3 center = Vec3.atCenterOf(pos);
+        Vec3 toward = center.subtract(closest);
+        Vec3 aim = toward.lengthSqr() < 1.0E-6 ? center : closest.add(toward.normalize().scale(0.05D));
+        Vec3 from = eye;
+        for (int hop = 0; hop < 6; hop++) {
+            BlockHitResult hit = level.clip(new ClipContext(from, aim, ClipContext.Block.COLLIDER,
+                    ClipContext.Fluid.NONE, citizen));
+            if (hit.getType() == HitResult.Type.MISS || pos.equals(hit.getBlockPos())) {
+                return true;
+            }
+            BlockState blocking = level.getBlockState(hit.getBlockPos());
+            boolean soft = blocking.isAir() || blocking.canBeReplaced()
+                    || blocking.is(net.minecraft.tags.BlockTags.LEAVES)
+                    || !blocking.blocksMotion();
+            if (!soft) {
+                return false;
+            }
+            Vec3 dir = aim.subtract(from);
+            if (dir.lengthSqr() < 1.0E-6) {
+                return false;
+            }
+            from = hit.getLocation().add(dir.normalize().scale(0.08D));
+            if (from.distanceToSqr(aim) < 0.01D) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Whether a citizen standing on {@code stand} could touch {@code block}. */
+    public static boolean couldReach(BlockPos stand, BlockPos block) {
+        if (stand == null || block == null) {
+            return false;
+        }
+        Vec3 eye = new Vec3(stand.getX() + 0.5D, stand.getY() + 1.62D, stand.getZ() + 0.5D);
+        return eye.distanceToSqr(closestOnBlock(eye, block)) <= REACH * REACH;
+    }
+
+    private static Vec3 closestOnBlock(Vec3 point, BlockPos pos) {
+        double x = clamp(point.x, pos.getX(), pos.getX() + 1.0D);
+        double y = clamp(point.y, pos.getY(), pos.getY() + 1.0D);
+        double z = clamp(point.z, pos.getZ(), pos.getZ() + 1.0D);
+        return new Vec3(x, y, z);
+    }
+
+    private static double clamp(double value, double min, double max) {
+        return Math.max(min, Math.min(max, value));
     }
 
     public static void lookAt(CitizenEntity citizen, BlockPos pos) {
@@ -102,10 +146,17 @@ public final class CitizenBlocks {
         if (state.isAir()) {
             return true;
         }
+        if (!claimBreak(pos, citizen.getUUID())) {
+            return false;
+        }
         List<ItemStack> drops = Block.getDrops(state, level, pos, level.getBlockEntity(pos),
                 citizen, citizen.getMainHandItem());
         level.playSound(null, pos, state.getSoundType().getBreakSound(), SoundSource.BLOCKS, 1.0F, 1.0F);
-        level.destroyBlock(pos, false, citizen);
+        boolean removed = level.destroyBlock(pos, false, citizen);
+        releaseBreak(pos);
+        if (!removed || !level.getBlockState(pos).isAir()) {
+            return false;
+        }
         citizen.swing(InteractionHand.MAIN_HAND);
         for (ItemStack drop : drops) {
             if (drop.isEmpty()) {
@@ -137,6 +188,27 @@ public final class CitizenBlocks {
         level.setBlock(pos, state, 3);
         level.playSound(null, pos, state.getSoundType().getPlaceSound(), SoundSource.BLOCKS, 1.0F, 0.9F);
         return true;
+    }
+
+    private static final java.util.Map<BlockPos, java.util.UUID> BREAKING = new java.util.HashMap<>();
+
+    /** One citizen settles each block. A second caller gets nothing. */
+    public static boolean claimBreak(BlockPos pos, java.util.UUID citizenId) {
+        if (pos == null || citizenId == null) {
+            return false;
+        }
+        java.util.UUID holder = BREAKING.get(pos);
+        if (holder != null && !holder.equals(citizenId)) {
+            return false;
+        }
+        BREAKING.put(pos.immutable(), citizenId);
+        return true;
+    }
+
+    public static void releaseBreak(BlockPos pos) {
+        if (pos != null) {
+            BREAKING.remove(pos);
+        }
     }
 
     public static boolean isPlayerDrop(ItemEntity item) {

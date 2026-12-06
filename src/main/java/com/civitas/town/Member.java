@@ -16,7 +16,7 @@ public final class Member {
 
         public String display() {
             return switch (this) {
-                case FOUNDER -> "创始人";
+                case FOUNDER -> "镇长";
                 case OFFICIAL -> "官员";
                 case CITIZEN -> "市民";
             };

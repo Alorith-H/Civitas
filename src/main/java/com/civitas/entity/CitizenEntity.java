@@ -94,7 +94,7 @@ public final class CitizenEntity extends PathfinderMob {
                         }
                     }
                 }
-                setSprinting(!indoors && distSq > 64.0D && energy > 20);
+                setSprinting(energy > 20);
                 boolean nearDoor = level().getBlockState(blockPosition())
                         .getBlock() instanceof net.minecraft.world.level.block.DoorBlock
                         || level().getBlockState(blockPosition().above())

@@ -153,21 +153,36 @@ public final class SitePlots {
         Direction out = TownStructures.doorFacing(building.facing);
         BlockPos outside = gapCell(building).relative(out);
         int ground = TownStructures.terrainTop(level, outside.getX(), outside.getZ());
-        return new BlockPos(outside.getX(), ground + 1, outside.getZ());
+        BlockPos at = new BlockPos(outside.getX(), ground, outside.getZ());
+        if (level.getBlockState(at).is(Blocks.CHEST)) {
+            return at;
+        }
+        return at.above();
     }
 
     public static BlockPos stationAnchor(ServerLevel level, BuildingInstance building) {
         Direction out = TownStructures.doorFacing(building.facing);
         BlockPos beside = gapCell(building).relative(out).relative(out.getClockWise());
         int ground = TownStructures.terrainTop(level, beside.getX(), beside.getZ());
-        return new BlockPos(beside.getX(), ground + 1, beside.getZ());
+        BlockPos at = new BlockPos(beside.getX(), ground, beside.getZ());
+        BlockState state = level.getBlockState(at);
+        if (state.is(Blocks.CRAFTING_TABLE) || state.is(Blocks.FURNACE)) {
+            return at;
+        }
+        return at.above();
     }
 
     public static void placeSiteFence(ServerLevel level, BuildingInstance building) {
         if (building == null || building.type() == null || !level.isLoaded(building.corePos())) {
             return;
         }
-        walkRing(level, building, true);
+        maintainHoarding(level, building);
+    }
+
+    public static void forgetRing(BuildingInstance building) {
+        if (building != null) {
+            building.ringPosts.clear();
+        }
     }
 
     public static void removeSiteFence(ServerLevel level, BuildingInstance building) {
@@ -184,8 +199,8 @@ public final class SitePlots {
                 if (x != minX && x != maxX && z != minZ && z != maxZ) {
                     continue;
                 }
-                int top = TownStructures.surfaceY(level, x, z) + 3;
-                int bottom = Math.max(level.getMinBuildHeight(), top - 32);
+                int top = Math.max(TownStructures.surfaceY(level, x, z) + 4, building.originY + 48);
+                int bottom = Math.max(level.getMinBuildHeight(), Math.min(building.originY - 8, top - 80));
                 for (int y = top; y >= bottom; y--) {
                     BlockPos post = new BlockPos(x, y, z);
                     if (level.getBlockState(post).is(CivitasRegistry.SITE_FENCE.get())) {
@@ -202,9 +217,7 @@ public final class SitePlots {
             return;
         }
         removeSiteFence(level, building);
-        Town town = townOf(level, building);
-        boolean traditional = traditionalLook(town, building);
-        walkRing(level, building, false, traditional, false);
+        placeSavedBorder(level, building, false);
     }
 
     /** Only fills air and grass, so player blocks on an old plot stay put. */
@@ -212,9 +225,168 @@ public final class SitePlots {
         if (building == null || building.type() == null || !building.isOperational()) {
             return;
         }
+        placeSavedBorder(level, building, true);
+    }
+
+    /** One post per column, at the positions saved the first time the ring was marked. */
+    private static void maintainHoarding(ServerLevel level, BuildingInstance building) {
+        trimFenceColumns(level, building);
+        boolean created = ensureRingPosts(level, building);
+        BlockState post = CivitasRegistry.SITE_FENCE.get().defaultBlockState();
+        for (BlockPos pos : building.ringPosts) {
+            if (!level.hasChunkAt(pos)) {
+                continue;
+            }
+            if (isEntrance(building, pos.getX(), pos.getZ())) {
+                if (level.getBlockState(pos).is(CivitasRegistry.SITE_FENCE.get())) {
+                    level.setBlock(pos, Blocks.AIR.defaultBlockState(), 2);
+                }
+                continue;
+            }
+            BlockState state = level.getBlockState(pos);
+            if (state.is(CivitasRegistry.SITE_FENCE.get())) {
+                continue;
+            }
+            if (columnHasFence(level, building, pos.getX(), pos.getZ())) {
+                continue;
+            }
+            if (state.isAir() || state.canBeReplaced() || state.is(Blocks.SHORT_GRASS)
+                    || state.is(Blocks.TALL_GRASS) || state.is(Blocks.FERN)) {
+                level.setBlock(pos, post, 2);
+            }
+        }
+        if (created) {
+            TownManager.markDirty(level);
+        }
+    }
+
+    private static void placeSavedBorder(ServerLevel level, BuildingInstance building, boolean gentle) {
+        if (building == null || building.type() == null || !level.isLoaded(building.corePos())) {
+            return;
+        }
+        boolean created = ensureRingPosts(level, building);
         Town town = townOf(level, building);
         boolean traditional = traditionalLook(town, building);
-        walkRing(level, building, false, traditional, true);
+        BlockState post = traditional
+                ? Blocks.COBBLESTONE_WALL.defaultBlockState()
+                : woodFence(town);
+        for (BlockPos pos : building.ringPosts) {
+            if (!level.hasChunkAt(pos) || isEntrance(building, pos.getX(), pos.getZ())) {
+                continue;
+            }
+            BlockState state = level.getBlockState(pos);
+            if (gentle && !state.isAir() && !state.canBeReplaced() && !state.is(Blocks.SHORT_GRASS)
+                    && !state.is(Blocks.TALL_GRASS) && !state.is(CivitasRegistry.SITE_FENCE.get())) {
+                continue;
+            }
+            if (state.getBlock() == post.getBlock()) {
+                continue;
+            }
+            if (state.isAir() || state.canBeReplaced() || state.is(Blocks.SHORT_GRASS)
+                    || state.is(Blocks.TALL_GRASS) || state.is(CivitasRegistry.SITE_FENCE.get())
+                    || state.is(Blocks.OAK_FENCE) || state.is(Blocks.SPRUCE_FENCE)
+                    || state.is(Blocks.BIRCH_FENCE) || state.is(Blocks.COBBLESTONE_WALL)) {
+                level.setBlock(pos, post, 2);
+            }
+        }
+        if (created) {
+            TownManager.markDirty(level);
+        }
+    }
+
+    private static void trimFenceColumns(ServerLevel level, BuildingInstance building) {
+        int[] size = building.footprint();
+        int minX = building.originX - 1;
+        int maxX = building.originX + size[0];
+        int minZ = building.originZ - 1;
+        int maxZ = building.originZ + size[1];
+        for (int x = minX; x <= maxX; x++) {
+            for (int z = minZ; z <= maxZ; z++) {
+                if (x != minX && x != maxX && z != minZ && z != maxZ) {
+                    continue;
+                }
+                if (!level.hasChunkAt(new BlockPos(x, building.originY, z))) {
+                    continue;
+                }
+                int top = Math.max(TownStructures.surfaceY(level, x, z) + 4, building.originY + 48);
+                int bottom = Math.max(level.getMinBuildHeight(), Math.min(building.originY - 8, top - 80));
+                int keep = Integer.MAX_VALUE;
+                for (BlockPos saved : building.ringPosts) {
+                    if (saved.getX() == x && saved.getZ() == z) {
+                        keep = saved.getY();
+                        break;
+                    }
+                }
+                int lowest = Integer.MAX_VALUE;
+                for (int y = bottom; y <= top; y++) {
+                    if (level.getBlockState(new BlockPos(x, y, z)).is(CivitasRegistry.SITE_FENCE.get())) {
+                        lowest = y;
+                        break;
+                    }
+                }
+                if (keep == Integer.MAX_VALUE) {
+                    keep = lowest;
+                }
+                for (int y = top; y >= bottom; y--) {
+                    if (y == keep) {
+                        continue;
+                    }
+                    BlockPos pos = new BlockPos(x, y, z);
+                    if (level.getBlockState(pos).is(CivitasRegistry.SITE_FENCE.get())) {
+                        level.setBlock(pos, Blocks.AIR.defaultBlockState(), 2);
+                    }
+                }
+            }
+        }
+    }
+
+    private static boolean columnHasFence(ServerLevel level, BuildingInstance building, int x, int z) {
+        int top = Math.max(TownStructures.surfaceY(level, x, z) + 4, building.originY + 48);
+        int bottom = Math.max(level.getMinBuildHeight(), top - 80);
+        for (int y = top; y >= bottom; y--) {
+            if (level.getBlockState(new BlockPos(x, y, z)).is(CivitasRegistry.SITE_FENCE.get())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** @return true when the saved list was created on this call */
+    private static boolean ensureRingPosts(ServerLevel level, BuildingInstance building) {
+        if (!building.ringPosts.isEmpty()) {
+            return false;
+        }
+        int[] size = building.footprint();
+        int minX = building.originX - 1;
+        int maxX = building.originX + size[0];
+        int minZ = building.originZ - 1;
+        int maxZ = building.originZ + size[1];
+        for (int x = minX; x <= maxX; x++) {
+            for (int z = minZ; z <= maxZ; z++) {
+                if (x != minX && x != maxX && z != minZ && z != maxZ) {
+                    continue;
+                }
+                if (!level.hasChunkAt(new BlockPos(x, building.originY, z)) || isEntrance(building, x, z)) {
+                    continue;
+                }
+                int top = Math.max(TownStructures.surfaceY(level, x, z) + 4, building.originY + 48);
+                int bottom = Math.max(level.getMinBuildHeight(), top - 80);
+                BlockPos kept = null;
+                for (int y = bottom; y <= top; y++) {
+                    BlockPos pos = new BlockPos(x, y, z);
+                    if (level.getBlockState(pos).is(CivitasRegistry.SITE_FENCE.get())) {
+                        kept = pos;
+                        break;
+                    }
+                }
+                if (kept == null) {
+                    int ground = TownStructures.terrainTop(level, x, z);
+                    kept = new BlockPos(x, ground + 1, z);
+                }
+                building.ringPosts.add(kept);
+            }
+        }
+        return !building.ringPosts.isEmpty();
     }
 
     public static boolean adoptChest(ServerLevel level, BuildingInstance building) {

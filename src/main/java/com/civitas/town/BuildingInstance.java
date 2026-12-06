@@ -53,6 +53,11 @@ public final class BuildingInstance {
     public UUID stationLock;
     public long stationLockUntil;
     public final List<BuildTask> buildTasks = new ArrayList<>();
+    /** Hoarding / border posts, fixed when the site is marked out. Never recomputed from the heightmap. */
+    public final List<BlockPos> ringPosts = new ArrayList<>();
+    /** One NPC per site task key (make_table, saw, gather:item, …). */
+    public final Map<String, UUID> taskOwner = new LinkedHashMap<>();
+    public final Map<String, Long> taskUntil = new LinkedHashMap<>();
 
     /** District this building belongs to (city evolution). */
     public UUID districtId;
@@ -213,6 +218,28 @@ public final class BuildingInstance {
             taskList.add(task.save());
         }
         tag.put("buildTasks", taskList);
+        if (!ringPosts.isEmpty()) {
+            ListTag posts = new ListTag();
+            for (BlockPos pos : ringPosts) {
+                CompoundTag one = new CompoundTag();
+                one.putInt("x", pos.getX());
+                one.putInt("y", pos.getY());
+                one.putInt("z", pos.getZ());
+                posts.add(one);
+            }
+            tag.put("ringPosts", posts);
+        }
+        if (!taskOwner.isEmpty()) {
+            ListTag claims = new ListTag();
+            for (Map.Entry<String, UUID> entry : taskOwner.entrySet()) {
+                CompoundTag one = new CompoundTag();
+                one.putString("k", entry.getKey());
+                one.putUUID("id", entry.getValue());
+                one.putLong("until", taskUntil.getOrDefault(entry.getKey(), 0L));
+                claims.add(one);
+            }
+            tag.put("taskClaims", claims);
+        }
         if (districtId != null) {
             tag.putUUID("districtId", districtId);
         }
@@ -276,6 +303,19 @@ public final class BuildingInstance {
         if (tag.contains("buildTasks")) {
             for (var element : tag.getList("buildTasks", 10)) {
                 building.buildTasks.add(BuildTask.load((CompoundTag) element));
+            }
+        }
+        if (tag.contains("ringPosts")) {
+            for (var element : tag.getList("ringPosts", 10)) {
+                CompoundTag one = (CompoundTag) element;
+                building.ringPosts.add(new BlockPos(one.getInt("x"), one.getInt("y"), one.getInt("z")));
+            }
+        }
+        if (tag.contains("taskClaims")) {
+            for (var element : tag.getList("taskClaims", 10)) {
+                CompoundTag one = (CompoundTag) element;
+                building.taskOwner.put(one.getString("k"), one.getUUID("id"));
+                building.taskUntil.put(one.getString("k"), one.getLong("until"));
             }
         }
         building.districtId = tag.contains("districtId") ? tag.getUUID("districtId") : null;

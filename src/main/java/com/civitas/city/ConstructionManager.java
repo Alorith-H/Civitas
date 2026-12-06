@@ -169,6 +169,37 @@ public final class ConstructionManager {
         return mine;
     }
 
+    /** True while this exact cell is still an unfinished step. Stable across ticks. */
+    public static boolean stillOpen(ServerLevel level, BuildingInstance building, BlockPos pos) {
+        if (building == null || pos == null || building.type() == null) {
+            return false;
+        }
+        if (building.buildTasks.isEmpty()) {
+            TownStructures.BuildTarget current = TownStructures.currentBuildTarget(building);
+            return current != null && current.pos().equals(pos);
+        }
+        int view = building.status == BuildingStatus.UPGRADING && building.upgradeTarget > 0
+                ? building.upgradeTarget : Math.max(1, building.level);
+        java.util.List<BuildingType.BuildStep> steps = building.type().buildSteps(view);
+        for (BuildTask task : building.buildTasks) {
+            if (task.done) {
+                continue;
+            }
+            for (int index : task.steps) {
+                if (index < 0 || index >= steps.size()) {
+                    continue;
+                }
+                BlockPos stepPos = TownStructures.worldPos(building, steps.get(index).x(),
+                        steps.get(index).y(), steps.get(index).z());
+                if (stepPos.equals(pos)) {
+                    BlockState existing = level.getBlockState(pos);
+                    return !TownStructures.equivalent(existing, TownStructures.targetFor(building, steps.get(index)).state());
+                }
+            }
+        }
+        return false;
+    }
+
     public static TownStructures.BuildTarget nextOpen(ServerLevel level, BuildingInstance building, BuildTask task) {
         if (building == null || task == null || building.type() == null) {
             return null;

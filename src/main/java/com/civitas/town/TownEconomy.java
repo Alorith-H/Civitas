@@ -25,6 +25,50 @@ public final class TownEconomy {
     private TownEconomy() {
     }
 
+    /** Town hall, warehouse, workshops, inns and other non-home buildings belong to the mayor. */
+    public static boolean isPublicFacility(BuildingType type) {
+        if (type == null) {
+            return false;
+        }
+        if (type.lodging()) {
+            return true;
+        }
+        if ("housing".equals(type.category())) {
+            return false;
+        }
+        return type.effectiveHousing(1) <= 0;
+    }
+
+    public static void assignMayorIfPublic(Town town, BuildingInstance building) {
+        if (town == null || building == null || !isPublicFacility(building.type())) {
+            return;
+        }
+        if (town.founder != null) {
+            building.ownerId = town.founder;
+            building.landPaid = true;
+        }
+    }
+
+    public static String ownerLabel(Town town, BuildingInstance building) {
+        if (town == null || building == null) {
+            return "未登记";
+        }
+        if (isPublicFacility(building.type())) {
+            Member mayor = town.founder == null ? null : town.members.get(town.founder);
+            return mayor == null || mayor.name == null || mayor.name.isBlank()
+                    ? "镇长" : "镇长 " + mayor.name;
+        }
+        if (building.ownerId == null) {
+            return "未登记";
+        }
+        CitizenRecord citizen = town.citizens.get(building.ownerId);
+        if (citizen != null && citizen.name != null) {
+            return citizen.name;
+        }
+        Member member = town.members.get(building.ownerId);
+        return member == null ? "市民" : member.name;
+    }
+
     public static int landCost(BuildingType type) {
         if (type == null || type.lodging()) {
             return 0;

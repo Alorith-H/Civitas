@@ -119,6 +119,11 @@ public final class CitizenGoal extends Goal {
     private int scaffoldCount;
     private int scoutTries;
     private String scoutItem;
+    private int searchRadius = 12;
+    private int searchCursor;
+    private int approachFails;
+    private int targetMisses;
+    private BlockPos approachBlockPos;
 
     public CitizenGoal(CitizenEntity citizen) {
         this.citizen = citizen;
@@ -202,6 +207,9 @@ public final class CitizenGoal extends Goal {
         }
         if (state == State.WORKING) {
             work(level, town);
+            return;
+        }
+        if (state == State.MOVING_SCOUT && citizen.tickCount % 10 == 0 && scanOutward(level, town)) {
             return;
         }
         if (isMoving()) {
@@ -1377,9 +1385,9 @@ public final class CitizenGoal extends Goal {
         }
         BlockPos origin = site != null ? site.corePos()
                 : (town.center != null ? town.center : citizen.blockPosition());
-        BlockPos found = MaterialGatherer.findTarget(level, town, gatherItemId, origin, 40);
+        BlockPos found = MaterialGatherer.findTarget(level, town, gatherItemId, citizen.blockPosition(), 12);
         if (found == null) {
-            found = MaterialGatherer.findTarget(level, town, gatherItemId, citizen.blockPosition(), 48);
+            found = MaterialGatherer.findTarget(level, town, gatherItemId, origin, 16);
         }
         if (found == null && town != null) {
             BlockPos mark = town.nearestScout(citizen.blockPosition(), 96);
@@ -1445,24 +1453,8 @@ public final class CitizenGoal extends Goal {
         }
         clearSoftBlockers(level);
         BlockPos step = approachPoint(level, target);
-        boolean indoors = false;
-        Town town = citizen.town();
-        if (town != null) {
-            for (BuildingInstance building : town.buildings.values()) {
-                if (building.contains(citizen.blockPosition())) {
-                    indoors = true;
-                    break;
-                }
-            }
-        }
-        double distSq = citizen.distanceToSqr(target.getX() + 0.5D, target.getY(), target.getZ() + 0.5D);
-        double speed = 0.55D;
-        if (!indoors && distSq > 64.0D && citizen.energy() > 20) {
-            speed = 1.12D;
-            citizen.setSprinting(true);
-        } else {
-            citizen.setSprinting(false);
-        }
+        double speed = citizen.energy() > 20 ? 1.12D : 0.55D;
+        citizen.setSprinting(citizen.energy() > 20);
         citizen.getNavigation().moveTo(step.getX() + 0.5D, step.getY(), step.getZ() + 0.5D, speed);
     }
 
@@ -1524,6 +1516,20 @@ public final class CitizenGoal extends Goal {
             if (stuckTicks >= 80) {
                 repath(level);
                 stuckTicks = 20;
+            }
+            if (stuckTicks >= 100 && (state == State.MOVING_GATHER || state == State.MOVING_BLOCK
+                    || state == State.MOVING_BUILD_STEP || state == State.MOVING_SCOUT)) {
+                BlockPos stuckOn = state == State.MOVING_BUILD_STEP && buildTarget != null
+                        ? buildTarget.pos() : targetBlock;
+                approachFails++;
+                if (approachFails > 4 || stuckOn == null) {
+                    giveUpStep(level, town, "走了半天没靠近，先放下这个目标");
+                    return;
+                }
+                if (!approachBlock(level, stuckOn, state)) {
+                    giveUpStep(level, town, "换了站位还是够不到");
+                    return;
+                }
             }
             if (travelTicks > 900) {
                 fail("寻路超时");
@@ -1737,9 +1743,8 @@ public final class CitizenGoal extends Goal {
                 }
                 if (!CitizenBlocks.inReach(citizen, targetBlock)) {
                     if (!approachBlock(level, targetBlock, State.MOVING_GATHER)) {
-                        citizen.setActivity("够不到采集点");
-                        state = State.IDLE;
-                        decisionCooldown = 20;
+                        giveUpStep(level, town, "这处资源够不到，换一个");
+                        targetBlock = null;
                     }
                     return;
                 }
@@ -1754,6 +1759,9 @@ public final class CitizenGoal extends Goal {
                 beginBreak(level, targetBlock, false);
             }
             case MOVING_SCOUT -> {
+                if (scanOutward(level, town)) {
+                    return;
+                }
                 String looking = scoutItem == null ? pendingBuildItem : scoutItem;
                 BlockPos found = looking == null ? null
                         : MaterialGatherer.findTarget(level, town, looking, citizen.blockPosition(), 28);
@@ -1819,14 +1827,22 @@ public final class CitizenGoal extends Goal {
                     state = State.IDLE;
                     return;
                 }
-                TownStructures.BuildTarget current = TownStructures.currentBuildTarget(targetBuilding);
-                if (current == null || !current.pos().equals(buildTarget.pos())) {
-                    citizen.setActivity("工地目标已变化，重新领取建材");
-                    releaseHeld(level, town);
+                if (!com.civitas.city.ConstructionManager.stillOpen(level, targetBuilding, buildTarget.pos())) {
+                    if (targetMisses++ < 3) {
+                        citizen.setActivity("确认这一格是否已经做好");
+                        decisionCooldown = 10;
+                        state = State.IDLE;
+                        return;
+                    }
+                    targetMisses = 0;
+                    citizen.setActivity("这一格已经完成，去下一格");
+                    stowHeld(level, town);
+                    buildTarget = null;
                     state = State.IDLE;
-                    decisionCooldown = 20;
+                    decisionCooldown = 8;
                     return;
                 }
+                targetMisses = 0;
                 ItemStack held = citizen.getMainHandItem();
                 ResourceLocation needed = ResourceLocation.tryParse(buildTarget.itemId());
                 if (held.isEmpty() || needed == null || !BuiltInRegistries.ITEM.getKey(held.getItem()).equals(needed)) {
@@ -1837,9 +1853,7 @@ public final class CitizenGoal extends Goal {
                 }
                 if (!CitizenBlocks.inReach(citizen, buildTarget.pos())) {
                     if (!approachBlock(level, buildTarget.pos(), State.MOVING_BUILD_STEP)) {
-                        citizen.setActivity("够不到要放的方块");
-                        state = State.IDLE;
-                        decisionCooldown = 15;
+                        giveUpStep(level, town, "几次都靠不近，先放下这一格");
                     }
                     return;
                 }
@@ -1901,9 +1915,8 @@ public final class CitizenGoal extends Goal {
                 }
                 if (!CitizenBlocks.inReach(citizen, targetBlock)) {
                     if (!approachBlock(level, targetBlock, State.MOVING_BLOCK)) {
-                        citizen.setActivity("够不到目标方块");
-                        state = State.IDLE;
-                        decisionCooldown = 20;
+                        giveUpStep(level, town, "几次都靠不近，先换一个目标");
+                        targetBlock = null;
                     }
                     return;
                 }
@@ -2065,15 +2078,58 @@ public final class CitizenGoal extends Goal {
                 }
             }
         }
-        BlockPos sharedTable = SitePlots.findWorkBlock(level, site, Blocks.CRAFTING_TABLE, 12);
-        boolean nearTable = sharedTable != null || MaterialGatherer.nearBlock(citizen, Blocks.CRAFTING_TABLE, 6);
-        if (citizen.countItem(planks) >= 8 && nearTable) {
-            if (!SitePlots.claimStation(site, citizen.getUUID(), level.getGameTime())) {
+        long now = level.getGameTime();
+        int placedTables = com.civitas.city.SiteBoard.countTables(level, site, 16);
+        BlockPos sharedTable = SitePlots.findWorkBlock(level, site, Blocks.CRAFTING_TABLE, 16);
+        if (sharedTable == null && placedTables > 0) {
+            sharedTable = site.corePos();
+        }
+        int myTables = com.civitas.city.SiteBoard.held(citizen, "minecraft:crafting_table");
+        if (placedTables > 0 && myTables > 0) {
+            stowHeld(level, town);
+            citizen.setActivity("工地已有工作台，多余的留在背包");
+            decisionCooldown = 20;
+        } else if (placedTables == 0 && myTables > 0) {
+            if (!com.civitas.city.SiteBoard.claim(site, "place_table", citizen.getUUID(), now, 200L)) {
+                citizen.setActivity("等别人放下唯一的工作台");
+                decisionCooldown = 20;
+                return true;
+            }
+            BlockPos anchor = SitePlots.stationAnchor(level, site);
+            if (CitizenBlocks.inReach(citizen, anchor)) {
+                targetBlock = anchor;
+                targetBuilding = site;
+                blockAction = BlockAction.PLACE_TABLE;
+                placeCarriedBlock(level, town);
+                return true;
+            }
+            targetBlock = anchor;
+            blockAction = BlockAction.PLACE_TABLE;
+            return startTravelToBlock(level, anchor, BlockAction.PLACE_TABLE, "去放下唯一的工作台");
+        } else if (placedTables == 0 && citizen.countItem(planks) >= 4
+                && com.civitas.city.SiteBoard.tablesInHands(town, level) == 0) {
+            if (!com.civitas.city.SiteBoard.claim(site, "make_table", citizen.getUUID(), now, 80L)) {
+                citizen.setActivity("等别人做好工作台");
+                decisionCooldown = 20;
+                return true;
+            }
+            citizen.swing(net.minecraft.world.InteractionHand.MAIN_HAND);
+            if (MaterialGatherer.tryFieldCraft(citizen, "minecraft:crafting_table")) {
+                citizen.setActivity("合成工作台");
+                decisionCooldown = 15;
+                return true;
+            }
+        }
+        boolean nearTable = placedTables > 0 && (sharedTable == null
+                || citizen.distanceToSqr(net.minecraft.world.phys.Vec3.atCenterOf(sharedTable)) < 36.0D
+                || MaterialGatherer.nearBlock(citizen, Blocks.CRAFTING_TABLE, 6));
+        if (citizen.countItem(planks) >= 8 && placedTables > 0) {
+            if (!SitePlots.claimStation(site, citizen.getUUID(), now)) {
                 citizen.setActivity("等别人用完工作台");
                 decisionCooldown = 20;
                 return true;
             }
-            if (sharedTable != null && !MaterialGatherer.nearBlock(citizen, Blocks.CRAFTING_TABLE, 6)) {
+            if (!nearTable && sharedTable != null) {
                 pendingBuildItem = "minecraft:chest";
                 craftingTable = sharedTable;
                 craftRecipe = null;
@@ -2085,23 +2141,19 @@ public final class CitizenGoal extends Goal {
                 return true;
             }
         }
-        if (sharedTable == null && citizen.countItem("minecraft:crafting_table") > 0) {
-            BlockPos anchor = SitePlots.stationAnchor(level, site);
-            targetBlock = anchor;
-            blockAction = BlockAction.PLACE_TABLE;
-            return startTravelToBlock(level, anchor, BlockAction.PLACE_TABLE, "在工地外放置工作台");
-        }
-        if (sharedTable == null && citizen.countItem(planks) >= 4 && !nearTable) {
-            if (MaterialGatherer.tryFieldCraft(citizen, "minecraft:crafting_table")) {
-                citizen.setActivity("合成工作台");
-                decisionCooldown = 10;
+        boolean needPlanks = citizen.countItem(planks) < 8 && citizen.countItem("minecraft:oak_planks") < 8;
+        boolean hasLog = citizen.countItem(SitePlots.preferredLog(town)) > 0
+                || citizen.countItem("minecraft:oak_log") > 0;
+        if (needPlanks && hasLog) {
+            if (!com.civitas.city.SiteBoard.claim(site, "saw", citizen.getUUID(), now, 40L)) {
+                citizen.setActivity("等别人锯完这批木板");
+                decisionCooldown = 15;
                 return true;
             }
-        }
-        MaterialGatherer.advanceInventory(citizen, planks);
-        if (citizen.countItem(planks) > 0 || citizen.countItem("minecraft:oak_planks") > 0) {
+            citizen.swing(net.minecraft.world.InteractionHand.MAIN_HAND);
+            MaterialGatherer.tryFieldCraft(citizen, planks);
             citizen.setActivity("把原木锯成木板");
-            decisionCooldown = 8;
+            decisionCooldown = 20;
             return true;
         }
         String log = SitePlots.preferredLog(town);
@@ -2266,9 +2318,7 @@ public final class CitizenGoal extends Goal {
         if (!CitizenBlocks.inReach(citizen, pos)) {
             targetBlock = pos;
             if (!approachBlock(level, pos, State.MOVING_BLOCK)) {
-                citizen.setActivity("够不到放置点");
-                state = State.IDLE;
-                decisionCooldown = 20;
+                giveUpStep(level, town, "放不下去，先放下这个工作台");
             }
             return;
         }
@@ -2372,20 +2422,43 @@ public final class CitizenGoal extends Goal {
         return total;
     }
 
-    /** Never delete a held material when a construction target changes. */
+    /** Keep materials in the site chest or the backpack. Never throw them on the ground. */
     private void releaseHeld(ServerLevel level, Town town) {
+        stowHeld(level, town);
+    }
+
+    private void stowHeld(ServerLevel level, Town town) {
         ItemStack held = citizen.getMainHandItem();
         if (held.isEmpty()) {
             return;
         }
         citizen.setMainHandItem(ItemStack.EMPTY);
-        int leftover = TownStorage.insert(TownStorage.warehouseContainers(level, town), held);
-        if (leftover > 0) {
-            ItemStack rest = citizen.addItem(held.copyWithCount(leftover));
-            if (!rest.isEmpty()) {
-                Block.popResource(level, citizen.blockPosition(), rest);
+        if (targetBuilding != null && targetBuilding.hasSiteChest) {
+            var chest = TownStorage.siteContainer(level, targetBuilding);
+            if (chest != null) {
+                int left = TownStorage.insert(java.util.List.of(chest), held);
+                if (left <= 0) {
+                    return;
+                }
+                held = held.copyWithCount(left);
             }
         }
+        ItemStack rest = citizen.addItem(held);
+        if (!rest.isEmpty()) {
+            citizen.setMainHandItem(rest);
+        }
+    }
+
+    private void giveUpStep(ServerLevel level, Town town, String why) {
+        stowHeld(level, town);
+        if (targetBuilding != null && citizen != null) {
+            targetBuilding.taskOwner.entrySet().removeIf(entry -> citizen.getUUID().equals(entry.getValue()));
+        }
+        approachFails = 0;
+        buildTarget = null;
+        state = State.IDLE;
+        decisionCooldown = 20;
+        citizen.setActivity(why);
     }
 
     // ------------------------------------------------------------------
@@ -3026,12 +3099,30 @@ public final class CitizenGoal extends Goal {
     }
 
     private boolean approachBlock(ServerLevel level, BlockPos block, State resume) {
+        if (CitizenBlocks.inReach(citizen, block)) {
+            approachFails = 0;
+            return true;
+        }
+        if (block.equals(approachBlockPos)) {
+            approachFails++;
+        } else {
+            approachBlockPos = block.immutable();
+            approachFails = 1;
+        }
+        if (approachFails > 4) {
+            return tryScaffold(level, block) && CitizenBlocks.inReach(citizen, block);
+        }
         BlockPos stand = findReachStand(level, block);
         if (stand == null) {
-            return tryScaffold(level, block);
+            return false;
         }
-        if (citizen.blockPosition().equals(stand) && !CitizenBlocks.inReach(citizen, block)) {
-            return tryScaffold(level, block);
+        if (citizen.blockPosition().equals(stand)) {
+            if (approachFails > 4) {
+                return false;
+            }
+            trySidestep(level);
+            citizen.setActivity("换个站位再靠近");
+            return true;
         }
         target = stand;
         beginMove(level, stand, resume);
@@ -3040,30 +3131,29 @@ public final class CitizenGoal extends Goal {
     }
 
     private BlockPos findReachStand(ServerLevel level, BlockPos block) {
-        BlockPos fallback = null;
-        for (int radius = 1; radius <= 3; radius++) {
+        BlockPos best = null;
+        double bestDist = Double.MAX_VALUE;
+        for (int radius = 1; radius <= 4; radius++) {
             for (int dx = -radius; dx <= radius; dx++) {
                 for (int dz = -radius; dz <= radius; dz++) {
-                    if (Math.abs(dx) != radius && Math.abs(dz) != radius && radius > 0) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) != radius) {
                         continue;
                     }
-                    for (int dy = 2; dy >= -2; dy--) {
-                        BlockPos pos = block.offset(dx, dy, dz);
-                        if (!canStand(level, pos)) {
+                    for (int dy = 4; dy >= -2; dy--) {
+                        BlockPos pos = new BlockPos(block.getX() + dx, block.getY() + dy, block.getZ() + dz);
+                        if (!canStand(level, pos) || !CitizenBlocks.couldReach(pos, block)) {
                             continue;
                         }
-                        if (fallback == null) {
-                            fallback = pos;
-                        }
-                        Vec3 eye = new Vec3(pos.getX() + 0.5D, pos.getY() + 1.62D, pos.getZ() + 0.5D);
-                        if (eye.distanceTo(Vec3.atCenterOf(block)) <= 4.2D) {
-                            return pos;
+                        double dist = citizen.distanceToSqr(pos.getX() + 0.5D, pos.getY(), pos.getZ() + 0.5D);
+                        if (dist < bestDist) {
+                            bestDist = dist;
+                            best = pos;
                         }
                     }
                 }
             }
         }
-        return fallback;
+        return best;
     }
 
     private boolean tryScaffold(ServerLevel level, BlockPos goal) {
@@ -3108,6 +3198,57 @@ public final class CitizenGoal extends Goal {
         return true;
     }
 
+    /** Walk outward and inspect a slice of the next ring each few ticks. */
+    private boolean scanOutward(ServerLevel level, Town town) {
+        String looking = scoutItem == null ? pendingBuildItem : scoutItem;
+        if (looking == null) {
+            return false;
+        }
+        BlockPos origin = citizen.blockPosition();
+        int inner = Math.max(0, searchRadius - 8);
+        int index = 0;
+        int seen = 0;
+        for (int dx = -searchRadius; dx <= searchRadius; dx++) {
+            for (int dz = -searchRadius; dz <= searchRadius; dz++) {
+                int dist2 = dx * dx + dz * dz;
+                if (dist2 < inner * inner || dist2 > searchRadius * searchRadius) {
+                    continue;
+                }
+                index++;
+                if (index <= searchCursor) {
+                    continue;
+                }
+                seen++;
+                BlockPos hit = MaterialGatherer.columnTarget(level, town, looking,
+                        origin.getX() + dx, origin.getZ() + dz);
+                if (hit != null) {
+                    if (town != null) {
+                        town.rememberScout(hit);
+                    }
+                    searchCursor = 0;
+                    scoutTries = 0;
+                    startGather(level, town, looking, pendingBuildItem, targetBuilding);
+                    return true;
+                }
+                if (seen >= 36) {
+                    searchCursor = index;
+                    citizen.setActivity("往外找 " + shortName(looking));
+                    return false;
+                }
+            }
+        }
+        searchCursor = 0;
+        searchRadius += 8;
+        if (searchRadius > 64) {
+            searchRadius = 16;
+            scoutTries = 6;
+            citizen.setActivity("附近找不到 " + shortName(looking));
+            return false;
+        }
+        citizen.setActivity("扩大范围找 " + shortName(looking));
+        return false;
+    }
+
     private boolean startScout(ServerLevel level, Town town, String gatherItemId, String neededItemId,
                                BuildingInstance site) {
         if (gatherItemId == null) {
@@ -3140,6 +3281,8 @@ public final class CitizenGoal extends Goal {
                 (int) Math.round(Math.sin(angle) * dist));
         int y = TownStructures.terrainTop(level, dest.getX(), dest.getZ());
         dest = new BlockPos(dest.getX(), y + 1, dest.getZ());
+        searchRadius = 16;
+        searchCursor = 0;
         citizen.setActivity("出去找 " + shortName(gatherItemId));
         return startTravel(level, dest, State.MOVING_SCOUT);
     }

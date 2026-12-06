@@ -396,6 +396,37 @@ public final class MaterialGatherer {
         return best;
     }
 
+    /** One column, used while a citizen walks the search ring a few cells per tick. */
+    public static BlockPos columnTarget(ServerLevel level, Town town, String itemId, int x, int z) {
+        Spec spec = resolve(itemId);
+        if (spec == null || level == null) {
+            return null;
+        }
+        String gatherId = spec.itemId();
+        String smeltIn = smeltInputOf(itemId);
+        if (smeltIn != null) {
+            gatherId = smeltIn;
+            spec = resolve(smeltIn);
+            if (spec == null) {
+                return null;
+            }
+        }
+        if (!level.hasChunkAt(new BlockPos(x, 64, z))) {
+            return null;
+        }
+        int surface = TownStructures.surfaceY(level, x, z);
+        for (int y = surface + 6; y >= surface - 24 && y >= level.getMinBuildHeight(); y--) {
+            BlockPos pos = new BlockPos(x, y, z);
+            if (TownStructures.gatherForbidden(level, town, pos)) {
+                continue;
+            }
+            if (matchesGatherBlock(level.getBlockState(pos), spec, gatherId)) {
+                return pos;
+            }
+        }
+        return null;
+    }
+
     public static boolean matchesGatherBlock(BlockState state, Spec spec, String wantedItemId) {
         if (state == null || state.isAir() || spec == null) {
             return false;

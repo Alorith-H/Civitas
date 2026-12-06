@@ -8,10 +8,8 @@ import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 import net.neoforged.neoforge.client.event.RegisterMenuScreensEvent;
 
-import java.lang.invoke.LambdaMetafactory;
-import java.lang.invoke.MethodHandles;
-import java.lang.invoke.MethodType;
 import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 
 public final class ClientEvents {
     private ClientEvents() {
@@ -21,6 +19,10 @@ public final class ClientEvents {
         event.registerEntityRenderer(CivitasRegistry.CITIZEN.get(), CitizenRenderer::new);
     }
 
+    /**
+     * MenuScreens.ScreenConstructor is private at compile time and public after
+     * NeoForge's access transformer. A proxy can implement it once the game is running.
+     */
     public static void registerScreens(RegisterMenuScreensEvent event) {
         try {
             Method register = null;
@@ -34,38 +36,18 @@ public final class ClientEvents {
                 throw new IllegalStateException("RegisterMenuScreensEvent.register is missing");
             }
             Class<?> screenConstructor = register.getParameterTypes()[1];
-            Method factory = null;
-            for (Method method : screenConstructor.getDeclaredMethods()) {
-                if (method.getParameterCount() == 3) {
-                    factory = method;
-                    break;
-                }
-            }
-            if (factory == null) {
-                throw new IllegalStateException("Screen constructor factory is missing");
-            }
-            MethodHandles.Lookup lookup = MethodHandles.privateLookupIn(screenConstructor, MethodHandles.lookup());
-            MethodType sam = MethodType.methodType(factory.getReturnType(), factory.getParameterTypes());
-            var implemented = LambdaMetafactory.metafactory(
-                    lookup,
-                    factory.getName(),
-                    MethodType.methodType(screenConstructor),
-                    sam,
-                    MethodHandles.lookup().findStatic(ClientEvents.class, "openCitizen",
-                            MethodType.methodType(CitizenScreen.class, AbstractContainerMenu.class,
-                                    Inventory.class, Component.class)),
-                    MethodType.methodType(CitizenScreen.class, AbstractContainerMenu.class,
-                            Inventory.class, Component.class))
-                    .getTarget()
-                    .invoke();
-            register.invoke(event, CivitasRegistry.CITIZEN_MENU.get(), implemented);
+            Object factory = Proxy.newProxyInstance(
+                    screenConstructor.getClassLoader(),
+                    new Class<?>[]{screenConstructor},
+                    (proxy, method, args) -> {
+                        if (args != null && args.length == 3 && args[0] instanceof AbstractContainerMenu menu) {
+                            return new CitizenScreen((CitizenMenu) menu, (Inventory) args[1], (Component) args[2]);
+                        }
+                        return null;
+                    });
+            register.invoke(event, CivitasRegistry.CITIZEN_MENU.get(), factory);
         } catch (Throwable failure) {
             throw new IllegalStateException("Could not register the citizen screen", failure);
         }
-    }
-
-    @SuppressWarnings("unused")
-    private static CitizenScreen openCitizen(AbstractContainerMenu menu, Inventory inventory, Component title) {
-        return new CitizenScreen((CitizenMenu) menu, inventory, title);
     }
 }
