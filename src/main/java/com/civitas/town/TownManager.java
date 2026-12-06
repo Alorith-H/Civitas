@@ -287,7 +287,14 @@ public final class TownManager {
             Civitas.LOGGER.warn("Starter building {} missing from data packs", path);
             return null;
         }
-        return instantBuild(level, town, type, town.center.getX() + dx, town.center.getZ() + dz, facing, reason);
+        int[] size = type.rotateSize(facing);
+        int centerX = town.center.getX() + dx;
+        int centerZ = town.center.getZ() + dz;
+        int originX = centerX - size[0] / 2;
+        int originZ = centerZ - size[1] / 2;
+        int originY = TownStructures.resolveFloorY(level, type, originX, originZ, facing,
+                TownStructures.groundY(level, centerX, centerZ));
+        return instantBuild(level, town, type, centerX, centerZ, originY, facing, reason);
     }
 
     /**
@@ -448,21 +455,111 @@ public final class TownManager {
         if (hall == null) {
             return false;
         }
-        // Grade only the hall pad to local terrain — buildings may sit at different heights later.
-        int cx = town.center.getX();
-        int cz = town.center.getZ();
-        int originY = TownStructures.groundY(level, cx, cz);
-        int[] size = hall.rotateSize(0);
-        int originX = cx - size[0] / 2;
-        int originZ = cz - size[1] / 2;
-        TownStructures.gradeBuildingPad(level, hall, originX, originY, originZ, 0);
-        if (instantBuild(level, town, hall, cx, cz, 0, "初始大厅") == null) {
+        int[] spot = findClusterOrigin(level, town, hall);
+        if (spot == null) {
             return false;
         }
-        // Short natural stub path from the hall door — not a star of roads.
+        int hallX = spot[0];
+        int hallZ = spot[1];
+        int[] hallSize = hall.rotateSize(0);
+        if (placeAtOrigin(level, town, hall, hallX, hallZ, 0, "初始大厅") == null) {
+            return false;
+        }
+        int gap = 3;
+        int hallSouth = hallZ + hallSize[1] - 1;
+        BuildingType warehouse = CivitasData.resolveBuilding(town, "warehouse");
+        if (warehouse != null) {
+            int[] size = warehouse.rotateSize(0);
+            int originX = hallX + hallSize[0] + gap;
+            int originZ = hallSouth - size[1] + 1;
+            placeAtOrigin(level, town, warehouse, originX, originZ, 0, "初始仓库");
+        }
+        BuildingType hut = CivitasData.resolveBuilding(town, "builder_hut");
+        if (hut != null) {
+            int[] size = hut.rotateSize(0);
+            int originX = hallX - gap - size[0];
+            int originZ = hallSouth - size[1] + 1;
+            placeAtOrigin(level, town, hut, originX, originZ, 0, "初始工坊");
+        }
+        BuildingType house = CivitasData.resolveBuilding(town, "house");
+        if (house != null) {
+            // Door faces north, onto the street that runs along the hall's south side.
+            int[] size = house.rotateSize(2);
+            int originX = hallX + hallSize[0] / 2 - size[0] / 2;
+            int originZ = hallSouth + 1 + gap;
+            placeAtOrigin(level, town, house, originX, originZ, 2, "初始住宅");
+        }
         TownStructures.paveTownRoads(level, town);
         TownStructures.paveTownPlaza(level, town);
+        for (BuildingInstance building : town.buildings.values()) {
+            if (building.type() != null && "housing".equals(building.type().category())) {
+                TownStructures.decorateHouseYard(level, town, building);
+            }
+        }
         return town.townHall() != null;
+    }
+
+    /**
+     * Shift the starter row off the shoreline. The hall, warehouse, hut and
+     * house must all sit on dry ground before any of them is placed.
+     */
+    private static int[] findClusterOrigin(ServerLevel level, Town town, BuildingType hall) {
+        BuildingType warehouse = CivitasData.resolveBuilding(town, "warehouse");
+        BuildingType hut = CivitasData.resolveBuilding(town, "builder_hut");
+        BuildingType house = CivitasData.resolveBuilding(town, "house");
+        int[] hallSize = hall.rotateSize(0);
+        int gap = 3;
+        int cx = town.center.getX();
+        int cz = town.center.getZ();
+        for (boolean wantHut : new boolean[]{true, false}) {
+            for (int radius = 0; radius <= 48; radius += 2) {
+                for (int dx = -radius; dx <= radius; dx += 2) {
+                    for (int dz = -radius; dz <= radius; dz += 2) {
+                        if (radius > 0 && Math.max(Math.abs(dx), Math.abs(dz)) != radius) {
+                            continue;
+                        }
+                        int hallX = cx + dx - hallSize[0] / 2;
+                        int hallZ = cz + dz - hallSize[1] / 2;
+                        if (!TownStructures.padAcceptable(level, hall, hallX, hallZ, 0)) {
+                            continue;
+                        }
+                        int hallSouth = hallZ + hallSize[1] - 1;
+                        boolean ok = warehouse == null || TownStructures.padAcceptable(level, warehouse,
+                                hallX + hallSize[0] + gap,
+                                hallSouth - warehouse.rotateSize(0)[1] + 1, 0);
+                        if (ok && wantHut && hut != null) {
+                            int[] size = hut.rotateSize(0);
+                            ok = TownStructures.padAcceptable(level, hut,
+                                    hallX - gap - size[0], hallSouth - size[1] + 1, 0);
+                        }
+                        if (ok && house != null) {
+                            int[] size = house.rotateSize(2);
+                            ok = TownStructures.padAcceptable(level, house,
+                                    hallX + hallSize[0] / 2 - size[0] / 2, hallSouth + 1 + gap, 2);
+                        }
+                        if (ok) {
+                            return new int[]{hallX, hallZ};
+                        }
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private static BuildingInstance placeAtOrigin(ServerLevel level, Town town, BuildingType type,
+                                                  int originX, int originZ, int facing, String reason) {
+        int[] size = type.rotateSize(facing);
+        int centerX = originX + size[0] / 2;
+        int centerZ = originZ + size[1] / 2;
+        int originY = TownStructures.resolveFloorY(level, type, originX, originZ, facing,
+                TownStructures.groundY(level, centerX, centerZ));
+        int graded = TownStructures.gradeBuildingPad(level, type, originX, originY, originZ, facing);
+        if (graded < 0) {
+            Civitas.LOGGER.warn("Skipping {} — slope or water at {},{}", type.name(), originX, originZ);
+            return null;
+        }
+        return instantBuild(level, town, type, centerX, centerZ, originY, facing, reason);
     }
 
     public static int relayoutTown(ServerPlayer player, Town town) {
@@ -485,9 +582,10 @@ public final class TownManager {
         }
         town.buildings.clear();
         town.proposals.clear();
-        prepareTownSite(level, town.center, 40, town.center.getY());
         if (!placeStarterLayout(level, town)) {
             msg(player, "§c重新排布失败，未能放下大厅。箱内物品已尝试送回仓库。");
+            markDirty(level);
+            return 0;
         }
         BuildingInstance mine = town.mine();
         if (mine != null) {
@@ -556,11 +654,10 @@ public final class TownManager {
     }
 
     private static BuildingInstance instantBuild(ServerLevel level, Town town, BuildingType type,
-                                                 int centerX, int centerZ, int facing, String reason) {
+                                                 int centerX, int centerZ, int originY, int facing, String reason) {
         int[] size = type.rotateSize(facing);
         int originX = centerX - size[0] / 2;
         int originZ = centerZ - size[1] / 2;
-        int originY = TownStructures.groundY(level, centerX, centerZ);
         if (TownStructures.overlaps(town, type, originX, originY, originZ, facing,
                 Math.max(3, CivitasData.rules().minDistanceBetweenBuildings()), null)
                 || TownStructures.doorBlocked(town, type, originX, originY, originZ, facing)) {
@@ -1018,7 +1115,8 @@ public final class TownManager {
             int[] size = target.rotateSize(0);
             int ox = town.center.getX() - size[0] / 2;
             int oz = town.center.getZ() - size[1] / 2;
-            int oy = TownStructures.groundY(level, town.center.getX(), town.center.getZ());
+            int oy = TownStructures.resolveFloorY(level, target, ox, oz, 0,
+                    TownStructures.groundY(level, town.center.getX(), town.center.getZ()));
             TownStructures.gradeBuildingPad(level, target, ox, oy, oz, 0);
             proposal = Planner.propose(level, town, target, reason);
         }

@@ -6,9 +6,17 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CampfireBlock;
+import net.minecraft.world.level.block.CarpetBlock;
 import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.FenceBlock;
+import net.minecraft.world.level.block.FlowerPotBlock;
 import net.minecraft.world.level.block.LadderBlock;
+import net.minecraft.world.level.block.LanternBlock;
+import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.StairBlock;
+import net.minecraft.world.level.block.TorchBlock;
+import net.minecraft.world.level.block.WallBlock;
 import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.ArrayList;
@@ -51,6 +59,7 @@ public final class BlueprintValidator {
         checkPaletteChars(type, errors);
         checkDoorAndEntrance(type, errors, warnings);
         checkWindows(type, warnings);
+        checkSupports(type, warnings);
         checkLighting(type, warnings);
         checkInteriorPath(type, warnings);
         checkStairs(type, warnings);
@@ -176,25 +185,197 @@ public final class BlueprintValidator {
         }
     }
 
-    private static void checkLighting(BuildingType type, List<String> warnings) {
-        int lights = 0;
+    private static void checkSupports(BuildingType type, List<String> warnings) {
+        int reported = 0;
         for (int y = 0; y < type.sizeY(); y++) {
             for (int z = 0; z < type.sizeZ(); z++) {
                 for (int x = 0; x < type.sizeX(); x++) {
                     BlockState st = stateAt(type, x, y, z);
-                    Block b = st.getBlock();
-                    if (b == Blocks.TORCH || b == Blocks.WALL_TORCH || b == Blocks.LANTERN
-                            || b == Blocks.SOUL_LANTERN || b == Blocks.CAMPFIRE
-                            || b == Blocks.SOUL_CAMPFIRE || b == Blocks.GLOWSTONE
-                            || b == Blocks.SHROOMLIGHT || b == Blocks.SEA_LANTERN) {
-                        lights++;
+                    Block block = st.getBlock();
+                    BlockState below = stateAt(type, x, y - 1, z);
+                    BlockState above = stateAt(type, x, y + 1, z);
+                    String problem = null;
+                    if (block instanceof FlowerPotBlock) {
+                        if (!potSupport(below)) {
+                            problem = "flower pot has no solid/slab support";
+                        }
+                    } else if (block instanceof LanternBlock || block instanceof TorchBlock
+                            || block instanceof CampfireBlock || block instanceof CarpetBlock) {
+                        boolean sitting = decorSupport(below);
+                        boolean hanging = block instanceof LanternBlock && below.isAir() && decorSupport(above);
+                        if (!sitting && !hanging) {
+                            problem = "decoration is floating";
+                        }
+                    }
+                    if (problem != null && reported < 6) {
+                        warnings.add(problem + " at " + x + "," + y + "," + z);
+                        reported++;
                     }
                 }
             }
         }
-        if (lights == 0 && type.sizeX() * type.sizeZ() >= 16 && type.sizeY() >= 3) {
-            warnings.add("no interior lighting (torch/lantern/campfire)");
+    }
+
+    /**
+     * Night light inside enclosed rooms. A lantern is 15; each orthogonal step
+     * through air, glass or carpet drops 1. Interior floor cells must stay at
+     * least 8 so mobs do not spawn. The porch is outside because it reaches
+     * the footprint edge without passing a door.
+     */
+    private static void checkLighting(BuildingType type, List<String> warnings) {
+        int[][][] light = new int[type.sizeX()][type.sizeY()][type.sizeZ()];
+        ArrayList<int[]> queue = new ArrayList<>();
+        for (int y = 0; y < type.sizeY(); y++) {
+            for (int z = 0; z < type.sizeZ(); z++) {
+                for (int x = 0; x < type.sizeX(); x++) {
+                    int emission = emission(stateAt(type, x, y, z));
+                    if (emission <= 0) {
+                        continue;
+                    }
+                    light[x][y][z] = emission;
+                    queue.add(new int[]{x, y, z, emission});
+                }
+            }
         }
+        int[][] dirs = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+        for (int i = 0; i < queue.size(); i++) {
+            int[] cur = queue.get(i);
+            if (light[cur[0]][cur[1]][cur[2]] != cur[3]) {
+                continue;
+            }
+            for (int[] d : dirs) {
+                int nx = cur[0] + d[0];
+                int ny = cur[1] + d[1];
+                int nz = cur[2] + d[2];
+                if (nx < 0 || ny < 0 || nz < 0 || nx >= type.sizeX() || ny >= type.sizeY() || nz >= type.sizeZ()) {
+                    continue;
+                }
+                if (!lightPasses(stateAt(type, nx, ny, nz)) && emission(stateAt(type, nx, ny, nz)) <= 0) {
+                    continue;
+                }
+                int next = cur[3] - 1;
+                if (next >= 8 && next > light[nx][ny][nz]) {
+                    light[nx][ny][nz] = next;
+                    queue.add(new int[]{nx, ny, nz, next});
+                }
+            }
+        }
+        int dark = 0;
+        String sample = null;
+        for (int y = 1; y < type.sizeY(); y++) {
+            boolean[][] outside = outsideFloor(type, y);
+            for (int z = 0; z < type.sizeZ(); z++) {
+                for (int x = 0; x < type.sizeX(); x++) {
+                    if (outside[x][z] || !isInteriorFloor(type, x, y, z)) {
+                        continue;
+                    }
+                    if (light[x][y][z] < 8) {
+                        dark++;
+                        if (sample == null) {
+                            sample = x + "," + y + "," + z + " light=" + light[x][y][z];
+                        }
+                    }
+                }
+            }
+        }
+        if (dark > 0) {
+            warnings.add("interior floor below light 8 (" + dark + " cells, e.g. " + sample + ")");
+        }
+    }
+
+    private static boolean[][] outsideFloor(BuildingType type, int y) {
+        boolean[][] outside = new boolean[type.sizeX()][type.sizeZ()];
+        ArrayList<int[]> queue = new ArrayList<>();
+        for (int x = 0; x < type.sizeX(); x++) {
+            for (int z = 0; z < type.sizeZ(); z++) {
+                if (x != 0 && z != 0 && x != type.sizeX() - 1 && z != type.sizeZ() - 1) {
+                    continue;
+                }
+                if (walksOpen(stateAt(type, x, y, z))) {
+                    queue.add(new int[]{x, z});
+                }
+            }
+        }
+        int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        for (int i = 0; i < queue.size(); i++) {
+            int x = queue.get(i)[0];
+            int z = queue.get(i)[1];
+            if (outside[x][z]) {
+                continue;
+            }
+            if (!walksOpen(stateAt(type, x, y, z))) {
+                continue;
+            }
+            outside[x][z] = true;
+            for (int[] d : dirs) {
+                int nx = x + d[0];
+                int nz = z + d[1];
+                if (nx >= 0 && nz >= 0 && nx < type.sizeX() && nz < type.sizeZ() && !outside[nx][nz]) {
+                    queue.add(new int[]{nx, nz});
+                }
+            }
+        }
+        return outside;
+    }
+
+    private static boolean isInteriorFloor(BuildingType type, int x, int y, int z) {
+        if (!walksOpen(stateAt(type, x, y, z))) {
+            return false;
+        }
+        BlockState below = stateAt(type, x, y - 1, z);
+        return potSupport(below) || (below.blocksMotion() && !(below.getBlock() instanceof CarpetBlock));
+    }
+
+    private static boolean walksOpen(BlockState state) {
+        return state.isAir() || state.getBlock() instanceof CarpetBlock;
+    }
+
+    private static boolean lightPasses(BlockState state) {
+        if (state.isAir() || state.getBlock() instanceof CarpetBlock || isGlass(state)) {
+            return true;
+        }
+        Block block = state.getBlock();
+        return block instanceof FenceBlock || block instanceof LanternBlock || block instanceof TorchBlock
+                || block instanceof FlowerPotBlock || block instanceof WallBlock;
+    }
+
+    private static int emission(BlockState state) {
+        Block block = state.getBlock();
+        if (block == Blocks.LANTERN || block == Blocks.CAMPFIRE || block == Blocks.GLOWSTONE
+                || block == Blocks.SEA_LANTERN || block == Blocks.SHROOMLIGHT) {
+            return 15;
+        }
+        if (block == Blocks.TORCH || block == Blocks.WALL_TORCH) {
+            return 14;
+        }
+        if (block == Blocks.SOUL_LANTERN || block == Blocks.SOUL_CAMPFIRE || block == Blocks.SOUL_TORCH) {
+            return 10;
+        }
+        return 0;
+    }
+
+    private static boolean potSupport(BlockState below) {
+        if (below.isAir() || below.canBeReplaced()) {
+            return false;
+        }
+        Block block = below.getBlock();
+        if (block instanceof SlabBlock) {
+            return true;
+        }
+        if (block instanceof StairBlock || block instanceof FenceBlock || block instanceof WallBlock
+                || block instanceof FlowerPotBlock || block instanceof LanternBlock || block instanceof TorchBlock
+                || block instanceof CarpetBlock || block instanceof DoorBlock || isGlass(below)) {
+            return false;
+        }
+        return below.blocksMotion();
+    }
+
+    private static boolean decorSupport(BlockState below) {
+        if (potSupport(below)) {
+            return true;
+        }
+        Block block = below.getBlock();
+        return block instanceof FenceBlock || block instanceof WallBlock || block instanceof StairBlock;
     }
 
     private static void checkInteriorPath(BuildingType type, List<String> warnings) {
@@ -437,12 +618,11 @@ public final class BlueprintValidator {
         }
         Block b = st.getBlock();
         return b instanceof DoorBlock
+                || b instanceof CarpetBlock
                 || st.is(Blocks.OAK_FENCE_GATE) || st.is(Blocks.SPRUCE_FENCE_GATE)
                 || st.is(Blocks.BIRCH_FENCE_GATE) || st.is(Blocks.ACACIA_FENCE_GATE)
                 || st.is(Blocks.JUNGLE_FENCE_GATE) || st.is(Blocks.DARK_OAK_FENCE_GATE)
-                || st.is(Blocks.LIGHT_GRAY_CARPET) || st.is(Blocks.WHITE_CARPET)
-                || st.is(Blocks.BROWN_CARPET) || st.is(Blocks.RED_CARPET)
-                || st.is(Blocks.LANTERN) || st.is(Blocks.FLOWER_POT)
+                || b instanceof LanternBlock
                 || isGlass(st);
     }
 

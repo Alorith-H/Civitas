@@ -41,9 +41,67 @@ public final class TownStructures {
         return level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
     }
 
-    /** Y of the ground block a building floor should replace, flush with the path. */
+    /**
+     * Y of the solid ground block a floor should sit in, flush with the grass.
+     * {@code getHeight} is the feet position on most 1.21 builds and the solid
+     * block on some heightmap paths, so the block above and below the hint is
+     * checked instead of always subtracting one.
+     */
     public static int groundY(ServerLevel level, int x, int z) {
-        return Math.max(level.getMinBuildHeight() + 1, surfaceY(level, x, z) - 1);
+        int hint = surfaceY(level, x, z);
+        int top = Math.min(level.getMaxBuildHeight() - 2, hint + 1);
+        int bottom = Math.max(level.getMinBuildHeight(), hint - 4);
+        for (int y = top; y >= bottom; y--) {
+            BlockPos pos = new BlockPos(x, y, z);
+            BlockState here = level.getBlockState(pos);
+            if (!isTerrainTop(here)) {
+                continue;
+            }
+            BlockState above = level.getBlockState(pos.above());
+            if (above.isAir() || above.canBeReplaced() || !above.blocksMotion()) {
+                return y;
+            }
+        }
+        return Math.max(level.getMinBuildHeight() + 1, hint - 1);
+    }
+
+    /** Feet position: the air block standing on {@link #groundY}. */
+    public static int standY(ServerLevel level, int x, int z) {
+        return groundY(level, x, z) + 1;
+    }
+
+    /**
+     * Floor Y for a pad. Never below the footprint's typical ground, so a
+     * heightmap that reads one block low cannot sink the whole building.
+     */
+    public static int resolveFloorY(ServerLevel level, BuildingType type,
+                                    int originX, int originZ, int facing, int hint) {
+        if (type == null) {
+            return hint;
+        }
+        int[] size = type.rotateSize(facing);
+        java.util.ArrayList<Integer> samples = new java.util.ArrayList<>();
+        for (int x = originX; x < originX + size[0]; x++) {
+            for (int z = originZ; z < originZ + size[1]; z++) {
+                if (!level.hasChunkAt(new BlockPos(x, hint, z))) {
+                    continue;
+                }
+                samples.add(groundY(level, x, z));
+            }
+        }
+        if (samples.isEmpty()) {
+            return hint;
+        }
+        java.util.Collections.sort(samples);
+        int median = samples.get(samples.size() / 2);
+        return Math.max(hint, median);
+    }
+
+    private static boolean isTerrainTop(BlockState state) {
+        if (state.isAir() || !state.getFluidState().isEmpty() || state.canBeReplaced()) {
+            return false;
+        }
+        return state.blocksMotion();
     }
 
     public static Direction rotateLocal(Direction local, int facing) {
@@ -158,6 +216,12 @@ public final class TownStructures {
                     .setValue(BellBlock.FACING, doorFacing(building.facing).getOpposite())
                     .setValue(BellBlock.ATTACHMENT, net.minecraft.world.level.block.state.properties.BellAttachType.FLOOR)
                     .setValue(BellBlock.POWERED, false);
+        } else if (state.getBlock() instanceof net.minecraft.world.level.block.LanternBlock) {
+            BuildingType type = building.type();
+            BlockState below = type == null ? null : type.stateAt(step.x(), step.y() - 1, step.z());
+            BlockState above = type == null ? null : type.stateAt(step.x(), step.y() + 1, step.z());
+            boolean hanging = (below == null || below.isAir()) && above != null && !above.isAir();
+            state = state.setValue(net.minecraft.world.level.block.LanternBlock.HANGING, hanging);
         }
         return new BuildTarget(pos, state, step.requiredItem(), step.door());
     }
@@ -261,36 +325,82 @@ public final class TownStructures {
      * Flatten a small pad under a proposed building (plus one-block porch margin)
      * so outer-ring sites on gentle slopes become usable without regrading the whole town.
      */
+    /**
+     * Local pad only. Returns {@code -1} when the footprint is water or the
+     * slope is steeper than two blocks, and leaves that ground alone.
+     * The outer ring steps at most one block so the edge is not a cliff cut.
+     */
+    /** True when the footprint is loaded, dry, and no steeper than two blocks. */
+    public static boolean padAcceptable(ServerLevel level, BuildingType type,
+                                        int originX, int originZ, int facing) {
+        int[] size = type.rotateSize(facing);
+        int min = Integer.MAX_VALUE;
+        int max = Integer.MIN_VALUE;
+        for (int x = originX; x < originX + size[0]; x++) {
+            for (int z = originZ; z < originZ + size[1]; z++) {
+                BlockPos probe = new BlockPos(x, 64, z);
+                if (!level.hasChunkAt(probe)) {
+                    return false;
+                }
+                int motion = surfaceY(level, x, z);
+                min = Math.min(min, motion);
+                max = Math.max(max, motion);
+                if (columnTouchesWater(level, x, z, motion)) {
+                    return false;
+                }
+            }
+        }
+        // Four blocks across the whole footprint is a slope we can grade locally.
+        // Steeper than that is a cliff or a ravine, and the site is refused.
+        return max - min <= 4;
+    }
+
     public static int gradeBuildingPad(ServerLevel level, BuildingType type,
                                        int originX, int originY, int originZ, int facing) {
+        if (!padAcceptable(level, type, originX, originZ, facing)) {
+            return -1;
+        }
         int[] size = type.rotateSize(facing);
-        int standY = originY + 1;
+        // Floor block shares the grass block's Y. Do not excavate a ring below it.
+        int floor = originY;
         int changed = 0;
         for (int x = originX - 1; x <= originX + size[0]; x++) {
             for (int z = originZ - 1; z <= originZ + size[1]; z++) {
-                if (!level.hasChunkAt(new BlockPos(x, standY, z))) {
+                if (!level.hasChunkAt(new BlockPos(x, floor, z))) {
                     continue;
                 }
-                changed += flattenColumn(level, x, z, standY);
+                boolean margin = x < originX || z < originZ
+                        || x >= originX + size[0] || z >= originZ + size[1];
+                int natural = groundY(level, x, z);
+                if (margin) {
+                    if (natural >= floor - 1) {
+                        changed += capGrass(level, x, z, natural);
+                        continue;
+                    }
+                    // One grass step up toward the pad. Never a dug ditch.
+                    changed += flattenColumn(level, x, z, natural + 2);
+                    continue;
+                }
+                changed += flattenColumn(level, x, z, floor + 1);
             }
         }
         return changed;
     }
 
+    /** Surface water only. A dirt pad over a buried shore is still buildable. */
+    private static boolean columnTouchesWater(ServerLevel level, int x, int z, int surface) {
+        BlockState at = level.getBlockState(new BlockPos(x, surface, z));
+        BlockState ground = level.getBlockState(new BlockPos(x, surface - 1, z));
+        return !at.getFluidState().isEmpty() || !ground.getFluidState().isEmpty();
+    }
+
     private static int flattenColumn(ServerLevel level, int x, int z, int standY) {
         int natural = surfaceY(level, x, z);
-        boolean watery = false;
-        for (int y = natural + 2; y >= natural - 4; y--) {
-            if (!level.getBlockState(new BlockPos(x, y, z)).getFluidState().isEmpty()) {
-                watery = true;
-                break;
-            }
-        }
-        if (watery) {
+        if (columnTouchesWater(level, x, z, natural)) {
             return 0;
         }
         int changed = 0;
-        int clearTop = Math.max(natural, standY) + 12;
+        int clearTop = Math.max(natural, standY) + 8;
         for (int y = standY; y <= clearTop; y++) {
             BlockPos pos = new BlockPos(x, y, z);
             BlockState existing = level.getBlockState(pos);
@@ -303,26 +413,46 @@ public final class TownStructures {
             level.setBlock(pos, Blocks.AIR.defaultBlockState(), 2);
             changed++;
         }
-        int groundY = standY - 1;
-        for (int y = groundY; y >= groundY - 5; y--) {
-            BlockPos pos = new BlockPos(x, y, z);
-            BlockState existing = level.getBlockState(pos);
-            boolean soft = existing.isAir() || !existing.getFluidState().isEmpty()
-                    || existing.is(Blocks.GRASS_BLOCK) || existing.is(Blocks.DIRT)
-                    || existing.is(Blocks.SAND) || existing.is(Blocks.SHORT_GRASS)
-                    || existing.is(Blocks.TALL_GRASS);
-            if (!soft && y < groundY) {
-                break;
+        int ground = standY - 1;
+        BlockPos top = new BlockPos(x, ground, z);
+        BlockState topState = level.getBlockState(top);
+        if (topState.isAir() || topState.canBeReplaced() || isSoftTerrain(topState)) {
+            if (!topState.is(Blocks.GRASS_BLOCK)) {
+                level.setBlock(top, Blocks.GRASS_BLOCK.defaultBlockState(), 2);
+                changed++;
             }
-            BlockState fill = y == groundY ? Blocks.GRASS_BLOCK.defaultBlockState()
-                    : y <= groundY - 4 ? Blocks.STONE.defaultBlockState()
-                    : Blocks.DIRT.defaultBlockState();
-            if (existing != fill) {
-                level.setBlock(pos, fill, 2);
+            // Fill only a hole under the new grass. Leave intact dirt and stone alone
+            // so the cut face is a grass top, not a bare dirt trench.
+            for (int y = ground - 1; y >= ground - 4; y--) {
+                BlockPos pos = new BlockPos(x, y, z);
+                BlockState existing = level.getBlockState(pos);
+                if (!existing.isAir() && existing.getFluidState().isEmpty()) {
+                    break;
+                }
+                level.setBlock(pos, y == ground - 4 ? Blocks.STONE.defaultBlockState()
+                        : Blocks.DIRT.defaultBlockState(), 2);
                 changed++;
             }
         }
         return changed;
+    }
+
+    /** Turn a bare dirt top back into grass without lowering the column. */
+    private static int capGrass(ServerLevel level, int x, int z, int ground) {
+        BlockPos top = new BlockPos(x, ground, z);
+        BlockState state = level.getBlockState(top);
+        if (state.is(Blocks.DIRT) || state.is(Blocks.COARSE_DIRT) || state.is(Blocks.ROOTED_DIRT)) {
+            level.setBlock(top, Blocks.GRASS_BLOCK.defaultBlockState(), 2);
+            return 1;
+        }
+        return 0;
+    }
+
+    private static boolean isSoftTerrain(BlockState state) {
+        return state.is(Blocks.GRASS_BLOCK) || state.is(Blocks.DIRT) || state.is(Blocks.COARSE_DIRT)
+                || state.is(Blocks.ROOTED_DIRT) || state.is(Blocks.PODZOL) || state.is(Blocks.SAND)
+                || state.is(Blocks.DIRT_PATH) || state.is(Blocks.GRAVEL) || state.is(Blocks.SHORT_GRASS)
+                || state.is(Blocks.TALL_GRASS) || state.is(Blocks.FERN);
     }
 
     /** Foot block of a free bed inside a completed building, or null. */
@@ -478,6 +608,53 @@ public final class TownStructures {
             Direction head = target.state().getValue(BedBlock.FACING);
             level.setBlock(pos.relative(head), target.state().setValue(BedBlock.PART, BedPart.HEAD),
                     net.minecraft.world.level.block.Block.UPDATE_ALL);
+        }
+        refreshConnections(level, pos);
+    }
+
+    /**
+     * Panes, fences, walls and stairs keep a default unconnected shape when placed.
+     * Neighbor updates fix the older blocks, not the one just set, so refresh it
+     * (and the blocks it touches) after the neighbors exist.
+     */
+    public static void refreshConnections(ServerLevel level, BlockPos pos) {
+        connectOne(level, pos);
+        for (Direction direction : Direction.Plane.HORIZONTAL) {
+            connectOne(level, pos.relative(direction));
+        }
+    }
+
+    public static void refreshBuildingConnections(ServerLevel level, BuildingInstance building) {
+        BuildingType type = building.type();
+        if (type == null) {
+            return;
+        }
+        int[] size = type.rotateSize(building.facing);
+        for (int y = 0; y < type.sizeY(); y++) {
+            for (int z = -1; z <= size[1]; z++) {
+                for (int x = -1; x <= size[0]; x++) {
+                    refreshConnections(level, new BlockPos(
+                            building.originX + x, building.originY + y, building.originZ + z));
+                }
+            }
+        }
+    }
+
+    private static void connectOne(ServerLevel level, BlockPos pos) {
+        if (!level.isLoaded(pos)) {
+            return;
+        }
+        BlockState state = level.getBlockState(pos);
+        net.minecraft.world.level.block.Block block = state.getBlock();
+        if (!(block instanceof net.minecraft.world.level.block.CrossCollisionBlock)
+                && !(block instanceof StairBlock)
+                && !(block instanceof net.minecraft.world.level.block.WallBlock)) {
+            return;
+        }
+        BlockState updated = net.minecraft.world.level.block.Block.updateFromNeighbourShapes(state, level, pos);
+        if (!updated.equals(state)) {
+            level.setBlock(pos, updated, net.minecraft.world.level.block.Block.UPDATE_CLIENTS
+                    | net.minecraft.world.level.block.Block.UPDATE_KNOWN_SHAPE);
         }
     }
 
@@ -638,92 +815,71 @@ public final class TownStructures {
         level.setBlock(spot, flower.defaultBlockState(), 2);
     }
 
-    /**
-     * Lay a short natural dirt stub from each door toward the town center.
-     * Cap length so meander cannot wander into an "infinite" road across the map.
-     */
+    /** Straight one-block alley from the door to the main street. No gaps, no wander. */
     public static void paveRoadToCenter(ServerLevel level, Town town, BuildingInstance building) {
-        BuildingType type = building.type();
-        if (type == null || town == null || town.center == null) {
+        BlockPos door = firstDoor(building);
+        if (door == null || town == null) {
             return;
         }
-        final int maxStub = 18;
-        for (BuildingType.BuildStep step : type.buildSteps()) {
-            if (!step.door()) {
-                continue;
+        Direction out = doorFacing(building.facing);
+        int[] street = mainStreet(town);
+        int x = door.getX() + out.getStepX();
+        int z = door.getZ() + out.getStepZ();
+        for (int step = 0; step < 24; step++) {
+            pavePathCell(level, town, x, z, false);
+            if (Math.abs(x - street[0]) + Math.abs(z - street[1]) <= 1) {
+                break;
             }
-            BlockPos door = worldPos(building, step.x(), step.y(), step.z());
-            Direction out = doorFacing(building.facing);
-            // Prefer a short outward stub from the porch, then curve gently toward center.
-            int x0 = door.getX() + out.getStepX();
-            int z0 = door.getZ() + out.getStepZ();
-            int x1 = town.center.getX();
-            int z1 = town.center.getZ();
-            int manhattan = Math.abs(x1 - x0) + Math.abs(z1 - z0);
-            int budget = Math.min(maxStub, Math.max(6, manhattan));
-            int dx = Math.abs(x1 - x0);
-            int dz = Math.abs(z1 - z0);
-            int sx = x0 < x1 ? 1 : -1;
-            int sz = z0 < z1 ? 1 : -1;
-            int err = dx - dz;
-            int x = x0;
-            int z = z0;
-            int stepIndex = 0;
-            long seed = building.id.getMostSignificantBits() ^ ((long) x0 << 16) ^ z0;
-            while (stepIndex < budget) {
-                if (Math.floorMod(seed + stepIndex * 31L, 11) != 0) {
-                    pavePathCell(level, town, x, z);
-                    if (Math.floorMod(seed + stepIndex, 3) != 0) {
-                        if (dx >= dz) {
-                            pavePathCell(level, town, x, z + ((seed & 1) == 0 ? 1 : -1));
-                        } else {
-                            pavePathCell(level, town, x + ((seed & 1) == 0 ? 1 : -1), z);
-                        }
-                    }
-                }
-                if (stepIndex > 0 && stepIndex % 8 == 0) {
-                    placeStreetLamp(level, town, x, z, dx >= dz);
-                }
-                int remain = Math.abs(x1 - x) + Math.abs(z1 - z);
-                if (remain <= 1) {
-                    break;
-                }
-                int e2 = 2 * err;
-                boolean stepX = false;
-                boolean stepZ = false;
-                if (e2 > -dz) {
-                    err -= dz;
-                    x += sx;
-                    stepX = true;
-                }
-                if (e2 < dx) {
-                    err += dx;
-                    z += sz;
-                    stepZ = true;
-                }
-                // Meander only while still far from the target — never overshoot the stub budget.
-                if (stepIndex % 5 == 4 && remain > 6) {
-                    if (stepX && !stepZ) {
-                        z += ((seed >> (stepIndex % 7)) & 1) == 0 ? 1 : -1;
-                    } else if (stepZ && !stepX) {
-                        x += ((seed >> (stepIndex % 5)) & 1) == 0 ? 1 : -1;
-                    }
-                }
-                stepIndex++;
+            // Walk toward the street line, preferring the door's outward axis first.
+            if (out.getStepX() != 0 && Integer.signum(street[0] - x) == out.getStepX()) {
+                x += out.getStepX();
+            } else if (out.getStepZ() != 0 && Integer.signum(street[1] - z) == out.getStepZ()) {
+                z += out.getStepZ();
+            } else if (x != street[0]) {
+                x += Integer.signum(street[0] - x);
+            } else if (z != street[1]) {
+                z += Integer.signum(street[1] - z);
+            } else {
+                break;
             }
         }
     }
 
+    /** Main street anchor: two blocks in front of the hall door, running across that facing. */
+    public static int[] mainStreet(Town town) {
+        BuildingInstance hall = town.townHall();
+        BlockPos door = hall == null ? null : firstDoor(hall);
+        if (door == null) {
+            return new int[]{town.center.getX(), town.center.getZ() + 6};
+        }
+        Direction out = doorFacing(hall.facing);
+        return new int[]{
+                door.getX() + out.getStepX() * 2,
+                door.getZ() + out.getStepZ() * 2
+        };
+    }
+
+    public static BlockPos firstDoor(BuildingInstance building) {
+        BuildingType type = building == null ? null : building.type();
+        if (type == null) {
+            return null;
+        }
+        for (BuildingType.BuildStep step : type.buildSteps()) {
+            if (step.door()) {
+                return worldPos(building, step.x(), step.y(), step.z());
+            }
+        }
+        return null;
+    }
+
     private static void placeStreetLamp(ServerLevel level, Town town, int x, int z, boolean eastWest) {
-        int ox = eastWest ? 0 : 2;
-        int oz = eastWest ? 2 : 0;
-        int lx = x + ox;
-        int lz = z + oz;
+        int lx = x;
+        int lz = z;
         BlockPos probe = new BlockPos(lx, town.center.getY(), lz);
         if (!level.hasChunkAt(probe) || containsWorldPosAny(town, probe)) {
             return;
         }
-        int surface = surfaceY(level, lx, lz);
+        int surface = standY(level, lx, lz);
         BlockPos ground = new BlockPos(lx, surface - 1, lz);
         BlockPos post = new BlockPos(lx, surface, lz);
         BlockPos lamp = post.above();
@@ -753,12 +909,12 @@ public final class TownStructures {
         }
     }
 
-    private static void pavePathCell(ServerLevel level, Town town, int x, int z) {
+    private static void pavePathCell(ServerLevel level, Town town, int x, int z, boolean mainStreet) {
         BlockPos probe = new BlockPos(x, town.center.getY(), z);
         if (!level.hasChunkAt(probe)) {
             return;
         }
-        int surface = surfaceY(level, x, z);
+        int surface = standY(level, x, z);
         BlockPos stand = new BlockPos(x, surface, z);
         if (containsWorldPosAny(town, stand) || containsWorldPosAny(town, stand.below())) {
             return;
@@ -771,12 +927,13 @@ public final class TownStructures {
                 || below.is(Blocks.BARREL) || below.is(Blocks.CHEST)) {
             return;
         }
-        if (below.is(Blocks.DIRT_PATH) || below.is(Blocks.FARMLAND)) {
+        if (!mainStreet && (below.is(Blocks.DIRT_PATH) || below.is(Blocks.GRAVEL) || below.is(Blocks.FARMLAND))) {
             return;
         }
         if (below.is(Blocks.GRASS_BLOCK) || below.is(Blocks.DIRT) || below.is(Blocks.COARSE_DIRT)
-                || below.is(Blocks.PODZOL) || below.is(Blocks.ROOTED_DIRT) || below.is(Blocks.SAND)) {
-            level.setBlock(ground, Blocks.DIRT_PATH.defaultBlockState(), 2);
+                || below.is(Blocks.PODZOL) || below.is(Blocks.ROOTED_DIRT) || below.is(Blocks.SAND)
+                || below.is(Blocks.DIRT_PATH) || below.is(Blocks.GRAVEL)) {
+            level.setBlock(ground, (mainStreet ? Blocks.GRAVEL : Blocks.DIRT_PATH).defaultBlockState(), 2);
         }
         BlockState air = level.getBlockState(stand);
         if (!air.isAir() && (air.is(Blocks.SHORT_GRASS) || air.is(Blocks.TALL_GRASS)
@@ -804,7 +961,7 @@ public final class TownStructures {
         if (!level.hasChunkAt(new BlockPos(cx, town.center.getY(), cz))) {
             return;
         }
-        int surface = surfaceY(level, cx, cz);
+        int surface = standY(level, cx, cz);
         // Cobble rim flush with the plaza pavement; water sits one block lower so walkers stay dry.
         for (int dx = -1; dx <= 1; dx++) {
             for (int dz = -1; dz <= 1; dz++) {
@@ -854,7 +1011,7 @@ public final class TownStructures {
         if (!level.hasChunkAt(new BlockPos(x, town.center.getY(), z))) {
             return;
         }
-        int surface = surfaceY(level, x, z);
+        int surface = standY(level, x, z);
         BlockPos spot = new BlockPos(x, surface, z);
         if (containsWorldPosAny(town, spot) || containsWorldPosAny(town, spot.below())) {
             return;
@@ -885,7 +1042,7 @@ public final class TownStructures {
         if (!level.hasChunkAt(new BlockPos(x, town.center.getY(), z))) {
             return;
         }
-        int surface = surfaceY(level, x, z);
+        int surface = standY(level, x, z);
         BlockPos seat = new BlockPos(x, surface, z);
         if (containsWorldPosAny(town, seat) || containsWorldPosAny(town, seat.below())) {
             return;
@@ -913,18 +1070,23 @@ public final class TownStructures {
         if (town == null || town.center == null) {
             return;
         }
-        int cx = town.center.getX();
-        int cz = town.center.getZ();
-        // Small dirt-path gathering patch — not a stone-brick stadium disk.
-        for (int dx = -2; dx <= 2; dx++) {
-            for (int dz = -2; dz <= 2; dz++) {
-                if (dx * dx + dz * dz > 6) {
-                    continue;
-                }
-                pavePathCell(level, town, cx + dx, cz + dz);
+        int[] street = mainStreet(town);
+        BuildingInstance hall = town.townHall();
+        Direction out = hall == null ? Direction.SOUTH : doorFacing(hall.facing);
+        Direction along = out.getClockWise();
+        int cx = street[0];
+        int cz = street[1];
+        // Stone plaza on the main street in front of the hall, not a disk on the roof.
+        for (int alongStep = -3; alongStep <= 3; alongStep++) {
+            for (int side = -1; side <= 1; side++) {
+                int x = cx + along.getStepX() * alongStep + out.getStepX() * side;
+                int z = cz + along.getStepZ() * alongStep + out.getStepZ() * side;
+                pavePlazaCell(level, town, x, z);
             }
         }
-        placePlazaWell(level, town, cx, cz);
+        int wellX = cx + along.getStepX() * 5;
+        int wellZ = cz + along.getStepZ() * 5;
+        placePlazaWell(level, town, wellX, wellZ);
 
         // Four inward-facing oak stair benches around the plaza ring.
         placePlazaBench(level, town, cx, cz, -2, 0, Direction.EAST);
@@ -954,7 +1116,7 @@ public final class TownStructures {
             if (!level.hasChunkAt(new BlockPos(x, town.center.getY(), z))) {
                 continue;
             }
-            int surface = surfaceY(level, x, z);
+            int surface = standY(level, x, z);
             BlockPos base = new BlockPos(x, surface, z);
             BlockPos lamp = base.above();
             if (containsWorldPosAny(town, base) || containsWorldPosAny(town, lamp)) {
@@ -972,9 +1134,95 @@ public final class TownStructures {
     }
 
     public static void paveTownRoads(ServerLevel level, Town town) {
+        if (town == null || town.buildings.isEmpty()) {
+            return;
+        }
+        int[] street = mainStreet(town);
+        BuildingInstance hall = town.townHall();
+        Direction out = hall == null ? Direction.SOUTH : doorFacing(hall.facing);
+        Direction along = out.getClockWise();
+        int min = 0;
+        int max = 0;
+        for (BuildingInstance building : town.buildings.values()) {
+            BlockPos door = firstDoor(building);
+            if (door == null) {
+                continue;
+            }
+            int projected = along.getStepX() * (door.getX() - street[0])
+                    + along.getStepZ() * (door.getZ() - street[1]);
+            min = Math.min(min, projected - 2);
+            max = Math.max(max, projected + 2);
+        }
+        for (int step = min; step <= max; step++) {
+            for (int side = -1; side <= 1; side++) {
+                int x = street[0] + along.getStepX() * step + out.getStepX() * side;
+                int z = street[1] + along.getStepZ() * step + out.getStepZ() * side;
+                pavePathCell(level, town, x, z, true);
+            }
+            if (step % 7 == 0) {
+                int lx = street[0] + along.getStepX() * step + out.getOpposite().getStepX() * 3;
+                int lz = street[1] + along.getStepZ() * step + out.getOpposite().getStepZ() * 3;
+                placeStreetLamp(level, town, lx, lz, along.getStepX() != 0);
+                int tx = street[0] + along.getStepX() * step + out.getStepX() * 4;
+                int tz = street[1] + along.getStepZ() * step + out.getStepZ() * 4;
+                if (step % 14 == 0) {
+                    placeStreetTree(level, town, tx, tz);
+                } else if (step % 7 == 0) {
+                    placePlazaFlower(level, town, tx, tz);
+                }
+            }
+        }
         for (BuildingInstance building : town.buildings.values()) {
             if (building.status == BuildingStatus.COMPLETE) {
                 paveRoadToCenter(level, town, building);
+            }
+        }
+    }
+
+    private static void pavePlazaCell(ServerLevel level, Town town, int x, int z) {
+        BlockPos probe = new BlockPos(x, town.center.getY(), z);
+        if (!level.hasChunkAt(probe)) {
+            return;
+        }
+        int surface = standY(level, x, z);
+        BlockPos stand = new BlockPos(x, surface, z);
+        if (containsWorldPosAny(town, stand) || containsWorldPosAny(town, stand.below())) {
+            return;
+        }
+        BlockPos ground = stand.below();
+        BlockState below = level.getBlockState(ground);
+        if (below.isAir() || !below.getFluidState().isEmpty()) {
+            return;
+        }
+        level.setBlock(ground, Blocks.STONE_BRICKS.defaultBlockState(), 2);
+        BlockState air = level.getBlockState(stand);
+        if (!air.isAir() && (air.is(Blocks.SHORT_GRASS) || air.is(Blocks.TALL_GRASS)
+                || air.is(Blocks.FERN))) {
+            level.setBlock(stand, Blocks.AIR.defaultBlockState(), 2);
+        }
+    }
+
+    private static void placeStreetTree(ServerLevel level, Town town, int x, int z) {
+        if (!level.hasChunkAt(new BlockPos(x, town.center.getY(), z))) {
+            return;
+        }
+        int surface = standY(level, x, z);
+        BlockPos ground = new BlockPos(x, surface - 1, z);
+        if (containsWorldPosAny(town, ground) || !level.getBlockState(new BlockPos(x, surface, z)).isAir()) {
+            return;
+        }
+        BlockState below = level.getBlockState(ground);
+        if (below.isAir() || !below.getFluidState().isEmpty()) {
+            return;
+        }
+        level.setBlock(new BlockPos(x, surface, z), Blocks.OAK_LOG.defaultBlockState(), 2);
+        level.setBlock(new BlockPos(x, surface + 1, z), Blocks.OAK_LOG.defaultBlockState(), 2);
+        BlockPos canopy = new BlockPos(x, surface + 2, z);
+        level.setBlock(canopy, Blocks.OAK_LEAVES.defaultBlockState(), 2);
+        for (Direction direction : Direction.Plane.HORIZONTAL) {
+            BlockPos leaf = canopy.relative(direction);
+            if (level.getBlockState(leaf).isAir() && !containsWorldPosAny(town, leaf)) {
+                level.setBlock(leaf, Blocks.OAK_LEAVES.defaultBlockState(), 2);
             }
         }
     }
@@ -1072,6 +1320,7 @@ public final class TownStructures {
             applyPlacedTarget(level, targetFor(building, step));
         }
         clearDoorPorch(level, building);
+        refreshBuildingConnections(level, building);
         level.setBlockAndUpdate(building.corePos(),
                 CivitasRegistry.TOWN_CORE.get().defaultBlockState());
         building.placedSteps = building.totalSteps = type.buildSteps().size();
@@ -1135,6 +1384,7 @@ public final class TownStructures {
             level.setBlockAndUpdate(marker, Blocks.AIR.defaultBlockState());
         }
         TownStorage.ensureContainers(level, null, building);
+        refreshBuildingConnections(level, building);
     }
 
     public static void removeConstructionMarker(ServerLevel level, BuildingInstance building) {
@@ -1303,7 +1553,7 @@ public final class TownStructures {
             if (!level.hasChunkAt(post)) {
                 return;
             }
-            int surface = surfaceY(level, post.getX(), post.getZ());
+            int surface = standY(level, post.getX(), post.getZ());
             BlockPos base = new BlockPos(post.getX(), surface, post.getZ());
             BlockPos pot = base.above();
             if (containsWorldPosAny(town, base) || containsWorldPosAny(town, pot)) {
@@ -1345,7 +1595,7 @@ public final class TownStructures {
                 if (!level.hasChunkAt(new BlockPos(x, hut.originY, z))) {
                     continue;
                 }
-                int surface = surfaceY(level, x, z);
+                int surface = standY(level, x, z);
                 BlockPos pos = new BlockPos(x, surface + h, z);
                 if (containsWorldPosAny(town, pos) || containsWorldPosAny(town, pos.below())) {
                     continue;
@@ -1384,7 +1634,7 @@ public final class TownStructures {
                 if (!level.hasChunkAt(new BlockPos(x, warehouse.originY, z))) {
                     continue;
                 }
-                int surface = surfaceY(level, x, z);
+                int surface = standY(level, x, z);
                 BlockPos pos = new BlockPos(x, surface + h, z);
                 if (containsWorldPosAny(town, pos) || containsWorldPosAny(town, pos.below())) {
                     continue;
@@ -1412,7 +1662,7 @@ public final class TownStructures {
         if (!level.hasChunkAt(new BlockPos(x, farm.originY, z))) {
             return;
         }
-        int surface = surfaceY(level, x, z);
+        int surface = standY(level, x, z);
         BlockPos post = new BlockPos(x, surface, z);
         BlockPos head = post.above();
         if (containsWorldPosAny(town, post) || containsWorldPosAny(town, head)) {
@@ -1455,7 +1705,7 @@ public final class TownStructures {
                 if (!level.hasChunkAt(new BlockPos(x, market.originY, z))) {
                     continue;
                 }
-                int surface = surfaceY(level, x, z);
+                int surface = standY(level, x, z);
                 BlockPos pos = new BlockPos(x, surface + h, z);
                 if (containsWorldPosAny(town, pos) || containsWorldPosAny(town, pos.below())) {
                     continue;
@@ -1496,7 +1746,7 @@ public final class TownStructures {
                 if (!level.hasChunkAt(new BlockPos(x, mine.originY, z))) {
                     continue;
                 }
-                int surface = surfaceY(level, x, z);
+                int surface = standY(level, x, z);
                 BlockPos pos = new BlockPos(x, surface + h, z);
                 if (containsWorldPosAny(town, pos) || containsWorldPosAny(town, pos.below())) {
                     continue;
@@ -1525,7 +1775,7 @@ public final class TownStructures {
         Direction front = doorFacing(mine.facing).getOpposite();
         int cx = mine.originX + size[0] / 2 + front.getStepX() * (size[0] / 2 + 3);
         int cz = mine.originZ + size[1] / 2 + front.getStepZ() * (size[1] / 2 + 3);
-        int surface = surfaceY(level, cx, cz);
+        int surface = standY(level, cx, cz);
         RandomSource random = level.getRandom();
         for (int dx = -3; dx <= 3; dx++) {
             for (int dz = -3; dz <= 3; dz++) {
@@ -1586,7 +1836,7 @@ public final class TownStructures {
         Direction front = doorFacing(mine.facing).getOpposite();
         int cx = mine.originX + size[0] / 2 + front.getStepX() * (size[0] / 2 + 3);
         int cz = mine.originZ + size[1] / 2 + front.getStepZ() * (size[1] / 2 + 3);
-        int surface = surfaceY(level, cx, cz);
+        int surface = standY(level, cx, cz);
         RandomSource random = level.getRandom();
         int placed = 0;
         for (int attempt = 0; attempt < amount * 8 && placed < amount; attempt++) {
@@ -1630,7 +1880,7 @@ public final class TownStructures {
             if (!level.hasChunkAt(new BlockPos(x, camp.originY, z))) {
                 continue;
             }
-            int surface = surfaceY(level, x, z);
+            int surface = standY(level, x, z);
             for (int h = 0; h < 2; h++) {
                 for (int w = 0; w < 2; w++) {
                     BlockPos pos = new BlockPos(

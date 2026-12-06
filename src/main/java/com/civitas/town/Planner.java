@@ -35,13 +35,14 @@ public final class Planner {
                 if (!level.hasChunkAt(new BlockPos(cx, town.center.getY(), cz))) {
                     continue;
                 }
-                int facing = facingTowards(town, cx, cz);
+                int facing = facingStreet(town, cx, cz, type);
                 for (int turn = 0; turn < 4; turn++) {
                     int useFacing = (facing + turn) & 3;
                     int[] size = type.rotateSize(useFacing);
                     int originX = cx - size[0] / 2;
                     int originZ = cz - size[1] / 2;
-                    int originY = TownStructures.groundY(level, cx, cz);
+                    int originY = TownStructures.resolveFloorY(level, type, originX, originZ, useFacing,
+                            TownStructures.groundY(level, cx, cz));
                     if (!TownStructures.insideTerritory(town, type, originX, originZ, useFacing)) {
                         continue;
                     }
@@ -65,10 +66,15 @@ public final class Planner {
                     }
                     if (!TownStructures.flatEnough(level, type, originX, originY, originZ, useFacing,
                             rules.flatnessTolerance())) {
-                        // Gentle outer slopes: carve a local pad, then re-check.
                         int graded = TownStructures.gradeBuildingPad(level, type, originX, originY, originZ, useFacing);
+                        if (graded < 0) {
+                            continue;
+                        }
                         if (graded > 0) {
-                            originY = TownStructures.groundY(level, cx, cz);
+                            int again = TownStructures.groundY(level, cx, cz);
+                            if (again > originY) {
+                                originY = again;
+                            }
                         }
                         if (!TownStructures.flatEnough(level, type, originX, originY, originZ, useFacing,
                                 rules.flatnessTolerance())) {
@@ -78,13 +84,7 @@ public final class Planner {
                     if (!TownStructures.siteUsable(level, town, type, originX, originY, originZ, useFacing)) {
                         continue;
                     }
-                    double score = distance;
-                    if (type.storage()) {
-                        score += Math.abs(distance - 10) * 0.7D;
-                    }
-                    if (type.housing() > 0) {
-                        score += Math.abs(distance - 14) * 0.4D;
-                    }
+                    double score = zoneScore(town, type, cx, cz, distance);
                     BuildingInstance anchor = type.storage() ? town.townHall()
                             : type.foodSource() ? town.warehouse() : town.townHall();
                     if (anchor != null) {
@@ -106,13 +106,35 @@ public final class Planner {
         return proposal;
     }
 
-    private static int facingTowards(Town town, int x, int z) {
-        int dx = town.center.getX() - x;
-        int dz = town.center.getZ() - z;
-        if (Math.abs(dx) >= Math.abs(dz)) {
-            return dx >= 0 ? 1 : 3;
+    /** Doors face the east-west main street in front of the hall. */
+    private static int facingStreet(Town town, int x, int z, BuildingType type) {
+        int[] street = TownStructures.mainStreet(town);
+        String kind = type.kind();
+        if ("mine".equals(kind) || "lumber_camp".equals(kind)) {
+            return z <= town.center.getZ() ? 0 : 2;
         }
-        return dz >= 0 ? 0 : 2;
+        return z >= street[1] ? 2 : 0;
+    }
+
+    private static double zoneScore(Town town, BuildingType type, int x, int z, int distance) {
+        int[] street = TownStructures.mainStreet(town);
+        String kind = type.kind();
+        double score = Math.abs(z - street[1]);
+        if (type.housing() > 0 || "housing".equals(type.category()) || "lodging".equals(type.category())) {
+            // Row of houses on the far side of the street.
+            score += Math.abs(z - (street[1] + 8)) * 0.8D;
+            score += Math.abs(x - town.center.getX()) * 0.05D;
+        } else if (type.storage() || "market".equals(kind) || "town_hall".equals(kind)) {
+            score += distance * 0.4D;
+        } else if (type.foodSource() || "farm".equals(kind)) {
+            score += Math.abs(distance - 28) * 0.3D;
+        } else if ("mine".equals(kind) || "lumber_camp".equals(kind)) {
+            // Noisy work stays north of the hall, away from the house row.
+            score += z < town.center.getZ() ? distance * 0.15D : 40.0D + distance;
+        } else {
+            score += distance * 0.2D;
+        }
+        return score;
     }
 
     private record Candidate(int x, int y, int z, int facing, double score) {

@@ -99,6 +99,8 @@ public final class CitizenGoal extends Goal {
     private java.util.UUID supplyRequestId;
     /** Haul drop goes to specialist workplace instead of warehouse. */
     private boolean supplyDeliverToWorkplace;
+    /** Prevents tool-forage from calling ensureTool again. */
+    private boolean resolvingTool;
 
     public CitizenGoal(CitizenEntity citizen) {
         this.citizen = citizen;
@@ -1260,12 +1262,21 @@ public final class CitizenGoal extends Goal {
         if (spec == null) {
             return false;
         }
-        if (spec.tool() == MaterialGatherer.ToolNeed.AXE) {
-            ensureTool(level, town, CitizenTools.Kind.AXE);
-        } else if (spec.tool() == MaterialGatherer.ToolNeed.PICKAXE) {
-            ensureTool(level, town, CitizenTools.Kind.PICKAXE);
-        } else if (spec.tool() == MaterialGatherer.ToolNeed.SHOVEL) {
-            // Shovel optional — dig with hand if needed.
+        if (!resolvingTool && spec.tool() != MaterialGatherer.ToolNeed.NONE
+                && spec.tool() != MaterialGatherer.ToolNeed.SHOVEL) {
+            CitizenTools.Kind kind = spec.tool() == MaterialGatherer.ToolNeed.AXE
+                    ? CitizenTools.Kind.AXE : CitizenTools.Kind.PICKAXE;
+            if (!CitizenTools.holdingTool(citizen, kind)) {
+                resolvingTool = true;
+                try {
+                    ensureTool(level, town, kind);
+                } finally {
+                    resolvingTool = false;
+                }
+                if (isMoving()) {
+                    return true;
+                }
+            }
         }
         BlockPos origin = site != null ? site.corePos()
                 : (town.center != null ? town.center : citizen.blockPosition());
