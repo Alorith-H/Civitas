@@ -4,7 +4,11 @@
   "category": "production",
   "priority": 75,
   "max_level": 3,
-  "size": [7, 7, 7],
+  "size": [
+    7,
+    7,
+    7
+  ],
   "palette": {
     "A": "minecraft:cobblestone",
     "L": "minecraft:oak_log",
@@ -17,16 +21,73 @@
     "F": "minecraft:oak_fence",
     "H": "minecraft:lantern",
     "M": "minecraft:campfire",
-    "C": "civitas:town_core"
+    "C": "civitas:town_core",
+    "N": "minecraft:smoker"
   },
   "layers": [
-    ["AAAAAAA","ABBBBBA","ABBBBBA","ABBCBBA","ABBBBBA","ABBBBBA","AAAAAAA"],
-    ["LLLLLLL","LU...UL","L.....L","L..K..L","L.....L","L.....L","LLLOLLL"],
-    ["LBBBBBL","B..H..B","BP...PB","B.....B","BP...PB","B.....B","LFP.PFL"],
-    ["SSSSSSS","LBBBBBL","BBBBBBB","BBBBBBB","BBBBBBB","LBBBBBL","SSSSSSS"],
-    [".......","SSSSSSS","LBBBBBL","BBBBBBB","LBBBBBL","SSSSSSS","......."],
-    [".......",".......",".SSSSS.",".LBABL.",".SSSSS.",".......","......."],
-    [".......",".......",".......","...M...",".......",".......","......."]
+    [
+      "AAAAAAA",
+      "ABBBBBA",
+      "ABBBBBA",
+      "ABBCBBA",
+      "ABBBBBA",
+      "ABBBBBA",
+      "AAAAAAA"
+    ],
+    [
+      "LLLLLLL",
+      "LU...UL",
+      "L.N...L",
+      "L..K..L",
+      "L.....L",
+      "L.....L",
+      "LLLOLLL"
+    ],
+    [
+      "LBBBBBL",
+      "B..H..B",
+      "BP...PB",
+      "B.....B",
+      "BP...PB",
+      "B.....B",
+      "LFP.PFL"
+    ],
+    [
+      "SSSSSSS",
+      "LBBBBBL",
+      "BBBBBBB",
+      "BBBBBBB",
+      "BBBBBBB",
+      "LBBBBBL",
+      "SSSSSSS"
+    ],
+    [
+      ".......",
+      "SSSSSSS",
+      "LBBBBBL",
+      "BBBBBBB",
+      "LBBBBBL",
+      "SSSSSSS",
+      "......."
+    ],
+    [
+      ".......",
+      ".......",
+      ".SSSSS.",
+      ".LBABL.",
+      ".SSSSS.",
+      ".......",
+      "......."
+    ],
+    [
+      ".......",
+      ".......",
+      ".......",
+      "...M...",
+      ".......",
+      ".......",
+      "......."
+    ]
   ],
   "materials": {
     "minecraft:cobblestone": 26,
@@ -39,11 +100,16 @@
     "minecraft:crafting_table": 1,
     "minecraft:oak_fence": 2,
     "minecraft:lantern": 1,
-    "minecraft:campfire": 1
+    "minecraft:campfire": 1,
+    "minecraft:smoker": 1
   },
   "housing": 0,
   "storage": false,
   "food_source": false,
-  "jobs": {"civitas:lumberjack": 2},
-  "job_bonus_per_level": {"civitas:lumberjack": 1}
+  "jobs": {
+    "civitas:lumberjack": 2
+  },
+  "job_bonus_per_level": {
+    "civitas:lumberjack": 1
+  }
 }
