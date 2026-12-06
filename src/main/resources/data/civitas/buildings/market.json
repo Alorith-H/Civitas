@@ -1,10 +1,14 @@
 {
   "name": "市场",
-  "description": "白桦市集小屋。两侧木桶放真实商品，中间通道可走。人字坡屋顶带烟囱，南门与地面齐平。",
+  "description": "白桦市集小屋。两侧木桶放真实商品，中间通道可走。人字坡屋顶带烟囱，南门与地面齐平。 过道铺红地毯。",
   "category": "commercial",
   "priority": 82,
   "max_level": 3,
-  "size": [9, 7, 9],
+  "size": [
+    9,
+    7,
+    9
+  ],
   "palette": {
     "A": "minecraft:cobblestone",
     "L": "minecraft:birch_log",
@@ -15,7 +19,8 @@
     "U": "minecraft:barrel",
     "H": "minecraft:lantern",
     "M": "minecraft:campfire",
-    "C": "civitas:town_core"
+    "C": "civitas:town_core",
+    "R": "minecraft:red_carpet"
   },
   "layers": [
     [
@@ -32,11 +37,11 @@
     [
       "LBBBBBBBL",
       "BUU...UUB",
-      "B.......B",
-      "B.......B",
-      "BU..H..UB",
-      "B.......B",
-      "B.......B",
+      "B..RRR..B",
+      "B..RRR..B",
+      "BU.RHR.UB",
+      "B..RRR..B",
+      "B..RRR..B",
       "B.......B",
       "LBBBOBBBL"
     ],
@@ -105,7 +110,8 @@
     "minecraft:birch_door": 1,
     "minecraft:barrel": 6,
     "minecraft:lantern": 1,
-    "minecraft:campfire": 1
+    "minecraft:campfire": 1,
+    "minecraft:red_carpet": 12
   },
   "housing": 0,
   "storage": false,
