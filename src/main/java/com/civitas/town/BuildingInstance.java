@@ -38,6 +38,11 @@ public final class BuildingInstance {
     public boolean landPaid;
     /** Primary owner citizen UUID when land was bought; null for municipal. */
     public UUID ownerId;
+    /**
+     * MineColonies-style work-order claim: the citizen currently assigned to
+     * build/upgrade this site. Other builders skip claimed sites.
+     */
+    public UUID workClaimCitizen;
 
     /** District this building belongs to (city evolution). */
     public UUID districtId;
@@ -180,6 +185,9 @@ public final class BuildingInstance {
         if (ownerId != null) {
             tag.putUUID("ownerId", ownerId);
         }
+        if (workClaimCitizen != null) {
+            tag.putUUID("workClaim", workClaimCitizen);
+        }
         if (districtId != null) {
             tag.putUUID("districtId", districtId);
         }
@@ -225,6 +233,7 @@ public final class BuildingInstance {
         building.containersReady = tag.getBoolean("containersReady");
         building.landPaid = tag.getBoolean("landPaid");
         building.ownerId = tag.contains("ownerId") ? tag.getUUID("ownerId") : null;
+        building.workClaimCitizen = tag.contains("workClaim") ? tag.getUUID("workClaim") : null;
         building.districtId = tag.contains("districtId") ? tag.getUUID("districtId") : null;
         building.builtEra = Era.parse(tag.getString("builtEra"));
         building.blueprintVersion = tag.contains("blueprintVersion") ? tag.getInt("blueprintVersion") : 1;

@@ -529,6 +529,8 @@ public final class CitizenGoal extends Goal {
             decisionCooldown = 80;
             return false;
         }
+        // MineColonies work-order claim: one primary builder per site.
+        site.workClaimCitizen = citizen.getUUID();
         if (site.status == BuildingStatus.AWAITING_MATERIALS || site.status == BuildingStatus.PLANNED) {
             Map<String, Integer> missing = TownManager.missingMaterials(level, town,
                     site.type() == null ? Map.of() : site.type().buildMaterials());
@@ -566,7 +568,7 @@ public final class CitizenGoal extends Goal {
             if (!fromBackpack.isEmpty()) {
                 citizen.setMainHandItem(fromBackpack);
             } else if (TownStorage.countWarehouse(level, town, itemId) > 0) {
-                // Walk to the actual warehouse barrels and take exactly one block's material.
+                // Walk to warehouse; batch-fetch same material (MineColonies builder chest cadence).
                 BuildingInstance warehouse = town.warehouse();
                 if (warehouse == null || !startTravel(level, warehouse.corePos(), State.MOVING_BUILD_FETCH)) {
                     citizen.setActivity("没有可用仓库领取建材");
@@ -575,7 +577,7 @@ public final class CitizenGoal extends Goal {
                 }
                 pendingBuildItem = itemId;
                 targetBuilding = site;
-                citizen.setActivity("去仓库领取 " + shortName(itemId));
+                citizen.setActivity("去仓库批量领取 " + shortName(itemId));
                 return true;
             } else if (startGather(level, town, itemId, site)) {
                 return true;
@@ -620,31 +622,101 @@ public final class CitizenGoal extends Goal {
     }
 
     private BuildingInstance pickConstruction(Town town) {
+        // MineColonies-style work-order priority + claim: hut first, then own claim, skip foreign claims.
         BuildingInstance best = null;
+        int bestScore = Integer.MIN_VALUE;
+        java.util.UUID self = citizen.getUUID();
         for (BuildingInstance building : town.buildingList()) {
-            if (building.status == BuildingStatus.CONSTRUCTION
-                    || building.status == BuildingStatus.UNDER_CONSTRUCTION
-                    || building.status == BuildingStatus.UPGRADING
-                    || building.status == BuildingStatus.UNDER_RENOVATION) {
-                if (best == null || building.createdTick < best.createdTick) {
-                    best = building;
-                }
+            if (building.status != BuildingStatus.CONSTRUCTION
+                    && building.status != BuildingStatus.UNDER_CONSTRUCTION
+                    && building.status != BuildingStatus.UPGRADING
+                    && building.status != BuildingStatus.UNDER_RENOVATION
+                    && building.status != BuildingStatus.AWAITING_MATERIALS
+                    && building.status != BuildingStatus.PLANNED) {
+                continue;
             }
-        }
-        if (best == null) {
-            for (BuildingInstance building : town.buildingList()) {
-                if (building.status == BuildingStatus.AWAITING_MATERIALS
-                        || building.status == BuildingStatus.PLANNED) {
-                    return building;
-                }
+            if (building.workClaimCitizen != null && !building.workClaimCitizen.equals(self)
+                    && claimHolderAlive(town, building.workClaimCitizen)) {
+                continue;
+            }
+            int score = constructionPriority(building, self);
+            if (best == null || score > bestScore
+                    || (score == bestScore && building.createdTick < best.createdTick)) {
+                best = building;
+                bestScore = score;
             }
         }
         return best;
     }
 
+    private static boolean claimHolderAlive(Town town, java.util.UUID claimId) {
+        if (claimId == null || town == null) {
+            return false;
+        }
+        for (var record : town.citizens.values()) {
+            if (claimId.equals(record.entityId) && record.alive) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Count how many consecutive upcoming place steps need the same item (capped). */
+    private static int upcomingSameMaterialCount(BuildingInstance site, String itemId, int cap) {
+        if (site == null || itemId == null || itemId.isBlank() || cap <= 1) {
+            return 1;
+        }
+        BuildingType type = site.type();
+        if (type == null) {
+            return 1;
+        }
+        List<BuildingType.BuildStep> steps = type.buildSteps();
+        int start = Math.max(0, site.placedSteps);
+        int count = 0;
+        for (int i = start; i < steps.size() && count < cap; i++) {
+            String need = steps.get(i).requiredItem();
+            if (need == null || !itemId.equals(need)) {
+                break;
+            }
+            count++;
+        }
+        return Math.max(1, count);
+    }
+
+    private static int constructionPriority(BuildingInstance building, java.util.UUID self) {
+        String path = building.typeId == null ? "" : building.typeId.getPath();
+        int score = 0;
+        if ("builder_hut".equals(path)) {
+            score += 1000;
+        } else if ("warehouse".equals(path)) {
+            score += 800;
+        } else if ("town_hall".equals(path)) {
+            score += 600;
+        }
+        if (building.status == BuildingStatus.CONSTRUCTION
+                || building.status == BuildingStatus.UNDER_CONSTRUCTION) {
+            score += 50;
+        } else if (building.status == BuildingStatus.UPGRADING
+                || building.status == BuildingStatus.UNDER_RENOVATION) {
+            score += 40;
+        } else if (building.status == BuildingStatus.AWAITING_MATERIALS
+                || building.status == BuildingStatus.PLANNED) {
+            score += 20;
+        }
+        if (self != null && self.equals(building.workClaimCitizen)) {
+            score += 200;
+        }
+        return score;
+    }
+
     private boolean chooseHaul(ServerLevel level, Town town) {
         BuildingInstance warehouse = town.warehouse();
         if (warehouse == null) {
+            // Hall-only start: hall is storage. Still allow forage for builder requests.
+            String shortage = firstConstructionShortage(level, town);
+            if (shortage != null && startGather(level, town, shortage, null)) {
+                return true;
+            }
             citizen.setActivity("没有可用仓库");
             decisionCooldown = 80;
             return false;
@@ -655,9 +727,20 @@ public final class CitizenGoal extends Goal {
                 return true;
             }
         }
+        // MineColonies courier role: supply shortages posted by construction sites.
+        String shortage = firstConstructionShortage(level, town);
+        if (shortage != null && TownStorage.countWarehouse(level, town, shortage) <= 0) {
+            if (startGather(level, town, shortage, warehouse)) {
+                return true;
+            }
+        }
         BuildingInstance source = pickHaulSource(level, town);
         if (source == null) {
-            citizen.setActivity("仓库暂无待运货物");
+            if (shortage != null) {
+                citizen.setActivity("补货请求：" + shortName(shortage) + "（野外暂无）");
+            } else {
+                citizen.setActivity("仓库暂无待运货物");
+            }
             decisionCooldown = 80;
             return false;
         }
@@ -667,6 +750,25 @@ public final class CitizenGoal extends Goal {
             return true;
         }
         return false;
+    }
+
+    /** First missing item across active/planned construction (request-board lite). */
+    private String firstConstructionShortage(ServerLevel level, Town town) {
+        BuildingInstance site = pickConstruction(town);
+        if (site == null || site.type() == null) {
+            return null;
+        }
+        Map<String, Integer> missing = TownManager.missingMaterials(level, town, site.type().buildMaterials());
+        if (missing.isEmpty()) {
+            TownStructures.BuildTarget next = TownStructures.currentBuildTarget(site);
+            if (next != null && next.itemId() != null && !next.itemId().isBlank()
+                    && TownStorage.countWarehouse(level, town, next.itemId()) <= 0
+                    && citizen.countItem(next.itemId()) <= 0) {
+                return next.itemId();
+            }
+            return null;
+        }
+        return missing.keySet().iterator().next();
     }
 
     private BuildingInstance pickHaulSource(ServerLevel level, Town town) {
@@ -1185,8 +1287,9 @@ public final class CitizenGoal extends Goal {
                     state = State.IDLE;
                     return;
                 }
+                int batch = upcomingSameMaterialCount(targetBuilding, pendingBuildItem, 8);
                 ItemStack taken = TownStorage.extract(TownStorage.warehouseContainers(level, town),
-                        pendingBuildItem, 1);
+                        pendingBuildItem, batch);
                 if (taken.isEmpty()) {
                     citizen.setActivity("仓库材料被取空，改为野外采集");
                     String need = pendingBuildItem;
@@ -1198,8 +1301,18 @@ public final class CitizenGoal extends Goal {
                     decisionCooldown = 60;
                     return;
                 }
-                citizen.setMainHandItem(taken);
-                citizen.setActivity("从仓库取出 " + shortName(pendingBuildItem));
+                // One in hand for the next place; surplus stays in backpack for follow-up steps.
+                ItemStack hand = taken.copyWithCount(1);
+                if (taken.getCount() > 1) {
+                    ItemStack surplus = taken.copyWithCount(taken.getCount() - 1);
+                    ItemStack leftover = citizen.addItem(surplus);
+                    if (!leftover.isEmpty()) {
+                        TownStorage.insert(TownStorage.warehouseContainers(level, town), leftover);
+                    }
+                }
+                citizen.setMainHandItem(hand);
+                citizen.setActivity("从仓库取出 " + shortName(pendingBuildItem)
+                        + " ×" + taken.getCount());
                 pendingBuildItem = null;
                 state = State.IDLE;
                 decisionCooldown = 0;

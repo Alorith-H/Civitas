@@ -39,20 +39,29 @@ public final class CivitasDataListeners {
         @Override
         protected void load(Map<ResourceLocation, JsonElement> objects) {
             Map<ResourceLocation, BuildingType> loaded = new LinkedHashMap<>();
+            int failed = 0;
             for (Map.Entry<ResourceLocation, JsonElement> entry : objects.entrySet()) {
                 ResourceLocation id = ResourceLocation.fromNamespaceAndPath("civitas", entry.getKey().getPath());
                 try {
                     if (!entry.getValue().isJsonObject()) {
                         Civitas.LOGGER.error("Skipping building {}: root is not a JSON object", id);
+                        failed++;
                         continue;
                     }
                     JsonObject json = entry.getValue().getAsJsonObject();
+                    // BuildingType.parse runs BlueprintValidator (hard fail + soft warnings).
                     loaded.put(id, BuildingType.parse(id, json));
                 } catch (Exception ex) {
+                    failed++;
                     Civitas.LOGGER.error("Failed to load building {}: {}", id, ex.toString());
                 }
             }
             CivitasData.setBuildings(loaded);
+            Civitas.LOGGER.info(
+                    "Civitas blueprints: {} loaded, {} rejected by BlueprintValidator. "
+                            + "Auto-checks: size/rows/width, palette, doors, windows, lighting, "
+                            + "interior path, stairs, roof, entrance blockage, era materials, upgrade plot.",
+                    loaded.size(), failed);
         }
     }
 

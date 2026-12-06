@@ -18,8 +18,16 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Structural and design checks for every building blueprint. Errors reject the
- * datapack entry; warnings are logged but still load.
+ * Automatic checks for every building blueprint loaded from datapacks.
+ * <p>
+ * Hard errors (reject load): layer/size match, palette chars, missing door,
+ * door sealed outside, functional blocks on the doorstep.
+ * Soft warnings (load + log): missing/sealed windows, weak lighting, weak
+ * interior path, missing stairs to upper floor, thin roof, era-inappropriate
+ * materials, missing upgrade-plot fence.
+ * <p>
+ * Invoked from {@link BuildingType#parse} so every datapack blueprint —
+ * including future ones — is checked automatically on load.
  */
 public final class BlueprintValidator {
     public record Report(List<String> errors, List<String> warnings) {
@@ -42,6 +50,8 @@ public final class BlueprintValidator {
         checkDimensions(type, errors);
         checkPaletteChars(type, errors);
         checkDoorAndEntrance(type, errors, warnings);
+        checkWindows(type, warnings);
+        checkLighting(type, warnings);
         checkInteriorPath(type, warnings);
         checkStairs(type, warnings);
         checkRoof(type, warnings);
@@ -136,22 +146,54 @@ public final class BlueprintValidator {
             if (!openIn) {
                 warnings.add("door at " + x + "," + y + "," + z + " may lack interior clearance");
             }
-            // Window sealed check: glass with solids on both interior normals.
-            for (int wy = 1; wy < Math.min(type.sizeY(), 4); wy++) {
-                for (int wz = 0; wz < type.sizeZ(); wz++) {
-                    for (int wx = 0; wx < type.sizeX(); wx++) {
-                        BlockState st = stateAt(type, wx, wy, wz);
-                        if (!isGlass(st)) {
-                            continue;
-                        }
-                        boolean sideOpen = isPassable(type, wx + 1, wy, wz) || isPassable(type, wx - 1, wy, wz)
-                                || isPassable(type, wx, wy, wz + 1) || isPassable(type, wx, wy, wz - 1);
-                        if (!sideOpen) {
-                            warnings.add("window sealed at " + wx + "," + wy + "," + wz);
+        }
+    }
+
+    private static void checkWindows(BuildingType type, List<String> warnings) {
+        int glass = 0;
+        int sealed = 0;
+        for (int y = 1; y < Math.min(type.sizeY(), 5); y++) {
+            for (int z = 0; z < type.sizeZ(); z++) {
+                for (int x = 0; x < type.sizeX(); x++) {
+                    BlockState st = stateAt(type, x, y, z);
+                    if (!isGlass(st)) {
+                        continue;
+                    }
+                    glass++;
+                    boolean sideOpen = isPassable(type, x + 1, y, z) || isPassable(type, x - 1, y, z)
+                            || isPassable(type, x, y, z + 1) || isPassable(type, x, y, z - 1);
+                    if (!sideOpen) {
+                        sealed++;
+                        if (sealed <= 4) {
+                            warnings.add("window sealed at " + x + "," + y + "," + z);
                         }
                     }
                 }
             }
+        }
+        if (glass == 0 && type.sizeX() >= 5 && type.sizeZ() >= 5 && type.sizeY() >= 3) {
+            warnings.add("no windows (glass/pane) on enclosed building");
+        }
+    }
+
+    private static void checkLighting(BuildingType type, List<String> warnings) {
+        int lights = 0;
+        for (int y = 0; y < type.sizeY(); y++) {
+            for (int z = 0; z < type.sizeZ(); z++) {
+                for (int x = 0; x < type.sizeX(); x++) {
+                    BlockState st = stateAt(type, x, y, z);
+                    Block b = st.getBlock();
+                    if (b == Blocks.TORCH || b == Blocks.WALL_TORCH || b == Blocks.LANTERN
+                            || b == Blocks.SOUL_LANTERN || b == Blocks.CAMPFIRE
+                            || b == Blocks.SOUL_CAMPFIRE || b == Blocks.GLOWSTONE
+                            || b == Blocks.SHROOMLIGHT || b == Blocks.SEA_LANTERN) {
+                        lights++;
+                    }
+                }
+            }
+        }
+        if (lights == 0 && type.sizeX() * type.sizeZ() >= 16 && type.sizeY() >= 3) {
+            warnings.add("no interior lighting (torch/lantern/campfire)");
         }
     }
 

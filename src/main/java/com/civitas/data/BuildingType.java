@@ -226,6 +226,7 @@ public final class BuildingType {
                 materials, jobs, housing, priority, storage, foodSource,
                 maxLevel, Collections.unmodifiableMap(jobBonus), housingPerLevel, lodging,
                 era, blueprintVersion, historicalValue);
+        // Every blueprint — including future datapack additions — must pass hard checks.
         BlueprintValidator.Report report = BlueprintValidator.validate(id, type);
         if (!report.ok()) {
             throw new IllegalArgumentException("blueprint validation failed: " + report.errors());

@@ -1299,6 +1299,7 @@ public final class TownManager {
             return;
         }
         building.status = BuildingStatus.COMPLETE;
+        building.workClaimCitizen = null;
         building.builtEra = com.civitas.city.EraManager.getEra(town);
         if (building.type() != null) {
             building.blueprintVersion = building.type().blueprintVersion();
