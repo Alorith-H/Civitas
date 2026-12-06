@@ -48,10 +48,12 @@ public final class CitizenSkins {
         int skin = SKIN_TONES[random.nextInt(SKIN_TONES.length)];
         int skinShade = darken(skin, 0.82F);
         int hair = HAIR_COLORS[random.nextInt(HAIR_COLORS.length)];
-        int shirt = SHIRT_COLORS[random.nextInt(SHIRT_COLORS.length)];
+        int accent = jobAccent(jobId);
+        // Shirt leans on the job color so roles read at a glance; UUID still adds variety.
+        int shirtBase = SHIRT_COLORS[random.nextInt(SHIRT_COLORS.length)];
+        int shirt = blend(shirtBase, accent, 0.55F);
         int pants = PANTS_COLORS[random.nextInt(PANTS_COLORS.length)];
         int shoes = darken(pants, 0.55F);
-        int accent = jobAccent(jobId);
         int eye = 0xFF243447;
         int white = 0xFFF5F5F5;
 
@@ -175,6 +177,21 @@ public final class CitizenSkins {
         hash ^= hash >>> 27;
         hash *= 0x94D049BB133111EBL;
         return hash ^ (hash >>> 31);
+    }
+
+    private static int blend(int a, int b, float towardB) {
+        float t = Math.max(0.0F, Math.min(1.0F, towardB));
+        int aa = (a >>> 24) & 0xFF;
+        int ar = (a >> 16) & 0xFF;
+        int ag = (a >> 8) & 0xFF;
+        int ab = a & 0xFF;
+        int br = (b >> 16) & 0xFF;
+        int bg = (b >> 8) & 0xFF;
+        int bb = b & 0xFF;
+        int r = Math.round(ar + (br - ar) * t);
+        int g = Math.round(ag + (bg - ag) * t);
+        int bl = Math.round(ab + (bb - ab) * t);
+        return (aa << 24) | (r << 16) | (g << 8) | bl;
     }
 
     private static int darken(int color, float factor) {

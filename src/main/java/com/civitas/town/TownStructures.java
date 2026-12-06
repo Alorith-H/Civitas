@@ -1192,6 +1192,47 @@ public final class TownStructures {
         };
     }
 
+    /** Cobble and plank scrap pile beside the builder hut. */
+    public static void decorateBuilderYard(ServerLevel level, Town town, BuildingInstance hut) {
+        BuildingType type = hut.type();
+        if (type == null) {
+            return;
+        }
+        int[] size = type.rotateSize(hut.facing);
+        Direction side = doorFacing(hut.facing).getCounterClockWise();
+        int baseX = hut.originX + size[0] / 2 + side.getStepX() * (size[0] / 2 + 2);
+        int baseZ = hut.originZ + size[1] / 2 + side.getStepZ() * (size[1] / 2 + 2);
+        BlockState[] stack = {
+                Blocks.COBBLESTONE.defaultBlockState(),
+                Blocks.OAK_PLANKS.defaultBlockState(),
+                Blocks.COBBLESTONE.defaultBlockState(),
+                Blocks.OAK_STAIRS.defaultBlockState()
+                        .setValue(StairBlock.FACING, doorFacing(hut.facing))
+                        .setValue(StairBlock.HALF, Half.BOTTOM)
+        };
+        int i = 0;
+        for (int w = 0; w < 2; w++) {
+            for (int h = 0; h < 2 && i < stack.length; h++) {
+                int x = baseX + side.getClockWise().getStepX() * w;
+                int z = baseZ + side.getClockWise().getStepZ() * w;
+                if (!level.hasChunkAt(new BlockPos(x, hut.originY, z))) {
+                    continue;
+                }
+                int surface = surfaceY(level, x, z);
+                BlockPos pos = new BlockPos(x, surface + h, z);
+                if (containsWorldPosAny(town, pos) || containsWorldPosAny(town, pos.below())) {
+                    continue;
+                }
+                BlockState existing = level.getBlockState(pos);
+                if (!existing.isAir() && !existing.canBeReplaced()
+                        && !existing.is(Blocks.SHORT_GRASS) && !existing.is(Blocks.TALL_GRASS)) {
+                    continue;
+                }
+                level.setBlock(pos, stack[i++], 2);
+            }
+        }
+    }
+
     /** Spruce crate / barrel pile beside the warehouse. */
     public static void decorateWarehouseYard(ServerLevel level, Town town, BuildingInstance warehouse) {
         BuildingType type = warehouse.type();
