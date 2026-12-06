@@ -1,6 +1,6 @@
 {
   "name": "矿场",
-  "description": "云杉矿工小屋。室内齐平可进，木桶收矿，墙角有圆石墙柱。人字坡带烟囱；矿坑开在屋后，不挡门口。",
+  "description": "云杉矿工小屋。室内齐平可进，木桶收矿，墙角有圆石墙柱，铁栏杆窗户。人字坡带烟囱；矿坑开在屋后，不挡门口。",
   "category": "production",
   "priority": 75,
   "max_level": 3,
@@ -13,7 +13,7 @@
     "A": "minecraft:cobblestone",
     "L": "minecraft:spruce_log",
     "B": "minecraft:spruce_planks",
-    "P": "minecraft:glass_pane",
+    "P": "minecraft:iron_bars",
     "S": "minecraft:spruce_stairs",
     "O": "minecraft:spruce_door",
     "U": "minecraft:barrel",
@@ -93,7 +93,6 @@
     "minecraft:cobblestone": 26,
     "minecraft:spruce_log": 28,
     "minecraft:spruce_planks": 58,
-    "minecraft:glass_pane": 8,
     "minecraft:spruce_stairs": 38,
     "minecraft:spruce_door": 1,
     "minecraft:barrel": 2,
@@ -101,7 +100,8 @@
     "minecraft:lantern": 1,
     "minecraft:campfire": 1,
     "minecraft:furnace": 1,
-    "minecraft:cobblestone_wall": 2
+    "minecraft:cobblestone_wall": 2,
+    "minecraft:iron_bars": 8
   },
   "housing": 0,
   "storage": false,
