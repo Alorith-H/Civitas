@@ -610,7 +610,10 @@ public final class CitizenGoal extends Goal {
     private BuildingInstance pickConstruction(Town town) {
         BuildingInstance best = null;
         for (BuildingInstance building : town.buildingList()) {
-            if (building.status == BuildingStatus.CONSTRUCTION || building.status == BuildingStatus.UPGRADING) {
+            if (building.status == BuildingStatus.CONSTRUCTION
+                    || building.status == BuildingStatus.UNDER_CONSTRUCTION
+                    || building.status == BuildingStatus.UPGRADING
+                    || building.status == BuildingStatus.UNDER_RENOVATION) {
                 if (best == null || building.createdTick < best.createdTick) {
                     best = building;
                 }
@@ -618,7 +621,8 @@ public final class CitizenGoal extends Goal {
         }
         if (best == null) {
             for (BuildingInstance building : town.buildingList()) {
-                if (building.status == BuildingStatus.AWAITING_MATERIALS) {
+                if (building.status == BuildingStatus.AWAITING_MATERIALS
+                        || building.status == BuildingStatus.PLANNED) {
                     return building;
                 }
             }

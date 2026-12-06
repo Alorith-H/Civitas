@@ -81,7 +81,7 @@ public final class TownStorage {
         List<Container> result = new ArrayList<>();
         for (BuildingInstance building : town.buildings.values()) {
             BuildingType type = building.type();
-            if (building.status != BuildingStatus.COMPLETE || type == null || !type.storage()) {
+            if (!building.isOperational() || type == null || !type.storage()) {
                 continue;
             }
             result.addAll(containersOf(level, building));
@@ -151,7 +151,7 @@ public final class TownStorage {
 
     public static void ensureTownContainers(ServerLevel level, Town town) {
         for (BuildingInstance building : town.buildings.values()) {
-            if (building.status == BuildingStatus.COMPLETE && !building.containersReady) {
+            if (building.isOperational() && !building.containersReady) {
                 ensureContainers(level, town, building);
             }
         }

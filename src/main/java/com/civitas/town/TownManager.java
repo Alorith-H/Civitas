@@ -112,6 +112,8 @@ public final class TownManager {
         Town town = new Town(UUID.randomUUID(), townName, player.getUUID(), level.dimension(), center);
         PlanningRules rules = CivitasData.rules();
         town.radius = rules.territoryRadius();
+        // Hall-only start: auto-approve so builders actually leave the hall and raise the town.
+        town.autoApprove = true;
 
         // Only grade under the hall footprint — no giant flat disk (vanilla village style).
         if (!placeStarterLayout(level, town)) {
@@ -170,81 +172,76 @@ public final class TownManager {
         return true;
     }
 
-    /** All starter goods enter real barrels; no numeric stock is ever used. */
+    /**
+     * Starter goods fill real hall chests first. Anything that does not fit stays in
+     * {@link Town#stock} and migrates into new warehouse chests later — never spilled
+     * as illegal oversized ItemEntities on the floor.
+     */
     private static void seedStarterStock(ServerLevel level, Town town) {
         Map<String, Integer> stock = new LinkedHashMap<>();
-        stock.put("minecraft:oak_planks", 320);
-        stock.put("minecraft:oak_log", 128);
-        stock.put("minecraft:oak_stairs", 160);
+        // Build priority: enough for warehouse + farm + a house before surplus cosmetics.
+        stock.put("minecraft:oak_planks", 192);
+        stock.put("minecraft:oak_log", 64);
+        stock.put("minecraft:oak_stairs", 96);
+        stock.put("minecraft:oak_slab", 48);
         stock.put("minecraft:oak_door", 8);
-        stock.put("minecraft:glass_pane", 64);
-        stock.put("minecraft:red_bed", 8);
-        stock.put("minecraft:cobblestone", 320);
+        stock.put("minecraft:oak_fence", 32);
+        stock.put("minecraft:oak_fence_gate", 4);
+        stock.put("minecraft:cobblestone", 192);
+        stock.put("minecraft:stone_bricks", 64);
+        stock.put("minecraft:smooth_stone", 48);
+        stock.put("minecraft:stone_brick_slab", 24);
         stock.put("minecraft:spruce_planks", 96);
-        stock.put("minecraft:spruce_log", 64);
-        stock.put("minecraft:spruce_stairs", 80);
+        stock.put("minecraft:spruce_log", 48);
+        stock.put("minecraft:spruce_stairs", 64);
+        stock.put("minecraft:spruce_slab", 32);
         stock.put("minecraft:spruce_door", 4);
-        stock.put("minecraft:birch_planks", 64);
-        stock.put("minecraft:birch_log", 32);
-        stock.put("minecraft:birch_stairs", 48);
+        stock.put("minecraft:birch_planks", 48);
+        stock.put("minecraft:birch_log", 24);
+        stock.put("minecraft:birch_stairs", 32);
+        stock.put("minecraft:birch_slab", 16);
         stock.put("minecraft:birch_door", 2);
-        stock.put("minecraft:stone_bricks", 48);
-        stock.put("minecraft:smooth_stone", 32);
+        stock.put("minecraft:glass_pane", 64);
         stock.put("minecraft:glass", 16);
         stock.put("minecraft:lantern", 16);
-        stock.put("minecraft:oak_slab", 48);
-        stock.put("minecraft:spruce_slab", 32);
-        stock.put("minecraft:birch_slab", 24);
-        stock.put("minecraft:stone_brick_slab", 24);
-        stock.put("minecraft:campfire", 8);
-        stock.put("minecraft:stonecutter", 2);
-        stock.put("minecraft:grindstone", 2);
-        stock.put("minecraft:furnace", 2);
-        stock.put("minecraft:smoker", 2);
-        stock.put("minecraft:lectern", 1);
-        stock.put("minecraft:bookshelf", 4);
-        stock.put("minecraft:loom", 2);
-        stock.put("minecraft:anvil", 2);
-        stock.put("minecraft:ladder", 4);
-        stock.put("minecraft:stripped_oak_log", 8);
-        stock.put("minecraft:cobblestone_wall", 8);
-        stock.put("minecraft:chest", 4);
-        stock.put("minecraft:carved_pumpkin", 2);
-        stock.put("minecraft:bell", 1);
-        stock.put("minecraft:iron_bars", 16);
-        stock.put("minecraft:cauldron", 2);
-        stock.put("minecraft:oak_fence", 48);
-        stock.put("minecraft:oak_fence_gate", 4);
-        stock.put("minecraft:composter", 2);
-        stock.put("minecraft:hay_block", 8);
-        stock.put("minecraft:red_carpet", 24);
-        stock.put("minecraft:brown_carpet", 16);
-        stock.put("minecraft:white_carpet", 24);
-        stock.put("minecraft:cyan_carpet", 16);
-        stock.put("minecraft:green_carpet", 16);
-        stock.put("minecraft:light_gray_carpet", 32);
-        stock.put("minecraft:brown_bed", 8);
-        stock.put("minecraft:smooth_stone", 64);
-        stock.put("minecraft:quartz_block", 32);
-        stock.put("minecraft:quartz_slab", 24);
-        stock.put("minecraft:quartz_stairs", 16);
-        stock.put("minecraft:sea_lantern", 8);
-        stock.put("minecraft:bookshelf", 16);
-        stock.put("minecraft:flower_pot", 8);
-        stock.put("minecraft:wheat_seeds", 64);
-        stock.put("minecraft:dirt", 192);
-        stock.put("minecraft:water_bucket", 2);
+        stock.put("minecraft:torch", 32);
+        stock.put("minecraft:campfire", 4);
+        stock.put("minecraft:chest", 8);
         stock.put("minecraft:crafting_table", 2);
-        stock.put("minecraft:barrel", 12);
-        stock.put("minecraft:stick", 64);
+        stock.put("minecraft:furnace", 2);
+        stock.put("minecraft:smoker", 1);
+        stock.put("minecraft:stonecutter", 1);
+        stock.put("minecraft:grindstone", 1);
+        stock.put("minecraft:loom", 1);
+        stock.put("minecraft:anvil", 1);
+        stock.put("minecraft:ladder", 8);
+        stock.put("minecraft:cobblestone_wall", 8);
+        stock.put("minecraft:stripped_oak_log", 8);
+        stock.put("minecraft:red_bed", 8);
+        stock.put("minecraft:brown_bed", 4);
+        stock.put("minecraft:white_carpet", 16);
+        stock.put("minecraft:light_gray_carpet", 16);
+        stock.put("minecraft:brown_carpet", 8);
+        stock.put("minecraft:bookshelf", 8);
+        stock.put("minecraft:lectern", 1);
+        stock.put("minecraft:bell", 1);
+        stock.put("minecraft:flower_pot", 4);
+        stock.put("minecraft:hay_block", 4);
+        stock.put("minecraft:composter", 2);
+        stock.put("minecraft:cauldron", 1);
+        stock.put("minecraft:iron_bars", 8);
+        stock.put("minecraft:wheat_seeds", 48);
+        stock.put("minecraft:dirt", 64);
+        stock.put("minecraft:water_bucket", 2);
+        stock.put("minecraft:stick", 32);
         stock.put("minecraft:bread", 16);
         stock.put("minecraft:wheat", 16);
         stock.put("minecraft:carrot", 16);
-        stock.put("minecraft:torch", 24);
         stock.put("minecraft:coal", 16);
         stock.put("minecraft:iron_ingot", 8);
         stock.put("minecraft:oak_sapling", 8);
         List<Container> warehouse = TownStorage.warehouseContainers(level, town);
+        int spilledToLedger = 0;
         for (Map.Entry<String, Integer> entry : stock.entrySet()) {
             ResourceLocation id = ResourceLocation.tryParse(entry.getKey());
             Item item = id == null ? null : BuiltInRegistries.ITEM.get(id);
@@ -253,19 +250,14 @@ public final class TownManager {
             }
             int leftover = TownStorage.insert(warehouse, new ItemStack(item, entry.getValue()));
             if (leftover > 0) {
-                BuildingInstance warehouseBuilding = town.warehouse();
-                BlockPos drop = warehouseBuilding == null ? town.center.above(2)
-                        : warehouseBuilding.corePos().above(2);
-                level.addFreshEntity(new net.minecraft.world.entity.item.ItemEntity(level,
-                        drop.getX() + 0.5D, drop.getY(), drop.getZ() + 0.5D,
-                        new ItemStack(item, leftover)));
+                town.addStock(entry.getKey(), leftover);
+                spilledToLedger += leftover;
             }
         }
-        // Market goods (if a market exists later) stay as items; money is town.treasuryYuan only.
-        town.stockMigrated = true;
+        town.stockMigrated = town.stock.isEmpty();
         TownStorage.absorbNotesIntoTreasury(level, town);
-        Civitas.LOGGER.info("Seeded real starter chests for town {} ({} storage slots)",
-                town.name, warehouse.size());
+        Civitas.LOGGER.info("Seeded starter chests for town {} ({} containers, {} items held as ledger reserve)",
+                town.name, warehouse.size(), spilledToLedger);
     }
 
     private static BuildingInstance instantBuildAtOffset(ServerLevel level, Town town, String path,
@@ -502,13 +494,18 @@ public final class TownManager {
         for (ItemStack stack : saved) {
             int leftover = TownStorage.insert(warehouse, stack);
             if (leftover > 0) {
-                BlockPos drop = town.center.above(2);
-                level.addFreshEntity(new net.minecraft.world.entity.item.ItemEntity(level,
-                        drop.getX() + 0.5D, drop.getY(), drop.getZ() + 0.5D,
-                        stack.copyWithCount(leftover)));
+                ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
+                if (itemId != null) {
+                    town.addStock(itemId.toString(), leftover);
+                }
             }
         }
-        town.stockMigrated = true;
+        town.stockMigrated = town.stock.isEmpty();
+        // Sweep litter left by older oversized seed drops, then refill if chests are bare.
+        clearNearbyItemEntities(level, town.center, Math.max(24, town.radius));
+        if (saved.isEmpty()) {
+            seedStarterStock(level, town);
+        }
         for (CitizenRecord record : town.citizens.values()) {
             record.homeId = town.findFreeHouse();
         }
@@ -633,6 +630,23 @@ public final class TownManager {
     }
 
     /** An open street cell outside every building footprint. */
+    private static void clearNearbyItemEntities(ServerLevel level, BlockPos center, int radius) {
+        net.minecraft.world.phys.AABB box = new net.minecraft.world.phys.AABB(
+                center.getX() - radius, center.getY() - 16, center.getZ() - radius,
+                center.getX() + radius, center.getY() + 24, center.getZ() + radius);
+        int removed = 0;
+        for (net.minecraft.world.entity.item.ItemEntity item
+                : level.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, box)) {
+            if (item.isAlive()) {
+                item.discard();
+                removed++;
+            }
+        }
+        if (removed > 0) {
+            Civitas.LOGGER.info("Cleared {} ground item entities near {}", removed, center);
+        }
+    }
+
     private static BlockPos findParadeSpot(ServerLevel level, Town town, int slot) {
         for (int radius = 8; radius <= 22; radius++) {
             int steps = Math.max(8, radius * 6);
