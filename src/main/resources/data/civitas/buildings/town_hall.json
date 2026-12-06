@@ -1,6 +1,6 @@
 {
   "name": "城镇大厅",
-  "description": "石砖与云杉木的会堂。室内宽敞、地板齐平，南门可进。讲台旁有书架，过道铺白地毯。高大的东西向人字坡屋顶，脊上有石砖烟囱。",
+  "description": "石砖与云杉木的会堂。室内宽敞、地板齐平，南门可进。讲台旁有书架，两侧有楼梯长椅，过道铺白地毯。高大的东西向人字坡屋顶，脊上有石砖烟囱。",
   "category": "civic",
   "priority": 100,
   "max_level": 3,
@@ -40,9 +40,9 @@
       "LBBBBBBBL",
       "B..RRR..B",
       "BQ.TRR.QB",
-      "B..KRH..B",
+      "BS.RRR.SB",
       "B..RRR..B",
-      "B..RRR..B",
+      "BS.RRR.SB",
       "B..RRR..B",
       "B..RRR..B",
       "LBBBOBBBL"
@@ -130,7 +130,7 @@
     "minecraft:spruce_log": 32,
     "minecraft:spruce_planks": 115,
     "minecraft:glass_pane": 14,
-    "minecraft:spruce_stairs": 50,
+    "minecraft:spruce_stairs": 54,
     "minecraft:spruce_door": 1,
     "minecraft:lantern": 2,
     "minecraft:crafting_table": 1,

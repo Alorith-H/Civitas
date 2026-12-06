@@ -1421,6 +1421,20 @@ public final class CitizenGoal extends Goal {
         return false;
     }
 
+
+    private boolean preferLit(ServerLevel level, BlockPos stand) {
+        for (int dx = -2; dx <= 2; dx++) {
+            for (int dy = 0; dy <= 2; dy++) {
+                for (int dz = -2; dz <= 2; dz++) {
+                    if (level.getBlockState(stand.offset(dx, dy, dz)).is(Blocks.LANTERN)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
     private boolean preferStreet(ServerLevel level, BlockPos stand) {
         BlockState below = level.getBlockState(stand.below());
         return below.is(Blocks.DIRT_PATH) || below.is(Blocks.STONE_BRICKS)
@@ -1466,6 +1480,10 @@ public final class CitizenGoal extends Goal {
             if (attempt < 6 && !preferStreet(level, stand) && random.nextBoolean()) {
                 continue;
             }
+            // At night, prefer spots near lantern light.
+            if (level.isNight() && attempt < 5 && !preferLit(level, stand) && random.nextBoolean()) {
+                continue;
+            }
             target = stand;
             state = State.MOVING_WANDER;
             travelTicks = 0;
@@ -1474,7 +1492,8 @@ public final class CitizenGoal extends Goal {
             if (citizen.getNavigation().moveTo(stand.getX() + 0.5D, stand.getY(),
                     stand.getZ() + 0.5D, 0.55D)) {
                 triedSidestep = false;
-                citizen.setActivity(preferStreet(level, stand) ? "沿街散步" : "在城镇内散步");
+                citizen.setActivity(level.isNight() && preferLit(level, stand) ? "沿灯散步"
+                    : (preferStreet(level, stand) ? "沿街散步" : "在城镇内散步"));
                 return true;
             }
         }
