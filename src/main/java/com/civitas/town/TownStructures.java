@@ -640,6 +640,56 @@ public final class TownStructures {
 
     /** Compact stone-brick plaza around the town center for a civic look. */
 
+
+    private static void placePlazaWell(ServerLevel level, Town town, int cx, int cz) {
+        if (!level.hasChunkAt(new BlockPos(cx, town.center.getY(), cz))) {
+            return;
+        }
+        int surface = surfaceY(level, cx, cz);
+        // Cobble rim flush with the plaza pavement; water sits one block lower so walkers stay dry.
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                BlockPos pavement = new BlockPos(cx + dx, surface - 1, cz + dz);
+                if (containsWorldPosAny(town, pavement)) {
+                    continue;
+                }
+                if (dx == 0 && dz == 0) {
+                    level.setBlock(pavement, Blocks.COBBLESTONE.defaultBlockState(), 2);
+                    level.setBlock(pavement.below(), Blocks.WATER.defaultBlockState(), 2);
+                    BlockPos hole = pavement.above();
+                    if (!level.getBlockState(hole).isAir()) {
+                        level.setBlock(hole, Blocks.AIR.defaultBlockState(), 2);
+                    }
+                } else {
+                    level.setBlock(pavement, Blocks.COBBLESTONE.defaultBlockState(), 2);
+                    BlockPos above = pavement.above();
+                    if (!level.getBlockState(above).isAir()
+                            && (level.getBlockState(above).is(Blocks.SHORT_GRASS)
+                            || level.getBlockState(above).is(Blocks.TALL_GRASS)
+                            || level.getBlockState(above).is(Blocks.FERN))) {
+                        level.setBlock(above, Blocks.AIR.defaultBlockState(), 2);
+                    }
+                }
+            }
+        }
+        BlockPos post1 = new BlockPos(cx - 1, surface, cz);
+        BlockPos post2 = new BlockPos(cx + 1, surface, cz);
+        BlockPos beam = new BlockPos(cx, surface + 1, cz);
+        // Cross-beam from the two posts with a lantern hung under it.
+        if ((level.getBlockState(post1).isAir() || level.getBlockState(post1).canBeReplaced())
+                && (level.getBlockState(post2).isAir() || level.getBlockState(post2).canBeReplaced())) {
+            level.setBlock(post1, Blocks.OAK_FENCE.defaultBlockState(), 2);
+            level.setBlock(post2, Blocks.OAK_FENCE.defaultBlockState(), 2);
+            BlockPos mid = new BlockPos(cx, surface, cz);
+            if (level.getBlockState(mid).isAir() || level.getBlockState(mid).canBeReplaced()) {
+                level.setBlock(mid, Blocks.OAK_FENCE.defaultBlockState(), 2);
+            }
+            if (level.getBlockState(beam).isAir() || level.getBlockState(beam).canBeReplaced()) {
+                level.setBlock(beam, Blocks.LANTERN.defaultBlockState(), 2);
+            }
+        }
+    }
+
     private static void placePlazaBench(ServerLevel level, Town town, int cx, int cz,
                                         int dx, int dz, Direction facing) {
         int x = cx + dx;
@@ -708,6 +758,8 @@ public final class TownStructures {
                 }
             }
         }
+        placePlazaWell(level, town, cx, cz);
+
         // Four inward-facing oak stair benches around the plaza ring.
         placePlazaBench(level, town, cx, cz, -2, 0, Direction.EAST);
         placePlazaBench(level, town, cx, cz, 2, 0, Direction.WEST);
