@@ -123,6 +123,7 @@ public final class CitizenGoal extends Goal {
     private int searchCursor;
     private int approachFails;
     private BlockPos keptGather;
+    private final java.util.Map<Long, Long> gatherBan = new java.util.HashMap<>();
     private int targetMisses;
     private BlockPos approachBlockPos;
 
@@ -253,6 +254,9 @@ public final class CitizenGoal extends Goal {
         if (seekDrop(level)) {
             return;
         }
+        if (escapeHole(level)) {
+            return;
+        }
         if (citizen.hunger() < 45) {
             if (tryEat(level, town)) {
                 return;
@@ -359,6 +363,9 @@ public final class CitizenGoal extends Goal {
             }
         }
 
+        if (assignSiteWork(level, town)) {
+            return;
+        }
         if (startWander(level, town)) {
             return;
         }
@@ -674,8 +681,8 @@ public final class CitizenGoal extends Goal {
             } else if (requestOrSupply(level, town, itemId, site)) {
                 return true;
             } else {
-                citizen.setActivity("补给链中断：" + shortName(itemId) + "，稍后重试");
-                decisionCooldown = 80;
+                citizen.setActivity("去备 " + shortName(itemId));
+                decisionCooldown = 20;
                 return false;
             }
         }
@@ -1355,6 +1362,116 @@ public final class CitizenGoal extends Goal {
         return startGather(level, town, gatherId, itemId, site);
     }
 
+    /** Idle citizens take the open site's shortages without waiting for the GUI refresh. */
+    private boolean assignSiteWork(ServerLevel level, Town town) {
+        BuildingInstance site = pickConstruction(town);
+        if (site == null || site.type() == null) {
+            return false;
+        }
+        if (citizen.jobId() != null && citizen.jobId().contains("hauler") && !citizen.inventory().isEmpty()) {
+            if (chooseHaul(level, town)) {
+                return true;
+            }
+        }
+        Map<String, Integer> bill = site.status == BuildingStatus.UPGRADING
+                ? TownStructures.upgradeMaterials(site, Math.max(site.level + 1, site.upgradeTarget))
+                : site.type().buildMaterials();
+        Map<String, Integer> missing = TownManager.missingMaterials(level, town, site, bill);
+        if (missing.isEmpty()) {
+            return chooseBuildStep(level, town);
+        }
+        String need = missing.keySet().iterator().next();
+        if (requestOrSupply(level, town, need, site)) {
+            return true;
+        }
+        citizen.setActivity("为 " + site.typeName() + " 去备 " + shortName(need));
+        decisionCooldown = 20;
+        return true;
+    }
+
+    private boolean escapeHole(ServerLevel level) {
+        BlockPos feet = citizen.blockPosition();
+        BlockState under = level.getBlockState(feet.below());
+        if (!under.isAir() && under.blocksMotion()) {
+            return false;
+        }
+        BlockPos best = null;
+        for (int dx = -2; dx <= 2; dx++) {
+            for (int dz = -2; dz <= 2; dz++) {
+                if (dx == 0 && dz == 0) {
+                    continue;
+                }
+                for (int dy = 0; dy <= 2; dy++) {
+                    BlockPos stand = feet.offset(dx, dy, dz);
+                    if (!canStand(level, stand) || stand.getY() < feet.getY()) {
+                        continue;
+                    }
+                    if (best == null || stand.getY() > best.getY()) {
+                        best = stand;
+                    }
+                }
+            }
+        }
+        if (best == null) {
+            return false;
+        }
+        beginMove(level, best, State.MOVING_WANDER);
+        citizen.setActivity("从坑里爬出来");
+        return true;
+    }
+
+    private BlockPos nearestInReach(ServerLevel level, Town town, String itemId) {
+        MaterialGatherer.Spec spec = MaterialGatherer.resolve(itemId);
+        if (spec == null) {
+            return null;
+        }
+        BlockPos feet = citizen.blockPosition();
+        BlockPos best = null;
+        double bestDist = Double.MAX_VALUE;
+        for (int dx = -4; dx <= 4; dx++) {
+            for (int dy = -2; dy <= 2; dy++) {
+                for (int dz = -4; dz <= 4; dz++) {
+                    BlockPos pos = feet.offset(dx, dy, dz);
+                    if (ownFooting(pos) || bannedGather(pos) || TownStructures.gatherForbidden(level, town, pos)) {
+                        continue;
+                    }
+                    if (!MaterialGatherer.matchesGatherBlock(level.getBlockState(pos), spec, itemId)) {
+                        continue;
+                    }
+                    if (!CitizenBlocks.inReach(citizen, pos)) {
+                        continue;
+                    }
+                    double dist = pos.distSqr(feet);
+                    if (dist < bestDist) {
+                        bestDist = dist;
+                        best = pos;
+                    }
+                }
+            }
+        }
+        return best;
+    }
+
+    private boolean ownFooting(BlockPos pos) {
+        BlockPos feet = citizen.blockPosition();
+        return pos.equals(feet) || pos.equals(feet.below());
+    }
+
+    private void banGather(BlockPos pos) {
+        if (pos == null || citizen.level() == null) {
+            return;
+        }
+        gatherBan.put(BlockPos.asLong(pos.getX(), 0, pos.getZ()), citizen.level().getGameTime() + 400L);
+    }
+
+    private boolean bannedGather(BlockPos pos) {
+        if (pos == null || citizen.level() == null) {
+            return false;
+        }
+        Long until = gatherBan.get(BlockPos.asLong(pos.getX(), 0, pos.getZ()));
+        return until != null && until > citizen.level().getGameTime();
+    }
+
     /** Walk into the wild, break a source block, and convert it toward a blueprint need. */
     private boolean startGather(ServerLevel level, Town town, String itemId, BuildingInstance site) {
         return startGather(level, town, itemId, itemId, site);
@@ -1384,6 +1501,15 @@ public final class CitizenGoal extends Goal {
                 }
             }
         }
+        BlockPos hands = nearestInReach(level, town, gatherItemId);
+        if (hands != null) {
+            pendingBuildItem = neededItemId == null ? gatherItemId : neededItemId;
+            targetBuilding = site;
+            targetBlock = hands;
+            beginBreak(level, hands, false);
+            citizen.setActivity("采集 " + shortName(gatherItemId));
+            return true;
+        }
         BlockPos origin = site != null ? site.corePos()
                 : (town.center != null ? town.center : citizen.blockPosition());
         BlockPos found = MaterialGatherer.findTarget(level, town, gatherItemId, citizen.blockPosition(), 12);
@@ -1395,6 +1521,9 @@ public final class CitizenGoal extends Goal {
             if (mark != null) {
                 found = MaterialGatherer.findTarget(level, town, gatherItemId, mark, 24);
             }
+        }
+        if (found != null && (bannedGather(found) || ownFooting(found))) {
+            found = null;
         }
         if (found == null) {
             return startScout(level, town, gatherItemId, neededItemId, site);
@@ -1728,6 +1857,9 @@ public final class CitizenGoal extends Goal {
                 decisionCooldown = 10;
             }
             case MOVING_GATHER -> {
+                if (escapeHole(level)) {
+                    return;
+                }
                 if (targetBlock == null || pendingBuildItem == null) {
                     state = State.IDLE;
                     return;
@@ -1753,12 +1885,21 @@ public final class CitizenGoal extends Goal {
                     if (approachBlock(level, targetBlock, State.MOVING_GATHER)) {
                         return;
                     }
-                    if (approachFails <= 4) {
-                        trySidestep(level);
-                        citizen.setActivity("换个站位再砍");
+                    BlockPos hands = nearestInReach(level, town, pendingBuildItem);
+                    if (hands != null) {
+                        targetBlock = hands;
+                        approachFails = 0;
+                        beginBreak(level, hands, false);
+                        citizen.setActivity("采集 " + shortName(pendingBuildItem));
                         return;
                     }
-                    giveUpStep(level, town, "这棵树换了几个站位还是够不到");
+                    if (approachFails <= 4) {
+                        trySidestep(level);
+                        citizen.setActivity("换个站位再采 " + shortName(pendingBuildItem));
+                        return;
+                    }
+                    banGather(targetBlock);
+                    giveUpStep(level, town, shortName(pendingBuildItem) + " 暂时够不到，先做别的");
                     targetBlock = null;
                     return;
                 }
@@ -2468,10 +2609,15 @@ public final class CitizenGoal extends Goal {
         if (targetBuilding != null && citizen != null) {
             targetBuilding.taskOwner.entrySet().removeIf(entry -> citizen.getUUID().equals(entry.getValue()));
         }
+        if (targetBlock != null) {
+            banGather(targetBlock);
+        }
         approachFails = 0;
         buildTarget = null;
+        targetBlock = null;
+        keptGather = null;
         state = State.IDLE;
-        decisionCooldown = 20;
+        decisionCooldown = 5;
         citizen.setActivity(why);
     }
 

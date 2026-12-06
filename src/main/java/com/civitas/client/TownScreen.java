@@ -182,6 +182,28 @@ public final class TownScreen extends Screen {
         }
     }
 
+    @Override
+    public void tick() {
+        super.tick();
+        if (tab == 5 && minecraft != null && minecraft.player != null
+                && minecraft.player.tickCount % 40 == 0) {
+            sendAction("refresh", "", "");
+        }
+    }
+
+    private static String itemLabel(String itemId) {
+        ResourceLocation id = ResourceLocation.tryParse(itemId);
+        if (id == null) {
+            return itemId;
+        }
+        Item item = BuiltInRegistries.ITEM.get(id);
+        if (item == null || item == net.minecraft.world.item.Items.AIR) {
+            int slash = itemId.lastIndexOf(':');
+            return slash >= 0 ? itemId.substring(slash + 1) : itemId;
+        }
+        return new ItemStack(item).getHoverName().getString();
+    }
+
     private void initSites() {
         addRenderableWidget(Button.builder(Component.literal("刷新工地"), b -> sendAction("refresh", "", ""))
                 .bounds(left + 10, top + panelHeight - 28, 82, 18).build());
@@ -228,8 +250,7 @@ public final class TownScreen extends Screen {
                     continue;
                 }
                 String item = mat.getString("item");
-                int slash = item.lastIndexOf(':');
-                String label = slash >= 0 ? item.substring(slash + 1) : item;
+                String label = itemLabel(item);
                 graphics.drawString(font, "§c缺 " + label + " " + mat.getInt("lack")
                         + " §7(要 " + mat.getInt("need") + " / 有 " + mat.getInt("have") + ")",
                         left + 12, y, 0xFFFFFF, false);
