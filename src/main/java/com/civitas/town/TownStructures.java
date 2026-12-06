@@ -690,6 +690,29 @@ public final class TownStructures {
         }
     }
 
+
+    private static void placePlazaFlower(ServerLevel level, Town town, int x, int z) {
+        if (!level.hasChunkAt(new BlockPos(x, town.center.getY(), z))) {
+            return;
+        }
+        int surface = surfaceY(level, x, z);
+        BlockPos spot = new BlockPos(x, surface, z);
+        if (containsWorldPosAny(town, spot) || containsWorldPosAny(town, spot.below())) {
+            return;
+        }
+        BlockState ground = level.getBlockState(spot.below());
+        if (!(ground.is(Blocks.STONE_BRICKS) || ground.is(Blocks.GRASS_BLOCK)
+                || ground.is(Blocks.DIRT) || ground.is(Blocks.DIRT_PATH)
+                || ground.is(Blocks.COBBLESTONE))) {
+            return;
+        }
+        if (!level.getBlockState(spot).isAir() && !level.getBlockState(spot).canBeReplaced()) {
+            return;
+        }
+        boolean poppy = Math.floorMod(spot.asLong(), 2) == 0;
+        level.setBlock(spot, (poppy ? Blocks.POPPY : Blocks.DANDELION).defaultBlockState(), 2);
+    }
+
     private static void placePlazaBench(ServerLevel level, Town town, int cx, int cz,
                                         int dx, int dz, Direction facing) {
         int x = cx + dx;
@@ -765,6 +788,11 @@ public final class TownStructures {
         placePlazaBench(level, town, cx, cz, 2, 0, Direction.WEST);
         placePlazaBench(level, town, cx, cz, 0, -2, Direction.SOUTH);
         placePlazaBench(level, town, cx, cz, 0, 2, Direction.NORTH);
+
+        placePlazaFlower(level, town, cx - 3, cz);
+        placePlazaFlower(level, town, cx + 3, cz);
+        placePlazaFlower(level, town, cx, cz - 3);
+        placePlazaFlower(level, town, cx, cz + 3);
 
         int[][] posts = {{-3, -3}, {-3, 3}, {3, -3}, {3, 3}};
         for (int[] post : posts) {
