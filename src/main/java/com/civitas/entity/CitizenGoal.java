@@ -22,6 +22,7 @@ import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BedPart;
@@ -1520,6 +1521,8 @@ public final class CitizenGoal extends Goal {
         BlockState state = level.getBlockState(pos);
         if (state.getBlock() instanceof DoorBlock door && !door.isOpen(state)) {
             door.setOpen(citizen, level, state, pos, true);
+        } else if (state.getBlock() instanceof FenceGateBlock && !state.getValue(FenceGateBlock.OPEN)) {
+            level.setBlock(pos, state.setValue(FenceGateBlock.OPEN, true), 3);
         }
     }
 
@@ -1538,14 +1541,15 @@ public final class CitizenGoal extends Goal {
                     }
                     BlockPos pos = feet.offset(dx, dy, dz);
                     BlockState state = level.getBlockState(pos);
-                    if (!(state.getBlock() instanceof DoorBlock door) || !door.isOpen(state)) {
-                        continue;
-                    }
                     AABB box = new AABB(pos).inflate(0.4D);
                     if (!level.getEntitiesOfClass(CitizenEntity.class, box).isEmpty()) {
                         continue;
                     }
-                    door.setOpen(citizen, level, state, pos, false);
+                    if (state.getBlock() instanceof DoorBlock door && door.isOpen(state)) {
+                        door.setOpen(citizen, level, state, pos, false);
+                    } else if (state.getBlock() instanceof FenceGateBlock && state.getValue(FenceGateBlock.OPEN)) {
+                        level.setBlock(pos, state.setValue(FenceGateBlock.OPEN, false), 3);
+                    }
                 }
             }
         }

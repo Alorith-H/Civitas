@@ -9,6 +9,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BedPart;
@@ -89,6 +90,12 @@ public final class TownStructures {
             state = stairs.defaultBlockState()
                     .setValue(StairBlock.FACING, outward)
                     .setValue(StairBlock.HALF, Half.BOTTOM);
+        } else if (state.getBlock() instanceof FenceGateBlock gate) {
+            state = gate.defaultBlockState()
+                    .setValue(FenceGateBlock.FACING, doorFacing(building.facing))
+                    .setValue(FenceGateBlock.OPEN, false)
+                    .setValue(FenceGateBlock.POWERED, false)
+                    .setValue(FenceGateBlock.IN_WALL, false);
         }
         return new BuildTarget(pos, state, step.requiredItem(), step.door());
     }
