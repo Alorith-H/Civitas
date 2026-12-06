@@ -1,5 +1,7 @@
 package com.civitas.town;
 
+import com.civitas.city.District;
+import com.civitas.city.DistrictManager;
 import com.civitas.data.BuildingType;
 import com.civitas.data.CivitasData;
 import com.civitas.data.PlanningRules;
@@ -54,6 +56,11 @@ public final class Planner {
                     double dz = originZ + size[1] / 2.0 - town.center.getZ();
                     double minHall = rules.minDistanceFromHall();
                     if (dx * dx + dz * dz < minHall * minHall) {
+                        continue;
+                    }
+                    District district = DistrictManager.findDistrict(town,
+                            originX + size[0] / 2, originZ + size[1] / 2);
+                    if (!DistrictManager.policyAllows(town, type, district)) {
                         continue;
                     }
                     if (!TownStructures.flatEnough(level, type, originX, originY, originZ, useFacing,
