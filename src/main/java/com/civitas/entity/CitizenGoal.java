@@ -84,6 +84,8 @@ public final class CitizenGoal extends Goal {
    private BlockPos target;
    private BlockPos targetBlock;
    private BlockPos sleepBed;
+   private BlockPos avoidStationPos;
+   private long avoidStationUntil;
    private BuildingInstance targetBuilding;
    private TownStructures.BuildTarget buildTarget;
    private BlockAction blockAction;
@@ -376,7 +378,10 @@ public final class CitizenGoal extends Goal {
                      }
 
                      this.sleepBed = home == null ? null : TownStructures.findFreeBed(level, home);
-                     BlockPos sleepTarget = this.sleepBed != null ? this.sleepBed : (home == null ? null : home.corePos());
+                     if (this.sleepBed != null && this.sleepBed.equals(this.avoidStationPos) && level.getGameTime() < this.avoidStationUntil) {
+                         this.sleepBed = null;
+                      }
+                      BlockPos sleepTarget = this.sleepBed != null ? this.sleepBed : (home == null ? null : home.corePos());
                      if (sleepTarget != null && this.startTravel(level, sleepTarget, CitizenGoal.State.MOVING_SLEEP)) {
                         this.citizen.setActivity(this.sleepBed != null ? "回家上床睡觉" : "回家休息");
                      } else {
@@ -2121,7 +2126,31 @@ public final class CitizenGoal extends Goal {
                }
 
                boolean retryTarget = fetching || this.state == CitizenGoal.State.MOVING_GATHER || this.state == CitizenGoal.State.MOVING_BLOCK || this.state == CitizenGoal.State.MOVING_BUILD_STEP || this.state == CitizenGoal.State.MOVING_SCOUT || this.state == CitizenGoal.State.MOVING_DIG;
-               switch (this.progress.sample(stalled, retryTarget)) {
+               if (stalled && this.progress.stuckTicks() >= 20 && (this.state == CitizenGoal.State.MOVING_SLEEP || this.state == CitizenGoal.State.MOVING_CRAFT)) {
+                   BlockPos blocked = this.target;
+                   this.avoidStationPos = blocked;
+                   this.avoidStationUntil = level.getGameTime() + 2400L;
+                   this.citizen.getNavigation().stop();
+                   if (this.state == CitizenGoal.State.MOVING_SLEEP) {
+                      this.sleepBed = null;
+                      this.releaseClaims(town);
+                      this.state = CitizenGoal.State.SLEEPING;
+                      this.actionTicks = 100;
+                      this.debugLast = "sleep-unreach:" + (blocked == null ? "-" : blocked.toShortString());
+                      this.citizen.setActivity("床被墙挡住，就地休息");
+                   } else {
+                      this.craftingTable = null;
+                      this.craftRecipe = null;
+                      this.state = CitizenGoal.State.IDLE;
+                      this.decisionCooldown = 120;
+                      this.debugLast = "table-unreach:" + (blocked == null ? "-" : blocked.toShortString());
+                      this.citizen.setActivity("工作台被挡住，先去做别的");
+                   }
+
+                   return;
+                }
+
+                switch (this.progress.sample(stalled, retryTarget)) {
                   case SIDESTEP:
                      if (this.trySidestep(level)) {
                         return;
@@ -2920,6 +2949,9 @@ public final class CitizenGoal extends Goal {
             long now = level.getGameTime();
             int placedTables = SiteBoard.countTables(level, site, 16);
             BlockPos sharedTable = SitePlots.findWorkBlock(level, site, Blocks.CRAFTING_TABLE, 16);
+            if (this.avoidedStation(sharedTable)) {
+               sharedTable = null;
+            }
             if (sharedTable == null && placedTables > 0) {
                sharedTable = site.corePos();
             }
@@ -3032,6 +3064,9 @@ public final class CitizenGoal extends Goal {
    private boolean ensureStation(ServerLevel level, Town town, BuildingInstance site, String itemId) {
       if (site != null && "minecraft:crafting_table".equals(itemId)) {
          BlockPos existing = SitePlots.findWorkBlock(level, site, Blocks.CRAFTING_TABLE, 12);
+         if (this.avoidedStation(existing)) {
+            existing = null;
+         }
          if (existing != null) {
             this.pendingBuildItem = itemId;
             this.craftingTable = existing;
@@ -3045,6 +3080,9 @@ public final class CitizenGoal extends Goal {
          boolean backlog = this.citizen.countItem("minecraft:raw_iron") > 0 || this.citizen.countItem("minecraft:raw_gold") > 0 || this.citizen.countItem("minecraft:sand") > 0;
          if (have >= 2 || have >= 1 && !backlog) {
             BlockPos existing = SitePlots.findWorkBlock(level, site, Blocks.FURNACE, 12);
+            if (this.avoidedStation(existing)) {
+               existing = null;
+            }
             return existing != null ? this.startTravel(level, existing, CitizenGoal.State.MOVING_CRAFT) : false;
          }
       }
@@ -4321,6 +4359,10 @@ public final class CitizenGoal extends Goal {
       }
 
       return null;
+   }
+
+   private boolean avoidedStation(BlockPos pos) {
+      return pos != null && pos.equals(this.avoidStationPos) && this.citizen.level().getGameTime() < this.avoidStationUntil;
    }
 
    private boolean walkableTo(ServerLevel level, BlockPos pos) {
