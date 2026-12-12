@@ -397,6 +397,10 @@ public final class CitizenGoal extends Goal {
         if (assignSiteWork(level, town)) {
             return;
         }
+        // No build work this decision: drop any stale step claim before wandering.
+        // Otherwise the other builder cannot claim the (blocked) open step and the
+        // whole building idles behind a builder who is sightseeing across town.
+        releaseClaims(town);
         if (startWander(level, town)) {
             return;
         }
@@ -1871,7 +1875,13 @@ public final class CitizenGoal extends Goal {
         double distance = citizen.distanceToSqr(target.getX() + 0.5D, target.getY(), target.getZ() + 0.5D);
         // Build steps must reach the block, not just its neighbourhood: a 3-block
         // shortcut made the worker stop short, fail inReach and give up in a loop.
-        boolean closeEnough = !fetching && state != State.MOVING_BUILD_STEP && distance <= 9.0D;
+        boolean closeEnough = !fetching && state != State.MOVING_BUILD_STEP
+                && state != State.MOVING_PICKUP && distance <= 9.0D;
+        // A drop has to be walked onto: the 3-block shortcut above made the worker
+        // 'arrive' 2-3 blocks early, never enter pickup range, and re-pick the same
+        // drop every tick forever (IDLE + "去捡掉落物" loop).
+        boolean nearPickup = state == State.MOVING_PICKUP
+                && citizen.distanceToSqr(target.getX() + 0.5D, target.getY(), target.getZ() + 0.5D) <= 2.25D;
         // Arrive only when the target is actually within reach: a 6-block shortcut
         // here made approachBlock stop mid-way, re-plan the same stand forever and guild
         // up with '几次都靠不近' while standing on a perfectly good platform.
@@ -1880,7 +1890,7 @@ public final class CitizenGoal extends Goal {
         boolean nearGather = (state == State.MOVING_GATHER || state == State.MOVING_BLOCK)
                 && targetBlock != null
                 && citizen.distanceToSqr(Vec3.atCenterOf(targetBlock)) <= 20.0D;
-        if (closeEnough || nearBuild || nearGather) {
+        if (closeEnough || nearBuild || nearGather || nearPickup) {
             citizen.getNavigation().stop();
             arrive(level, town);
             return;
@@ -2233,6 +2243,13 @@ public final class CitizenGoal extends Goal {
                 }
             }
             case MOVING_PICKUP -> {
+                // Walked to the drop but it is still lying there (inside a block, on a
+                // ledge, ghost item): stop re-targeting the same UUID for a while so the
+                // worker goes back to real work instead of ping-ponging on it.
+                if (pickupDropId != null) {
+                    failedDropId = pickupDropId;
+                    failedDropUntil = level.getGameTime() + 1200L;
+                }
                 pickupDropId = null;
                 state = State.IDLE;
                 decisionCooldown = 5;
