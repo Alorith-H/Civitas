@@ -59,6 +59,11 @@ public final class TownManager {
     }
 
     public static void openNearest(ServerPlayer player) {
+        openNearest(player, 0);
+    }
+
+    /** Opens the town screen on the given tab (0 overview … 5 sites). */
+    public static void openNearest(ServerPlayer player, int tab) {
         TownSavedData data = TownSavedData.get(player.server);
         Town town = data.findTownOfPlayer(player.getUUID());
         if (town == null) {
@@ -68,6 +73,7 @@ public final class TownManager {
             msg(player, "§e附近没有 Civitas 城镇。请使用奠基契约或 /civitas found <名称>。");
             return;
         }
+        town.guiTab = Math.max(0, Math.min(5, tab));
         openOverview(player, town);
     }
 
@@ -2675,8 +2681,10 @@ public final class TownManager {
         CompoundTag tag = new CompoundTag();
         Member member = town.members.get(player.getUUID());
         tag.putString("townName", town.name);
-        tag.putInt("openTab", town.guiTab);
-        town.guiTab = 0;
+        if (town.guiTab >= 0) {
+            tag.putInt("openTab", Math.min(5, town.guiTab));
+        }
+        town.guiTab = -1;
         tag.putBoolean("member", member != null);
         tag.putString("role", member == null ? "访客" : member.role.display());
         tag.putBoolean("canManage", member != null && member.role.canManage());

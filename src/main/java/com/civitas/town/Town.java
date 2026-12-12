@@ -35,8 +35,8 @@ public final class Town {
     /** Shared memory of groves and ore patches citizens have already walked to. */
     public final List<BlockPos> scoutMarks = new ArrayList<>();
     public long lastScoutNote;
-    /** Next overview open starts on this tab. Not saved. */
-    public int guiTab;
+    /** Next overview open starts on this tab; -1 means the default overview tab. Not saved. */
+    public int guiTab = -1;
     public String plannerStatus = "尚未规划";
     public long lastPlanTick;
     public long lastMigrationTick;

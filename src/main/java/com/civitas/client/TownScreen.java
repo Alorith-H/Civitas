@@ -41,14 +41,25 @@ public final class TownScreen extends Screen {
     public TownScreen(CompoundTag snapshot) {
         super(Component.literal("Civitas"));
         this.snapshot = snapshot;
-        int open = snapshot.getInt("openTab");
-        if (open >= 0 && open <= 5) {
-            this.tab = open;
+        if (snapshot.contains("openTab")) {
+            int open = snapshot.getInt("openTab");
+            if (open >= 0 && open <= 5) {
+                this.tab = open;
+            }
         }
     }
 
     public void update(CompoundTag snapshot) {
         this.snapshot = snapshot;
+        if (snapshot.contains("openTab")) {
+            int open = snapshot.getInt("openTab");
+            if (open >= 0 && open <= 5) {
+                this.tab = open;
+                this.proposalPage = 0;
+                this.marketPage = 0;
+                sitePage = citizenPage = 0;
+            }
+        }
         this.rebuildWidgets();
     }
 

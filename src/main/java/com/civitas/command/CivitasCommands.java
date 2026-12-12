@@ -84,7 +84,13 @@ public final class CivitasCommands {
                         .executes(ctx -> {
                             TownManager.openNearest(ctx.getSource().getPlayerOrException());
                             return 1;
-                        }))
+                        })
+                        .then(Commands.argument("tab", IntegerArgumentType.integer(0, 5))
+                                .executes(ctx -> {
+                                    TownManager.openNearest(ctx.getSource().getPlayerOrException(),
+                                            IntegerArgumentType.getInteger(ctx, "tab"));
+                                    return 1;
+                                })))
                 .then(Commands.literal("status")
                         .executes(ctx -> {
                             ServerPlayer player = ctx.getSource().getPlayerOrException();
@@ -459,7 +465,7 @@ public final class CivitasCommands {
                             player.sendSystemMessage(Component.literal("§6Civitas 指令"));
                             player.sendSystemMessage(Component.literal("§f/civitas found <名称> §7（需权限 2）以当前位置为大厅奠基"));
                             player.sendSystemMessage(Component.literal("§f/civitas join §7登记为附近城镇市民"));
-                            player.sendSystemMessage(Component.literal("§f/civitas gui §7打开总览 / 审批界面"));
+                            player.sendSystemMessage(Component.literal("§f/civitas gui [页] §7打开界面；页 0 总览 1 提案 2 市民 3 工作 4 市场 5 工地"));
                             player.sendSystemMessage(Component.literal("§f/civitas status §7查看城镇状态和提案"));
                             player.sendSystemMessage(Component.literal("§f/civitas auto on|off §7开关自动审批"));
                             player.sendSystemMessage(Component.literal("§f/civitas plan §7立即刷新规划（权限 2）"));

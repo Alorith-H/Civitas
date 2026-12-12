@@ -31,3 +31,4 @@ tools/__pycache__/
 dsh-*.py
 dsh-*.yml
 _*.py
+__pycache__/
