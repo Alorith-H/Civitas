@@ -49,11 +49,20 @@ public final class ConstructionSmoke {
     private final List<BlockPos> cells = new ArrayList<>();
     private int ticks, phase, completedAt;
 
+    /** Second site used by the chunk-reload and blocked-source checks (acceptance 05 and 03). */
+    private BuildingInstance site2;
+    private final List<BlockPos> cells2 = new ArrayList<>();
+    private Container chest2;
+    private BlockPos box2;
+    private CitizenEntity c;
+    private BlockPos origin2;
+    private int placed2, awayAt, reserveBefore;
+
     public ConstructionSmoke() {
         if (run == null || !UUID.fromString(run).toString().equals(run)) return;
         NeoForge.EVENT_BUS.addListener(this::client);
         NeoForge.EVENT_BUS.addListener(this::server);
-        deadline = System.nanoTime() + 150_000_000_000L;
+        deadline = System.nanoTime() + 420_000_000_000L;
     }
 
     private void client(ClientTickEvent.Post event) {
@@ -96,7 +105,7 @@ public final class ConstructionSmoke {
                 logChange("A", a);
                 if (b != null) logChange("B", b);
             }
-            check(ticks < 1000, "timeout phase " + phase);
+            check(ticks < 2600, "timeout phase " + phase);
             step(level, player);
         } catch (Throwable ex) {
             Civitas.LOGGER.error("Construction smoke failed", ex);
@@ -176,9 +185,11 @@ public final class ConstructionSmoke {
                 origin.getX(), origin.getY(), origin.getZ(), 0, BuildingStatus.CONSTRUCTION);
         town.buildings.put(site.id, site);
         var warehouse = new BuildingInstance(UUID.randomUUID(), ResourceLocation.parse("civitas:warehouse"),
-                origin.getX()+25, origin.getY(), origin.getZ(), 0, BuildingStatus.COMPLETE);
+                origin.getX()+25, origin.getY(), origin.getZ()-34, 0, BuildingStatus.COMPLETE);
         town.buildings.put(warehouse.id, warehouse);
-        reserve = stock(level, origin.offset(26,0,1), 12);
+        // North of the test area: the completed first plot grows a real border fence,
+        // so a remote source east of it would be walled off from the second site.
+        reserve = stock(level, origin.offset(26,0,-33), 12);
         box = origin.offset(10,0,-4);
         // Site chest must be a real CHEST block: SitePlots.adoptChest/siteStillThere
         // only recognises ChestBlockEntity, so a barrel would be dropped on tick 40.
@@ -321,9 +332,145 @@ public final class ConstructionSmoke {
                 check(left == 6, "worker stock " + left);
                 check(reserve.countItem(Items.DIRT) == 12, "warehouse changed");
                 note("two builders + player: 4 cells, player spent 2, workers spent 2, completed once");
+                var marks = level.getEntitiesOfClass(com.civitas.entity.SiteFenceEntity.class, siteBox());
+                check(marks.isEmpty(), "site fence left behind after completion");
+                check(site.ringPosts.isEmpty() || marks.isEmpty(), "hoarding marks not discarded");
+                note("fences cleared after completion");
+                setupSecondSite(level, player);
+                phase++;
+            }
+            case 9 -> {
+                if (site2.placedSteps < 1) return;
+                placed2 = site2.placedSteps;
+                note("site2 first placement " + placed2 + " of 4");
+                // Step away far enough that the second site's chunks must unload:
+                // acceptance 05 checks tasks, chest and progress survive a chunk reload.
+                player.teleportTo(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5);
+                awayAt = ticks;
+                phase++;
+            }
+            case 10 -> {
+                if (ticks - awayAt < 100) return;
+                boolean loaded = level.isLoaded(site2.corePos());
+                note("away for " + (ticks - awayAt) + " ticks, site2 loaded=" + loaded);
+                check(!loaded, "second site chunk stayed loaded, reload not exercised");
+                player.teleportTo(origin2.getX() - 20.5, origin2.getY() + 1, origin2.getZ() + 0.5);
+                phase++;
+            }
+            case 11 -> {
+                if (ticks - awayAt < 155) return;
+                check(level.isLoaded(site2.corePos()), "second site chunk did not come back");
+                check(site2.placedSteps >= placed2, "construction progress lost after chunk reload");
+                check(site2.buildTasks.size() == cells2.size(), "build tasks lost after chunk reload");
+                check(site2.hasSiteChest, "site chest forgotten after chunk reload");
+                check(level.getBlockState(box2).is(Blocks.CHEST), "site chest block vanished after chunk reload");
+                check(site.history.stream().filter(h -> "completed".equals(h.event)).count() == 1,
+                        "completion history duplicated after chunk reload");
+                note("chunk reload kept tasks, chest and progress");
+                // Baseline for the reroute check: progress may have advanced while the
+                // player was away, so refresh it right before boxing the chest.
+                placed2 = site2.placedSteps;
+                // Acceptance 03: keep the site chest block but make it unreachable,
+                // stock the remote warehouse and expect the worker to switch source.
+                for (var dir : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+                    level.setBlockAndUpdate(box2.relative(dir), Blocks.STONE.defaultBlockState());
+                }
+                level.setBlockAndUpdate(box2.above(), Blocks.STONE.defaultBlockState());
+                reserve.setItem(0, new ItemStack(Items.DIRT, 32));
+                reserveBefore = TownStorage.count(List.of(reserve), "minecraft:dirt");
+                if (site2.placedSteps >= site2.totalSteps) {
+                    // The crew finished every fixture cell before the chest could be boxed:
+                    // queue one more floor cell so the blocked-source reroute has work to do.
+                    var extra = site2.type().buildSteps(1);
+                    for (int i = 0; i < extra.size(); i++) {
+                        var st = extra.get(i);
+                        if (!st.state().is(Blocks.DIRT) || st.y() != 0) continue;
+                        boolean used = false;
+                        for (var task : site2.buildTasks) {
+                            used |= task.steps.contains(i);
+                        }
+                        if (used) continue;
+                        var extraTask = new BuildTask();
+                        extraTask.steps.add(i);
+                        site2.buildTasks.add(extraTask);
+                        site2.totalSteps++;
+                        cells2.add(TownStructures.targetFor(site2, st).pos());
+                        note("queued one more cell for the blocked-source check");
+                        break;
+                    }
+                    placed2 = site2.placedSteps;
+                }
+                note("site chest boxed in; remote reserve restocked");
+                phase++;
+            }
+            case 12 -> {
+                int reserveDirt = TownStorage.count(List.of(reserve), "minecraft:dirt");
+                if (site2.placedSteps <= placed2 || reserveDirt >= reserveBefore) {
+                    check(ticks - awayAt < 900, "blocked site chest did not reroute to warehouse");
+                    return;
+                }
+                note("blocked site chest: worker rerouted to remote stock (reserve "
+                        + reserveBefore + " -> " + reserveDirt + ")");
                 finish("PASS");
             }
         }
+    }
+
+    private net.minecraft.world.phys.AABB siteBox() {
+        return new net.minecraft.world.phys.AABB(
+                origin.getX() - 3, origin.getY() - 2, origin.getZ() - 3,
+                origin.getX() + 22, origin.getY() + 20, origin.getZ() + 19);
+    }
+
+    /** A second builder hut far from spawn (so its chunks can unload): reload + blocked-source phases. */
+    private void setupSecondSite(ServerLevel level, ServerPlayer player) {
+        origin2 = origin.offset(320, 0, 0);
+        BlockPos o = origin2;
+        for (BlockPos floor : BlockPos.betweenClosed(o.offset(-15, -1, -10), o.offset(28, -1, 20))) {
+            level.setBlock(floor, Blocks.STONE.defaultBlockState(), 2);
+        }
+        site2 = new BuildingInstance(UUID.randomUUID(), ResourceLocation.parse("civitas:builder_hut"),
+                o.getX(), o.getY(), o.getZ(), 0, BuildingStatus.CONSTRUCTION);
+        town.buildings.put(site2.id, site2);
+        box2 = o.offset(10, 0, -4);
+        chest2 = stock(level, box2, 16, Blocks.CHEST);
+        SitePlots.rememberChest(site2, box2);
+        var store = new BuildingInstance(UUID.randomUUID(), ResourceLocation.parse("civitas:warehouse"),
+                o.getX() + 12, o.getY(), o.getZ() + 8, 0, BuildingStatus.COMPLETE);
+        town.buildings.put(store.id, store);
+        // Remote barrel inside the warehouse footprint; phase 12 boxes in the site
+        // chest and expects the worker to route here instead.
+        reserve = stock(level, o.offset(13, 0, 9), 16);
+        var plan = site2.type().buildSteps(1);
+        var type = site2.type();
+        for (int i = 0; i < plan.size() && cells2.size() < 12; i++) {
+            var step = plan.get(i);
+            if (!step.state().is(Blocks.DIRT) || step.y() != 0) continue;
+            boolean open = false;
+            for (var dir : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+                var near = type.stateAt(step.x() + dir.getStepX(), 0, step.z() + dir.getStepZ());
+                if (near == null || near.isAir()) {
+                    open = true;
+                    break;
+                }
+            }
+            if (!open) continue;
+            var task = new BuildTask();
+            task.steps.add(i);
+            site2.buildTasks.add(task);
+            cells2.add(TownStructures.targetFor(site2, step).pos());
+        }
+        check(cells2.size() >= 4, "second fixture requires at least four open dirt cells");
+        site2.totalSteps = cells2.size();
+        c = spawn(level, "C", -8);
+        c.teleportTo(o.getX() - 9.5, o.getY(), o.getZ() + 0.5);
+        // Bring the two original builders over: site1 is complete and a 320 block walk
+        // would let them claim site2 tasks they cannot reach in time.
+        a.teleportTo(o.getX() - 7.5, o.getY(), o.getZ() + 0.5);
+        b.teleportTo(o.getX() - 7.5, o.getY(), o.getZ() + 2.5);
+        // Stand at the far site so its chunks load and the worker can build there.
+        player.teleportTo(o.getX() - 20.5, o.getY() + 1, o.getZ() + 0.5);
+        note("second site ready " + cells2);
     }
 
     private void assist(ServerPlayer player, int index) {
@@ -334,3 +481,4 @@ public final class ConstructionSmoke {
         check(site.placedSteps == index + 1, "assist " + index);
     }
 }
+

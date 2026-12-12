@@ -8,6 +8,7 @@ import com.civitas.registry.CivitasRegistry;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.Container;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
@@ -465,7 +466,12 @@ public final class SitePlots {
             return false;
         }
         BlockPos pos = new BlockPos(building.siteChestX, building.siteChestY, building.siteChestZ);
-        if (!level.isLoaded(pos) || !(level.getBlockEntity(pos) instanceof ChestBlockEntity)) {
+        if (!level.isLoaded(pos)) {
+            // Not loaded is not the same as broken: keep the remembered chest, otherwise
+            // an unloaded site silently forgets its chest after a chunk reload (acceptance 05).
+            return true;
+        }
+        if (!(level.getBlockEntity(pos) instanceof Container)) {
             building.hasSiteChest = false;
             return false;
         }

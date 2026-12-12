@@ -1085,6 +1085,11 @@ public final class TownManager {
         if (now % 200L == 0L) {
             TownStructures.ensureTownDoors(level, town);
             for (BuildingInstance building : town.buildingList()) {
+                // Never touch a building whose chunks are not loaded: placing fences or
+                // adopting/clearing the site chest must only happen around a loaded plot.
+                if (!level.isLoaded(building.corePos())) {
+                    continue;
+                }
                 if (building.status == BuildingStatus.COMPLETE || building.status == BuildingStatus.ACTIVE) {
                     if (now % 600L == 0L) {
                         SitePlots.gentleBorder(level, building);
