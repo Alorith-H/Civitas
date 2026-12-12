@@ -118,12 +118,14 @@ public final class SupplyRequest {
         }
         if (!com.civitas.entity.MaterialGatherer.craftIngredients(itemId).isEmpty()) {
             // Craftable wood goods: request logs via lumber if possible, else DIY craft.
-            String woodNeed = path.endsWith("_planks") || path.endsWith("_fence") || path.endsWith("_stairs")
-                    || path.endsWith("_slab") || path.endsWith("_door") || path.endsWith("_trapdoor")
-                    || path.endsWith("_fence_gate") || path.equals("stick")
-                    ? "minecraft:" + woodPrefix(path) + "_log" : null;
-            if (woodNeed != null) {
+            String wood = path.equals("stick") ? "oak" : com.civitas.entity.MaterialGatherer.woodShapeOf(path);
+            if (wood != null) {
                 return Kind.CHOP;
+            }
+            // Stone-family stairs/slabs are gathered from their base block, not chopped.
+            String base = com.civitas.entity.MaterialGatherer.shapeBaseOf(path);
+            if (base != null) {
+                return kindForItem(base);
             }
             return Kind.CRAFT;
         }

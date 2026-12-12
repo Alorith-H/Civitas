@@ -74,6 +74,26 @@ public final class Regression {
         assert reservedBag.countItem(Items.OAK_PLANKS) == 4;
         assert MaterialGatherer.craft(reservedBag, "minecraft:oak_planks") == false;
         assert reservedBag.getItem(0).getCount() == 1;
+
+        // Stone-family stairs are shaped from their own material, not from planks: a
+        // house that needs cobblestone_stairs used to wait for 6 oak planks forever.
+        var stone = new SimpleContainer(new ItemStack(Items.COBBLESTONE, 6));
+        assert MaterialGatherer.craft(stone, "minecraft:cobblestone_stairs");
+        assert stone.countItem(Items.COBBLESTONE_STAIRS) == 4 && stone.countItem(Items.COBBLESTONE) == 0;
+        var stoneShort = new SimpleContainer(new ItemStack(Items.COBBLESTONE, 5));
+        assert !MaterialGatherer.craft(stoneShort, "minecraft:cobblestone_stairs");
+        assert stoneShort.countItem(Items.COBBLESTONE) == 5;
+        assert MaterialGatherer.resolve("minecraft:cobblestone_stairs").itemId()
+                .equals("minecraft:cobblestone");
+        assert MaterialGatherer.craftIngredients("minecraft:cobblestone_stairs").getFirst().itemId()
+                .equals("minecraft:cobblestone");
+        assert MaterialGatherer.craftIngredients("minecraft:cobblestone_stairs").getFirst().count() == 6;
+        assert MaterialGatherer.craftIngredients("minecraft:oak_stairs").getFirst().itemId()
+                .equals("minecraft:oak_planks");
+        assert com.civitas.town.SupplyRequest.kindForItem("minecraft:cobblestone_stairs")
+                == com.civitas.town.SupplyRequest.Kind.MINE;
+        assert com.civitas.town.SupplyRequest.kindForItem("minecraft:oak_stairs")
+                == com.civitas.town.SupplyRequest.Kind.CHOP;
     }
 
     private static void smelting() {

@@ -67,8 +67,18 @@ public final class MaterialGatherer {
         if (path.endsWith("_planks") || path.endsWith("_stairs") || path.endsWith("_slab")
                 || path.endsWith("_fence") || path.endsWith("_fence_gate") || path.endsWith("_door")
                 || path.endsWith("_trapdoor") || path.endsWith("_sign") || path.equals("stick")) {
-            String wood = path.equals("stick") ? "oak" : woodPrefix(path);
-            return new Spec("minecraft:" + wood + "_log", ToolNeed.AXE, true);
+            // Only wooden shapes come from logs: cobblestone_stairs is mined, not chopped.
+            String wood = path.equals("stick") ? "oak" : woodShapeOf(path);
+            if (wood != null) {
+                return new Spec("minecraft:" + wood + "_log", ToolNeed.AXE, true);
+            }
+            String shapeBase = shapeBaseOf(path);
+            if (shapeBase != null) {
+                Spec baseSpec = resolve(shapeBase);
+                if (baseSpec != null) {
+                    return baseSpec;
+                }
+            }
         }
         if (path.equals("cobblestone") || path.equals("stone") || path.equals("andesite")
                 || path.equals("diorite") || path.equals("granite") || path.equals("deepslate")
@@ -134,12 +144,15 @@ public final class MaterialGatherer {
             list.add(new Ingredient(sticks, 2));
             return list;
         }
-        if (need.endsWith("_stairs")) {
-            list.add(new Ingredient(planks, 6));
-            return list;
-        }
-        if (need.endsWith("_slab")) {
-            list.add(new Ingredient(planks, 3));
+        if (need.endsWith("_stairs") || need.endsWith("_slab")) {
+            // Oak stairs are planks; cobblestone stairs are cobblestone. Treating every
+            // *_stairs as 6 planks stalled houses that needed cobblestone stairs.
+            boolean slab = need.endsWith("_slab");
+            String woodShape = woodShapeOf(need);
+            String base = woodShape != null ? "minecraft:" + woodShape + "_planks" : shapeBaseOf(need);
+            if (base != null) {
+                list.add(new Ingredient(base, slab ? 3 : 6));
+            }
             return list;
         }
         if (need.endsWith("_door")) {
@@ -649,11 +662,15 @@ public final class MaterialGatherer {
         if (need.endsWith("_fence_gate")) {
             return craftWithSticks(bag, planks, neededItemId, 4, 2, 1);
         }
-        if (need.endsWith("_stairs")) {
-            return craftFromPlanks(bag, wood + "_planks", neededItemId, 6, 4);
-        }
-        if (need.endsWith("_slab")) {
-            return craftFromPlanks(bag, wood + "_planks", neededItemId, 3, 6);
+        if (need.endsWith("_stairs") || need.endsWith("_slab")) {
+            boolean slab = need.endsWith("_slab");
+            String woodShape = woodShapeOf(need);
+            String base = woodShape != null ? "minecraft:" + woodShape + "_planks" : shapeBaseOf(need);
+            if (base == null) {
+                return false;
+            }
+            return craftFromPlanks(bag, base.substring("minecraft:".length()), neededItemId,
+                    slab ? 3 : 6, slab ? 6 : 4);
         }
         if (need.endsWith("_door")) {
             return craftFromPlanks(bag, wood + "_planks", neededItemId, 6, 3);
@@ -788,6 +805,70 @@ public final class MaterialGatherer {
             return false;
         }
         return bag.take(plankId, plankCost) && bag.put(new ItemStack(out, outputCount));
+    }
+
+    private static final List<String> WOOD_SHAPES = List.of("_planks", "_stairs", "_slab", "_fence_gate",
+            "_fence", "_trapdoor", "_door", "_sign");
+
+    /** Wood name when the id is a wooden shape (oak_stairs / spruce_planks / stick), else null. */
+    public static String woodShapeOf(String path) {
+        if (path == null) {
+            return null;
+        }
+        String base = null;
+        for (String suffix : WOOD_SHAPES) {
+            if (path.endsWith(suffix)) {
+                base = path.substring(0, path.length() - suffix.length());
+                break;
+            }
+        }
+        if (base == null) {
+            return null;
+        }
+        return switch (base) {
+            case "oak", "spruce", "birch", "jungle", "acacia", "dark_oak", "mangrove", "cherry",
+                    "crimson", "warped", "pale_oak", "bamboo" -> base;
+            default -> null;
+        };
+    }
+
+    /**
+     * Base item a stone/cobble/brick stair or slab is shaped from, e.g.
+     * cobblestone_stairs -> minecraft:cobblestone, stone_brick_slab -> minecraft:stone_bricks.
+     * Wooden shapes return null (they come from planks).
+     */
+    public static String shapeBaseOf(String path) {
+        if (path == null) {
+            return null;
+        }
+        String base;
+        if (path.endsWith("_stairs")) {
+            base = path.substring(0, path.length() - "_stairs".length());
+        } else if (path.endsWith("_slab")) {
+            base = path.substring(0, path.length() - "_slab".length());
+        } else {
+            return null;
+        }
+        return switch (base) {
+            case "cobblestone", "mossy_cobblestone" -> "minecraft:cobblestone";
+            case "stone_brick", "mossy_stone_brick", "smooth_stone_brick" -> "minecraft:stone_bricks";
+            case "granite", "polished_granite" -> "minecraft:granite";
+            case "diorite", "polished_diorite" -> "minecraft:diorite";
+            case "andesite", "polished_andesite" -> "minecraft:andesite";
+            case "sandstone", "smooth_sandstone" -> "minecraft:sandstone";
+            case "red_sandstone", "smooth_red_sandstone" -> "minecraft:red_sandstone";
+            case "brick" -> "minecraft:brick";
+            case "quartz", "smooth_quartz" -> "minecraft:quartz_block";
+            case "nether_brick" -> "minecraft:nether_brick";
+            case "purpur" -> "minecraft:purpur_block";
+            case "end_stone_brick" -> "minecraft:end_stone_bricks";
+            case "deepslate_brick" -> "minecraft:deepslate_bricks";
+            case "deepslate_tile" -> "minecraft:deepslate_tiles";
+            case "blackstone", "polished_blackstone", "polished_blackstone_brick" ->
+                    "minecraft:blackstone";
+            case "tuff", "polished_tuff", "tuff_brick" -> "minecraft:tuff";
+            default -> "minecraft:" + base;
+        };
     }
 
     private static String pathOf(String id) {

@@ -1159,7 +1159,11 @@ public final class CitizenGoal extends Goal {
             decisionCooldown = 50;
             return true;
         }
-        return startSupply(level, town, itemId, site);
+        boolean started = startSupply(level, town, itemId, site);
+        if (!started) {
+            debugLast = "supplyFail:" + itemId;
+        }
+        return started;
     }
 
     private boolean chooseSmelt(ServerLevel level, Town town) {
@@ -1736,7 +1740,11 @@ public final class CitizenGoal extends Goal {
             found = null;
         }
         if (found == null) {
-            return startScout(level, town, gatherItemId, neededItemId, site);
+            boolean scouting = startScout(level, town, gatherItemId, neededItemId, site);
+            if (!scouting) {
+                debugLast = "gather:noscout:" + gatherItemId;
+            }
+            return scouting;
         }
         if (town != null) {
             town.rememberScout(found);
@@ -1747,6 +1755,7 @@ public final class CitizenGoal extends Goal {
         targetBlock = found;
         BlockPos stand = findStandNearBlock(level, found);
         if (stand == null) {
+            debugLast = "gather:nostand:" + gatherItemId;
             return false;
         }
         target = stand;
