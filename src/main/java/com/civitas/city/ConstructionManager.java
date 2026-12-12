@@ -118,6 +118,71 @@ public final class ConstructionManager {
         }
     }
 
+    /**
+     * Drop this citizen's live leases (work order, task and step). Called when a worker has to
+     * stop working for a while bed-side (sleeping, hunger collapse) so the cell is not blocked
+     * until the 400 tick lease runs out.
+     */
+    public static void release(BuildingInstance building, UUID citizenId) {
+        if (building == null || citizenId == null) {
+            return;
+        }
+        for (BuildTask task : building.buildTasks) {
+            if (citizenId.equals(task.claim)) {
+                task.claim = null;
+                task.claimUntil = 0L;
+            }
+        }
+    }
+
+    /**
+     * Find one unfinished placement whose target cell is currently blocked by a wrong solid
+     * block and whose neighbouring stand is reachable. Used to break a sealed site open
+     * (e.g. the door hole is still filled with leftover terrain, so the crew inside cannot
+     * reach the site chest): clearing that cell costs no material and reconnects the rooms.
+     * Door cells win over anything else.
+     */
+    public static TownStructures.BuildTarget pathObstacle(ServerLevel level, BuildingInstance building,
+            java.util.function.Predicate<BlockPos> reachable) {
+        if (building == null || building.type() == null || building.buildTasks.isEmpty()) {
+            return null;
+        }
+        int view = building.status == BuildingStatus.UPGRADING && building.upgradeTarget > 0
+                ? building.upgradeTarget : Math.max(1, building.level);
+        List<BuildingType.BuildStep> steps = building.type().buildSteps(view);
+        TownStructures.BuildTarget fallback = null;
+        for (BuildTask task : building.buildTasks) {
+            if (task.done) {
+                continue;
+            }
+            for (int index : task.steps) {
+                if (index < 0 || index >= steps.size()) {
+                    continue;
+                }
+                BuildingType.BuildStep step = steps.get(index);
+                TownStructures.BuildTarget target = TownStructures.targetFor(building, step);
+                if (target == null) {
+                    continue;
+                }
+                BlockState there = level.getBlockState(target.pos());
+                if (there.isAir() || there.canBeReplaced()
+                        || TownStructures.equivalent(there, target.state())) {
+                    continue;
+                }
+                if (!reachable.test(target.pos())) {
+                    continue;
+                }
+                if (step.door()) {
+                    return target;
+                }
+                if (fallback == null) {
+                    fallback = target;
+                }
+            }
+        }
+        return fallback;
+    }
+
     public static BuildTask claim(BuildingInstance building, UUID citizenId, long now) {
         if (building == null || citizenId == null) {
             return null;

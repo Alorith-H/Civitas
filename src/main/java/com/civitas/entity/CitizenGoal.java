@@ -320,6 +320,7 @@ public final class CitizenGoal extends Goal {
                 return;
             }
             sleepBed = null;
+            releaseClaims(town);
             state = State.SLEEPING;
             actionTicks = 100;
             citizen.setActivity("无床可睡，就地休息");
@@ -706,6 +707,10 @@ public final class CitizenGoal extends Goal {
                 TownManager.onBuildingCompleted(level, town, site, citizen);
                 return true;
             }
+            if (openPathToSite(level, site)) {
+                citizen.setActivity("工地被堵，先挖开一条通路");
+                return true;
+            }
             citizen.setActivity("工地暂时没有可认领的任务");
             decisionCooldown = 40;
             return false;
@@ -738,6 +743,12 @@ public final class CitizenGoal extends Goal {
             if (!fromBackpack.isEmpty()) {
                 citizen.setMainHandItem(fromBackpack);
             } else {
+                // A blocked cell must be opened before fetching material: breaking needs no
+                // material, and a still-blocked door hole is what makes the site chest look
+                // unreachable from inside a sealed building. Clear first, then come back for stock.
+                if (startClearFallback(level, site, next)) {
+                    return true;
+                }
                 var pickup = fetchPlanner.choose(level, town, site, itemId, citizen.blockPosition(),
                         pos -> CitizenBlocks.inReach(citizen, pos) ? citizen.blockPosition() : findReachStand(level, pos));
                 if (pickup.source() != null) {
@@ -754,6 +765,10 @@ public final class CitizenGoal extends Goal {
                             + " cw=" + TownStorage.countWarehouse(level, town, itemId)
                             + " ch=" + (TownStorage.siteContainer(level, site) == null ? "-"
                                     : TownStorage.siteContainer(level, site).getContainerSize());
+                    if (openPathToSite(level, site)) {
+                        citizen.setActivity("通道被堵，先挖开挡路的方块");
+                        return true;
+                    }
                     citizen.setActivity("有建材但暂时走不到，稍后重试");
                     decisionCooldown = 40;
                     return startClearFallback(level, site, next);
@@ -791,6 +806,30 @@ public final class CitizenGoal extends Goal {
         beginMove(level, stand, State.MOVING_BUILD_STEP);
         citizen.setActivity("搬运 " + shortName(next.itemId()) + " 前往 " + next.pos().toShortString());
         return true;
+    }
+
+    /**
+     * Fetch is blocked because the site chest sits behind a still-sealed room. Dig the nearest
+     * reachable wrong block of this site — preferably a door hole — to reconnect the interior.
+     * No material is needed for that, so it is always worth a try before idling.
+     */
+    private boolean openPathToSite(ServerLevel level, BuildingInstance site) {
+        TownStructures.BuildTarget obstacle = ConstructionManager.pathObstacle(level, site,
+                pos -> findReachStand(level, pos) != null);
+        if (obstacle == null) {
+            return false;
+        }
+        return startClearFallback(level, site, obstacle);
+    }
+
+    /** Stop holding construction leases while the worker is down (sleeping, collapsed). */
+    private void releaseClaims(Town town) {
+        if (town == null) {
+            return;
+        }
+        for (BuildingInstance building : town.buildings.values()) {
+            ConstructionManager.release(building, citizen.getUUID());
+        }
     }
 
     /**
@@ -1875,6 +1914,7 @@ public final class CitizenGoal extends Goal {
         switch (state) {
             case MOVING_EAT -> eatAtDestination(level, town);
             case MOVING_SLEEP -> {
+                releaseClaims(town);
                 state = State.SLEEPING;
                 actionTicks = 0;
                 citizen.getNavigation().stop();
@@ -2897,6 +2937,16 @@ public final class CitizenGoal extends Goal {
     }
 
     private void giveUpStep(ServerLevel level, Town town, String why) {
+        // A worker that cannot reach a build cell may simply be walled inside by still-blocked
+        // blueprint cells (typically the door hole). Digging that cell needs no material and is
+        // the only way out, so try it before parking the step.
+        if (targetBuilding != null && citizen != null
+                && (targetBuilding.status == BuildingStatus.CONSTRUCTION
+                || targetBuilding.status == BuildingStatus.UPGRADING)
+                && openPathToSite(level, targetBuilding)) {
+            citizen.setActivity("通道被堵，先挖开挡路的方块");
+            return;
+        }
         stowHeld(level, town);
         if (targetBuilding != null && citizen != null) {
             targetBuilding.taskOwner.entrySet().removeIf(entry -> citizen.getUUID().equals(entry.getValue()));
@@ -3407,6 +3457,22 @@ public final class CitizenGoal extends Goal {
             return;
         }
         citizen.getNavigation().stop();
+        // A build worker that cannot finish a walk may be walled inside by still-blocked
+        // blueprint cells. Dig one open before parking the step, otherwise the same walk gets
+        // retried forever and the site never finishes.
+        if (state == State.MOVING_BUILD_STEP && targetBuilding != null
+                && (targetBuilding.status == BuildingStatus.CONSTRUCTION
+                || targetBuilding.status == BuildingStatus.UPGRADING)
+                && citizen.level() instanceof ServerLevel stuckLevel
+                && openPathToSite(stuckLevel, targetBuilding)) {
+            triedSidestep = false;
+            travelTicks = 0;
+            progress.reset();
+            citizen.setActivity("通道被堵，先挖开挡路的方块");
+            Civitas.LOGGER.info("Citizen {} opens sealed site path at {} after: {}",
+                    citizen.citizenName(), citizen.blockPosition(), reason);
+            return;
+        }
         // Never teleport. If a path cannot be finished, wait and try again on foot.
         if (state == State.MOVING_PICKUP && pickupDropId != null) {
             // Remember the unreachable drop so the next decision does not walk into the
