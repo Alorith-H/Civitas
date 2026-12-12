@@ -159,6 +159,28 @@ public final class MaterialGatherer {
             list.add(new Ingredient("minecraft:glass", 6));
             return list;
         }
+        if (need.equals("barrel")) {
+            // Vanilla barrel: 6 planks + 2 slabs. Towns that ran out of starting stock can
+            // rebuild them from lumber instead of stalling a construction site forever.
+            list.add(new Ingredient(planks, 6));
+            list.add(new Ingredient("minecraft:oak_slab", 2));
+            return list;
+        }
+        if (need.equals("torch")) {
+            list.add(new Ingredient(sticks, 1));
+            list.add(new Ingredient("minecraft:coal", 1));
+            return list;
+        }
+        if (need.equals("iron_nugget")) {
+            list.add(new Ingredient("minecraft:iron_ingot", 1));
+            return list;
+        }
+        if (need.equals("lantern")) {
+            // Vanilla lantern: 8 iron nuggets + 1 torch.
+            list.add(new Ingredient("minecraft:iron_nugget", 8));
+            list.add(new Ingredient("minecraft:torch", 1));
+            return list;
+        }
         if (need.equals("stone_bricks") || need.startsWith("stone_brick")) {
             list.add(new Ingredient("minecraft:cobblestone", 4));
             return list;
@@ -648,6 +670,38 @@ public final class MaterialGatherer {
             }
             return bag.take("minecraft:glass", 6) && bag.put(new ItemStack(Items.GLASS_PANE, 16));
         }
+        if (need.equals("barrel")) {
+            String plankId = firstPlanksHeld(bag);
+            String slabId = firstSlabHeld(bag);
+            if (plankId == null || slabId == null) {
+                return false;
+            }
+            if (bag.countItem(plankId) < 6 || bag.countItem(slabId) < 2) {
+                return false;
+            }
+            return bag.take(plankId, 6) && bag.take(slabId, 2)
+                    && bag.put(new ItemStack(Items.BARREL, 1));
+        }
+        if (need.equals("torch")) {
+            if (bag.countItem("minecraft:stick") < 1 || bag.countItem("minecraft:coal") < 1) {
+                return false;
+            }
+            return bag.take("minecraft:stick", 1) && bag.take("minecraft:coal", 1)
+                    && bag.put(new ItemStack(Items.TORCH, 4));
+        }
+        if (need.equals("iron_nugget")) {
+            if (bag.countItem("minecraft:iron_ingot") < 1) {
+                return false;
+            }
+            return bag.take("minecraft:iron_ingot", 1) && bag.put(new ItemStack(Items.IRON_NUGGET, 9));
+        }
+        if (need.equals("lantern")) {
+            if (bag.countItem("minecraft:iron_nugget") < 8 || bag.countItem("minecraft:torch") < 1) {
+                return false;
+            }
+            return bag.take("minecraft:iron_nugget", 8) && bag.take("minecraft:torch", 1)
+                    && bag.put(new ItemStack(Items.LANTERN, 1));
+        }
         if (need.equals("stone_bricks") || need.startsWith("stone_brick")) {
             if (bag.countItem("minecraft:cobblestone") < 4) {
                 return false;
@@ -679,6 +733,17 @@ public final class MaterialGatherer {
         for (String wood : List.of("oak", "spruce", "birch", "jungle", "acacia", "dark_oak",
                 "mangrove", "cherry")) {
             String id = "minecraft:" + wood + "_planks";
+            if (bag.countItem(id) > 0) {
+                return id;
+            }
+        }
+        return null;
+    }
+
+    private static String firstSlabHeld(CraftInventory bag) {
+        for (String wood : List.of("oak", "spruce", "birch", "jungle", "acacia", "dark_oak",
+                "mangrove", "cherry")) {
+            String id = "minecraft:" + wood + "_slab";
             if (bag.countItem(id) > 0) {
                 return id;
             }

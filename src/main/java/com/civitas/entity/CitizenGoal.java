@@ -107,6 +107,8 @@ public final class CitizenGoal extends Goal {
     private BuildingInstance eatSite;
     private int actionTicks;
     private int decisionCooldown;
+    /** Last build/decision outcome, surfaced by the DevBridge diagnostics. */
+    private String debugLast = "-";
     private int travelTicks;
     private final TravelProgress progress = new TravelProgress();
     private int workCooldown;
@@ -126,6 +128,10 @@ public final class CitizenGoal extends Goal {
     private boolean resolvingTool;
     private int breakProgress;
     private boolean breakForPlace;
+    /** Drop currently being walked to, and a recently unreachable drop we stop chasing. */
+    private java.util.UUID pickupDropId;
+    private java.util.UUID failedDropId;
+    private long failedDropUntil;
     private int scaffoldCount;
     private int scoutTries;
     private String scoutItem;
@@ -678,6 +684,7 @@ public final class CitizenGoal extends Goal {
                     site.type() == null ? Map.of() : site.type().buildMaterials());
             if (!missing.isEmpty()) {
                 String need = missing.keySet().iterator().next();
+                debugLast = "waitMat:" + need;
                 if (requestOrSupply(level, town, need, site)) {
                     return true;
                 }
@@ -693,6 +700,7 @@ public final class CitizenGoal extends Goal {
                 ? (site.buildTasks.isEmpty() ? TownStructures.currentBuildTarget(site) : null)
                 : ConstructionManager.nextOpen(site, claimed, level::getBlockState);
         if (next == null) {
+            debugLast = "noClaim";
             if (ConstructionManager.exhausted(site)) {
                 TownStructures.finish(level, site);
                 TownManager.onBuildingCompleted(level, town, site, citizen);
@@ -741,13 +749,20 @@ public final class CitizenGoal extends Goal {
                     return true;
                 }
                 if (pickup.stocked()) {
+                    debugLast = "stocked:" + itemId
+                            + " cs=" + TownStorage.countSite(level, site, itemId)
+                            + " cw=" + TownStorage.countWarehouse(level, town, itemId)
+                            + " ch=" + (TownStorage.siteContainer(level, site) == null ? "-"
+                                    : TownStorage.siteContainer(level, site).getContainerSize());
                     citizen.setActivity("有建材但暂时走不到，稍后重试");
                     decisionCooldown = 40;
-                    return false;
+                    return startClearFallback(level, site, next);
                 }
                 if (requestOrSupply(level, town, itemId, site)) {
+                    debugLast = "request:" + itemId;
                     return true;
                 }
+                debugLast = "noMat:" + itemId;
                 citizen.setActivity("去备 " + shortName(itemId));
                 decisionCooldown = 20;
                 return false;
@@ -755,6 +770,7 @@ public final class CitizenGoal extends Goal {
         }
         buildTarget = next;
         targetBuilding = site;
+        debugLast = "go:" + next.itemId() + "@" + next.pos().toShortString();
         BlockPos stand = findReachStand(level, next.pos());
         if (stand == null) {
             stand = findStandNearBlock(level, next.pos());
@@ -777,8 +793,35 @@ public final class CitizenGoal extends Goal {
         return true;
     }
 
-    private void skipFetchSource(ServerLevel level) {
-        fetchPlanner.defer(fetchSource, level.getGameTime());
+    /**
+     * 取不到料、而目标格又被别的方块堵着时，先走过去把这格挖开。清障本身不需要材料，
+     * 常见场景是工人被关在「门还没装上」的工地里、工地箱在外侧：把门洞那格的原地形
+     * 挖掉就打通了去工地箱的路，比原地干等更能自愈。
+     */
+    private boolean startClearFallback(ServerLevel level, BuildingInstance site, TownStructures.BuildTarget next) {
+        BlockState there = level.getBlockState(next.pos());
+        if (there.isAir() || there.canBeReplaced() || TownStructures.equivalent(there, next.state())) {
+            return false;
+        }
+        BlockPos stand = findReachStand(level, next.pos());
+        if (stand == null) {
+            return false;
+        }
+        pendingBuildItem = null;
+        buildTarget = next;
+        targetBuilding = site;
+        debugLast = "clear:" + next.itemId() + "@" + next.pos().toShortString();
+        target = stand;
+        state = State.MOVING_BUILD_STEP;
+        travelTicks = 0;
+        progress.reset();
+        lastPosition = citizen.position();
+        beginMove(level, stand, State.MOVING_BUILD_STEP);
+        citizen.setActivity("先挖开挡路的方块");
+        return true;
+    }
+
+    private void skipFetchSource(ServerLevel level) {        fetchPlanner.defer(fetchSource, level.getGameTime());
         abandonBuildFetch("取货路线受阻，先试其他箱子");
     }
 
@@ -1767,7 +1810,10 @@ public final class CitizenGoal extends Goal {
             citizen.getJumpControl().jump();
         }
         if (travelTicks % 20 == 0) {
-            if (travelTicks > 900) {
+            // Chasing a drop that cannot be reached should cost seconds, not the full walk
+            // budget: the old 900-tick wait made a sealed interior block the worker for 45s.
+            int walkLimit = state == State.MOVING_PICKUP ? 320 : 900;
+            if (travelTicks > walkLimit) {
                 fail("寻路超时");
                 return;
             }
@@ -2094,6 +2140,7 @@ public final class CitizenGoal extends Goal {
                 }
             }
             case MOVING_PICKUP -> {
+                pickupDropId = null;
                 state = State.IDLE;
                 decisionCooldown = 5;
             }
@@ -2168,11 +2215,18 @@ public final class CitizenGoal extends Goal {
                 }
                 ItemStack held = citizen.getMainHandItem();
                 ResourceLocation needed = ResourceLocation.tryParse(buildTarget.itemId());
+                BlockState occupied = level.getBlockState(buildTarget.pos());
+                boolean wrongBlock = !occupied.isAir() && !occupied.canBeReplaced()
+                        && !TownStructures.equivalent(occupied, buildTarget.state());
                 if (held.isEmpty() || needed == null || !BuiltInRegistries.ITEM.getKey(held.getItem()).equals(needed)) {
-                    citizen.setActivity("手中建材丢失，回去重新领取");
-                    state = State.IDLE;
-                    decisionCooldown = 20;
-                    return;
+                    if (!wrongBlock) {
+                        citizen.setActivity("手中建材丢失，回去重新领取");
+                        state = State.IDLE;
+                        decisionCooldown = 20;
+                        return;
+                    }
+                    // 清障不需要材料：先把挡路的方块挖掉，再回去领料。
+                    // 被关在门未装好的工地里时，这是唯一能打通去工地箱路线的做法。
                 }
                 if (!CitizenBlocks.inReach(citizen, buildTarget.pos())) {
                     if (!approachBlock(level, buildTarget.pos(), State.MOVING_BUILD_STEP)) {
@@ -3354,6 +3408,14 @@ public final class CitizenGoal extends Goal {
         }
         citizen.getNavigation().stop();
         // Never teleport. If a path cannot be finished, wait and try again on foot.
+        if (state == State.MOVING_PICKUP && pickupDropId != null) {
+            // Remember the unreachable drop so the next decision does not walk into the
+            // same sealed room again; it becomes eligible once the way in exists.
+            failedDropId = pickupDropId;
+            failedDropUntil = citizen.level() instanceof ServerLevel failedLevel
+                    ? failedLevel.getGameTime() + 2400L : 0L;
+            pickupDropId = null;
+        }
         triedSidestep = false;
         fetchSource = null;
         state = State.STUCK;
@@ -3416,7 +3478,10 @@ public final class CitizenGoal extends Goal {
                 + " af=" + approachFails
                 + " tt=" + travelTicks
                 + " pos=" + citizen.blockPosition().toShortString()
-                + " reach=" + (buildTarget == null ? "-" : CitizenBlocks.inReach(citizen, buildTarget.pos()));
+                + " reach=" + (buildTarget == null ? "-" : CitizenBlocks.inReach(citizen, buildTarget.pos()))
+                + " last=" + debugLast
+                + " pending=" + (pendingBuildItem == null ? "-" : pendingBuildItem)
+                + " site=" + (targetBuilding == null ? "-" : targetBuilding.id.toString().substring(0, 8));
     }
 
     private void beginBreak(ServerLevel level, BlockPos pos, boolean thenPlace) {
@@ -3633,8 +3698,7 @@ public final class CitizenGoal extends Goal {
     }
 
     private BlockPos findReachStand(ServerLevel level, BlockPos block) {
-        BlockPos best = null;
-        double bestDist = Double.MAX_VALUE;
+        java.util.TreeMap<Double, BlockPos> candidates = new java.util.TreeMap<>();
         for (int radius = 1; radius <= 4; radius++) {
             for (int dx = -radius; dx <= radius; dx++) {
                 for (int dz = -radius; dz <= radius; dz++) {
@@ -3650,15 +3714,33 @@ public final class CitizenGoal extends Goal {
                             continue;
                         }
                         double dist = citizen.distanceToSqr(pos.getX() + 0.5D, pos.getY(), pos.getZ() + 0.5D);
-                        if (dist < bestDist) {
-                            bestDist = dist;
-                            best = pos;
-                        }
+                        candidates.putIfAbsent(dist, pos);
                     }
                 }
             }
         }
-        return best;
+        // A locally valid stand can still be walled off (the interior of a building whose door
+        // has not been placed yet). Ask the navigator before committing: the nearest stand the
+        // pathfinder can actually reach wins. This replaces a 45-second walk into a dead end.
+        int checks = 0;
+        for (var entry : candidates.entrySet()) {
+            if (++checks > 8) {
+                break;
+            }
+            if (walkableTo(level, entry.getValue())) {
+                return entry.getValue();
+            }
+        }
+        return null;
+    }
+
+    /** Can the citizen walk from where they are to this cell right now? */
+    private boolean walkableTo(ServerLevel level, BlockPos pos) {
+        if (citizen.blockPosition().distManhattan(pos) <= 1) {
+            return true;
+        }
+        var path = citizen.getNavigation().createPath(pos, 1);
+        return path != null;
     }
 
     private boolean tryScaffold(ServerLevel level, BlockPos goal) {
@@ -3795,10 +3877,16 @@ public final class CitizenGoal extends Goal {
     private boolean seekDrop(ServerLevel level) {
         net.minecraft.world.entity.item.ItemEntity best = null;
         double bestDist = 12.0D * 12.0D;
+        long now = level.getGameTime();
         var box = citizen.getBoundingBox().inflate(12.0D, 4.0D, 12.0D);
         for (net.minecraft.world.entity.item.ItemEntity item
                 : level.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, box)) {
             if (!item.isAlive() || item.hasPickUpDelay()) {
+                continue;
+            }
+            // A drop the worker already failed to walk to (e.g. sealed inside a building
+            // whose door is not placed yet) is not worth another 45-second detour.
+            if (item.getUUID().equals(failedDropId) && now < failedDropUntil) {
                 continue;
             }
             boolean food = CitizenBlocks.edible(item.getItem());
@@ -3822,6 +3910,7 @@ public final class CitizenGoal extends Goal {
         if (bestDist < 0.5D) {
             return false;
         }
+        pickupDropId = best.getUUID();
         BlockPos stand = best.blockPosition();
         citizen.setActivity("去捡掉落物");
         return startTravel(level, stand, State.MOVING_PICKUP);
