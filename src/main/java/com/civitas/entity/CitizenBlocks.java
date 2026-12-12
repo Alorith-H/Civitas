@@ -101,11 +101,22 @@ public final class CitizenBlocks {
 
     /** Whether a citizen standing on {@code stand} could touch {@code block}. */
     public static boolean couldReach(BlockPos stand, BlockPos block) {
+        return couldReach(stand, block, 0.0D);
+    }
+
+    /**
+     * Like {@link #couldReach(BlockPos, BlockPos)} but requires the block to be within
+     * {@code REACH - margin}. Vanilla path navigation stops up to about a block short of its
+     * final node, so a stand that only just touches the reach limit leaves the citizen out of
+     * range when it actually parks — and the worker then retries the same stand forever.
+     */
+    public static boolean couldReach(BlockPos stand, BlockPos block, double margin) {
         if (stand == null || block == null) {
             return false;
         }
         Vec3 eye = new Vec3(stand.getX() + 0.5D, stand.getY() + 1.62D, stand.getZ() + 0.5D);
-        return eye.distanceToSqr(closestOnBlock(eye, block)) <= REACH * REACH;
+        double limit = Math.max(0.5D, REACH - margin);
+        return eye.distanceToSqr(closestOnBlock(eye, block)) <= limit * limit;
     }
 
     /**

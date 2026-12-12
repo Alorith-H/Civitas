@@ -56,6 +56,7 @@ public final class ConstructionSmoke {
     private BlockPos box2;
     private CitizenEntity c;
     private BlockPos origin2;
+    private BlockPos reservePos;
     private int placed2, awayAt, reserveBefore;
 
     public ConstructionSmoke() {
@@ -99,7 +100,24 @@ public final class ConstructionSmoke {
                     + " tasks=" + site.buildTasks.size()
                     + " placed=" + site.placedSteps
                     + " claim0=" + (site.buildTasks.isEmpty() || site.buildTasks.getFirst().claim == null ? "-" : "yes")
-                    + " " + a.civitasGoal.debugDetail() + " " + a.activity());
+                    + " " + (a == null ? "A=null" : a.civitasGoal.debugDetail() + " " + a.activity()));
+            if (ticks % 20 == 0 && phase >= 11 && a != null) {
+                note("diag a=" + a.blockPosition().toShortString()
+                        + " res=" + (reservePos == null ? "-" : reservePos.toShortString())
+                        + " inReach=" + (reservePos != null && CitizenBlocks.inReach(a, reservePos))
+                        + " count=" + (reserve != null ? TownStorage.count(List.of(reserve), "minecraft:dirt") : -1)
+                        + " box2=" + (box2 == null ? "-" : box2.toShortString())
+                        + " site2Placed=" + (site2 == null ? -1 : site2.placedSteps)
+                        + "/" + (site2 == null ? -1 : site2.totalSteps)
+                        + " feet=" + level.getBlockState(a.blockPosition())
+                        + " head=" + level.getBlockState(a.blockPosition().above())
+                        + " tgtBlock=" + (a.civitasGoal.debugTarget() == null ? "-" : level.getBlockState(a.civitasGoal.debugTarget()).toString())
+                        + " tgtAbove=" + (a.civitasGoal.debugTarget() == null ? "-" : level.getBlockState(a.civitasGoal.debugTarget().above()).toString())
+                        + " dm=" + a.getDeltaMovement().toString()
+                        + " ground=" + a.onGround()
+                        + " hCol=" + a.horizontalCollision
+                        + " path=" + (a.getNavigation().getPath() == null ? "-" : a.getNavigation().getPath().getNodeCount()));
+            }
             if (ticks > 40 && phase >= 7) probeReach(level);
             if (ticks > 40 && phase >= 6) {
                 logChange("A", a);
@@ -122,6 +140,7 @@ public final class ConstructionSmoke {
     private String lastB = "";
 
     private void logChange(String who, CitizenEntity worker) {
+        if (worker == null) return;
         String now = worker.civitasGoal.debugStateName() + "|" + worker.activity();
         if (who.equals("A")) {
             if (now.equals(lastA)) return;
@@ -367,6 +386,10 @@ public final class ConstructionSmoke {
                 check(site.history.stream().filter(h -> "completed".equals(h.event)).count() == 1,
                         "completion history duplicated after chunk reload");
                 note("chunk reload kept tasks, chest and progress");
+                // Chunks of the second site unloaded in phase 10: citizen entities and
+                // block entities there were saved and recreated, so rebind every handle
+                // by identity before checking that work continues.
+                refreshHandles(level);
                 // Baseline for the reroute check: progress may have advanced while the
                 // player was away, so refresh it right before boxing the chest.
                 placed2 = site2.placedSteps;
@@ -441,6 +464,7 @@ public final class ConstructionSmoke {
         // Remote barrel inside the warehouse footprint; phase 12 boxes in the site
         // chest and expects the worker to route here instead.
         reserve = stock(level, o.offset(13, 0, 9), 16);
+        reservePos = o.offset(13, 0, 9);
         var plan = site2.type().buildSteps(1);
         var type = site2.type();
         for (int i = 0; i < plan.size() && cells2.size() < 12; i++) {
@@ -471,6 +495,32 @@ public final class ConstructionSmoke {
         // Stand at the far site so its chunks load and the worker can build there.
         player.teleportTo(o.getX() - 20.5, o.getY() + 1, o.getZ() + 0.5);
         note("second site ready " + cells2);
+    }
+
+    /**
+     * The second site's chunks unload in phase 10 and reload in phase 11. Entities and
+     * block entities are saved and rebuilt across that, so the smoke has to look them up
+     * again instead of holding pre-unload instances (a stale entity never ticks, and a
+     * stale container reads the wrong inventory).
+     */
+    private void refreshHandles(ServerLevel level) {
+        a = refetch(level, a);
+        b = refetch(level, b);
+        c = refetch(level, c);
+        var liveChest = TownStorage.containerAt(level, box2);
+        if (liveChest != null) chest2 = liveChest;
+        var liveReserve = TownStorage.containerAt(level, reservePos);
+        if (liveReserve != null) reserve = liveReserve;
+        note("rebound handles a=" + (a != null) + " b=" + (b != null) + " c=" + (c != null)
+                + " reserve=" + (reserve != null) + " sites=" + town.buildings.size());
+        lastA = "";
+        lastB = "";
+    }
+
+    private static CitizenEntity refetch(ServerLevel level, CitizenEntity old) {
+        if (old == null) return null;
+        var live = level.getEntity(old.getUUID());
+        return live instanceof CitizenEntity citizen ? citizen : null;
     }
 
     private void assist(ServerPlayer player, int index) {

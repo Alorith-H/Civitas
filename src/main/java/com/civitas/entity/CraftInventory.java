@@ -27,13 +27,37 @@ final class CraftInventory {
 
     int countItem(String id) {
         Item item = resolve(id);
-        return item == null || item == Items.AIR ? 0 : staged.countItem(item);
+        return item == null || item == Items.AIR ? 0 : countPlain(item);
+    }
+
+    private int countPlain(Item item) {
+        int total = 0;
+        for (int i = 0; i < staged.getContainerSize(); i++) {
+            ItemStack stack = staged.getItem(i);
+            if (!stack.isEmpty() && stack.is(item) && !CitizenEntity.isReserved(stack)) {
+                total += stack.getCount();
+            }
+        }
+        return total;
     }
 
     boolean take(String id, int count) {
         Item item = resolve(id);
-        return item != null && item != Items.AIR && count > 0 && staged.countItem(item) >= count
-                && staged.removeItemType(item, count).getCount() == count;
+        if (item == null || item == Items.AIR || count <= 0 || countPlain(item) < count) {
+            return false;
+        }
+        int remaining = count;
+        for (int i = 0; i < staged.getContainerSize() && remaining > 0; i++) {
+            ItemStack stack = staged.getItem(i);
+            if (stack.isEmpty() || !stack.is(item) || CitizenEntity.isReserved(stack)) {
+                continue;
+            }
+            ItemStack removed = staged.removeItem(i, Math.min(remaining, stack.getCount()));
+            if (!removed.isEmpty()) {
+                remaining -= removed.getCount();
+            }
+        }
+        return remaining == 0;
     }
 
     boolean put(ItemStack result) {

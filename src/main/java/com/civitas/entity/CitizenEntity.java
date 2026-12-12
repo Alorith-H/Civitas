@@ -423,19 +423,59 @@ public final class CitizenEntity extends PathfinderMob {
         return inventory.addItem(stack.copy());
     }
 
+    /**
+     * Player-renamed stacks are reserved for the player. NPC automation must never count or
+     * consume them, otherwise a "named material" mixed into a shared chest silently disappears
+     * into a building.
+     */
+    public static boolean isReserved(ItemStack stack) {
+        return !stack.isEmpty() && stack.has(net.minecraft.core.component.DataComponents.CUSTOM_NAME);
+    }
+
+    /** Counts only non-reserved stacks; renamed items are invisible to automation. */
     public int countItem(String itemId) {
         var id = net.minecraft.resources.ResourceLocation.tryParse(itemId);
         var item = id == null ? null : net.minecraft.core.registries.BuiltInRegistries.ITEM.get(id);
-        return item == null ? 0 : inventory.countItem(item);
+        if (item == null) {
+            return 0;
+        }
+        int total = 0;
+        for (int i = 0; i < inventory.getContainerSize(); i++) {
+            ItemStack stack = inventory.getItem(i);
+            if (stack.isEmpty() || !stack.is(item) || isReserved(stack)) {
+                continue;
+            }
+            total += stack.getCount();
+        }
+        return total;
     }
 
+    /** Removes only non-reserved stacks. Returns what was actually taken. */
     public ItemStack removeItem(String itemId, int count) {
         var id = net.minecraft.resources.ResourceLocation.tryParse(itemId);
         var item = id == null ? null : net.minecraft.core.registries.BuiltInRegistries.ITEM.get(id);
         if (item == null || count <= 0) {
             return ItemStack.EMPTY;
         }
-        return inventory.removeItemType(item, count);
+        int remaining = count;
+        ItemStack result = ItemStack.EMPTY;
+        for (int i = 0; i < inventory.getContainerSize() && remaining > 0; i++) {
+            ItemStack stack = inventory.getItem(i);
+            if (stack.isEmpty() || !stack.is(item) || isReserved(stack)) {
+                continue;
+            }
+            ItemStack removed = inventory.removeItem(i, Math.min(remaining, stack.getCount()));
+            if (removed.isEmpty()) {
+                continue;
+            }
+            if (result.isEmpty()) {
+                result = removed.copy();
+            } else {
+                result.grow(removed.getCount());
+            }
+            remaining -= removed.getCount();
+        }
+        return result;
     }
 
     public boolean hasItem(String itemId, int count) {

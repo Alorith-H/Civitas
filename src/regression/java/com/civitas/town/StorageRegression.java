@@ -79,5 +79,38 @@ public final class StorageRegression {
         SimpleContainer emptied = new SimpleContainer(1);
         assert TownStorage.fetchFrom(emptied, planks, 3).isEmpty();
         assert TownStorage.count(List.of(other), planks) == 5;
+
+        // Reserved (renamed) materials are invisible to automation: never counted, fetched, extracted.
+        ItemStack reserved = new ItemStack(Items.OAK_PLANKS, 4);
+        reserved.set(net.minecraft.core.component.DataComponents.CUSTOM_NAME,
+                net.minecraft.network.chat.Component.literal("reserved"));
+        SimpleContainer reservedFirst = new SimpleContainer(reserved, new ItemStack(Items.OAK_PLANKS, 3));
+        assert TownStorage.count(List.of(reservedFirst), planks) == 3;
+        ItemStack plainFromMixed = TownStorage.fetchFrom(reservedFirst, planks, 3);
+        assert plainFromMixed.getCount() == 3
+                && !plainFromMixed.has(net.minecraft.core.component.DataComponents.CUSTOM_NAME);
+        assert reservedFirst.getItem(0).getCount() == 4;
+        assert TownStorage.fetchFrom(reservedFirst, planks, 1).isEmpty();
+        assert TownStorage.extract(List.of(reservedFirst), planks, 1).isEmpty();
+        assert reservedFirst.getItem(0).getCount() == 4;
+
+        // Pulling from a chest with a full backpack returns the remainder instead of deleting it.
+        SimpleContainer sourceChest = new SimpleContainer(new ItemStack(Items.DIRT, 5));
+        SimpleContainer fullBag = new SimpleContainer(1);
+        fullBag.setItem(0, new ItemStack(Items.COBBLESTONE, 64));
+        ItemStack pulled = TownStorage.extract(List.of(sourceChest), "minecraft:dirt", 4);
+        assert pulled.getCount() == 4;
+        int fitLeftover = TownStorage.insertIntoInventory(fullBag, pulled);
+        assert fitLeftover == 4;
+        assert TownStorage.insert(List.of(sourceChest), pulled.copyWithCount(fitLeftover)) == 0;
+        assert TownStorage.count(List.of(sourceChest), "minecraft:dirt") == 5;
+
+        // Named and plain stacks never merge; the plain remainder still fills a free slot.
+        SimpleContainer insertTarget = new SimpleContainer(2);
+        insertTarget.setItem(0, reserved.copy());
+        assert TownStorage.insert(List.of(insertTarget), new ItemStack(Items.OAK_PLANKS, 2)) == 0;
+        assert insertTarget.countItem(Items.OAK_PLANKS) == 6;
+        assert insertTarget.getItem(0).has(net.minecraft.core.component.DataComponents.CUSTOM_NAME);
+        assert !insertTarget.getItem(1).has(net.minecraft.core.component.DataComponents.CUSTOM_NAME);
     }
 }

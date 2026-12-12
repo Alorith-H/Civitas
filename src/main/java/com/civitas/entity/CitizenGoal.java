@@ -113,6 +113,9 @@ public final class CitizenGoal extends Goal {
     private int tripCount;
     private boolean triedSidestep;
     private Vec3 lastPosition = Vec3.ZERO;
+    /** Best (smallest) distance to the current travel target, and when it was last improved. */
+    private double bestDistance = Double.MAX_VALUE;
+    private int bestDistanceTick;
     /** Active supply-board request this citizen is couriering or producing. */
     private java.util.UUID supplyRequestId;
     /** Haul drop goes to specialist workplace instead of warehouse. */
@@ -926,7 +929,7 @@ public final class CitizenGoal extends Goal {
                 ItemStack taken = TownStorage.extract(TownStorage.warehouseContainers(level, town),
                         deliver.inputItem, Math.min(32, deliver.amount));
                 if (!taken.isEmpty()) {
-                    citizen.addItem(taken);
+                    storeOrDrop(level, taken);
                     supplyRequestId = deliver.id;
                     supplyDeliverToWorkplace = true;
                     if (startTravel(level, workplace.corePos(), State.MOVING_HAUL_DROP)) {
@@ -1060,13 +1063,13 @@ public final class CitizenGoal extends Goal {
         if (citizen.countItem(input) <= 0 && workplace != null) {
             ItemStack pulled = TownStorage.extract(TownStorage.containersFor(level, workplace), input, 8);
             if (!pulled.isEmpty()) {
-                citizen.addItem(pulled);
+                storeOrDrop(level, pulled);
             }
         }
         if (citizen.countItem(input) <= 0 && TownStorage.countWarehouse(level, town, input) > 0) {
             ItemStack pulled = TownStorage.extract(TownStorage.warehouseContainers(level, town), input, 8);
             if (!pulled.isEmpty()) {
-                citizen.addItem(pulled);
+                storeOrDrop(level, pulled);
             }
         }
         if (citizen.countItem(input) > 0) {
@@ -1085,7 +1088,7 @@ public final class CitizenGoal extends Goal {
                         ItemStack take = citizen.inventory().removeItem(i, stack.getCount());
                         int left = TownStorage.insert(TownStorage.containersFor(level, workplace), take);
                         if (left > 0) {
-                            citizen.addItem(take.copyWithCount(left));
+                            storeOrDrop(level, take.copyWithCount(left));
                         }
                     }
                 }
@@ -1652,6 +1655,8 @@ public final class CitizenGoal extends Goal {
         progress.reset();
         triedSidestep = false;
         lastPosition = citizen.position();
+        bestDistance = Double.MAX_VALUE;
+        bestDistanceTick = 0;
         repath(level);
         return true;
     }
@@ -1732,6 +1737,8 @@ public final class CitizenGoal extends Goal {
                     }
                     if (!stand.equals(target)) {
                         target = stand;
+                        bestDistance = Double.MAX_VALUE;
+                        bestDistanceTick = travelTicks;
                         repath(level);
                     }
                 }
@@ -1766,7 +1773,18 @@ public final class CitizenGoal extends Goal {
             }
             double moved = citizen.position().distanceToSqr(lastPosition);
             lastPosition = citizen.position();
-            boolean stalled = moved < 0.16D;
+            // Per-sample jitter (bumping a block, sidestep attempts) can keep the 20-tick
+            // movement above the stall threshold while the citizen makes no net progress
+            // toward the target. Closing distance is tracked over a 60-tick window so a
+            // worker that ends up one block short of its stand still retries/gives up.
+            double toTarget = Math.sqrt(citizen.distanceToSqr(
+                    target.getX() + 0.5D, target.getY(), target.getZ() + 0.5D));
+            if (bestDistance == Double.MAX_VALUE || toTarget < bestDistance - 1.0D) {
+                bestDistance = toTarget;
+                bestDistanceTick = travelTicks;
+            }
+            boolean noNetProgress = travelTicks - bestDistanceTick >= 60;
+            boolean stalled = moved < 0.16D || noNetProgress;
             if (stalled) {
                 clearSoftBlockers(level);
             }
@@ -1801,7 +1819,8 @@ public final class CitizenGoal extends Goal {
                 case CONTINUE -> { }
             }
         }
-        if (travelTicks % 40 == 0 || citizen.getNavigation().isDone()) {
+        boolean navDone = citizen.getNavigation().isDone();
+        if (travelTicks % 40 == 0 || navDone) {
             repath(level);
         }
     }
@@ -2332,7 +2351,9 @@ public final class CitizenGoal extends Goal {
                 ItemStack taken = chest.removeItem(i, 1);
                 chest.setChanged();
                 if (!citizen.getMainHandItem().isEmpty()) {
-                    citizen.addItem(citizen.getMainHandItem());
+                    ItemStack previousHand = citizen.getMainHandItem().copy();
+                    citizen.setMainHandItem(ItemStack.EMPTY);
+                    storeOrDrop(level, previousHand);
                 }
                 citizen.setMainHandItem(taken);
                 citizen.setActivity("从工地箱拿起工具");
@@ -3354,7 +3375,31 @@ public final class CitizenGoal extends Goal {
         return state.name();
     }
 
+    /** Travel target, for smoke diagnostics only. */
+    public BlockPos debugTarget() {
+        return target;
+    }
+
+    /** Claimed build position, for smoke diagnostics only. */
+    public BlockPos debugBuildTargetPos() {
+        return buildTarget == null ? null : buildTarget.pos();
+    }
+
     /** 给诊断通道用的细节：目标方块/动作/卡住计数/导航状态。 */
+
+    /**
+     * Put a stack into the worker's backpack. Whatever does not fit is dropped at their feet so
+     * pulling items out of a chest can never make them vanish when the backpack is full.
+     */
+    private void storeOrDrop(ServerLevel level, ItemStack stack) {
+        if (stack == null || stack.isEmpty()) {
+            return;
+        }
+        ItemStack leftover = citizen.addItem(stack);
+        if (!leftover.isEmpty()) {
+            Block.popResource(level, citizen.blockPosition(), leftover);
+        }
+    }
 
     public String debugDetail() {
         var nav = citizen.getNavigation();
@@ -3598,7 +3643,7 @@ public final class CitizenGoal extends Goal {
                     }
                     for (int dy = 4; dy >= -2; dy--) {
                         BlockPos pos = new BlockPos(block.getX() + dx, block.getY() + dy, block.getZ() + dz);
-                        if (!canStand(level, pos) || !CitizenBlocks.couldReach(pos, block)) {
+                        if (!canStand(level, pos) || !CitizenBlocks.couldReach(pos, block, 1.5D)) {
                             continue;
                         }
                         if (!CitizenBlocks.clearSight(level, pos, block, citizen)) {

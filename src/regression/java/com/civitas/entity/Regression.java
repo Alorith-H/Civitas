@@ -64,6 +64,16 @@ public final class Regression {
         nested.setItem(0, new ItemStack(Items.OAK_PLANKS, 6));
         assert MaterialGatherer.craft(nested, "minecraft:oak_fence");
         assert nested.countItem(Items.OAK_FENCE) == 3 && nested.countItem(Items.STICK) == 2;
+
+        // Renamed (reserved) materials are never used as ingredients, and nothing is consumed on failure.
+        var reservedBag = new SimpleContainer(new ItemStack(Items.OAK_LOG), new ItemStack(Items.OAK_LOG));
+        reservedBag.getItem(0).set(net.minecraft.core.component.DataComponents.CUSTOM_NAME,
+                net.minecraft.network.chat.Component.literal("reserved"));
+        assert MaterialGatherer.craft(reservedBag, "minecraft:oak_planks");
+        assert reservedBag.getItem(0).getCount() == 1; // reserved log untouched
+        assert reservedBag.countItem(Items.OAK_PLANKS) == 4;
+        assert MaterialGatherer.craft(reservedBag, "minecraft:oak_planks") == false;
+        assert reservedBag.getItem(0).getCount() == 1;
     }
 
     private static void smelting() {

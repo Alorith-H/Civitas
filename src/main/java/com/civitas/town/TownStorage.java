@@ -122,7 +122,15 @@ public final class TownStorage {
         return slots;
     }
 
-    /** Take only from the one validated container. Never falls through to another chest. */
+    /** Player-renamed stacks are reserved: town automation must never count or consume them. */
+    public static boolean isReserved(ItemStack stack) {
+        return !stack.isEmpty() && stack.has(net.minecraft.core.component.DataComponents.CUSTOM_NAME);
+    }
+
+    /**
+     * Take only from the one validated container. Never falls through to another chest.
+     * Reserved (custom-named) stacks are skipped so named materials are never consumed by work.
+     */
     public static ItemStack fetchFrom(Container source, String itemId, int requested) {
         if (source == null || itemId == null || requested <= 0) return ItemStack.EMPTY;
         ResourceLocation id = ResourceLocation.tryParse(itemId);
@@ -132,7 +140,7 @@ public final class TownStorage {
         ItemStack result = ItemStack.EMPTY;
         for (int i = 0; i < source.getContainerSize(); i++) {
             ItemStack stack = source.getItem(i);
-            if (stack.isEmpty() || !stack.is(item)) continue;
+            if (stack.isEmpty() || !stack.is(item) || isReserved(stack)) continue;
             if (!result.isEmpty() && !ItemStack.isSameItemSameComponents(result, stack)) continue;
             int remaining = Math.min(requested, stack.getMaxStackSize()) - result.getCount();
             if (remaining <= 0) break;
@@ -261,7 +269,7 @@ public final class TownStorage {
         for (Container container : containers) {
             for (int i = 0; i < container.getContainerSize(); i++) {
                 ItemStack stack = container.getItem(i);
-                if (!stack.isEmpty() && stack.is(item)) {
+                if (!stack.isEmpty() && stack.is(item) && !isReserved(stack)) {
                     count += stack.getCount();
                 }
             }
@@ -366,7 +374,7 @@ public final class TownStorage {
         for (Container container : containers) {
             for (int i = 0; i < container.getContainerSize() && remaining > 0; i++) {
                 ItemStack slot = container.getItem(i);
-                if (slot.isEmpty() || !slot.is(item)) {
+                if (slot.isEmpty() || !slot.is(item) || isReserved(slot)) {
                     continue;
                 }
                 int take = Math.min(remaining, slot.getCount());

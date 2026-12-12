@@ -212,14 +212,28 @@ public final class CitizenTools {
                 || citizen.countItem("minecraft:stick") < 2) {
             return false;
         }
-        citizen.removeItem(recipe.material(), recipe.materialCount());
-        citizen.removeItem("minecraft:stick", 2);
+        // Resolve the output before touching the ingredients: a bad recipe must not swallow materials.
         ResourceLocation id = ResourceLocation.tryParse(recipe.output());
         Item item = id == null ? null : BuiltInRegistries.ITEM.get(id);
         if (item == null || item == Blocks.AIR.asItem()) {
             return false;
         }
+        citizen.removeItem(recipe.material(), recipe.materialCount());
+        citizen.removeItem("minecraft:stick", 2);
         ItemStack tool = new ItemStack(item);
+        // Never destroy what the worker was already holding: stash it, or drop it at their feet.
+        ItemStack previous = citizen.getMainHandItem().copy();
+        if (!previous.isEmpty()) {
+            citizen.setMainHandItem(ItemStack.EMPTY);
+            ItemStack leftover = citizen.addItem(previous);
+            if (!leftover.isEmpty()) {
+                if (citizen.level() instanceof ServerLevel serverLevel) {
+                    net.minecraft.world.level.block.Block.popResource(serverLevel, citizen.blockPosition(), leftover);
+                } else {
+                    citizen.setMainHandItem(leftover);
+                }
+            }
+        }
         citizen.setMainHandItem(tool);
         citizen.setActivity("在工作台合成了 " + tool.getHoverName().getString());
         Civitas.LOGGER.info("Citizen {} crafted {}", citizen.citizenName(), recipe.output());
