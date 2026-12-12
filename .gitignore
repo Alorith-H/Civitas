@@ -25,3 +25,9 @@ empty-extra/
 .classpath
 .project
 .settings/
+
+# Local agent scratch (helpers for driving the mod during test rounds)
+tools/__pycache__/
+dsh-*.py
+dsh-*.yml
+_*.py

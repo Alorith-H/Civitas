@@ -1,13 +1,14 @@
 # Civitas / 市民城镇
 
+**[开发路线与当前进度](开发路线.md)** · [游戏内验收清单](docs/验收清单-2026-12-12.md) · [开发手册](开发手册.md)
+
 Civitas 是一个 Minecraft **1.21.1 + NeoForge** 的城镇模拟模组。这一版不再是“数字库存 + 站桩村民”的最小演示：仓库、产地和市场都由世界里的**实体木桶**保存真实物品；市民有真实的 27 格物品栏；会自己合成锄、镐、斧；建筑工从仓库木桶取一块建材、走到目标格、放一块并消耗手中物品；矿工、伐木工、搬运工、商人、农民各自完成一条真实物流链。
 
 - 模组 id：`civitas`
 - 显示名：Civitas / 市民城镇
 - 目标版本：Minecraft 1.21.1、NeoForge 21.1.236、Java 21
-- 给改代码的人：完整说明在 `开发手册.md`。本文件只写试玩。
 - 最终 jar：`build/libs/civitas-1.0.0.jar`
-- 当前构建 SHA-256：`34BEDA9F6129CFAC88F3BAFFB247C7B8A959B03CA60AB2A8119C1FF68B93A993`
+- 校验本次构建可运行 `Get-FileHash build/libs/civitas-1.0.0.jar -Algorithm SHA256`。
 
 > 本模组没有发布、没有推送到远程仓库，也没有下载或使用任何他人皮肤/结构素材。建筑蓝图、程序化升级结构、皮肤和物品图标全部为本工程原创或使用原版方块/物品。
 
@@ -186,7 +187,7 @@ build/libs/civitas-1.0.0.jar
 build/libs/civitas-1.0.0-sources.jar
 ```
 
-2026-12-05 最终构建结果：`BUILD SUCCESSFUL`，8 个建筑类型、6 个职业、规划规则均成功加载。
+`build` 会通过 `check` 执行两项检查。运行 `regression` 会加载本机 Minecraft 注册表和资源，检查移动停滞计数、合成与熔炼时的背包变化、宽臂和细臂皮肤的像素覆盖，以及使用橡木村舍蓝图的施工任务交接与完工逻辑。运行 `verifyReleaseJar` 会检查普通 JAR 是否混入开发工具。两项检查都不打开世界。另用 `python scripts/validate_buildings.py` 检查蓝图。
 
 ---
 
@@ -200,7 +201,9 @@ build/libs/civitas-1.0.0-sources.jar
 
 - `run/` 是开发实例目录；
 - `run/mods/civitas.jar` 由构建复制；
-- `FORCE_QUICKPLAY_WORLD.txt` 内容为 `TEST`，启动会直接进入主试玩存档。
+- 启动前检查 `FORCE_QUICKPLAY_WORLD.txt`，文件中指定的存档会自动打开。
+
+默认启动不加载文件指令桥或自动截图。仅在可信的本地测试实例中使用 `.\gradlew.bat runClient -PdevTools=true` 启用这些工具。指令桥会以高权限执行实例目录中的指令。单独执行 `.\gradlew.bat devJar` 仅在 `build/dev/` 生成开发包，不替换运行实例。分发时只使用 `build/libs/` 中的普通模组 JAR。
 
 ### 4.2 安装到普通实例
 

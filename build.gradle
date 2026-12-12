@@ -91,10 +91,34 @@ tasks.named('jar', Jar) {
 // same NeoForge installation that supplies the compile classpath.  On a
 // normal network-connected MDK installation, replace this with ModDevGradle's
 // runClient task.
+sourceSets {
+    dev {
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+    }
+}
+def devJar = tasks.register('devJar', Jar) {
+    archiveClassifier = 'dev'
+    destinationDirectory = layout.buildDirectory.dir('dev')
+    from sourceSets.main.output, sourceSets.dev.output
+}
+// A separate game instance for opt-in, real-client construction tests.
+sourceSets {
+    smoke {
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+    }
+}
+def smokeJar = tasks.register('smokeJar', Jar) {
+    archiveClassifier = 'smoke'
+    destinationDirectory = layout.buildDirectory.dir('smoke')
+    from sourceSets.main.output, sourceSets.smoke.output
+}
+def smoke = providers.gradleProperty('constructionSmoke').orNull == 'true'
+def gameDir = smoke ? layout.buildDirectory.dir('smoke/game').get().asFile : file('run')
+def clientJar = smoke ? smokeJar : (providers.gradleProperty('devTools').orNull == 'true' ? devJar : tasks.named('jar'))
 tasks.register('prepareRunClient', Copy) {
-    dependsOn tasks.named('jar')
-    from tasks.named('jar').flatMap { it.archiveFile }
-    into layout.projectDirectory.dir('run/mods')
+    dependsOn clientJar
+    from clientJar.flatMap { it.archiveFile }
+    into new File(gameDir, 'mods')
     rename { 'civitas.jar' }
 }
 
@@ -102,7 +126,7 @@ tasks.register('runClient', JavaExec) {
     dependsOn tasks.named('prepareRunClient')
     group = 'neoforge'
     description = 'Launch the NeoForge 1.21.1 client with Civitas installed (offline dev launcher).'
-    workingDir = layout.projectDirectory.dir('run').asFile
+    workingDir = gameDir
 
     def versionDir = file("${mcHome}/versions/1.21.1-NeoForge_${nfVersion}")
     def versionJsonFile = file("${versionDir}/1.21.1-NeoForge_${nfVersion}.json")
@@ -160,7 +184,7 @@ tasks.register('runClient', JavaExec) {
     args(
         '--username', 'Dev',
         '--version', "1.21.1-NeoForge_${nfVersion}",
-        '--gameDir', layout.projectDirectory.dir('run').asFile.absolutePath,
+        '--gameDir', gameDir.absolutePath,
         '--assetsDir', assets.absolutePath,
         '--assetIndex', '17',
         '--uuid', '00000000000000000000000000000001',
@@ -177,7 +201,22 @@ tasks.register('runClient', JavaExec) {
     )
     def quickPlayFile = file('FORCE_QUICKPLAY_WORLD.txt')
     def quickPlayWorld = quickPlayFile.exists() ? quickPlayFile.getText('UTF-8').trim() : (project.hasProperty('quickPlayWorld') ? project.property('quickPlayWorld').toString() : null)
-    if (quickPlayWorld) {
+    if (smoke) {
+        systemProperty 'civitas.smoke', UUID.randomUUID().toString()
+        doFirst {
+            def options = new File(gameDir, 'options.txt')
+            if (!options.exists()) {
+                options.text = 'version:3955\nlang:zh_cn\nonboardAccessibility:false\nguiScale:2\nsoundCategory_master:0.0\n'
+            }
+        }
+        doLast {
+            def report = new File(gameDir, "result-${systemProperties['civitas.smoke']}.txt")
+            if (!report.exists() || !report.text.startsWith('PASS')) {
+                throw new GradleException("Construction smoke failed. See ${report} and the client log.")
+            }
+            logger.lifecycle(report.text)
+        }
+    } else if (quickPlayWorld) {
         args('--quickPlaySingleplayer', quickPlayWorld)
     }
 }
@@ -185,3 +224,32 @@ tasks.register('runClient', JavaExec) {
 tasks.named('build') {
     dependsOn tasks.named('jar')
 }
+
+sourceSets {
+    regression {
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+        runtimeClasspath += compileClasspath + files(new File(srgJar.parentFile, srgJar.name.replace('-srg.jar', '-extra.jar')))
+    }
+}
+tasks.register('regression', JavaExec) {
+    classpath = sourceSets.regression.runtimeClasspath
+    mainClass = 'com.civitas.entity.Regression'
+    workingDir = layout.buildDirectory.get().asFile
+    enableAssertions = true
+}
+tasks.named('check') { dependsOn 'regression' }
+
+tasks.register('verifyReleaseJar') {
+    def release = tasks.named('jar').flatMap { it.archiveFile }
+    inputs.file(release)
+    doLast {
+        def forbidden = zipTree(release.get().asFile).matching {
+            include '**/ConstructionSmoke*.class', '**/DevBridge*.class', '**/CivitasShots*.class', '**/BlueprintCapture*.class',
+                    '**/DevTools*.class', '**/DevScreenshots*.class', '**/Regression*.class'
+        }
+        if (!forbidden.isEmpty()) {
+            throw new GradleException("Development classes in release: " + forbidden.files)
+        }
+    }
+}
+tasks.named('check') { dependsOn 'verifyReleaseJar' }

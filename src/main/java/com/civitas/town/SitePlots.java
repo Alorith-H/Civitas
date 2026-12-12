@@ -280,10 +280,14 @@ public final class SitePlots {
     }
 
     private static com.civitas.entity.SiteFenceEntity findMark(ServerLevel level, BlockPos pos) {
-        var box = new net.minecraft.world.phys.AABB(pos).inflate(0.1D);
+        var box = new net.minecraft.world.phys.AABB(pos);
         com.civitas.entity.SiteFenceEntity kept = null;
         for (com.civitas.entity.SiteFenceEntity mark : level.getEntitiesOfClass(
                 com.civitas.entity.SiteFenceEntity.class, box)) {
+            // Bounding boxes can overlap adjacent posts, especially on slopes.
+            if (!mark.blockPosition().equals(pos)) {
+                continue;
+            }
             if (kept == null) {
                 kept = mark;
             } else {
@@ -307,7 +311,10 @@ public final class SitePlots {
                 building.originX + size[0] + 2, building.originY + 64, building.originZ + size[1] + 2);
         for (com.civitas.entity.SiteFenceEntity mark : level.getEntitiesOfClass(
                 com.civitas.entity.SiteFenceEntity.class, box)) {
-            mark.discard();
+            BlockPos pos = mark.blockPosition();
+            if (building.ringPosts.contains(pos)) {
+                mark.discard();
+            }
         }
     }
 
@@ -384,9 +391,12 @@ public final class SitePlots {
 
     /** @return true when the saved list was created on this call */
     private static boolean ensureRingPosts(ServerLevel level, BuildingInstance building) {
-        if (!building.ringPosts.isEmpty()) {
-            return false;
+        // An earlier pass may have seen only part of the footprint loaded.
+        var known = new java.util.HashSet<Long>();
+        for (BlockPos saved : building.ringPosts) {
+            known.add(net.minecraft.world.level.ChunkPos.asLong(saved.getX(), saved.getZ()));
         }
+        int before = building.ringPosts.size();
         int[] size = building.footprint();
         int minX = building.originX - 1;
         int maxX = building.originX + size[0];
@@ -397,7 +407,8 @@ public final class SitePlots {
                 if (x != minX && x != maxX && z != minZ && z != maxZ) {
                     continue;
                 }
-                if (!level.hasChunkAt(new BlockPos(x, building.originY, z)) || isEntrance(building, x, z)) {
+                if (known.contains(net.minecraft.world.level.ChunkPos.asLong(x, z))
+                        || !level.hasChunkAt(new BlockPos(x, building.originY, z)) || isEntrance(building, x, z)) {
                     continue;
                 }
                 int top = Math.max(TownStructures.surfaceY(level, x, z) + 4, building.originY + 48);
@@ -417,7 +428,7 @@ public final class SitePlots {
                 building.ringPosts.add(kept);
             }
         }
-        return !building.ringPosts.isEmpty();
+        return building.ringPosts.size() > before;
     }
 
     public static boolean adoptChest(ServerLevel level, BuildingInstance building) {

@@ -9,6 +9,9 @@ import com.civitas.town.TownManager;
 import com.civitas.town.TownSavedData;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.EntityDataSerializers;
+import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.damagesource.DamageSource;
@@ -30,7 +33,14 @@ import java.util.UUID;
 public final class CitizenEntity extends PathfinderMob {
     private UUID townId;
     private String citizenName = "市民";
-    private String jobId = "";
+    private static final EntityDataAccessor<String> JOB =
+            SynchedEntityData.defineId(CitizenEntity.class, EntityDataSerializers.STRING);
+
+    @Override
+    protected void defineSynchedData(SynchedEntityData.Builder builder) {
+        super.defineSynchedData(builder);
+        builder.define(JOB, "");
+    }
     private UUID homeId;
     private int hunger = 80;
     private int energy = 80;
@@ -39,6 +49,8 @@ public final class CitizenEntity extends PathfinderMob {
     private int savings;
     private int variant;
     private String activity = "刚迁入";
+    /** 诊断通道读取市民行为状态用。 */
+    public final CitizenGoal civitasGoal;
     /** A real 27-slot backpack. Cargo and crafting ingredients live here as ItemStacks. */
     private final SimpleContainer inventory = new SimpleContainer(27);
 
@@ -48,7 +60,8 @@ public final class CitizenEntity extends PathfinderMob {
         setCustomNameVisible(true);
         this.goalSelector.addGoal(0, new FloatGoal(this));
         this.goalSelector.addGoal(1, new OpenDoorGoal(this, true));
-        this.goalSelector.addGoal(2, new CitizenGoal(this));
+        this.civitasGoal = new CitizenGoal(this);
+        this.goalSelector.addGoal(2, this.civitasGoal);
         this.xpReward = 0;
         if (this.getNavigation() instanceof net.minecraft.world.entity.ai.navigation.GroundPathNavigation ground) {
             ground.setCanOpenDoors(true);
@@ -117,12 +130,17 @@ public final class CitizenEntity extends PathfinderMob {
         AABB box = getBoundingBox().inflate(1.6D, 0.75D, 1.6D);
         for (net.minecraft.world.entity.item.ItemEntity item
                 : level().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, box)) {
-            if (!item.isAlive() || item.hasPickUpDelay() || CitizenBlocks.isPlayerDrop(item)) {
+            if (!item.isAlive() || item.hasPickUpDelay()) {
                 continue;
             }
             ItemStack stack = item.getItem();
             if (stack.isEmpty()) {
                 item.discard();
+                continue;
+            }
+            // Ignore player-dropped building supplies, but never ignore edible
+            // drops: a starving citizen must be able to pick up a nearby loaf.
+            if (CitizenBlocks.isPlayerDrop(item) && !CitizenBlocks.edible(stack)) {
                 continue;
             }
             int before = stack.getCount();
@@ -150,6 +168,7 @@ public final class CitizenEntity extends PathfinderMob {
         if (!(player instanceof net.minecraft.server.level.ServerPlayer serverPlayer)) {
             return net.minecraft.world.InteractionResult.PASS;
         }
+        String jobId = jobId();
         JobType job = CivitasData.jobOrNull(jobId);
         String jobName = job == null ? (jobId == null || jobId.isBlank() ? "待业" : jobId) : job.name();
         serverPlayer.sendSystemMessage(Component.literal("§6=== " + citizenName + " ==="));
@@ -234,7 +253,7 @@ public final class CitizenEntity extends PathfinderMob {
             tag.putUUID("townId", townId);
         }
         tag.putString("citizenName", citizenName);
-        tag.putString("jobId", jobId == null ? "" : jobId);
+        tag.putString("jobId", jobId());
         if (homeId != null) {
             tag.putUUID("homeId", homeId);
         }
@@ -255,7 +274,7 @@ public final class CitizenEntity extends PathfinderMob {
         if (citizenName.isBlank()) {
             citizenName = "市民";
         }
-        jobId = tag.getString("jobId");
+        entityData.set(JOB, tag.getString("jobId"));
         homeId = tag.contains("homeId") ? tag.getUUID("homeId") : null;
         hunger = tag.getInt("hunger");
         energy = tag.getInt("energy");
@@ -282,13 +301,14 @@ public final class CitizenEntity extends PathfinderMob {
         this.townId = townId;
         this.citizenName = name;
         this.variant = variant;
-        this.jobId = jobId == null ? "" : jobId;
+        entityData.set(JOB, jobId == null ? "" : jobId);
         this.homeId = homeId;
         this.setPersistenceRequired();
         updateDisplayName();
     }
 
     public void updateDisplayName() {
+        String jobId = jobId();
         String job = "待业";
         if (jobId != null && !jobId.isBlank()) {
             JobType type = CivitasData.jobOrNull(jobId);
@@ -329,11 +349,11 @@ public final class CitizenEntity extends PathfinderMob {
     }
 
     public String jobId() {
-        return jobId;
+        return entityData.get(JOB);
     }
 
     public void setJobId(String jobId) {
-        this.jobId = jobId == null ? "" : jobId;
+        entityData.set(JOB, jobId == null ? "" : jobId);
         updateDisplayName();
     }
 

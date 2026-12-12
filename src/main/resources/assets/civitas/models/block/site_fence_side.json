@@ -1,29 +1,19 @@
 {
-  "textures": { "stripes": "civitas:block/site_fence", "particle": "civitas:block/site_fence" },
+  "ambientocclusion": false,
+  "textures": {
+    "wood": "minecraft:block/stripped_spruce_log",
+    "iron": "minecraft:block/polished_deepslate",
+    "gold": "minecraft:block/yellow_concrete",
+    "light": "minecraft:block/ochre_froglight_side",
+    "rail": "minecraft:block/spruce_planks",
+    "particle": "minecraft:block/spruce_planks"
+  },
   "elements": [
-    {
-      "from": [7, 12, 0],
-      "to": [9, 15, 6],
-      "faces": {
-        "north": { "uv": [7, 1, 9, 4], "texture": "#stripes" },
-        "east": { "uv": [0, 1, 6, 4], "texture": "#stripes" },
-        "south": { "uv": [7, 1, 9, 4], "texture": "#stripes" },
-        "west": { "uv": [0, 1, 6, 4], "texture": "#stripes" },
-        "up": { "uv": [7, 0, 9, 6], "texture": "#stripes" },
-        "down": { "uv": [7, 0, 9, 6], "texture": "#stripes" }
-      }
-    },
-    {
-      "from": [7, 5, 0],
-      "to": [9, 8, 6],
-      "faces": {
-        "north": { "uv": [7, 8, 9, 11], "texture": "#stripes" },
-        "east": { "uv": [0, 8, 6, 11], "texture": "#stripes" },
-        "south": { "uv": [7, 8, 9, 11], "texture": "#stripes" },
-        "west": { "uv": [0, 8, 6, 11], "texture": "#stripes" },
-        "up": { "uv": [7, 6, 9, 12], "texture": "#stripes" },
-        "down": { "uv": [7, 6, 9, 12], "texture": "#stripes" }
-      }
-    }
+    {"from":[7,4,0],"to":[9,6,6],"faces":{"north":{"texture":"#rail"},"east":{"texture":"#rail"},"south":{"texture":"#rail"},"west":{"texture":"#rail"},"up":{"texture":"#rail"},"down":{"texture":"#rail"}}},
+    {"from":[7,9,0],"to":[9,12,6],"faces":{"north":{"texture":"#wood"},"east":{"texture":"#wood"},"south":{"texture":"#wood"},"west":{"texture":"#wood"},"up":{"texture":"#wood"},"down":{"texture":"#wood"}}},
+    {"from":[6.875,9.25,0],"to":[9.125,11.75,6],"faces":{"north":{"texture":"#gold"},"east":{"texture":"#gold"},"south":{"texture":"#gold"},"west":{"texture":"#gold"},"up":{"texture":"#gold"},"down":{"texture":"#gold"}}},
+    {"from":[6.75,9.25,1],"to":[9.25,10.05,3],"faces":{"north":{"texture":"#iron"},"east":{"texture":"#iron"},"south":{"texture":"#iron"},"west":{"texture":"#iron"},"up":{"texture":"#iron"},"down":{"texture":"#iron"}}},
+    {"from":[6.75,10.05,2],"to":[9.25,10.850000000000001,4],"faces":{"north":{"texture":"#iron"},"east":{"texture":"#iron"},"south":{"texture":"#iron"},"west":{"texture":"#iron"},"up":{"texture":"#iron"},"down":{"texture":"#iron"}}},
+    {"from":[6.75,10.85,3],"to":[9.25,11.65,5],"faces":{"north":{"texture":"#iron"},"east":{"texture":"#iron"},"south":{"texture":"#iron"},"west":{"texture":"#iron"},"up":{"texture":"#iron"},"down":{"texture":"#iron"}}}
   ]
 }

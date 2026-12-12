@@ -120,14 +120,20 @@ public final class BuildingType {
     }
 
     public static BuildingType parse(ResourceLocation id, JsonObject json) {
+        return decodeLevels(id, json, BuildingType::parseSingle);
+    }
+
+    // Share level assembly with offline fixtures, which have no registered town core.
+    static BuildingType decodeLevels(ResourceLocation id, JsonObject json,
+            java.util.function.BiFunction<ResourceLocation, JsonObject, BuildingType> decode) {
         JsonArray staged = json.getAsJsonArray("level_layers");
         if (staged == null || staged.size() <= 1) {
-            return parseSingle(id, json);
+            return decode.apply(id, json);
         }
         JsonObject first = json.deepCopy();
         first.remove("level_layers");
         first.add("layers", staged.get(0));
-        BuildingType primary = parseSingle(id, first);
+        BuildingType primary = decode.apply(id, first);
         List<String[][]> grids = new ArrayList<>();
         List<List<BuildStep>> steps = new ArrayList<>();
         grids.add(primary.layers);
@@ -138,7 +144,7 @@ public final class BuildingType {
             copy.add("layers", staged.get(i));
             ResourceLocation childId = ResourceLocation.fromNamespaceAndPath(
                     id.getNamespace(), id.getPath() + "_level" + (i + 1));
-            BuildingType extra = parseSingle(childId, copy);
+            BuildingType extra = decode.apply(childId, copy);
             if (extra.sizeX != primary.sizeX || extra.sizeY != primary.sizeY || extra.sizeZ != primary.sizeZ) {
                 throw new IllegalArgumentException("level " + (i + 1) + " size differs from level 1");
             }
@@ -154,6 +160,16 @@ public final class BuildingType {
     }
 
     private static BuildingType parseSingle(ResourceLocation id, JsonObject json) {
+        BuildingType type = decodeLayerSet(id, json);
+        // Every blueprint — including future datapack additions — must pass hard checks.
+        BlueprintValidator.Report report = BlueprintValidator.validate(id, type);
+        if (!report.ok()) {
+            throw new IllegalArgumentException("blueprint validation failed: " + report.errors());
+        }
+        return type;
+    }
+
+    static BuildingType decodeLayerSet(ResourceLocation id, JsonObject json) {
         String name = string(json, "name", id.getPath());
         String description = string(json, "description", "");
         String category = string(json, "category", "misc");
@@ -285,11 +301,6 @@ public final class BuildingType {
                 materials, jobs, housing, priority, storage, foodSource,
                 maxLevel, Collections.unmodifiableMap(jobBonus), housingPerLevel, lodging,
                 era, blueprintVersion, historicalValue);
-        // Every blueprint — including future datapack additions — must pass hard checks.
-        BlueprintValidator.Report report = BlueprintValidator.validate(id, type);
-        if (!report.ok()) {
-            throw new IllegalArgumentException("blueprint validation failed: " + report.errors());
-        }
         return type;
     }
 

@@ -108,6 +108,46 @@ public final class CitizenBlocks {
         return eye.distanceToSqr(closestOnBlock(eye, block)) <= REACH * REACH;
     }
 
+    /**
+     * Whether a citizen standing on {@code stand} would actually see {@code block}.
+     * {@link #couldReach} only measures distance; a wall corner can leave a cell in
+     * range but occluded, so placement would fail forever from that spot.
+     */
+    public static boolean clearSight(ServerLevel level, BlockPos stand, BlockPos block, net.minecraft.world.entity.Entity viewer) {
+        if (level == null || stand == null || block == null || !couldReach(stand, block)) {
+            return false;
+        }
+        Vec3 eye = new Vec3(stand.getX() + 0.5D, stand.getY() + 1.62D, stand.getZ() + 0.5D);
+        Vec3 closest = closestOnBlock(eye, block);
+        Vec3 center = Vec3.atCenterOf(block);
+        Vec3 toward = center.subtract(closest);
+        Vec3 aim = toward.lengthSqr() < 1.0E-6 ? center : closest.add(toward.normalize().scale(0.05D));
+        Vec3 from = eye;
+        for (int hop = 0; hop < 6; hop++) {
+            BlockHitResult hit = level.clip(new ClipContext(from, aim, ClipContext.Block.COLLIDER,
+                    ClipContext.Fluid.NONE, viewer));
+            if (hit.getType() == HitResult.Type.MISS || block.equals(hit.getBlockPos())) {
+                return true;
+            }
+            BlockState blocking = level.getBlockState(hit.getBlockPos());
+            boolean soft = blocking.isAir() || blocking.canBeReplaced()
+                    || blocking.is(net.minecraft.tags.BlockTags.LEAVES)
+                    || !blocking.blocksMotion();
+            if (!soft) {
+                return false;
+            }
+            Vec3 dir = aim.subtract(from);
+            if (dir.lengthSqr() < 1.0E-6) {
+                return false;
+            }
+            from = hit.getLocation().add(dir.normalize().scale(0.08D));
+            if (from.distanceToSqr(aim) < 0.01D) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static Vec3 closestOnBlock(Vec3 point, BlockPos pos) {
         double x = clamp(point.x, pos.getX(), pos.getX() + 1.0D);
         double y = clamp(point.y, pos.getY(), pos.getY() + 1.0D);
@@ -246,6 +286,12 @@ public final class CitizenBlocks {
         if (pos != null) {
             BREAKING.remove(pos);
         }
+    }
+
+    /** True when the stack is edible (FOOD component), regardless of who dropped it. */
+    public static boolean edible(net.minecraft.world.item.ItemStack stack) {
+        return stack != null && !stack.isEmpty()
+                && stack.getItem().components().has(net.minecraft.core.component.DataComponents.FOOD);
     }
 
     public static boolean isPlayerDrop(ItemEntity item) {

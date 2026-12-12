@@ -1,0 +1,225 @@
+package com.civitas.data;
+
+import com.civitas.city.BuildTask;
+import com.civitas.city.ConstructionManager;
+import com.civitas.town.BuildingInstance;
+import com.civitas.town.BuildingStatus;
+import com.civitas.town.FetchPlanner;
+import com.civitas.town.TownStorage;
+import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.ItemStack;
+import com.civitas.town.TownStructures;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.block.Blocks;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+public final class ConstructionRegression {
+    public static void run() {
+        var id = ResourceLocation.parse("civitas:house");
+        try (var stream = ConstructionRegression.class.getResourceAsStream("/data/civitas/buildings/house.json")) {
+            var json = com.google.gson.JsonParser.parseString(new String(stream.readAllBytes(),
+                    java.nio.charset.StandardCharsets.UTF_8)).getAsJsonObject();
+            CivitasData.setBuildings(Map.of(id, BuildingType.decodeLayerSet(id, json)));
+        } catch (java.io.IOException ex) {
+            throw new AssertionError(ex);
+        }
+        var site = new BuildingInstance(UUID.randomUUID(), id, 0, 70, 0, 1, BuildingStatus.CONSTRUCTION);
+        var first = UUID.randomUUID();
+        var second = UUID.randomUUID();
+        var task = ConstructionManager.claim(site, first, 0);
+        assert task != null;
+        var target = ConstructionManager.nextOpen(site, task, pos -> Blocks.AIR.defaultBlockState());
+        assert target.equals(TownStructures.currentBuildTarget(site));
+        assert ConstructionManager.ownsTarget(site, target, first, 399);
+        assert !ConstructionManager.ownsTarget(site, target, first, 400);
+        assert ConstructionManager.claim(site, second, 400) == task;
+        ConstructionManager.noteUnreachable(site, target.pos(), first, 401);
+        assert task.claim.equals(second);
+        int originalSize = task.steps.size();
+        int index = task.steps.getFirst();
+        ConstructionManager.noteUnreachable(site, target.pos(), second, 402);
+        assert task.claim == null && task.steps.getLast() == index && task.steps.size() == originalSize;
+        var restored = BuildTask.load(task.save());
+        assert restored.retryAfter == 802 && restored.steps.equals(task.steps);
+
+        site.buildTasks.clear();
+        restored.steps.clear();
+        restored.steps.add(index);
+        site.buildTasks.add(restored);
+        for (long now : new long[]{802, 1202, 1602}) {
+            assert ConstructionManager.claim(site, first, now - 1) == null;
+            assert ConstructionManager.claim(site, first, now) == restored;
+            ConstructionManager.noteUnreachable(site, target.pos(), first, now);
+            assert site.placedSteps == 0 && !restored.done;
+        }
+        assert ConstructionManager.claim(site, first, 2002) == restored;
+        assert ConstructionManager.nextOpen(site, restored, pos -> target.state()) == null;
+        assert ConstructionManager.exhausted(site) && site.placedSteps == 1;
+        assert ConstructionManager.claim(site, second, 2003) == null;
+        assert TownStructures.currentBuildTarget(site) == null && site.placedSteps == 1;
+
+        // --- Queue-aware material batching ---
+        assert ConstructionManager.upcomingSameMaterialCount(null, first, "minecraft:oak_log", 0) == 1;
+        assert ConstructionManager.upcomingSameMaterialCount(site, null, "minecraft:oak_log", 0) == 1;
+        assert ConstructionManager.upcomingSameMaterialCount(site, first, null, 0) == 1;
+        assert ConstructionManager.upcomingSameMaterialCount(site, first, " ", 0) == 1;
+        assert ConstructionManager.fetchCount(null, first, "minecraft:oak_log", 0) == 0;
+        assert ConstructionManager.fetchCount(site, null, "minecraft:oak_log", 0) == 0;
+        assert ConstructionManager.fetchCount(site, first, null, 0) == 0;
+        assert ConstructionManager.fetchCount(site, first, " ", 0) == 0;
+
+        var queueSite = new BuildingInstance(UUID.randomUUID(), id, 0, 70, 0, 1, BuildingStatus.CONSTRUCTION);
+        List<BuildingType.BuildStep> plan = queueSite.type().buildSteps(1);
+        int runStart = -1;
+        for (int i = 1; i + 2 < plan.size(); i++) {
+            String head = plan.get(i).requiredItem();
+            if (head != null && head.equals(plan.get(i + 1).requiredItem())
+                    && !head.equals(plan.get(0).requiredItem())
+                    && !head.equals(plan.get(i + 2).requiredItem())) {
+                runStart = i;
+                break;
+            }
+        }
+        assert runStart > 0;
+        String queuedItem = plan.get(runStart).requiredItem();
+        var owned = new BuildTask();
+        owned.phase = "foundation";
+        owned.claim = first;
+        owned.claimUntil = 1001;
+        owned.steps.add(runStart);
+        owned.steps.add(runStart + 1);
+        owned.steps.add(runStart + 2);
+        queueSite.buildTasks.add(owned);
+        assert ConstructionManager.upcomingSameMaterialCount(queueSite, first, queuedItem, 1000) == 2;
+        assert ConstructionManager.fetchCount(queueSite, first, queuedItem, 1000) == 2;
+        assert ConstructionManager.fetchCount(queueSite, first, "minecraft:bedrock", 1000) == 0;
+        assert legacyCount(plan, 0, queuedItem) == 1;
+        assert ConstructionManager.upcomingSameMaterialCount(queueSite, second, queuedItem, 1000) == 1;
+        assert ConstructionManager.fetchCount(queueSite, second, queuedItem, 1000) == 0;
+        owned.claim = null;
+        assert ConstructionManager.fetchCount(queueSite, first, queuedItem, 1000) == 0;
+        owned.claim = first;
+        assert ConstructionManager.upcomingSameMaterialCount(queueSite, first, queuedItem, 1001) == 1;
+        assert ConstructionManager.fetchCount(queueSite, first, queuedItem, 1001) == 0;
+        owned.claimUntil = 1002;
+        owned.retryAfter = 1001;
+        assert ConstructionManager.upcomingSameMaterialCount(queueSite, first, queuedItem, 1000) == 1;
+        assert ConstructionManager.fetchCount(queueSite, first, queuedItem, 1000) == 0;
+        owned.retryAfter = 0;
+        owned.done = true;
+        assert ConstructionManager.upcomingSameMaterialCount(queueSite, first, queuedItem, 1000) == 1;
+        assert ConstructionManager.fetchCount(queueSite, first, queuedItem, 1000) == 0;
+        owned.done = false;
+        owned.steps.set(1, -1);
+        assert ConstructionManager.upcomingSameMaterialCount(queueSite, first, queuedItem, 1000) == 1;
+        assert ConstructionManager.fetchCount(queueSite, first, queuedItem, 1000) == 1;
+        owned.steps.set(1, plan.size() + 10);
+        assert ConstructionManager.upcomingSameMaterialCount(queueSite, first, queuedItem, 1000) == 1;
+        assert ConstructionManager.fetchCount(queueSite, first, queuedItem, 1000) == 1;
+        owned.steps.set(0, -1);
+        assert ConstructionManager.fetchCount(queueSite, first, queuedItem, 1000) == 0;
+        owned.steps.set(0, plan.size() + 10);
+        assert ConstructionManager.fetchCount(queueSite, first, queuedItem, 1000) == 0;
+        owned.steps.set(0, runStart);
+        owned.steps.set(1, runStart + 1);
+
+        // Counting must not continue into another task, even for the same worker.
+        queueSite.buildTasks.clear();
+        var firstTask = new BuildTask();
+        firstTask.phase = "foundation";
+        firstTask.claim = first;
+        firstTask.claimUntil = 1001;
+        firstTask.steps.add(runStart);
+        var secondTask = new BuildTask();
+        secondTask.phase = "foundation";
+        secondTask.claim = first;
+        secondTask.claimUntil = 1001;
+        secondTask.steps.add(runStart + 1);
+        queueSite.buildTasks.add(firstTask);
+        queueSite.buildTasks.add(secondTask);
+        assert ConstructionManager.upcomingSameMaterialCount(queueSite, first, queuedItem, 1000) == 1;
+        assert ConstructionManager.fetchCount(queueSite, first, queuedItem, 1000) == 1;
+        queueSite.buildTasks.clear();
+        var currentPhase = new BuildTask();
+        currentPhase.phase = "foundation";
+        currentPhase.claim = second;
+        currentPhase.claimUntil = 1001;
+        currentPhase.steps.add(runStart + 1);
+        var otherPhase = new BuildTask();
+        otherPhase.phase = "walls";
+        otherPhase.claim = first;
+        otherPhase.claimUntil = 1001;
+        otherPhase.steps.add(runStart);
+        otherPhase.steps.add(runStart + 1);
+        queueSite.buildTasks.add(currentPhase);
+        queueSite.buildTasks.add(otherPhase);
+        assert ConstructionManager.upcomingSameMaterialCount(queueSite, first, queuedItem, 1000) == 1;
+        assert ConstructionManager.fetchCount(queueSite, first, queuedItem, 1000) == 0;
+
+        var fallback = new BuildingInstance(UUID.randomUUID(), id, 0, 70, 0, 1, BuildingStatus.CONSTRUCTION);
+        fallback.placedSteps = runStart;
+        assert ConstructionManager.upcomingSameMaterialCount(fallback, null, queuedItem, 0) == 2;
+        assert ConstructionManager.fetchCount(fallback, first, queuedItem, 0) == 2;
+        assert ConstructionManager.fetchCount(fallback, first, "minecraft:bedrock", 0) == 0;
+        fallback.status = BuildingStatus.UNDER_CONSTRUCTION;
+        assert ConstructionManager.fetchCount(fallback, first, queuedItem, 0) == 2;
+        fallback.status = BuildingStatus.UNDER_RENOVATION;
+        assert ConstructionManager.fetchCount(fallback, first, queuedItem, 0) == 2;
+        fallback.status = BuildingStatus.COMPLETE;
+        assert ConstructionManager.fetchCount(fallback, first, queuedItem, 0) == 0;
+        fallback.status = BuildingStatus.CONSTRUCTION;
+
+        // New oak at indices 2, 3, 4. The diff starts at index 2 of the full plan.
+        var levels = com.google.gson.JsonParser.parseString("""
+                {"palette":{"a":"minecraft:oak_planks","b":"minecraft:stone"},
+                 "level_layers":[[["Caabbbbaa"]],[["Caaaaabaa"]]]}
+                """).getAsJsonObject();
+        var upgradeId = ResourceLocation.parse("civitas:upgrade_fixture");
+        var staged = BuildingType.decodeLevels(upgradeId, levels, BuildingType::decodeLayerSet);
+        var saved = CivitasData.buildingMap();
+        CivitasData.setBuildings(Map.of(upgradeId, staged));
+        try {
+            var upgrade = new BuildingInstance(UUID.randomUUID(), upgradeId, 0, 70, 0, 1, BuildingStatus.UPGRADING);
+            upgrade.upgradeTarget = 2;
+            upgrade.upgradePlaced = 1;
+            String oak = "minecraft:oak_planks";
+            assert ConstructionManager.upcomingSameMaterialCount(upgrade, first, oak, 0) == 2;
+            assert ConstructionManager.fetchCount(upgrade, first, oak, 0) == 2;
+            var batch = new BuildTask();
+            batch.claim = first;
+            batch.claimUntil = 10;
+            batch.steps.addAll(List.of(4, 2, 3, 5));
+            upgrade.buildTasks.add(batch);
+            var before = batch.save();
+            assert ConstructionManager.upcomingSameMaterialCount(upgrade, first, oak, 0) == 3;
+            assert ConstructionManager.fetchCount(upgrade, first, oak, 0) == 3;
+            var chest = new SimpleContainer(new ItemStack(Items.OAK_PLANKS, 3));
+            var source = new TownStorage.ContainerSlot(upgrade.corePos(), chest, true);
+            assert FetchPlanner.stillNeeded(upgrade, first, oak, 9, source);
+            assert !FetchPlanner.stillNeeded(upgrade, second, oak, 9, source);
+            assert !FetchPlanner.stillNeeded(upgrade, first, oak, 10, source);
+            assert chest.countItem(Items.OAK_PLANKS) == 3;
+            chest.removeItem(0, 3);
+            assert !FetchPlanner.stillNeeded(upgrade, first, oak, 9, source);
+            assert before.equals(batch.save()) && upgrade.upgradePlaced == 1;
+        } finally {
+            CivitasData.setBuildings(saved);
+        }
+    }
+
+    private static int legacyCount(List<BuildingType.BuildStep> plan, int start, String itemId) {
+        int count = 0;
+        for (int i = Math.max(0, start); i < plan.size(); i++) {
+            String need = plan.get(i).requiredItem();
+            if (need == null || !itemId.equals(need)) {
+                break;
+            }
+            count++;
+        }
+        return Math.max(1, count);
+    }
+
+}

@@ -1,0 +1,81 @@
+package com.civitas.entity;
+
+import net.minecraft.SharedConstants;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.ItemStack;
+
+import static com.civitas.entity.TravelProgress.Action.*;
+
+public final class Regression {
+    public static void main(String[] args) {
+        if (!Regression.class.desiredAssertionStatus()) {
+            throw new IllegalStateException("Enable assertions for regression checks");
+        }
+        travel();
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+        crafting();
+        smelting();
+        com.civitas.client.VisualRegression.run();
+        com.civitas.data.ConstructionRegression.run();
+        com.civitas.town.StorageRegression.run();
+        System.out.println("Civitas regression passed: travel, crafting, smelting, skins, construction, storage");
+    }
+
+    private static void travel() {
+        var progress = new TravelProgress();
+        assert progress.sample(true, true) == CONTINUE;
+        assert progress.sample(true, true) == SIDESTEP;
+        assert progress.sample(true, true) == CONTINUE;
+        assert progress.sample(true, true) == REPATH;
+        assert progress.sample(true, true) == RETRY_TARGET;
+        assert progress.stuckTicks() == 0;
+        for (int i = 0; i < 20; i++) {
+            assert progress.sample(true, false) != RETRY_TARGET;
+        }
+        progress.reset();
+        progress.sample(true, true);
+        assert progress.sample(false, true) == CONTINUE && progress.stuckTicks() == 0;
+    }
+
+    private static void crafting() {
+        var full = new SimpleContainer(new ItemStack(Items.OAK_PLANKS, 9));
+        assert !MaterialGatherer.craft(full, "minecraft:chest");
+        assert !MaterialGatherer.craft(full, "minecraft:crafting_table");
+        assert !MaterialGatherer.craft(full, "minecraft:stick");
+        assert full.countItem(Items.OAK_PLANKS) == 9;
+
+        var partial = new SimpleContainer(new ItemStack(Items.GLASS, 7), new ItemStack(Items.GLASS_PANE, 60));
+        assert !MaterialGatherer.craft(partial, "minecraft:glass_pane");
+        assert partial.countItem(Items.GLASS) == 7 && partial.countItem(Items.GLASS_PANE) == 60;
+
+        var freed = new SimpleContainer(new ItemStack(Items.OAK_LOG));
+        assert MaterialGatherer.craft(freed, "minecraft:oak_planks");
+        assert freed.countItem(Items.OAK_PLANKS) == 4;
+        assert MaterialGatherer.craft(freed, "minecraft:crafting_table");
+        assert freed.countItem(Items.CRAFTING_TABLE) == 1;
+
+        var nested = new SimpleContainer(2);
+        nested.setItem(0, new ItemStack(Items.OAK_PLANKS, 4));
+        assert !MaterialGatherer.craft(nested, "minecraft:oak_fence");
+        assert nested.countItem(Items.OAK_PLANKS) == 4 && nested.countItem(Items.STICK) == 0;
+        nested.setItem(0, new ItemStack(Items.OAK_PLANKS, 6));
+        assert MaterialGatherer.craft(nested, "minecraft:oak_fence");
+        assert nested.countItem(Items.OAK_FENCE) == 3 && nested.countItem(Items.STICK) == 2;
+    }
+
+    private static void smelting() {
+        var bag = new SimpleContainer(new ItemStack(Items.SAND, 2), new ItemStack(Items.COAL, 2));
+        assert !MaterialGatherer.smelt(bag, "minecraft:sand", "minecraft:glass");
+        assert bag.countItem(Items.SAND) == 2 && bag.countItem(Items.COAL) == 2;
+        bag.setItem(0, new ItemStack(Items.SAND));
+        assert MaterialGatherer.smelt(bag, "minecraft:sand", "minecraft:glass");
+        assert bag.countItem(Items.GLASS) == 1 && bag.countItem(Items.COAL) == 1;
+
+        var shared = new SimpleContainer(new ItemStack(Items.OAK_LOG));
+        assert !MaterialGatherer.smelt(shared, "minecraft:oak_log", "minecraft:charcoal");
+        assert shared.countItem(Items.OAK_LOG) == 1;
+    }
+}

@@ -1474,6 +1474,16 @@ public final class TownManager {
         } else if (type.lodging()) {
             building.landPaid = true;
         }
+        int graded = TownStructures.gradeBuildingPad(level, type,
+                proposal.originX, proposal.originY, proposal.originZ, proposal.facing);
+        if (graded < 0) {
+            if (actor != null) {
+                msg(actor, "§c地块太陡或有水，无法整平，换一块地再提。");
+            }
+            TownStructures.placePreview(level, proposal);
+            return false;
+        }
+        // gradeBuildingPad returns the number of blocks changed, not the floor Y.`r`n        // The proposal already carries the resolved floor, and grading is done relative to it.
         town.proposals.remove(proposal.id);
         TownEconomy.assignMayorIfPublic(town, building);
         town.buildings.put(building.id, building);
@@ -1573,7 +1583,23 @@ public final class TownManager {
         if (item == null || count <= 0) {
             return;
         }
-        int leftover = TownStorage.insert(TownStorage.warehouseContainers(level, town), new ItemStack(item, count));
+        int leftover = count;
+        // 先塞在建工地的工地箱：建筑工只从工地箱/仓库取料，放在别处他们拿不到。
+        for (BuildingInstance site : town.buildingList()) {
+            if (leftover <= 0) {
+                break;
+            }
+            if (site.hasSiteChest && site.placedSteps < site.totalSteps
+                    && (buildingNeeds(site, item) || CivitasData.rules().isFood(itemId))) {
+                Container chest = TownStorage.siteContainer(level, site);
+                if (chest != null) {
+                    leftover = TownStorage.insert(java.util.List.of(chest), new ItemStack(item, leftover));
+                }
+            }
+        }
+        if (leftover > 0) {
+            leftover = TownStorage.insert(TownStorage.warehouseContainers(level, town), new ItemStack(item, leftover));
+        }
         if (leftover > 0) {
             BuildingInstance warehouse = town.warehouse();
             BlockPos drop = warehouse == null ? town.center.above(2) : warehouse.corePos().above(2);
@@ -1586,6 +1612,22 @@ public final class TownManager {
             }
         }
         markDirty(level);
+    }
+
+    /** 工地图纸里还要用到这个物品吗？工地箱只收本建筑需要的料，免得被杂物占满。 */
+    private static boolean buildingNeeds(BuildingInstance building, Item item) {
+        if (building == null || building.type() == null) {
+            return false;
+        }
+        int view = building.status == BuildingStatus.UPGRADING && building.upgradeTarget > 0
+                ? building.upgradeTarget : Math.max(1, building.level);
+        for (BuildingType.BuildStep step : building.type().buildSteps(view)) {
+            var target = TownStructures.targetFor(building, step);
+            if (target != null && target.state() != null && target.state().getBlock().asItem() == item) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // ------------------------------------------------------------------
@@ -1882,12 +1924,20 @@ public final class TownManager {
                     msg(player, "§e请手持 1 个 " + target.itemId() + " 再放置。");
                     return;
                 }
-                held.shrink(1);
-                boolean done = TownStructures.placeTarget(level, site, target);
-                contribution = 1;
-                msg(player, done ? "§a你完成了最后一块施工！" : "§a你亲手放置了一块 " + target.itemId()
-                        + "，进度 " + Math.round(site.progress() * 100) + "%");
-                if (done) {
+                var result = TownStructures.placeTarget(level, site, target);
+                if (result == TownStructures.Placement.BLOCKED) {
+                    msg(player, "§e目标位置被阻挡，未消耗建材。");
+                    return;
+                }
+                if (result.consumed()) {
+                    held.shrink(1);
+                    contribution = 1;
+                    msg(player, result.finished() ? "§a你完成了最后一块施工！" : "§a已放置 " + target.itemId()
+                            + "，进度 " + Math.round(site.progress() * 100) + "%");
+                } else {
+                    msg(player, "§a这一格已完成，未消耗建材。");
+                }
+                if (result.finished()) {
                     onBuildingCompleted(level, town, site, null);
                 }
             }
@@ -2259,7 +2309,7 @@ public final class TownManager {
                 site.status == BuildingStatus.UPGRADING
                         ? TownStructures.upgradeMaterials(site, Math.max(site.level + 1, site.upgradeTarget))
                         : site.type().buildMaterials());
-        String progress = com.civitas.city.ConstructionManager.statusLine(town, site);
+        String progress = com.civitas.city.ConstructionManager.statusLine(town, site, player.serverLevel().getGameTime());
         if (!progress.isEmpty()) {
             msg(player, "§7" + progress);
         }
@@ -2405,6 +2455,9 @@ public final class TownManager {
     public static void giveSupplies(ServerPlayer player, Town town) {
         ServerLevel level = player.serverLevel();
         addStockToTown(level, town, "minecraft:oak_planks", 192);
+        addStockToTown(level, town, "minecraft:oak_log", 128);
+        addStockToTown(level, town, "minecraft:dark_oak_log", 64);
+        addStockToTown(level, town, "minecraft:dark_oak_planks", 96);
         addStockToTown(level, town, "minecraft:oak_stairs", 96);
         addStockToTown(level, town, "minecraft:glass_pane", 32);
         addStockToTown(level, town, "minecraft:red_bed", 4);
@@ -2719,9 +2772,13 @@ public final class TownManager {
             site.putInt("progress", (int) Math.round(building.progress() * 100));
             site.putString("status", building.status.display());
             site.putString("owner", TownEconomy.ownerLabel(town, building));
-            site.putString("phase", com.civitas.city.ConstructionManager.statusLine(town, building));
+            site.putString("phase", com.civitas.city.ConstructionManager.statusLine(town, building, level.getGameTime()));
             ListTag workers = new ListTag();
             for (CitizenRecord record : town.aliveCitizens()) {
+                if (record.entityId == null || building.buildTasks.stream().noneMatch(task ->
+                        !task.done && record.entityId.equals(task.claim) && task.claimUntil > level.getGameTime())) {
+                    continue;
+                }
                 CompoundTag worker = new CompoundTag();
                 worker.putString("name", record.name == null ? "市民" : record.name);
                 worker.putString("job", town.jobDisplayName(record.jobId));

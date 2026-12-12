@@ -83,18 +83,21 @@ public final class CitizenRecord {
         record.contribution = tag.getLong("contribution");
         record.alive = !tag.contains("alive") || tag.getBoolean("alive");
         record.savings = tag.getInt("savings");
+        // tenure 必须先读出，下面的补发判断要用它识别"老市民"；否则读档时会误判为新市民并重复补发。
+        record.tenure = tag.contains("tenure") ? tag.getString("tenure") : "";
         if (tag.contains("openingGranted")) {
             record.openingGranted = tag.getBoolean("openingGranted");
         } else if (record.savings > 0 || record.contribution > 0 || record.homeId != null
                 || (record.tenure != null && !record.tenure.isEmpty())
                 || (record.activity != null && record.activity.contains("启动资金"))) {
+            // 旧档没有标记：只要有任何"已存在"迹象就视为已发放，不再重复补发。
             record.openingGranted = true;
         } else {
+            // 旧档且没有任何发放痕迹：这是唯一一次补发，补发后标记并随 save() 写回 NBT。
             record.savings = TownEconomy.rollOpeningFunds();
             record.openingGranted = true;
             record.activity = "补发启动资金 " + record.savings + " 元";
         }
-        record.tenure = tag.contains("tenure") ? tag.getString("tenure") : "";
         record.relatedTo = tag.contains("relatedTo") ? tag.getUUID("relatedTo") : null;
         record.relation = tag.contains("relation") ? tag.getString("relation") : "";
         record.aspiration = tag.contains("aspiration") ? tag.getInt("aspiration") : 0;

@@ -25,6 +25,13 @@ public final class TownScreen extends Screen {
     private int tab;
     private int proposalPage;
     private int marketPage;
+    private int sitePage;
+    private int citizenPage;
+    private float scale = 1;
+    private static final int GOLD = 0xFFEDC27D;
+    private static final int MINT = 0xFF82D9BE;
+    private static final int TEXT = 0xFFE6EDE8;
+    private static final int MUTED = 0xFFABC0BF;
     private int left;
     private int top;
     private int panelWidth;
@@ -49,28 +56,39 @@ public final class TownScreen extends Screen {
         this.tab = tab;
         this.proposalPage = 0;
         this.marketPage = 0;
+        sitePage = citizenPage = 0;
         this.rebuildWidgets();
     }
 
     @Override
     protected void init() {
         super.init();
-        panelWidth = Math.min(440, width - 24);
-        panelHeight = Math.min(344, height - 24);
-        left = (width - panelWidth) / 2;
-        top = (height - panelHeight) / 2;
+        panelWidth = 448;
+        panelHeight = 344;
+        scale = Math.min(1F, Math.min((width - 8F) / panelWidth, (height - 8F) / panelHeight));
+        left = Math.round((width / scale - panelWidth) / 2);
+        top = Math.round((height / scale - panelHeight) / 2);
 
         int tabY = top + 24;
         String[] labels = {"总览", "提案", "市民", "工作", "市场", "工地"};
-        int tabWidth = (panelWidth - 24) / labels.length;
+        int tabWidth = (panelWidth - 16) / labels.length;
         for (int i = 0; i < labels.length; i++) {
             final int index = i;
-            addRenderableWidget(Button.builder(Component.literal(labels[i]), b -> setTab(index))
-                    .bounds(left + 8 + i * tabWidth, tabY, tabWidth - 3, 20)
-                    .build());
+            addRenderableWidget(new Button(left + 9 + i * tabWidth, tabY, tabWidth - 2, 19,
+                    Component.literal(labels[i]), b -> setTab(index), narration -> narration.get()) {
+                @Override
+                protected void renderWidget(GuiGraphics g, int mx, int my, float delta) {
+                    int x = getX(), y = getY();
+                    boolean selected = tab == index;
+                    g.fill(x, y, x + getWidth(), y + 19,
+                            selected ? 0xFF32675F : isHoveredOrFocused() ? 0xFF38505A : 0xFF24343B);
+                    if (selected) g.fill(x, y + 17, x + getWidth(), y + 19, GOLD);
+                    g.drawCenteredString(font, getMessage(), x + getWidth() / 2, y + 5, selected ? GOLD : TEXT);
+                }
+            });
         }
-        addRenderableWidget(Button.builder(Component.literal("§c关闭"), b -> onClose())
-                .bounds(left + panelWidth - 46, top + 4, 40, 18).build());
+        addRenderableWidget(new PanelButton(Component.literal("关闭"), b -> onClose())
+                .bounds(left + panelWidth - 46, top + 4, 37, 16));
 
         switch (tab) {
             case 0 -> initOverview();
@@ -90,44 +108,44 @@ public final class TownScreen extends Screen {
         boolean member = snapshot.getBoolean("member");
         boolean canManage = snapshot.getBoolean("canManage");
         if (canManage) {
-            addRenderableWidget(Button.builder(
+            addRenderableWidget(new PanelButton(
                             Component.literal(snapshot.getBoolean("autoApprove") ? "自动审批：开" : "自动审批：关"),
                             b -> sendAction("toggle_auto", "", ""))
-                    .bounds(x, y, 92, 18).build());
-            x += 97;
+                    .bounds(x, y, 80, 18));
+            x += 83;
         }
         if (!member) {
-            addRenderableWidget(Button.builder(Component.literal("登记为市民"), b -> sendAction("join", "", ""))
-                    .bounds(x, y, 82, 18).build());
-            x += 87;
+            addRenderableWidget(new PanelButton(Component.literal("登记为市民"), b -> sendAction("join", "", ""))
+                    .bounds(x, y, 70, 18));
+            x += 73;
         }
-        addRenderableWidget(Button.builder(Component.literal("领取口粮"), b -> sendAction("eat", "", ""))
-                .bounds(x, y, 70, 18).build());
-        x += 75;
-        addRenderableWidget(Button.builder(Component.literal("存入食物"), b -> sendAction("deposit_food", "", ""))
-                .bounds(x, y, 70, 18).build());
+        addRenderableWidget(new PanelButton(Component.literal("领取口粮"), b -> sendAction("eat", "", ""))
+                .bounds(x, y, 70, 18));
+        x += 73;
+        addRenderableWidget(new PanelButton(Component.literal("存入食物"), b -> sendAction("deposit_food", "", ""))
+                .bounds(x, y, 70, 18));
 
         int y2 = y + 22;
-        addRenderableWidget(Button.builder(Component.literal("工作一次"), b -> sendAction("work", "", ""))
-                .bounds(left + 10, y2, 70, 18).build());
-        addRenderableWidget(Button.builder(Component.literal("旅馆+10"), b -> sendAction("innrate", "",
+        addRenderableWidget(new PanelButton(Component.literal("工作一次"), b -> sendAction("work", "", ""))
+                .bounds(left + 10, y2, 70, 18));
+        addRenderableWidget(new PanelButton(Component.literal("旅馆+10"), b -> sendAction("innrate", "",
                         String.valueOf(snapshot.getInt("innNightlyRate") + 10)))
-                .bounds(left + 292, top + 28, 56, 18).build());
-        addRenderableWidget(Button.builder(Component.literal("旅馆-10"), b -> sendAction("innrate", "",
+                .bounds(left + 315, y, 58, 18)).active = canManage;
+        addRenderableWidget(new PanelButton(Component.literal("旅馆-10"), b -> sendAction("innrate", "",
                         String.valueOf(Math.max(1, snapshot.getInt("innNightlyRate") - 10))))
-                .bounds(left + 352, top + 28, 56, 18).build());
-        addRenderableWidget(Button.builder(Component.literal("升级最近建筑"), b -> sendAction("upgrade", "", ""))
-                .bounds(left + 85, y2, 84, 18).build()).active = canManage;
-        addRenderableWidget(Button.builder(Component.literal("重铺道路"), b -> sendAction("roads", "", ""))
-                .bounds(left + 174, y2, 64, 18).build()).active = canManage;
-        addRenderableWidget(Button.builder(Component.literal("刷新"), b -> sendAction("refresh", "", ""))
-                .bounds(left + 243, y2, 48, 18).build());
-        addRenderableWidget(Button.builder(Component.literal("指南"), b -> {
+                .bounds(left + 378, y, 58, 18)).active = canManage;
+        addRenderableWidget(new PanelButton(Component.literal("升级最近建筑"), b -> sendAction("upgrade", "", ""))
+                .bounds(left + 85, y2, 84, 18)).active = canManage;
+        addRenderableWidget(new PanelButton(Component.literal("重铺道路"), b -> sendAction("roads", "", ""))
+                .bounds(left + 174, y2, 64, 18)).active = canManage;
+        addRenderableWidget(new PanelButton(Component.literal("刷新"), b -> sendAction("refresh", "", ""))
+                .bounds(left + 243, y2, 48, 18));
+        addRenderableWidget(new PanelButton(Component.literal("指南"), b -> {
             if (minecraft != null && minecraft.player != null) {
                 minecraft.player.displayClientMessage(Component.literal(
                         "§e真实经济：买地入金库、旅馆可调价、合住与多风格住宅。高等级宅会带动邻居向往升级。"), false);
             }
-        }).bounds(left + 296, y2, 40, 18).build());
+        }).bounds(left + 296, y2, 40, 18));
     }
 
     private void initProposals() {
@@ -143,28 +161,31 @@ public final class TownScreen extends Screen {
             CompoundTag proposal = proposals.getCompound(i);
             String id = proposal.getUUID("id").toString();
             int buttonY = y + 62;
-            addRenderableWidget(Button.builder(Component.literal("§a批准"), b -> sendAction("approve", id, ""))
-                    .bounds(left + panelWidth - 152, buttonY, 64, 18).build()).active = canManage;
-            addRenderableWidget(Button.builder(Component.literal("§c驳回"), b -> sendAction("reject", id, ""))
-                    .bounds(left + panelWidth - 82, buttonY, 64, 18).build()).active = canManage;
+            addRenderableWidget(new PanelButton(Component.literal("§a批准"), b -> sendAction("approve", id, ""))
+                    .bounds(left + panelWidth - 152, buttonY, 64, 18)).active = canManage;
+            addRenderableWidget(new PanelButton(Component.literal("§c驳回"), b -> sendAction("reject", id, ""))
+                    .bounds(left + panelWidth - 82, buttonY, 64, 18)).active = canManage;
             y += 94;
         }
         if (pages > 1) {
             int pageY = top + panelHeight - 28;
-            addRenderableWidget(Button.builder(Component.literal("上一页"), b -> {
+            addRenderableWidget(new PanelButton(Component.literal("上一页"), b -> {
                 proposalPage = Math.max(0, proposalPage - 1);
                 rebuildWidgets();
-            }).bounds(left + 10, pageY, 60, 18).build()).active = proposalPage > 0;
-            addRenderableWidget(Button.builder(Component.literal("下一页"), b -> {
+            }).bounds(left + 10, pageY, 60, 18)).active = proposalPage > 0;
+            addRenderableWidget(new PanelButton(Component.literal("下一页"), b -> {
                 proposalPage = Math.min(pages - 1, proposalPage + 1);
                 rebuildWidgets();
-            }).bounds(left + 76, pageY, 60, 18).build()).active = proposalPage < pages - 1;
+            }).bounds(left + 76, pageY, 60, 18)).active = proposalPage < pages - 1;
         }
     }
 
     private void initCitizens() {
-        addRenderableWidget(Button.builder(Component.literal("刷新状态"), b -> sendAction("refresh", "", ""))
-                .bounds(left + 10, top + panelHeight - 28, 82, 18).build());
+        int pages = Math.max(1, (snapshot.getList("citizens", 10).size() + 5) / 6);
+        citizenPage = Math.min(citizenPage, pages - 1);
+        pager(citizenPage, pages, page -> citizenPage = page);
+        addRenderableWidget(new PanelButton(Component.literal("刷新状态"), b -> sendAction("refresh", "", ""))
+                .bounds(left + 10, top + panelHeight - 28, 82, 18));
     }
 
     private void initJobs() {
@@ -175,8 +196,8 @@ public final class TownScreen extends Screen {
             CompoundTag job = jobs.getCompound(i);
             String id = job.getString("id");
             int slots = job.getInt("slots");
-            addRenderableWidget(Button.builder(Component.literal("接取"), b -> sendAction("job", "", id))
-                    .bounds(left + panelWidth - 92, y + 6, 72, 18).build())
+            addRenderableWidget(new PanelButton(Component.literal("接取"), b -> sendAction("job", "", id))
+                    .bounds(left + panelWidth - 92, y + 6, 72, 18))
                     .active = member && slots > 0;
             y += 36;
         }
@@ -204,66 +225,74 @@ public final class TownScreen extends Screen {
         return new ItemStack(item).getHoverName().getString();
     }
 
-    private void initSites() {
-        addRenderableWidget(Button.builder(Component.literal("刷新工地"), b -> sendAction("refresh", "", ""))
-                .bounds(left + 10, top + panelHeight - 28, 82, 18).build());
+    private void pager(int page, int pages, java.util.function.IntConsumer change) {
+        if (pages <= 1) return;
+        int x = left + panelWidth - 134, y = top + panelHeight - 28;
+        addRenderableWidget(new PanelButton(Component.literal("上一页"), button -> {
+            change.accept(page - 1);
+            rebuildWidgets();
+        }).bounds(x, y, 60, 18)).active = page > 0;
+        addRenderableWidget(new PanelButton(Component.literal("下一页"), button -> {
+            change.accept(page + 1);
+            rebuildWidgets();
+        }).bounds(x + 64, y, 60, 18)).active = page + 1 < pages;
     }
 
-    private void renderSites(GuiGraphics graphics) {
+    private void initSites() {
+        int pages = Math.max(1, snapshot.getList("sites", 10).size());
+        sitePage = Math.min(sitePage, pages - 1);
+        pager(sitePage, pages, page -> sitePage = page);
+        addRenderableWidget(new PanelButton(Component.literal("刷新工地"), b -> sendAction("refresh", "", ""))
+                .bounds(left + 10, top + panelHeight - 28, 82, 18));
+    }
+
+    private void renderSites(GuiGraphics g) {
         ListTag sites = snapshot.getList("sites", 10);
-        int y = top + 52;
+        int x = left + 10, y = top + 68;
         if (sites.isEmpty()) {
-            graphics.drawString(font, "§7当前没有在建工地。", left + 12, y, 0xFFFFFF, false);
+            g.drawCenteredString(font, "暂无在建工地", left + panelWidth / 2, top + 146, GOLD);
+            g.drawCenteredString(font, "通过提案后，可在这里查看施工进度与材料缺口。", left + panelWidth / 2, top + 165, MUTED);
             return;
         }
-        int shown = 0;
-        for (int i = 0; i < sites.size() && shown < 2; i++) {
-            CompoundTag site = sites.getCompound(i);
-            graphics.drawString(font, "§6" + site.getString("name") + " §f" + site.getInt("level") + " 级  "
-                    + site.getInt("progress") + "%  §7" + site.getString("status"), left + 12, y, 0xFFFFFF, false);
-            y += 12;
-            graphics.drawString(font, "§7所有人 " + site.getString("owner"), left + 12, y, 0xFFFFFF, false);
-            y += 12;
-            String phase = site.getString("phase");
-            if (!phase.isEmpty()) {
-                graphics.drawString(font, "§e" + font.plainSubstrByWidth(phase, panelWidth - 28), left + 12, y, 0xFFFFFF, false);
-                y += 12;
-            }
-            ListTag workers = site.getList("workers", 10);
-            int people = 0;
-            for (int w = 0; w < workers.size() && people < 4; w++) {
-                CompoundTag worker = workers.getCompound(w);
-                String activity = worker.getString("activity");
-                if (activity.isEmpty()) {
-                    continue;
-                }
-                graphics.drawString(font, "§f" + worker.getString("name") + "§7[" + worker.getString("job") + "] "
-                        + font.plainSubstrByWidth(activity, panelWidth - 120), left + 12, y, 0xFFFFFF, false);
-                y += 11;
-                people++;
-            }
-            ListTag mats = site.getList("materials", 10);
-            int rows = 0;
-            for (int m = 0; m < mats.size() && rows < 5; m++) {
-                CompoundTag mat = mats.getCompound(m);
-                if (mat.getInt("lack") <= 0) {
-                    continue;
-                }
-                String item = mat.getString("item");
-                String label = itemLabel(item);
-                graphics.drawString(font, "§c缺 " + label + " " + mat.getInt("lack")
-                        + " §7(要 " + mat.getInt("need") + " / 有 " + mat.getInt("have") + ")",
-                        left + 12, y, 0xFFFFFF, false);
-                y += 11;
-                rows++;
-            }
-            if (rows == 0) {
-                graphics.drawString(font, "§a材料已齐，或还没列出清单。", left + 12, y, 0xFFFFFF, false);
-                y += 11;
-            }
-            y += 8;
-            shown++;
+        CompoundTag site = sites.getCompound(sitePage);
+        int percent = Math.clamp(site.getInt("progress"), 0, 100);
+        g.fill(x, y, x + 428, y + 64, 0xFF22383D);
+        g.fill(x, y, x + 3, y + 64, GOLD);
+        g.drawString(font, fit(site.getString("name") + "   Lv." + site.getInt("level")
+                + "   " + site.getString("status"), 345), x + 10, y + 7, GOLD, false);
+        g.drawString(font, percent + "%", x + 390, y + 7, MINT, false);
+        g.fill(x + 10, y + 22, x + 418, y + 27, 0xFF0E1B21);
+        g.fill(x + 10, y + 22, x + 10 + 408 * percent / 100, y + 27, MINT);
+        g.drawString(font, fit(site.getString("phase"), 403), x + 10, y + 34, TEXT, false);
+        g.drawString(font, fit("所有人   " + site.getString("owner"), 403), x + 10, y + 48, MUTED, false);
+        y += 71;
+        g.fill(x, y, x + 210, y + 165, 0xFF1E3037);
+        g.fill(x + 216, y, x + 428, y + 165, 0xFF1E3037);
+        ListTag workers = site.getList("workers", 10);
+        g.drawString(font, "施工人员   " + workers.size(), x + 8, y + 8, GOLD, false);
+        if (workers.isEmpty()) g.drawString(font, "暂无人认领施工任务", x + 8, y + 31, MUTED, false);
+        for (int i = 0; i < Math.min(5, workers.size()); i++) {
+            CompoundTag person = workers.getCompound(i);
+            int row = y + 27 + i * 27;
+            g.drawString(font, fit(person.getString("name") + "   " + person.getString("job"), 194), x + 8, row, TEXT, false);
+            g.drawString(font, fit(person.getString("activity"), 194), x + 8, row + 11, MUTED, false);
         }
+        ListTag mats = site.getList("materials", 10);
+        g.drawString(font, "材料缺口", x + 224, y + 8, GOLD, false);
+        g.drawString(font, "现有 / 需求", x + 356, y + 8, MUTED, false);
+        int rows = 0;
+        for (int i = 0; i < mats.size(); i++) {
+            CompoundTag mat = mats.getCompound(i);
+            if (mat.getInt("lack") <= 0) continue;
+            if (++rows > 8) continue;
+            int row = y + 12 + rows * 15;
+            g.drawString(font, fit(itemLabel(mat.getString("item")), 93), x + 224, row, TEXT, false);
+            g.drawString(font, "-" + mat.getInt("lack"), x + 319, row, 0xFFFFA086, false);
+            g.drawString(font, mat.getInt("have") + " / " + mat.getInt("need"), x + 359, row, MUTED, false);
+        }
+        if (rows == 0) g.drawString(font, mats.isEmpty() ? "暂无清单" : "材料已备齐", x + 224, y + 31, MINT, false);
+        if (rows > 8) g.drawString(font, "另有 " + (rows - 8) + " 项缺料", x + 224, y + 149, MUTED, false);
+        g.drawCenteredString(font, "工地  " + (sitePage + 1) + " / " + sites.size(), left + 224, top + 321, MUTED);
     }
 
     private void initMarket() {
@@ -279,21 +308,21 @@ public final class TownScreen extends Screen {
             int row = i - start;
             int x = left + 10 + (row % 2) * (panelWidth / 2);
             int y = top + 82 + (row / 2) * 48;
-            addRenderableWidget(Button.builder(Component.literal("买"), b -> sendAction("market_buy", "", item))
-                    .bounds(x + 108, y + 10, 40, 18).build());
-            addRenderableWidget(Button.builder(Component.literal("卖"), b -> sendAction("market_sell", "", item))
-                    .bounds(x + 152, y + 10, 40, 18).build());
+            addRenderableWidget(new PanelButton(Component.literal("买"), b -> sendAction("market_buy", "", item))
+                    .bounds(x + 108, y + 10, 40, 18));
+            addRenderableWidget(new PanelButton(Component.literal("卖"), b -> sendAction("market_sell", "", item))
+                    .bounds(x + 152, y + 10, 40, 18));
         }
         if (pages > 1) {
             int pageY = top + panelHeight - 30;
-            addRenderableWidget(Button.builder(Component.literal("上一页"), b -> {
+            addRenderableWidget(new PanelButton(Component.literal("上一页"), b -> {
                 marketPage = Math.max(0, marketPage - 1);
                 rebuildWidgets();
-            }).bounds(left + 10, pageY, 60, 18).build()).active = marketPage > 0;
-            addRenderableWidget(Button.builder(Component.literal("下一页"), b -> {
+            }).bounds(left + 10, pageY, 60, 18)).active = marketPage > 0;
+            addRenderableWidget(new PanelButton(Component.literal("下一页"), b -> {
                 marketPage = Math.min(pages - 1, marketPage + 1);
                 rebuildWidgets();
-            }).bounds(left + 76, pageY, 60, 18).build()).active = marketPage < pages - 1;
+            }).bounds(left + 76, pageY, 60, 18)).active = marketPage < pages - 1;
         }
     }
 
@@ -307,7 +336,7 @@ public final class TownScreen extends Screen {
 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-        if (keyCode >= GLFW.GLFW_KEY_1 && keyCode <= GLFW.GLFW_KEY_5) {
+        if (keyCode >= GLFW.GLFW_KEY_1 && keyCode <= GLFW.GLFW_KEY_6) {
             setTab(keyCode - GLFW.GLFW_KEY_1);
             return true;
         }
@@ -317,7 +346,7 @@ public final class TownScreen extends Screen {
         }
         if ((keyCode == GLFW.GLFW_KEY_A || keyCode == GLFW.GLFW_KEY_R) && !snapshot.getList("proposals", 10).isEmpty()) {
             ListTag proposals = snapshot.getList("proposals", 10);
-            String id = proposals.getCompound(0).getUUID("id").toString();
+            String id = proposals.getCompound(tab == 1 ? proposalPage * 2 : 0).getUUID("id").toString();
             sendAction(keyCode == GLFW.GLFW_KEY_A ? "approve" : "reject", id, "");
             return true;
         }
@@ -330,6 +359,11 @@ public final class TownScreen extends Screen {
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        int screenX = mouseX, screenY = mouseY;
+        mouseX = (int) (mouseX / scale);
+        mouseY = (int) (mouseY / scale);
+        graphics.pose().pushPose();
+        graphics.pose().scale(scale, scale, 1);
         tooltips.clear();
         super.render(graphics, mouseX, mouseY, partialTick);
         drawBase(graphics);
@@ -343,94 +377,117 @@ public final class TownScreen extends Screen {
             default -> {
             }
         }
+        graphics.pose().popPose();
         for (Tooltip tooltip : tooltips) {
             if (mouseX >= tooltip.x() && mouseX < tooltip.x() + 18
                     && mouseY >= tooltip.y() && mouseY < tooltip.y() + 18) {
-                graphics.renderTooltip(font, tooltip.text(), mouseX, mouseY);
+                graphics.renderTooltip(font, tooltip.text(), screenX, screenY);
             }
         }
     }
 
     @Override
     public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        graphics.fill(0, 0, width, height, 0xCC090B0D);
-        graphics.fill(left, top, left + panelWidth, top + panelHeight, 0xF01B1E22);
-        graphics.fill(left, top, left + panelWidth, top + 2, 0xFFFFC85A);
-        graphics.fill(left + 8, top + 17, left + panelWidth - 8, top + 18, 0x40FFFFFF);
+        int r = left + panelWidth, b = top + panelHeight;
+        graphics.fill(0, 0, (int) (width / scale) + 1, (int) (height / scale) + 1, 0x93060F14);
+        graphics.fill(left + 3, top + 4, r + 3, b + 4, 0xA0070E12);
+        graphics.fill(left, top, r, b, 0xFFA78150);
+        graphics.fill(left + 1, top + 1, r - 1, b - 1, 0xFF14242B);
+        graphics.fill(left + 2, top + 2, r - 2, top + 22, 0xFF263E42);
+        graphics.fill(left + 9, top + 46, r - 9, top + 61, 0xFF20353B);
+        graphics.fill(left + 9, b - (tab == 0 ? 53 : 33), r - 9, b - (tab == 0 ? 52 : 32), 0xFF43555A);
+    }
+
+    @Override
+    public boolean mouseClicked(double x, double y, int button) {
+        return super.mouseClicked(x / scale, y / scale, button);
+    }
+
+    @Override
+    public boolean mouseReleased(double x, double y, int button) {
+        return super.mouseReleased(x / scale, y / scale, button);
+    }
+
+    private String fit(String text, int pixels) {
+        return font.width(text) <= pixels ? text : font.plainSubstrByWidth(text, pixels - font.width("…")) + "…";
     }
 
     private void drawBase(GuiGraphics graphics) {
         String name = snapshot.getString("townName");
-        graphics.drawString(font, "§6Civitas §f· " + name, left + 10, top + 7, 0xFFFFFF, true);
+        graphics.drawString(font, "§6CIVITAS  §f/  " + fit(name, 300), left + 10, top + 7, 0xFFFFFF, true);
         int avgSat = snapshot.getInt("averageSatisfaction");
         String avgTone = avgSat >= 70 ? "§a" : (avgSat >= 40 ? "§e" : "§c");
         graphics.drawString(font, "角色 " + snapshot.getString("role")
                         + "   人口 " + snapshot.getInt("population")
                         + "   成员 " + snapshot.getInt("memberCount")
                         + "   " + avgTone + "满意度 " + avgSat + "/100",
-                left + 10, top + 50, 0xFFD9D9D9, false);
+                left + 14, top + 49, 0xFFD9D9D9, false);
     }
 
-    private void renderOverview(GuiGraphics graphics, int mouseX, int mouseY) {
-        int x = left + 10;
-        int y = top + 64;
-        graphics.drawString(font, "§a床位 §f" + snapshot.getInt("bedsUsed") + "/" + snapshot.getInt("housingCapacity")
-                + "   §a旅馆 §f" + snapshot.getInt("innNightlyRate") + "元/晚"
-                + "   §a食物 §f" + snapshot.getInt("food")
-                + "   §a仓库物品 §f" + snapshot.getInt("stockTotal")
-                + "   §a木桶 §f" + snapshot.getInt("warehouseBarrels")
-                + "   §a工资 §f" + snapshot.getLong("wagesPaid"), x, y, 0xFFFFFF, false);
-        y += 11;
-        graphics.drawString(font, "§a职业 §f" + snapshot.getString("playerJob")
-                + "   §a住所 §f" + snapshot.getString("playerHome")
-                + "   §a个人贡献 §f" + snapshot.getLong("playerContribution")
-                + "   §a货币 §f" + snapshot.getInt("playerCurrency")
-                + " " + snapshot.getString("currencyName"), x, y, 0xFFFFFF, false);
-        y += 11;
-        graphics.drawString(font, "§a中心 §f" + snapshot.getInt("centerX") + ","
-                + snapshot.getInt("centerY") + "," + snapshot.getInt("centerZ")
-                + "   §a半径 §f" + snapshot.getInt("radius")
-                + "   §a规划 §f" + trim(snapshot.getString("planner"), 42), x, y, 0xB8E986, false);
-        y += 14;
-        graphics.drawString(font, "§6仓库库存（真实木桶中的物品，悬停查看名称）", x, y, 0xFFFFFF, false);
-        y += 13;
-        ListTag stock = snapshot.getList("stock", 10);
-        if (stock.isEmpty()) {
-            graphics.drawString(font, "§7（空）", x + 2, y + 4, 0xAAAAAA, false);
-        } else {
-            for (int i = 0; i < stock.size() && i < 18; i++) {
-                int cx = x + (i % 9) * 19;
-                int cy = y + (i / 9) * 19;
-                CompoundTag entry = stock.getCompound(i);
-                drawItemSlot(graphics, entry.getString("item"), entry.getInt("count"), cx, cy, mouseX, mouseY);
+    private void renderOverview(GuiGraphics g, int mx, int my) {
+        int x = left + 10, y = top + 66;
+        String[] labels = {"入住床位", "食物储备", "仓库物品", "城镇金库"};
+        String[] values = {snapshot.getInt("bedsUsed") + " / " + snapshot.getInt("housingCapacity"),
+                "" + snapshot.getInt("food"), "" + snapshot.getInt("stockTotal"), snapshot.getInt("treasuryYuan") + " 元"};
+        for (int i = 0; i < 4; i++) {
+            int cx = x + 108 * i;
+            g.fill(cx, y, cx + 104, y + 33, 0xFF233A40);
+            g.drawString(font, labels[i], cx + 7, y + 5, MUTED, false);
+            g.drawString(font, values[i], cx + 7, y + 18, i == 3 ? GOLD : MINT, false);
+        }
+        y += 38;
+        String center = snapshot.getInt("centerX") + ", " + snapshot.getInt("centerY") + ", " + snapshot.getInt("centerZ");
+        g.drawString(font, fit("规划   " + snapshot.getString("planner"), 236), x + 3, y, TEXT, false);
+        g.drawString(font, "中心   " + center + "    半径 " + snapshot.getInt("radius"), x + 246, y, MUTED, false);
+        y += 15;
+        g.fill(x, y, x + 238, y + 117, 0xFF1F3239);
+        g.fill(x + 243, y, x + 428, y + 117, 0xFF1F3239);
+        ListTag buildings = snapshot.getList("buildings", 10);
+        g.drawString(font, "建筑   " + buildings.size(), x + 7, y + 6, GOLD, false);
+        g.drawString(font, "等级       状态          岗位    库存", x + 74, y + 6, MUTED, false);
+        for (int i = 0; i < Math.min(6, buildings.size()); i++) {
+            CompoundTag row = buildings.getCompound(i);
+            int by = y + 22 + i * 14;
+            if (i % 2 == 0) g.fill(x + 4, by - 2, x + 234, by + 10, 0xFF192C32);
+            g.drawString(font, fit(row.getString("type"), 63), x + 7, by, TEXT, false);
+            g.drawString(font, row.getInt("level") + "/" + row.getInt("maxLevel"), x + 74, by, GOLD, false);
+            String status = row.getString("status");
+            boolean work = status.contains("建设") || status.contains("升级");
+            g.drawString(font, fit(status + (work ? " " + row.getInt("progress") + "%" : ""), 63),
+                    x + 109, by, work ? GOLD : MINT, false);
+            g.drawString(font, "" + row.getInt("jobs"), x + 176, by, TEXT, false);
+            g.drawString(font, "" + row.getInt("stored"), x + 205, by, TEXT, false);
+        }
+        if (buildings.size() > 6) g.drawString(font, "另有 " + (buildings.size() - 6) + " 座建筑", x + 7, y + 105, MUTED, false);
+        int ix = x + 250;
+        grid(g, "仓库  ·  " + snapshot.getInt("warehouseBarrels") + " 个木桶", "stock", ix, y + 6, mx, my);
+        grid(g, "随身背包", "playerInventory", ix, y + 62, mx, my);
+        y += 122;
+        g.fill(x, y, x + 428, y + 45, 0xFF20343A);
+        g.drawString(font, fit("职业  " + snapshot.getString("playerJob") + "     住所  " + snapshot.getString("playerHome")
+                + "     个人贡献  " + snapshot.getLong("playerContribution"), 302), x + 7, y + 8, TEXT, false);
+        g.drawString(font, fit("余额  " + snapshot.getInt("playerCurrency") + " " + snapshot.getString("currencyName"), 109),
+                x + 313, y + 8, MINT, false);
+        g.drawString(font, "已发工资  " + snapshot.getLong("wagesPaid") + " 元", x + 7, y + 26, MUTED, false);
+        g.drawString(font, "旅馆  " + snapshot.getInt("innNightlyRate") + " 元 / 晚", x + 313, y + 26, GOLD, false);
+    }
+
+    private void grid(GuiGraphics g, String title, String key, int x, int y, int mx, int my) {
+        g.drawString(font, title, x, y, GOLD, false);
+        ListTag list = snapshot.getList(key, 10);
+        for (int i = 0; i < 18; i++) {
+            int cx = x + i % 9 * 19, cy = y + 12 + i / 9 * 19;
+            if (i < list.size()) {
+                CompoundTag item = list.getCompound(i);
+                drawItemSlot(g, item.getString("item"), item.getInt("count"), cx, cy, mx, my);
+            } else {
+                g.fill(cx, cy, cx + 18, cy + 18, 0xFF14262C);
             }
         }
-        y += 42;
-        graphics.drawString(font, "§6建筑（等级 / 状态 / 岗位 / 库存）", x, y, 0xFFFFFF, false);
-        y += 12;
-        ListTag buildings = snapshot.getList("buildings", 10);
-        int shown = 0;
-        for (int i = 0; i < buildings.size() && shown < 5; i++) {
-            CompoundTag entry = buildings.getCompound(i);
-            String status = entry.getString("status");
-            int progress = entry.getInt("progress");
-            String suffix = status.contains("建设") || status.contains("升级") ? " " + progress + "%" : "";
-            graphics.drawString(font, "§f" + entry.getString("type")
-                            + " §eLv." + entry.getInt("level") + "/" + entry.getInt("maxLevel")
-                            + " §7[" + status + suffix + "] §8岗位 " + entry.getInt("jobs")
-                            + " 物品 " + entry.getInt("stored"),
-                    x + 2, y, 0xFFFFFF, false);
-            y += 11;
-            shown++;
-        }
-        if (buildings.size() > shown) {
-            graphics.drawString(font, "§8……其余 " + (buildings.size() - shown) + " 座建筑", x + 2, y, 0x888888, false);
-        }
-        drawPlayerInventory(graphics, x, top + panelHeight - 66, mouseX, mouseY);
     }
 
     private void drawPlayerInventory(GuiGraphics graphics, int x, int y, int mouseX, int mouseY) {
-        graphics.drawString(font, "§8玩家背包", x, y, 0x999999, false);
+        graphics.drawString(font, "§7玩家背包", x, y, 0x999999, false);
         ListTag inventory = snapshot.getList("playerInventory", 10);
         for (int i = 0; i < inventory.size() && i < 18; i++) {
             CompoundTag entry = inventory.getCompound(i);
@@ -458,7 +515,7 @@ public final class TownScreen extends Screen {
                             + " §7@ " + proposal.getInt("x") + "," + proposal.getInt("y") + "," + proposal.getInt("z")
                             + " 朝" + proposal.getString("facing"),
                     x, y, 0xFFFFFF, false);
-            graphics.drawString(font, "§7" + trim(proposal.getString("reason"), 72), x + 4, y + 12, 0xBBBBBB, false);
+            graphics.drawString(font, "§7" + fit(proposal.getString("reason"), 413), x + 4, y + 12, 0xBBBBBB, false);
             ListTag mats = proposal.getList("materials", 10);
             for (int m = 0; m < mats.size() && m < 10; m++) {
                 CompoundTag mat = mats.getCompound(m);
@@ -470,8 +527,8 @@ public final class TownScreen extends Screen {
             }
             String materialStatus = proposal.getBoolean("enough")
                     ? "§a材料充足" : "§c缺少 " + proposal.getString("missing");
-            graphics.drawString(font, trim(materialStatus, 70), x + 4, y + 49, 0xFFFFFF, false);
-            graphics.drawString(font, "§8提案 " + (i + 1) + "/" + proposals.size()
+            graphics.drawString(font, fit(materialStatus, 409), x + 4, y + 49, 0xFFFFFF, false);
+            graphics.drawString(font, "§7提案 " + (i + 1) + "/" + proposals.size()
                     + (snapshot.getBoolean("canManage") ? "" : "（无审批权限）"), x + 4, y + 62, 0x777777, false);
             y += 94;
         }
@@ -491,7 +548,7 @@ public final class TownScreen extends Screen {
             graphics.drawString(font, "§7暂无 NPC 市民。确保住宅有空床并等待迁入。", x, y, 0xAAAAAA, false);
             return;
         }
-        for (int i = 0; i < citizens.size() && i < 6; i++) {
+        for (int i = citizenPage * 6; i < Math.min(citizens.size(), citizenPage * 6 + 6); i++) {
             CompoundTag citizen = citizens.getCompound(i);
             int sat = citizen.getInt("satisfaction");
             String satTone = sat >= 70 ? "§a" : (sat >= 40 ? "§e" : "§c");
@@ -500,7 +557,7 @@ public final class TownScreen extends Screen {
                     + " 精力 " + citizen.getInt("energy")
                     + " " + satTone + "满意 " + sat
                     + " §7存款 " + citizen.getInt("savings")
-                    + "  §8" + trim(citizen.getString("activity"), 28), x, y, 0xFFFFFF, false);
+                    + "  §7" + fit(citizen.getString("activity"), 118), x, y, 0xFFFFFF, false);
             ListTag inventory = citizen.getList("inventory", 10);
             for (int n = 0; n < inventory.size() && n < 9; n++) {
                 CompoundTag item = inventory.getCompound(n);
@@ -509,12 +566,12 @@ public final class TownScreen extends Screen {
             }
             String held = citizen.getString("held");
             if (!held.isBlank()) {
-                graphics.drawString(font, "§8手持", x + 2 + 9 * 18 + 4, y + 14, 0x999999, false);
+                graphics.drawString(font, "§7手持", x + 2 + 9 * 18 + 4, y + 14, 0x999999, false);
                 drawItemSlot(graphics, held, 1, x + 2 + 9 * 18 + 26, y + 11, mouseX, mouseY);
             }
             y += 32;
         }
-        int memberY = top + panelHeight - 56;
+        int memberY = top + panelHeight - 70;
         graphics.drawString(font, "§6玩家成员", x, memberY, 0xFFFFFF, false);
         ListTag members = snapshot.getList("members", 10);
         if (members.isEmpty()) {
@@ -548,10 +605,10 @@ public final class TownScreen extends Screen {
             graphics.drawString(font, "§f" + job.getString("name") + " §7[" + job.getString("action") + "]"
                     + "  在岗 " + job.getInt("workers") + "/" + job.getInt("slots")
                     + (current ? "  §a← 当前" : ""), x, y, 0xFFFFFF, false);
-            graphics.drawString(font, "§8" + trim(job.getString("description"), 76), x + 8, y + 12, 0x999999, false);
+            graphics.drawString(font, "§7" + fit(job.getString("description"), 321), x + 8, y + 12, 0x999999, false);
             y += 36;
         }
-        graphics.drawString(font, "§8工作前走到对应建筑 24 格内；建筑工/矿工/伐木工会自己走路与取料。",
+        graphics.drawString(font, "§7工作前走到对应建筑 24 格内；建筑工/矿工/伐木工会自己走路与取料。",
                 x, top + panelHeight - 42, 0x888888, false);
     }
 
@@ -563,7 +620,7 @@ public final class TownScreen extends Screen {
         y += 11;
         graphics.drawString(font, "§a你的货币 §f" + snapshot.getInt("playerCurrency") + " "
                 + snapshot.getString("currencyName")
-                + "   §8左键买/卖各 1 个，货币为真实物品", x, y, 0xFFFFFF, false);
+                + "   §7左键买/卖各 1 个，货币为真实物品", x, y, 0xFFFFFF, false);
         y += 15;
         ListTag market = snapshot.getList("market", 10);
         int perPage = 6;
@@ -578,11 +635,11 @@ public final class TownScreen extends Screen {
             int gx = x + (row % 2) * (panelWidth / 2);
             int gy = y + (row / 2) * 48 + 6;
             drawItemSlot(graphics, item, good.getInt("stock"), gx, gy, mouseX, mouseY);
-            graphics.drawString(font, "§f" + trim(itemName(item), 12), gx + 22, gy + 1, 0xFFFFFF, false);
+            graphics.drawString(font, "§f" + fit(itemName(item), 80), gx + 22, gy + 1, 0xFFFFFF, false);
             graphics.drawString(font, "§e" + good.getInt("price") + " " + snapshot.getString("currencyName")
-                    + " §8库存 " + good.getInt("stock"), gx + 22, gy + 11, 0xDDDDDD, false);
+                    + " §7库存 " + good.getInt("stock"), gx + 22, gy + 11, 0xDDDDDD, false);
         }
-        drawPlayerInventory(graphics, x, top + panelHeight - 66, mouseX, mouseY);
+        drawPlayerInventory(graphics, x, top + panelHeight - 88, mouseX, mouseY);
     }
 
     private void drawItemSlot(GuiGraphics graphics, String itemId, int count, int x, int y, int mouseX, int mouseY) {
@@ -591,7 +648,7 @@ public final class TownScreen extends Screen {
 
     private void drawItemSlot(GuiGraphics graphics, String itemId, int count, int x, int y,
                               int mouseX, int mouseY, Component tooltipOverride) {
-        graphics.fill(x, y, x + 18, y + 18, 0x80000000);
+        graphics.fill(x, y, x + 18, y + 18, mouseX >= x && mouseX < x + 18 && mouseY >= y && mouseY < y + 18 ? 0xFF477369 : 0xFF0E191E);
         graphics.fill(x, y, x + 18, y + 1, 0x40FFFFFF);
         ItemStack stack = stack(itemId, count);
         if (!stack.isEmpty()) {
@@ -630,11 +687,25 @@ public final class TownScreen extends Screen {
         return colon >= 0 ? itemId.substring(colon + 1) : itemId;
     }
 
-    private String trim(String value, int max) {
-        if (value == null) {
-            return "";
+    private final class PanelButton extends Button {
+        PanelButton(Component label, OnPress action) {
+            super(0, 0, 1, 1, label, action, DEFAULT_NARRATION);
         }
-        return value.length() <= max ? value : value.substring(0, max) + "…";
+
+        PanelButton bounds(int x, int y, int w, int h) {
+            setRectangle(w, h, x, y);
+            return this;
+        }
+
+        @Override
+        protected void renderWidget(GuiGraphics g, int mx, int my, float delta) {
+            int x = getX(), y = getY(), r = x + getWidth(), b = y + getHeight();
+            boolean hover = active && isHoveredOrFocused();
+            g.fill(x, y, r, b, hover ? GOLD : active ? 0xFF446464 : 0xFF27383F);
+            g.fill(x + 1, y + 1, r - 1, b - 1, hover ? 0xFF34675F : active ? 0xFF263F44 : 0xFF1B2B32);
+            g.drawCenteredString(font, getMessage(), (x + r) / 2, (y + b - 8) / 2,
+                    hover ? GOLD : active ? TEXT : 0xFF78898D);
+        }
     }
 
     @Override

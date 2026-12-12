@@ -503,6 +503,9 @@ public final class TownStructures {
     }
 
     public static BuildTarget currentBuildTarget(BuildingInstance building) {
+        if (!building.buildTasks.isEmpty() && building.type() != null) {
+            return com.civitas.city.ConstructionManager.currentTarget(building);
+        }
         BuildingType type = building.type();
         if (type == null) {
             return null;
@@ -533,40 +536,38 @@ public final class TownStructures {
         return building.status == BuildingStatus.UPGRADING ? building.upgradePlaced : building.placedSteps;
     }
 
-    /** Place exactly the target the builder is holding material for. */
-    public static boolean placeTarget(ServerLevel level, BuildingInstance building, BuildTarget target) {
+    public enum Placement { BLOCKED, EXISTING, EXISTING_LAST, PLACED, PLACED_LAST;
+        public boolean consumed() { return this == PLACED || this == PLACED_LAST; }
+        public boolean finished() { return this == EXISTING_LAST || this == PLACED_LAST; }
+    }
+
+    /** Charge only for a new block verified in the world. */
+    public static Placement placeTarget(ServerLevel level, BuildingInstance building, BuildTarget target) {
         BlockPos pos = target.pos();
         BlockState existing = level.getBlockState(pos);
         boolean same = equivalent(existing, target.state());
-        if (!same && !existing.isAir() && !existing.canBeReplaced()) {
-            return false;
-        }
-        if (target.doorLower() || !equivalent(existing, target.state())) {
-            if (existing.isAir() || existing.canBeReplaced() || target.doorLower()) {
-                applyPlacedTarget(level, target);
+        if (!same) {
+            if (!existing.isAir() && !existing.canBeReplaced()) {
+                return Placement.BLOCKED;
+            }
+            applyPlacedTarget(level, target);
+            if (!equivalent(level.getBlockState(pos), target.state())) {
+                return Placement.BLOCKED;
             }
         }
+        boolean finished;
         if (!building.buildTasks.isEmpty()) {
-            boolean finished = com.civitas.city.ConstructionManager.completeAt(level, building, pos);
-            if (finished) {
-                finish(level, building);
-            }
-            return finished;
-        }
-        if (building.status == BuildingStatus.UPGRADING) {
-            building.upgradePlaced++;
-            if (building.upgradePlaced >= upgradePlan(building, building.upgradeTarget).size()) {
-                finish(level, building);
-                return true;
-            }
+            finished = com.civitas.city.ConstructionManager.completeAt(level, building, pos);
+        } else if (building.status == BuildingStatus.UPGRADING) {
+            finished = ++building.upgradePlaced >= upgradePlan(building, building.upgradeTarget).size();
         } else {
-            building.placedSteps++;
-            if (building.placedSteps >= totalSteps(building)) {
-                finish(level, building);
-                return true;
-            }
+            finished = ++building.placedSteps >= totalSteps(building);
         }
-        return false;
+        if (finished) {
+            finish(level, building);
+            return same ? Placement.EXISTING_LAST : Placement.PLACED_LAST;
+        }
+        return same ? Placement.EXISTING : Placement.PLACED;
     }
 
     public static boolean flatEnough(ServerLevel level, BuildingType type, int originX, int originY, int originZ,
@@ -1886,6 +1887,7 @@ public final class TownStructures {
     }
 
     public static void startConstruction(ServerLevel level, BuildingInstance building) {
+        building.buildTasks.clear();
         BuildingType type = building.type();
         if (type == null) {
             building.status = BuildingStatus.COMPLETE;
@@ -1903,6 +1905,7 @@ public final class TownStructures {
     }
 
     public static void startUpgrade(ServerLevel level, BuildingInstance building, int targetLevel) {
+        building.buildTasks.clear();
         BuildingType type = building.type();
         if (type == null) {
             return;

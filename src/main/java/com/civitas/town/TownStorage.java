@@ -14,7 +14,6 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -53,6 +52,24 @@ public final class TownStorage {
         return absorbed;
     }
 
+    /** A real container plus the block position the citizen must stand near. */
+    public record ContainerSlot(BlockPos pos, Container container, boolean siteChest) {
+        public ContainerSlot(BlockPos pos, Container container) {
+            this(pos, container, false);
+        }
+
+        public boolean matches(Container current) {
+            return current != null && current == container;
+        }
+    }
+
+    public static Container containerAt(ServerLevel level, BlockPos pos) {
+        if (level == null || pos == null || !level.isLoaded(pos)) {
+            return null;
+        }
+        return level.getBlockEntity(pos) instanceof Container container ? container : null;
+    }
+
     public static List<Container> containersOf(ServerLevel level, BuildingInstance building) {
         BuildingType type = building.type();
         List<Container> result = new ArrayList<>();
@@ -86,6 +103,46 @@ public final class TownStorage {
             }
             result.addAll(containersOf(level, building));
         }
+        return result;
+    }
+
+    static ContainerSlot siteSlot(ServerLevel level, BuildingInstance site) {
+        Container chest = siteContainer(level, site);
+        return chest instanceof BlockEntity block
+                ? new ContainerSlot(block.getBlockPos(), chest, true) : null;
+    }
+
+    static List<ContainerSlot> warehouseSlots(ServerLevel level, Town town) {
+        List<ContainerSlot> slots = new ArrayList<>();
+        for (Container container : warehouseContainers(level, town)) {
+            if (container instanceof BlockEntity block) {
+                slots.add(new ContainerSlot(block.getBlockPos(), container));
+            }
+        }
+        return slots;
+    }
+
+    /** Take only from the one validated container. Never falls through to another chest. */
+    public static ItemStack fetchFrom(Container source, String itemId, int requested) {
+        if (source == null || itemId == null || requested <= 0) return ItemStack.EMPTY;
+        ResourceLocation id = ResourceLocation.tryParse(itemId);
+        Item item = id == null ? null : BuiltInRegistries.ITEM.get(id);
+        if (item == null) return ItemStack.EMPTY;
+        // A single returned stack cannot represent multiple custom names or components.
+        ItemStack result = ItemStack.EMPTY;
+        for (int i = 0; i < source.getContainerSize(); i++) {
+            ItemStack stack = source.getItem(i);
+            if (stack.isEmpty() || !stack.is(item)) continue;
+            if (!result.isEmpty() && !ItemStack.isSameItemSameComponents(result, stack)) continue;
+            int remaining = Math.min(requested, stack.getMaxStackSize()) - result.getCount();
+            if (remaining <= 0) break;
+            ItemStack removed = source.removeItem(i, Math.min(remaining, stack.getCount()));
+            if (removed.isEmpty()) continue;
+            if (result.isEmpty()) result = removed;
+            else result.grow(removed.getCount());
+            if (result.getCount() >= requested) break;
+        }
+        if (!result.isEmpty()) source.setChanged();
         return result;
     }
 

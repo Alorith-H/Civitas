@@ -7,6 +7,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
+import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -322,25 +323,24 @@ public final class MaterialGatherer {
         if (!nearBlock(citizen, Blocks.FURNACE, 8)) {
             return false;
         }
-        if (!consumeOneFuel(citizen)) {
-            return false;
-        }
-        Item out = BuiltInRegistries.ITEM.get(ResourceLocation.tryParse(neededItemId));
+        return smelt(citizen.inventory(), input, neededItemId);
+    }
+
+    static boolean smelt(SimpleContainer inventory, String input, String neededItemId) {
+        var id = ResourceLocation.tryParse(neededItemId);
+        Item out = id == null ? Items.AIR : BuiltInRegistries.ITEM.get(id);
         if (out == null || out == Items.AIR) {
             return false;
         }
-        citizen.removeItem(input, 1);
-        citizen.addItem(new ItemStack(out, 1));
-        return true;
-    }
-
-    private static boolean consumeOneFuel(CitizenEntity citizen) {
-        for (String fuel : java.util.List.of("minecraft:coal", "minecraft:charcoal",
+        CraftInventory bag = new CraftInventory(inventory);
+        if (!bag.take(input, 1)) {
+            return false;
+        }
+        for (String fuel : List.of("minecraft:coal", "minecraft:charcoal",
                 "minecraft:oak_planks", "minecraft:spruce_planks", "minecraft:birch_planks",
                 "minecraft:stick", "minecraft:oak_log", "minecraft:spruce_log", "minecraft:birch_log")) {
-            if (citizen.countItem(fuel) > 0) {
-                citizen.removeItem(fuel, 1);
-                return true;
+            if (bag.take(fuel, 1)) {
+                return bag.finish(bag.put(new ItemStack(out)));
             }
         }
         return false;
@@ -556,46 +556,49 @@ public final class MaterialGatherer {
         if (neededItemId == null) {
             return false;
         }
-        String need = pathOf(neededItemId);
-        String wood = woodPrefix(need);
-        String planks = "minecraft:" + wood + "_planks";
         if (needsCraftingTable(neededItemId) && !nearBlock(citizen, Blocks.CRAFTING_TABLE, 6)) {
             return false;
         }
+        return craft(citizen.inventory(), neededItemId);
+    }
+
+    static boolean craft(SimpleContainer inventory, String neededItemId) {
+        CraftInventory bag = new CraftInventory(inventory);
+        return bag.finish(craft(bag, neededItemId));
+    }
+
+    private static boolean craft(CraftInventory bag, String neededItemId) {
+        String need = pathOf(neededItemId);
+        String wood = woodPrefix(need);
+        String planks = "minecraft:" + wood + "_planks";
         if (need.equals("crafting_table")) {
-            String plankId = firstPlanksHeld(citizen);
-            if (plankId == null || citizen.countItem(plankId) < 4) {
+            String plankId = firstPlanksHeld(bag);
+            if (plankId == null || bag.countItem(plankId) < 4) {
                 return false;
             }
-            citizen.removeItem(plankId, 4);
-            citizen.addItem(new ItemStack(Items.CRAFTING_TABLE, 1));
-            return true;
+            return bag.take(plankId, 4) && bag.put(new ItemStack(Items.CRAFTING_TABLE, 1));
         }
         if (need.equals("chest")) {
-            String plankId = firstPlanksHeld(citizen);
-            if (plankId == null || citizen.countItem(plankId) < 8) {
+            String plankId = firstPlanksHeld(bag);
+            if (plankId == null || bag.countItem(plankId) < 8) {
                 return false;
             }
-            citizen.removeItem(plankId, 8);
-            citizen.addItem(new ItemStack(Items.CHEST, 1));
-            return true;
+            return bag.take(plankId, 8) && bag.put(new ItemStack(Items.CHEST, 1));
         }
         if (need.equals("furnace")) {
-            if (citizen.countItem("minecraft:cobblestone") < 8) {
+            if (bag.countItem("minecraft:cobblestone") < 8) {
                 return false;
             }
-            citizen.removeItem("minecraft:cobblestone", 8);
-            citizen.addItem(new ItemStack(Items.FURNACE, 1));
-            return true;
+            return bag.take("minecraft:cobblestone", 8) && bag.put(new ItemStack(Items.FURNACE, 1));
         }
 
         if (need.endsWith("_planks")) {
             String logId = "minecraft:" + wood + "_log";
-            if (citizen.countItem(logId) < 1) {
+            if (bag.countItem(logId) < 1) {
                 // Accept any matching log already converted naming.
                 for (String alt : List.of("oak", "spruce", "birch", "jungle", "acacia", "dark_oak",
                         "mangrove", "cherry")) {
-                    if (citizen.countItem("minecraft:" + alt + "_log") > 0) {
+                    if (bag.countItem("minecraft:" + alt + "_log") > 0) {
                         logId = "minecraft:" + alt + "_log";
                         wood = alt;
                         planks = "minecraft:" + alt + "_planks";
@@ -603,131 +606,123 @@ public final class MaterialGatherer {
                     }
                 }
             }
-            if (citizen.countItem(logId) < 1) {
+            if (bag.countItem(logId) < 1) {
                 return false;
             }
-            citizen.removeItem(logId, 1);
             Item out = BuiltInRegistries.ITEM.get(ResourceLocation.fromNamespaceAndPath("minecraft", wood + "_planks"));
-            citizen.addItem(new ItemStack(out == Items.AIR ? Items.OAK_PLANKS : out, 4));
-            return true;
+            ItemStack result = new ItemStack(out == Items.AIR ? Items.OAK_PLANKS : out, 4);
+            return bag.take(logId, 1) && bag.put(result);
         }
         if (need.equals("stick")) {
             // Prefer any wood planks.
-            String plankId = firstPlanksHeld(citizen);
-            if (plankId == null || citizen.countItem(plankId) < 2) {
+            String plankId = firstPlanksHeld(bag);
+            if (plankId == null || bag.countItem(plankId) < 2) {
                 return false;
             }
-            citizen.removeItem(plankId, 2);
-            citizen.addItem(new ItemStack(Items.STICK, 4));
-            return true;
+            return bag.take(plankId, 2) && bag.put(new ItemStack(Items.STICK, 4));
         }
         if (need.endsWith("_fence")) {
-            return craftWithSticks(citizen, planks, neededItemId, 4, 2, 3);
+            return craftWithSticks(bag, planks, neededItemId, 4, 2, 3);
         }
         if (need.endsWith("_fence_gate")) {
-            return craftWithSticks(citizen, planks, neededItemId, 4, 2, 1);
+            return craftWithSticks(bag, planks, neededItemId, 4, 2, 1);
         }
         if (need.endsWith("_stairs")) {
-            return craftFromPlanks(citizen, wood + "_planks", neededItemId, 6, 4);
+            return craftFromPlanks(bag, wood + "_planks", neededItemId, 6, 4);
         }
         if (need.endsWith("_slab")) {
-            return craftFromPlanks(citizen, wood + "_planks", neededItemId, 3, 6);
+            return craftFromPlanks(bag, wood + "_planks", neededItemId, 3, 6);
         }
         if (need.endsWith("_door")) {
-            return craftFromPlanks(citizen, wood + "_planks", neededItemId, 6, 3);
+            return craftFromPlanks(bag, wood + "_planks", neededItemId, 6, 3);
         }
         if (need.endsWith("_trapdoor")) {
-            return craftFromPlanks(citizen, wood + "_planks", neededItemId, 6, 2);
+            return craftFromPlanks(bag, wood + "_planks", neededItemId, 6, 2);
         }
         if (need.endsWith("_sign")) {
-            return craftWithSticks(citizen, planks, neededItemId, 6, 1, 3);
+            return craftWithSticks(bag, planks, neededItemId, 6, 1, 3);
         }
         if (need.equals("glass_pane")) {
-            if (citizen.countItem("minecraft:glass") < 6) {
+            if (bag.countItem("minecraft:glass") < 6) {
                 return false;
             }
-            citizen.removeItem("minecraft:glass", 6);
-            citizen.addItem(new ItemStack(Items.GLASS_PANE, 16));
-            return true;
+            return bag.take("minecraft:glass", 6) && bag.put(new ItemStack(Items.GLASS_PANE, 16));
         }
         if (need.equals("stone_bricks") || need.startsWith("stone_brick")) {
-            if (citizen.countItem("minecraft:cobblestone") < 4) {
+            if (bag.countItem("minecraft:cobblestone") < 4) {
                 return false;
             }
-            citizen.removeItem("minecraft:cobblestone", 4);
-            citizen.addItem(new ItemStack(Items.STONE_BRICKS, 4));
-            return need.equals("stone_bricks") || citizen.countItem(neededItemId) > 0
-                    || tryShapeStoneBrick(citizen, neededItemId);
+            if (!bag.take("minecraft:cobblestone", 4) || !bag.put(new ItemStack(Items.STONE_BRICKS, 4))) {
+                return false;
+            }
+            return need.equals("stone_bricks") || bag.countItem(neededItemId) > 0
+                    || tryShapeStoneBrick(bag, neededItemId);
         }
         return false;
     }
 
-    private static boolean tryShapeStoneBrick(CitizenEntity citizen, String neededItemId) {
-        if (citizen.countItem("minecraft:stone_bricks") <= 0) {
+    private static boolean tryShapeStoneBrick(CraftInventory bag, String neededItemId) {
+        if (bag.countItem("minecraft:stone_bricks") <= 0) {
             return false;
         }
         // Stairs/slabs from stone bricks — approximate with 1:1 reshape for colony pace.
-        if (pathOf(neededItemId).contains("stairs") && citizen.countItem("minecraft:stone_bricks") >= 1) {
+        if (pathOf(neededItemId).contains("stairs") && bag.countItem("minecraft:stone_bricks") >= 1) {
             Item out = BuiltInRegistries.ITEM.get(ResourceLocation.tryParse(neededItemId));
             if (out != null && out != Items.AIR) {
-                citizen.removeItem("minecraft:stone_bricks", 1);
-                citizen.addItem(new ItemStack(out, 1));
-                return true;
+                return bag.take("minecraft:stone_bricks", 1) && bag.put(new ItemStack(out, 1));
             }
         }
         return false;
     }
 
-    private static String firstPlanksHeld(CitizenEntity citizen) {
+    private static String firstPlanksHeld(CraftInventory bag) {
         for (String wood : List.of("oak", "spruce", "birch", "jungle", "acacia", "dark_oak",
                 "mangrove", "cherry")) {
             String id = "minecraft:" + wood + "_planks";
-            if (citizen.countItem(id) > 0) {
+            if (bag.countItem(id) > 0) {
                 return id;
             }
         }
         return null;
     }
 
-    private static boolean craftWithSticks(CitizenEntity citizen, String plankId, String outputId,
+    private static boolean craftWithSticks(CraftInventory bag, String plankId, String outputId,
                                           int plankCost, int stickCost, int outputCount) {
-        if (citizen.countItem(plankId) < plankCost) {
+        if (bag.countItem(plankId) < plankCost) {
             return false;
         }
-        if (citizen.countItem("minecraft:stick") < stickCost) {
+        if (bag.countItem("minecraft:stick") < stickCost) {
             // Auto-make sticks from leftover planks if possible.
-            while (citizen.countItem("minecraft:stick") < stickCost) {
-                if (!tryFieldCraft(citizen, "minecraft:stick")) {
+            while (bag.countItem("minecraft:stick") < stickCost) {
+                if (!craft(bag, "minecraft:stick")) {
                     break;
                 }
             }
         }
-        if (citizen.countItem("minecraft:stick") < stickCost) {
+        if (bag.countItem("minecraft:stick") < stickCost) {
             return false;
         }
         Item out = BuiltInRegistries.ITEM.get(ResourceLocation.tryParse(outputId));
         if (out == null || out == Items.AIR) {
             return false;
         }
-        citizen.removeItem(plankId, plankCost);
-        citizen.removeItem("minecraft:stick", stickCost);
-        citizen.addItem(new ItemStack(out, outputCount));
-        return true;
+        if (!bag.take(plankId, plankCost)) {
+            return false;
+        }
+        return bag.take("minecraft:stick", stickCost) && bag.put(new ItemStack(out, outputCount));
     }
 
-    private static boolean craftFromPlanks(CitizenEntity citizen, String plankPath, String outputId,
+    private static boolean craftFromPlanks(CraftInventory bag, String plankPath, String outputId,
                                           int plankCost, int outputCount) {
         String plankId = "minecraft:" + plankPath;
-        if (citizen.countItem(plankId) < plankCost) {
+        if (bag.countItem(plankId) < plankCost) {
             return false;
         }
         Item out = BuiltInRegistries.ITEM.get(ResourceLocation.tryParse(outputId));
         if (out == null || out == Items.AIR) {
             return false;
         }
-        citizen.removeItem(plankId, plankCost);
-        citizen.addItem(new ItemStack(out, outputCount));
-        return true;
+        return bag.take(plankId, plankCost) && bag.put(new ItemStack(out, outputCount));
     }
 
     private static String pathOf(String id) {
