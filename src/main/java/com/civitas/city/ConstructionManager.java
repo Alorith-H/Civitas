@@ -164,6 +164,18 @@ public final class ConstructionManager {
                 if (target == null) {
                     continue;
                 }
+                // A door is two blocks tall but the blueprint only owns the lower half: if the
+                // upper half is still full of terrain the room stays sealed even after the lower
+                // half is dug out. Treat that case as an obstacle in its own right.
+                if (target.doorLower()) {
+                    BlockPos above = target.pos().above();
+                    BlockState upper = level.getBlockState(above);
+                    boolean upperBlocked = !upper.isAir() && !upper.canBeReplaced()
+                            && !(upper.getBlock() instanceof net.minecraft.world.level.block.DoorBlock);
+                    if (upperBlocked && reachable.test(above)) {
+                        return target;
+                    }
+                }
                 BlockState there = level.getBlockState(target.pos());
                 if (there.isAir() || there.canBeReplaced()
                         || TownStructures.equivalent(there, target.state())) {
@@ -181,6 +193,30 @@ public final class ConstructionManager {
             }
         }
         return fallback;
+    }
+
+    /** Diagnostic view of why a claim may be refused (dev bridge only). */
+    public static String debugClaimInfo(BuildingInstance building, UUID citizenId, long now) {
+        if (building == null) {
+            return "bnull";
+        }
+        String phase = openPhase(building);
+        StringBuilder sb = new StringBuilder("ph=").append(phase);
+        for (BuildTask task : building.buildTasks) {
+            if (task.done || task.steps.isEmpty()) {
+                continue;
+            }
+            sb.append('|').append(task.phase).append(":s=").append(task.steps.size())
+                    .append(":r=").append(task.retryAfter)
+                    .append(":c=").append(task.claim == null ? "-"
+                            : task.claim.toString().substring(0, 4))
+                    .append(":u=").append(task.claimUntil);
+        }
+        return sb.toString();
+    }
+
+    public static String debugPhase(BuildingInstance building) {
+        return building == null ? "bnull" : openPhase(building);
     }
 
     public static BuildTask claim(BuildingInstance building, UUID citizenId, long now) {

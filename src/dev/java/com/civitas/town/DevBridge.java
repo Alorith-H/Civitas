@@ -159,7 +159,8 @@ public final class DevBridge {
                     out.append("   T phase=").append(task.phase)
                             .append(" steps=").append(task.steps.size())
                             .append(" done=").append(task.done)
-                            .append(" claim=").append(task.claim == null ? "null" : task.claim.toString().substring(0, 8))
+                            .append(" claim=").append(task.claim == null ? "null"
+                                    : task.claim.toString().substring(0, 8) + "(" + citizenName(town, task.claim) + ")")
                             .append(" until=").append(task.claimUntil)
                             .append(" retry=").append(task.retryAfter)
                             .append(" now=").append(level.getGameTime()).append('\n');
@@ -172,6 +173,7 @@ public final class DevBridge {
         for (CitizenRecord record : town.citizenList()) {
             var entity = level.getEntity(record.entityId);
             out.append("C name=").append(record.name)
+                    .append(" id=").append(record.entityId.toString().substring(0, 8))
                     .append(" job=").append(record.jobId)
                     .append(" hunger=").append(record.hunger)
                     .append(" energy=").append(record.energy)
@@ -340,6 +342,18 @@ public final class DevBridge {
             return "-";
         }
         return citizen.civitasGoal.debugStateName();
+    }
+
+    private static String citizenName(Town town, java.util.UUID id) {
+        if (town == null || id == null) {
+            return "?";
+        }
+        for (CitizenRecord record : town.citizenList()) {
+            if (id.equals(record.entityId)) {
+                return record.name == null ? "?" : record.name;
+            }
+        }
+        return "?";
     }
 
     private static int claimedTasks(BuildingInstance building) {

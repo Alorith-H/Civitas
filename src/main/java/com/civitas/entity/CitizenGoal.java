@@ -128,6 +128,14 @@ public final class CitizenGoal extends Goal {
     private boolean resolvingTool;
     private int breakProgress;
     private boolean breakForPlace;
+    /**
+     * True while this worker is only walking up to a blocked build cell to dig it open.
+     * Clearing needs no material, so it must not require holding a construction lease:
+     * gating it behind {@link ConstructionManager#ownsTarget} made the "dig the door hole
+     * open" fallback abort before the first swing, which is how sealed workers looped
+     * between "通道被堵" and {@code IDLE}.
+     */
+    private boolean clearingBlock;
     /** Drop currently being walked to, and a recently unreachable drop we stop chasing. */
     private java.util.UUID pickupDropId;
     private java.util.UUID failedDropId;
@@ -703,7 +711,9 @@ public final class CitizenGoal extends Goal {
                 ? (site.buildTasks.isEmpty() ? TownStructures.currentBuildTarget(site) : null)
                 : ConstructionManager.nextOpen(site, claimed, level::getBlockState);
         if (next == null) {
-            debugLast = "noClaim";
+            debugLast = "noClaim:" + com.civitas.data.BuildingType.kindOf(site.typeId)
+                    + (claimed == null ? ":c0" : ":c1")
+                    + ":" + ConstructionManager.debugClaimInfo(site, citizen.getUUID(), level.getGameTime());
             if (ConstructionManager.exhausted(site)) {
                 TownStructures.finish(level, site);
                 TownManager.onBuildingCompleted(level, town, site, citizen);
@@ -762,11 +772,15 @@ public final class CitizenGoal extends Goal {
                     return true;
                 }
                 if (pickup.stocked()) {
+                    BlockPos chestPos = new BlockPos(site.siteChestX, site.siteChestY, site.siteChestZ);
+                    BlockPos chestStand = findReachStand(level, chestPos);
                     debugLast = "stocked:" + itemId
                             + " cs=" + TownStorage.countSite(level, site, itemId)
                             + " cw=" + TownStorage.countWarehouse(level, town, itemId)
                             + " ch=" + (TownStorage.siteContainer(level, site) == null ? "-"
-                                    : TownStorage.siteContainer(level, site).getContainerSize());
+                                    : TownStorage.siteContainer(level, site).getContainerSize())
+                            + " fs=" + (chestStand == null ? "0" : chestStand.toShortString())
+                            + " inr=" + (CitizenBlocks.inReach(citizen, chestPos) ? "1" : "0");
                     if (openPathToSite(level, site)) {
                         citizen.setActivity("通道被堵，先挖开挡路的方块");
                         return true;
@@ -790,9 +804,14 @@ public final class CitizenGoal extends Goal {
         debugLast = "go:" + next.itemId() + "@" + next.pos().toShortString();
         BlockPos stand = findReachStand(level, next.pos());
         if (stand == null) {
-            stand = findStandNearBlock(level, next.pos());
-        }
-        if (stand == null) {
+            // No LOS-valid stand at all: do not fall back to a nearby cell from which the block
+            // cannot be touched (that is what made workers climb onto the half-built roof and
+            // pace there). Either dig the way open, or write the step off.
+            debugLast = "go:" + next.itemId() + "@" + next.pos().toShortString() + ":nostand";
+            if (openPathToSite(level, site)) {
+                citizen.setActivity("被关在工地里，先挖开门洞");
+                return true;
+            }
             ConstructionManager.noteUnreachable(site, next.pos(), citizen.getUUID(), level.getGameTime());
             buildTarget = null;
             citizen.setActivity("找不到放置位置：" + shortName(next.itemId()));
@@ -819,9 +838,15 @@ public final class CitizenGoal extends Goal {
         TownStructures.BuildTarget obstacle = ConstructionManager.pathObstacle(level, site,
                 pos -> findReachStand(level, pos) != null);
         if (obstacle == null) {
+            debugLast = debugLast + "|op:none";
             return false;
         }
-        return startClearFallback(level, site, obstacle);
+        debugLast = debugLast + "|op:" + obstacle.pos().toShortString();
+        boolean cleared = startClearFallback(level, site, obstacle);
+        if (!cleared) {
+            debugLast = debugLast + ":bail";
+        }
+        return cleared;
     }
 
     /** Stop holding construction leases while the worker is down (sleeping, collapsed). */
@@ -841,16 +866,28 @@ public final class CitizenGoal extends Goal {
      */
     private boolean startClearFallback(ServerLevel level, BuildingInstance site, TownStructures.BuildTarget next) {
         BlockState there = level.getBlockState(next.pos());
-        if (there.isAir() || there.canBeReplaced() || TownStructures.equivalent(there, next.state())) {
+        boolean lowerBlocked = !there.isAir() && !there.canBeReplaced()
+                && !TownStructures.equivalent(there, next.state());
+        boolean upperBlocked = false;
+        if (next.doorLower()) {
+            BlockState upper = level.getBlockState(next.pos().above());
+            upperBlocked = !upper.isAir() && !upper.canBeReplaced()
+                    && !(upper.getBlock() instanceof net.minecraft.world.level.block.DoorBlock);
+        }
+        if (!lowerBlocked && !upperBlocked) {
             return false;
         }
-        BlockPos stand = findReachStand(level, next.pos());
+        BlockPos stand = findReachStand(level, lowerBlocked ? next.pos() : next.pos().above());
+        if (stand == null && upperBlocked) {
+            stand = findReachStand(level, next.pos().above());
+        }
         if (stand == null) {
             return false;
         }
         pendingBuildItem = null;
         buildTarget = next;
         targetBuilding = site;
+        clearingBlock = true;
         debugLast = "clear:" + next.itemId() + "@" + next.pos().toShortString();
         target = stand;
         state = State.MOVING_BUILD_STEP;
@@ -1913,6 +1950,17 @@ public final class CitizenGoal extends Goal {
     }
 
     private void arrive(ServerLevel level, Town town) {
+        if (clearingBlock && buildTarget != null && buildTarget.doorLower() && targetBuilding != null) {
+            // The blueprint only owns the lower door half; the upper half can be terrain that
+            // keeps the room sealed. Clear it now that we stand next to the doorway.
+            BlockPos above = buildTarget.pos().above();
+            BlockState upper = level.getBlockState(above);
+            if (!upper.isAir() && !upper.canBeReplaced()
+                    && !(upper.getBlock() instanceof net.minecraft.world.level.block.DoorBlock)) {
+                beginBreak(level, above, true);
+                return;
+            }
+        }
         switch (state) {
             case MOVING_EAT -> eatAtDestination(level, town);
             case MOVING_SLEEP -> {
@@ -2966,6 +3014,7 @@ public final class CitizenGoal extends Goal {
         approachFails = 0;
         leafClears = 0;
         breakForPlace = false;
+        clearingBlock = false;
         buildTarget = null;
         targetBlock = null;
         keptGather = null;
@@ -3494,6 +3543,7 @@ public final class CitizenGoal extends Goal {
             pickupDropId = null;
         }
         triedSidestep = false;
+        clearingBlock = false;
         fetchSource = null;
         state = State.STUCK;
         actionTicks = 60;
@@ -3634,6 +3684,16 @@ public final class CitizenGoal extends Goal {
         if (before.is(net.minecraft.tags.BlockTags.LOGS)) {
             replantSapling(level, town, targetBlock, before);
         }
+        if (breakForPlace && buildTarget != null && buildTarget.doorLower()) {
+            // Dig the whole doorway, not just the lower half the blueprint owns.
+            BlockPos above = buildTarget.pos().above();
+            BlockState upper = level.getBlockState(above);
+            if (!upper.isAir() && !upper.canBeReplaced()
+                    && !(upper.getBlock() instanceof net.minecraft.world.level.block.DoorBlock)) {
+                beginBreak(level, above, true);
+                return;
+            }
+        }
         if (breakForPlace && buildTarget != null && targetBuilding != null) {
             finishPlaceAfterBreak(level, town);
             return;
@@ -3661,6 +3721,7 @@ public final class CitizenGoal extends Goal {
                 state = State.IDLE;
                 decisionCooldown = 10;
                 breakForPlace = false;
+                clearingBlock = false;
                 return;
             }
             citizen.setMainHandItem(hand);
@@ -3669,6 +3730,16 @@ public final class CitizenGoal extends Goal {
     }
 
     private boolean checkBuildTarget(ServerLevel level, Town town) {
+        if (clearingBlock && targetBuilding != null && buildTarget != null) {
+            // Dig-open pass: breaking the blocked cell needs no lease. Keep going while the
+            // cell is still occupied by the wrong block; otherwise fall through and drop it.
+            BlockState there = level.getBlockState(buildTarget.pos());
+            if (!there.isAir() && !there.canBeReplaced()
+                    && !TownStructures.equivalent(there, buildTarget.state())) {
+                return true;
+            }
+            clearingBlock = false;
+        }
         if (targetBuilding != null && buildTarget != null
                 && ConstructionManager.ownsTarget(targetBuilding, buildTarget, citizen.getUUID(), level.getGameTime())) {
             return true;
@@ -3676,6 +3747,7 @@ public final class CitizenGoal extends Goal {
         stowHeld(level, town);
         buildTarget = null;
         breakForPlace = false;
+        clearingBlock = false;
         state = State.IDLE;
         decisionCooldown = 5;
         return false;
@@ -3683,6 +3755,7 @@ public final class CitizenGoal extends Goal {
 
     private void placeBuildStep(ServerLevel level, Town town, ItemStack held) {
         breakForPlace = false;
+        clearingBlock = false;
         CitizenBlocks.lookAt(citizen, buildTarget.pos());
         var result = TownStructures.placeTarget(level, targetBuilding, buildTarget);
         if (result == TownStructures.Placement.BLOCKED) {
@@ -3827,7 +3900,10 @@ public final class CitizenGoal extends Goal {
                         pos.getX() + 0.5D, pos.getY(), pos.getZ() + 0.5D)));
         int checks = 0;
         for (BlockPos pos : candidates) {
-            if (++checks > 8) {
+            // The interior of a sealed room can offer a dozen geometrically valid cells that all
+            // fail the walk test; checking only the first few made the worker settle for an outer
+            // wall top from which placement can never succeed.
+            if (++checks > 16) {
                 break;
             }
             if (walkableTo(level, pos)) {
