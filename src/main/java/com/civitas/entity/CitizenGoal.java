@@ -142,6 +142,8 @@ public final class CitizenGoal extends Goal {
     private int leafClears;
     private BlockPos keptGather;
     private final java.util.Map<Long, Long> gatherBan = new java.util.HashMap<>();
+    /** Stands the navigator claimed to reach but did not: skipped for a while. */
+    private final java.util.Map<Long, Long> standBan = new java.util.HashMap<>();
     private BlockPos approachBlockPos;
     /** How many ticks we have tried to reach the current place target; after too many, re-anchor beside us. */
     private int reachAttempts;
@@ -2937,6 +2939,9 @@ public final class CitizenGoal extends Goal {
     }
 
     private void giveUpStep(ServerLevel level, Town town, String why) {
+        if (state == State.MOVING_BUILD_STEP && target != null) {
+            standBan.put(target.asLong(), level.getGameTime() + 1200L);
+        }
         // A worker that cannot reach a build cell may simply be walled inside by still-blocked
         // blueprint cells (typically the door hole). Digging that cell needs no material and is
         // the only way out, so try it before parking the step.
@@ -3446,6 +3451,12 @@ public final class CitizenGoal extends Goal {
     }
 
     private void fail(String reason) {
+        if (state == State.MOVING_BUILD_STEP && target != null
+                && citizen.level() instanceof ServerLevel failedLevel) {
+            // The navigator produced a path we could not finish; do not pick that stand again
+            // for a while, otherwise the same build step loops forever.
+            standBan.put(target.asLong(), failedLevel.getGameTime() + 1200L);
+        }
         if (!triedSidestep && citizen.level() instanceof ServerLevel level && trySidestep(level)) {
             triedSidestep = true;
             progress.reset();
@@ -3764,7 +3775,8 @@ public final class CitizenGoal extends Goal {
     }
 
     private BlockPos findReachStand(ServerLevel level, BlockPos block) {
-        java.util.TreeMap<Double, BlockPos> candidates = new java.util.TreeMap<>();
+        java.util.List<BlockPos> candidates = new java.util.ArrayList<>();
+        long now = level.getGameTime();
         for (int radius = 1; radius <= 4; radius++) {
             for (int dx = -radius; dx <= radius; dx++) {
                 for (int dz = -radius; dz <= radius; dz++) {
@@ -3773,28 +3785,37 @@ public final class CitizenGoal extends Goal {
                     }
                     for (int dy = 4; dy >= -2; dy--) {
                         BlockPos pos = new BlockPos(block.getX() + dx, block.getY() + dy, block.getZ() + dz);
+                        if (standBan.getOrDefault(pos.asLong(), 0L) > now) {
+                            continue;
+                        }
                         if (!canStand(level, pos) || !CitizenBlocks.couldReach(pos, block, 1.5D)) {
                             continue;
                         }
                         if (!CitizenBlocks.clearSight(level, pos, block, citizen)) {
                             continue;
                         }
-                        double dist = citizen.distanceToSqr(pos.getX() + 0.5D, pos.getY(), pos.getZ() + 0.5D);
-                        candidates.putIfAbsent(dist, pos);
+                        candidates.add(pos);
                     }
                 }
             }
         }
         // A locally valid stand can still be walled off (the interior of a building whose door
-        // has not been placed yet). Ask the navigator before committing: the nearest stand the
-        // pathfinder can actually reach wins. This replaces a 45-second walk into a dead end.
+        // has not been placed yet). Ask the navigator before committing; a wrong first pick is
+        // remembered in standBan so the next attempt tries a different cell instead of walking
+        // into the same dead end forever. Ground-level stands win over the top of a half-built
+        // wall: a player reaches up one or two blocks, not down from a plank roof.
+        candidates.sort(java.util.Comparator
+                .comparingInt((BlockPos pos) -> pos.getY() > block.getY() ? 1 : 0)
+                .thenComparingInt(pos -> Math.abs(pos.getY() - block.getY()))
+                .thenComparingDouble(pos -> citizen.distanceToSqr(
+                        pos.getX() + 0.5D, pos.getY(), pos.getZ() + 0.5D)));
         int checks = 0;
-        for (var entry : candidates.entrySet()) {
+        for (BlockPos pos : candidates) {
             if (++checks > 8) {
                 break;
             }
-            if (walkableTo(level, entry.getValue())) {
-                return entry.getValue();
+            if (walkableTo(level, pos)) {
+                return pos;
             }
         }
         return null;
@@ -3806,7 +3827,13 @@ public final class CitizenGoal extends Goal {
             return true;
         }
         var path = citizen.getNavigation().createPath(pos, 1);
-        return path != null;
+        if (path == null) {
+            return false;
+        }
+        // createPath can return a truncated path that ends somewhere else; treat it as
+        // unreachable. Accepting it made workers walk into a dead end and retry forever.
+        var end = path.getEndNode();
+        return end != null && end.asBlockPos().distManhattan(pos) <= 1;
     }
 
     private boolean tryScaffold(ServerLevel level, BlockPos goal) {
