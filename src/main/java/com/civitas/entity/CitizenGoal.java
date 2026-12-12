@@ -483,8 +483,10 @@ public final class CitizenGoal extends Goal {
         }
         citizen.setActivity("饥饿：市场买不起或没货");
         citizen.adjustSatisfaction(-1);
-        citizen.setEnergy(Math.max(0, citizen.energy() - 1));
-        decisionCooldown = 100;
+        // Do not drain energy on top of the normal hunger decay: an empty town would otherwise
+        // push every citizen into a sleep loop within a couple of minutes and stall all work.
+        // Hungry citizens keep working (slower mood) until night or until the player supplies food.
+        decisionCooldown = 300;
         return false;
     }
 
@@ -705,6 +707,7 @@ public final class CitizenGoal extends Goal {
             }
         }
         ConstructionManager.ensureTasks(site);
+        ConstructionManager.excavateAirCells(level, site);
         com.civitas.city.BuildTask claimed = ConstructionManager.claim(
                 site, citizen.getUUID(), level.getGameTime());
         TownStructures.BuildTarget next = claimed == null

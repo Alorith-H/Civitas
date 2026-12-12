@@ -219,6 +219,92 @@ public final class ConstructionManager {
         return building == null ? "bnull" : openPhase(building);
     }
 
+    /** Throttle so the (cheap but not free) hollow-out scan does not run on every claim. */
+    private static final Map<UUID, Long> LAST_EXCAVATE = new java.util.HashMap<>();
+
+    /**
+     * Dig out blueprint air cells that are still filled with terrain.
+     *
+     * <p>A site cut into a hillside keeps its interior filled with dirt/grass until somebody digs
+     * it. Workers only ever dig "wrong block at a build step" cells, so furniture cells that the
+     * blueprint wants empty stayed buried and the crew could not walk through their own building.
+     * This clears the enclosed voids (never the outside of the walls) using a terrain-only list,
+     * so player-placed furniture and containers are left alone.
+     */
+    public static void excavateAirCells(ServerLevel level, BuildingInstance building) {
+        if (level == null || building == null || building.type() == null) {
+            return;
+        }
+        if (building.status != BuildingStatus.CONSTRUCTION && building.status != BuildingStatus.UPGRADING) {
+            return;
+        }
+        long now = level.getGameTime();
+        Long last = LAST_EXCAVATE.get(building.id);
+        if (last != null && now - last < 100L) {
+            return;
+        }
+        LAST_EXCAVATE.put(building.id, now);
+        BuildingType type = building.type();
+        for (int y = 0; y < type.sizeY(); y++) {
+            for (int z = 0; z < type.sizeZ(); z++) {
+                for (int x = 0; x < type.sizeX(); x++) {
+                    BlockState wanted = type.stateAt(x, y, z);
+                    if (wanted == null || !wanted.isAir() || !enclosedVoid(type, x, y, z)) {
+                        continue;
+                    }
+                    BlockPos pos = TownStructures.worldPos(building, x, y, z);
+                    if (!level.isLoaded(pos)) {
+                        continue;
+                    }
+                    BlockState actual = level.getBlockState(pos);
+                    if (!isTerrain(actual)) {
+                        continue;
+                    }
+                    // setBlock instead of destroyBlock: no item drops to chase, no damage to the site.
+                    level.setBlock(pos, Blocks.AIR.defaultBlockState(), 3);
+                }
+            }
+        }
+    }
+
+    /** True when the blueprint has walls on all four sides at this layer (an interior void). */
+    private static boolean enclosedVoid(BuildingType type, int x, int y, int z) {
+        return solidAlong(type, x, y, z, 0, -1)
+                && solidAlong(type, x, y, z, 0, 1)
+                && solidAlong(type, x, y, z, -1, 0)
+                && solidAlong(type, x, y, z, 1, 0);
+    }
+
+    private static boolean solidAlong(BuildingType type, int x, int y, int z, int dx, int dz) {
+        int limit = Math.max(type.sizeX(), type.sizeZ());
+        for (int i = 1; i < limit; i++) {
+            int nx = x + dx * i;
+            int nz = z + dz * i;
+            if (nx < 0 || nx >= type.sizeX() || nz < 0 || nz >= type.sizeZ()) {
+                return false;
+            }
+            BlockState state = type.stateAt(nx, y, nz);
+            if (state != null && !state.isAir()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Natural terrain that a site cut into the ground should have removed. Furniture is excluded. */
+    private static boolean isTerrain(BlockState state) {
+        return state.is(Blocks.DIRT) || state.is(Blocks.GRASS_BLOCK) || state.is(Blocks.COARSE_DIRT)
+                || state.is(Blocks.PODZOL) || state.is(Blocks.MYCELIUM) || state.is(Blocks.ROOTED_DIRT)
+                || state.is(Blocks.STONE) || state.is(Blocks.ANDESITE) || state.is(Blocks.DIORITE)
+                || state.is(Blocks.GRANITE) || state.is(Blocks.DEEPSLATE) || state.is(Blocks.TUFF)
+                || state.is(Blocks.GRAVEL) || state.is(Blocks.SAND) || state.is(Blocks.RED_SAND)
+                || state.is(Blocks.CLAY) || state.is(Blocks.SANDSTONE) || state.is(Blocks.SNOW_BLOCK)
+                || state.is(Blocks.POWDER_SNOW) || state.is(Blocks.SHORT_GRASS) || state.is(Blocks.TALL_GRASS)
+                || state.is(Blocks.FERN) || state.is(Blocks.LARGE_FERN) || state.is(Blocks.DEAD_BUSH)
+                || state.is(Blocks.SNOW) || state.is(Blocks.MOSS_BLOCK) || state.is(Blocks.MUD)
+                || state.is(Blocks.WATER);
+    }
+
     public static BuildTask claim(BuildingInstance building, UUID citizenId, long now) {
         if (building == null || citizenId == null) {
             return null;

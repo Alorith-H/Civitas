@@ -75,6 +75,11 @@ public final class DevBridge {
                     continue;
                 }
                 String command = line.startsWith("/") ? line.substring(1) : line;
+                if (command.equals("feed")) {
+                    int fed = feedCitizens(player.serverLevel(), player);
+                    out.append("CMD fed=").append(fed).append('\n');
+                    continue;
+                }
                 if (command.startsWith("devdump ")) {
                     dumpBlocks(player, command, out);
                     out.append("CMD done /").append(command).append('\n');
@@ -106,6 +111,19 @@ public final class DevBridge {
         } catch (Exception ex) {
             Civitas.LOGGER.warn("DevBridge could not write report: {}", ex.toString());
         }
+    }
+
+    /** {@code /feed} — top up hunger and energy of every citizen near the player (dev testing). */
+    private static int feedCitizens(ServerLevel level, ServerPlayer player) {
+        int fed = 0;
+        for (com.civitas.entity.CitizenEntity citizen
+                : level.getEntitiesOfClass(com.civitas.entity.CitizenEntity.class,
+                player.getBoundingBox().inflate(512.0D))) {
+            citizen.setHunger(100);
+            citizen.setEnergy(100);
+            fed++;
+        }
+        return fed;
     }
 
     /** {@code /devdump x y z r} — list non-air blocks in a cube, for geometry debugging. */
