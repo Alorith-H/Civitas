@@ -3777,13 +3777,29 @@ public final class CitizenGoal extends Goal {
     private BlockPos findReachStand(ServerLevel level, BlockPos block) {
         java.util.List<BlockPos> candidates = new java.util.ArrayList<>();
         long now = level.getGameTime();
+        // Standing directly under a cell and building it overhead is the normal way a player
+        // raises a wall; the ring search below never produces same-column cells, which is why
+        // the last wall layer looked unreachable from inside the room.
+        for (int dy = -1; dy >= -4; dy--) {
+            BlockPos pos = new BlockPos(block.getX(), block.getY() + dy, block.getZ());
+            if (standBan.getOrDefault(pos.asLong(), 0L) > now) {
+                continue;
+            }
+            if (!canStand(level, pos) || !CitizenBlocks.couldReach(pos, block, 1.5D)) {
+                continue;
+            }
+            if (!CitizenBlocks.clearSight(level, pos, block, citizen)) {
+                continue;
+            }
+            candidates.add(pos);
+        }
         for (int radius = 1; radius <= 4; radius++) {
             for (int dx = -radius; dx <= radius; dx++) {
                 for (int dz = -radius; dz <= radius; dz++) {
                     if (Math.max(Math.abs(dx), Math.abs(dz)) != radius) {
                         continue;
                     }
-                    for (int dy = 4; dy >= -2; dy--) {
+                    for (int dy = 4; dy >= -4; dy--) {
                         BlockPos pos = new BlockPos(block.getX() + dx, block.getY() + dy, block.getZ() + dz);
                         if (standBan.getOrDefault(pos.asLong(), 0L) > now) {
                             continue;
