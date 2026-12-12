@@ -127,7 +127,11 @@ public final class CitizenEntity extends PathfinderMob {
         if (!(level() instanceof ServerLevel)) {
             return;
         }
-        AABB box = getBoundingBox().inflate(1.6D, 0.75D, 1.6D);
+        // Vertically a bit taller than vanilla: construction digs one block down into terrain and
+        // the drop then sits at the worker's feet level, one block below the box. With the old
+        // 0.75 the worker stood right next to it, added it to the "cannot reach" blacklist and
+        // left the site dirty.
+        AABB box = getBoundingBox().inflate(1.6D, 1.2D, 1.6D);
         for (net.minecraft.world.entity.item.ItemEntity item
                 : level().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, box)) {
             if (!item.isAlive() || item.hasPickUpDelay()) {

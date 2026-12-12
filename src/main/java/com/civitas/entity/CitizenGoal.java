@@ -3852,8 +3852,13 @@ public final class CitizenGoal extends Goal {
         long now = level.getGameTime();
         // Standing directly under a cell and building it overhead is the normal way a player
         // raises a wall; the ring search below never produces same-column cells, which is why
-        // the last wall layer looked unreachable from inside the room.
-        for (int dy = -1; dy >= -4; dy--) {
+        // the last wall layer looked unreachable from inside the room. Standing directly ON the
+        // cell (or one or two blocks above it) and reaching down is equally normal — that is how
+        // a player puts a block into the floor, e.g. furniture on terrain that was never cleared.
+        for (int dy = 4; dy >= -4; dy--) {
+            if (dy == 0) {
+                continue;
+            }
             BlockPos pos = new BlockPos(block.getX(), block.getY() + dy, block.getZ());
             if (standBan.getOrDefault(pos.asLong(), 0L) > now) {
                 continue;

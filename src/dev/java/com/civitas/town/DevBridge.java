@@ -75,6 +75,11 @@ public final class DevBridge {
                     continue;
                 }
                 String command = line.startsWith("/") ? line.substring(1) : line;
+                if (command.startsWith("devdump ")) {
+                    dumpBlocks(player, command, out);
+                    out.append("CMD done /").append(command).append('\n');
+                    continue;
+                }
                 try {
                     server.getCommands().performPrefixedCommand(new Capture(player, out), command);
                     out.append("CMD done /").append(command).append('\n');
@@ -100,6 +105,35 @@ public final class DevBridge {
             Files.writeString(dir.resolve("civitas-bridge-out.txt"), out.toString(), StandardCharsets.UTF_8);
         } catch (Exception ex) {
             Civitas.LOGGER.warn("DevBridge could not write report: {}", ex.toString());
+        }
+    }
+
+    /** {@code /devdump x y z r} — list non-air blocks in a cube, for geometry debugging. */
+    private static void dumpBlocks(ServerPlayer player, String command, StringBuilder out) {
+        try {
+            String[] parts = command.substring("devdump ".length()).trim().split("\\s+");
+            int x = Integer.parseInt(parts[0]);
+            int y = Integer.parseInt(parts[1]);
+            int z = Integer.parseInt(parts[2]);
+            int r = parts.length > 3 ? Integer.parseInt(parts[3]) : 3;
+            ServerLevel level = player.serverLevel();
+            for (int dy = -r; dy <= r; dy++) {
+                for (int dz = -r; dz <= r; dz++) {
+                    for (int dx = -r; dx <= r; dx++) {
+                        BlockPos pos = new BlockPos(x + dx, y + dy, z + dz);
+                        BlockState state = level.getBlockState(pos);
+                        if (state.isAir()) {
+                            continue;
+                        }
+                        out.append("D ").append(pos.toShortString()).append(' ')
+                                .append(BuiltInRegistries.BLOCK.getKey(state.getBlock())).append('\n');
+                    }
+                }
+            }
+            out.append("DUMP ").append(x).append(',').append(y).append(',').append(z)
+                    .append(" r=").append(r).append('\n');
+        } catch (Exception ex) {
+            out.append("ERR devdump: ").append(ex).append('\n');
         }
     }
 
