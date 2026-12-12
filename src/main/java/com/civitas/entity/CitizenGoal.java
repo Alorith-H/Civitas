@@ -1160,7 +1160,7 @@ public final class CitizenGoal extends Goal {
             return true;
         }
         boolean started = startSupply(level, town, itemId, site);
-        if (!started) {
+        if (!started && !debugLast.startsWith("gather:")) {
             debugLast = "supplyFail:" + itemId;
         }
         return started;
@@ -1755,8 +1755,15 @@ public final class CitizenGoal extends Goal {
         targetBlock = found;
         BlockPos stand = findStandNearBlock(level, found);
         if (stand == null) {
+            // A visible-but-unreachable block (buried ore, block across water) is not a
+            // reason to stop: remember it and walk further out to find a better one.
             debugLast = "gather:nostand:" + gatherItemId;
-            return false;
+            banGather(found);
+            boolean scouting = startScout(level, town, gatherItemId, neededItemId, site);
+            if (!scouting) {
+                debugLast = "gather:nostand-noscout:" + gatherItemId;
+            }
+            return scouting;
         }
         target = stand;
         state = State.MOVING_GATHER;
