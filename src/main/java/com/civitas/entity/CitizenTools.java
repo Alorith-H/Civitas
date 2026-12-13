@@ -127,6 +127,11 @@ public final class CitizenTools {
     }
 
     public static BlockPos findCraftingTable(ServerLevel level, Town town, CitizenEntity citizen) {
+        return findCraftingTable(level, town, citizen, pos -> false);
+    }
+
+    public static BlockPos findCraftingTable(ServerLevel level, Town town, CitizenEntity citizen,
+                                         java.util.function.Predicate<BlockPos> excluded) {
         BlockPos best = null;
         double bestDistance = Double.MAX_VALUE;
         BlockPos origin = citizen.blockPosition();
@@ -136,7 +141,7 @@ public final class CitizenTools {
                     BlockPos pos = origin.offset(dx, dy, dz);
                     if (level.isLoaded(pos) && level.getBlockState(pos).is(Blocks.CRAFTING_TABLE)) {
                         double distance = pos.distSqr(origin);
-                        if (distance < bestDistance) {
+                        if (distance < bestDistance && !excluded.test(pos)) {
                             bestDistance = distance;
                             best = pos;
                         }
@@ -162,7 +167,7 @@ public final class CitizenTools {
                         }
                         if (level.getBlockState(pos).is(Blocks.CRAFTING_TABLE)) {
                             double distance = pos.distSqr(citizen.blockPosition());
-                            if (distance < bestDistance) {
+                            if (distance < bestDistance && !excluded.test(pos)) {
                                 bestDistance = distance;
                                 best = pos;
                             }

@@ -326,6 +326,7 @@ public final class BuildingType {
         for (BuildStep step : buildSteps) {
             if (step.requiredItem() != null && !step.requiredItem().isBlank()) {
                 result.merge(step.requiredItem(), 1, Integer::sum);
+                if (step.state().is(Blocks.POTTED_POPPY)) result.merge("minecraft:poppy", 1, Integer::sum);
             }
         }
         return Collections.unmodifiableMap(result);
@@ -368,6 +369,7 @@ public final class BuildingType {
 
     public static String requiredItemFor(BlockState state) {
         Block block = state.getBlock();
+        if (block == Blocks.POTTED_POPPY) return "minecraft:flower_pot";
         if (block == Blocks.WATER) {
             return "minecraft:water_bucket";
         }

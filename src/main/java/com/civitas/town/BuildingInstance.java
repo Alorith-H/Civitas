@@ -52,6 +52,7 @@ public final class BuildingInstance {
     /** One citizen at a time may craft the shared work station. */
     public UUID stationLock;
     public long stationLockUntil;
+    public transient boolean planterPhasesChecked;
     public final List<BuildTask> buildTasks = new ArrayList<>();
     /** Hoarding / border posts, fixed when the site is marked out. Never recomputed from the heightmap. */
     public final List<BlockPos> ringPosts = new ArrayList<>();

@@ -11,6 +11,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Container;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ChestBlock;
+import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.ChestType;
@@ -124,12 +125,25 @@ public final class SitePlots {
         if (building == null || building.type() == null) {
             return false;
         }
-        BlockPos gap = gapCell(building);
+        BlockPos gap = perimeterEntrance(building);
         BlockPos side = gap.relative(TownStructures.doorFacing(building.facing).getClockWise());
         return (gap.getX() == x && gap.getZ() == z) || (side.getX() == x && side.getZ() == z);
     }
 
-    /** Hoarding or wall cell just outside the door, on the ring. */
+    /** Project a recessed doorway onto the actual outer edge of its plot. */
+    public static BlockPos perimeterEntrance(BuildingInstance building) {
+        BlockPos door = gapCell(building);
+        int[] size = building.footprint();
+        return switch (TownStructures.doorFacing(building.facing)) {
+            case NORTH -> new BlockPos(door.getX(), door.getY(), building.originZ - 1);
+            case SOUTH -> new BlockPos(door.getX(), door.getY(), building.originZ + size[1]);
+            case WEST -> new BlockPos(building.originX - 1, door.getY(), door.getZ());
+            case EAST -> new BlockPos(building.originX + size[0], door.getY(), door.getZ());
+            default -> door;
+        };
+    }
+
+    /** Doorstep anchor for the chest and workstations, independent of the perimeter. */
     public static BlockPos gapCell(BuildingInstance building) {
         int[] size = building.footprint();
         int doorX = building.originX + size[0] / 2;
@@ -222,7 +236,7 @@ public final class SitePlots {
         placeSavedBorder(level, building, false);
     }
 
-    /** Only fills air and grass, so player blocks on an old plot stay put. */
+    /** Fill missing posts and repair recorded legacy rings with no entrance. */
     public static void gentleBorder(ServerLevel level, BuildingInstance building) {
         if (building == null || building.type() == null || !building.isOperational()) {
             return;
@@ -319,6 +333,40 @@ public final class SitePlots {
         }
     }
 
+    // A legacy ring with every column recorded has no doorway. Convert only
+    // its two original, matching posts. Never replace a different block or a gate.
+    static boolean repairClosedRing(ServerLevel level, BuildingInstance building, BlockState post) {
+        int[] size = building.footprint();
+        if (building.ringPosts.size() != 2 * (size[0] + size[1]) + 4) return false;
+        BlockPos gap = perimeterEntrance(building);
+        if (gap.equals(gapCell(building))) return false;
+        int minX = building.originX - 1, maxX = building.originX + size[0];
+        int minZ = building.originZ - 1, maxZ = building.originZ + size[1];
+        var columns = new java.util.HashSet<Long>();
+        for (BlockPos pos : building.ringPosts) {
+            int x = pos.getX(), z = pos.getZ();
+            if (x < minX || x > maxX || z < minZ || z > maxZ
+                    || (x != minX && x != maxX && z != minZ && z != maxZ)
+                    || !columns.add(net.minecraft.world.level.ChunkPos.asLong(x, z))) return false;
+        }
+        BlockPos side = gap.relative(TownStructures.doorFacing(building.facing).getClockWise());
+        var entrance = building.ringPosts.stream()
+                .filter(pos -> (pos.getX() == gap.getX() && pos.getZ() == gap.getZ())
+                        || (pos.getX() == side.getX() && pos.getZ() == side.getZ())).toList();
+        if (entrance.size() != 2) return false;
+        for (BlockPos pos : entrance) {
+            if (!level.hasChunkAt(pos) || !level.getBlockState(pos).is(post.getBlock())
+                    || !level.getBlockState(pos.above()).isAir()) return false;
+        }
+        var gate = post.is(Blocks.SPRUCE_FENCE) ? Blocks.SPRUCE_FENCE_GATE
+                : post.is(Blocks.BIRCH_FENCE) ? Blocks.BIRCH_FENCE_GATE : Blocks.OAK_FENCE_GATE;
+        var open = gate.defaultBlockState().setValue(FenceGateBlock.OPEN, true)
+                .setValue(FenceGateBlock.FACING, TownStructures.doorFacing(building.facing));
+        for (BlockPos pos : entrance) level.setBlockAndUpdate(pos, open);
+        building.ringPosts.removeAll(entrance);
+        return true;
+    }
+
     private static void placeSavedBorder(ServerLevel level, BuildingInstance building, boolean gentle) {
         if (building == null || building.type() == null || !level.isLoaded(building.corePos())) {
             return;
@@ -329,6 +377,7 @@ public final class SitePlots {
         BlockState post = traditional
                 ? Blocks.COBBLESTONE_WALL.defaultBlockState()
                 : woodFence(town);
+        if (gentle && repairClosedRing(level, building, post)) created = true;
         for (BlockPos pos : building.ringPosts) {
             if (!level.hasChunkAt(pos) || isEntrance(building, pos.getX(), pos.getZ())) {
                 continue;
@@ -616,6 +665,12 @@ public final class SitePlots {
     /** A crafting table or furnace already standing outside the footprint. */
     public static BlockPos findWorkBlock(ServerLevel level, BuildingInstance site,
                                          net.minecraft.world.level.block.Block block, int radius) {
+        return findWorkBlock(level, site, block, radius, pos -> false);
+    }
+
+    public static BlockPos findWorkBlock(ServerLevel level, BuildingInstance site,
+                                         net.minecraft.world.level.block.Block block, int radius,
+                                         java.util.function.Predicate<BlockPos> excluded) {
         if (level == null || site == null || block == null) {
             return null;
         }
@@ -626,7 +681,7 @@ public final class SitePlots {
             for (int dy = -2; dy <= 3; dy++) {
                 for (int dz = -radius; dz <= radius; dz++) {
                     BlockPos pos = origin.offset(dx, dy, dz);
-                    if (!level.hasChunkAt(pos) || !level.getBlockState(pos).is(block)) {
+                    if (!level.hasChunkAt(pos) || !level.getBlockState(pos).is(block) || excluded.test(pos)) {
                         continue;
                     }
                     if (site.contains(pos) || marginContains(site, pos.getX(), pos.getZ())) {

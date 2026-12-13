@@ -84,8 +84,8 @@ public final class CitizenGoal extends Goal {
    private BlockPos target;
    private BlockPos targetBlock;
    private BlockPos sleepBed;
-   private BlockPos avoidStationPos;
-   private long avoidStationUntil;
+   private final Map<BlockPos, Long> avoidedStations = new HashMap<>();
+   private BlockPos stationTarget;
    private BuildingInstance targetBuilding;
    private TownStructures.BuildTarget buildTarget;
    private BlockAction blockAction;
@@ -93,6 +93,7 @@ public final class CitizenGoal extends Goal {
    private BlockPos craftingTable;
    private String pendingBuildItem;
    private int pullCount;
+   private boolean returningForSpace;
    private List digBlocks;
    private List digStands;
    private int digIndex;
@@ -124,6 +125,7 @@ public final class CitizenGoal extends Goal {
    private int breakProgress;
    private boolean breakForPlace;
    private boolean clearingBlock;
+   private boolean openingPassage;
    private UUID pickupDropId;
    private UUID failedDropId;
    private long failedDropUntil;
@@ -377,11 +379,11 @@ public final class CitizenGoal extends Goal {
                         home = town.townHall();
                      }
 
-                     this.sleepBed = home == null ? null : TownStructures.findFreeBed(level, home);
-                     if (this.sleepBed != null && this.sleepBed.equals(this.avoidStationPos) && level.getGameTime() < this.avoidStationUntil) {
-                         this.sleepBed = null;
-                      }
-                      BlockPos sleepTarget = this.sleepBed != null ? this.sleepBed : (home == null ? null : home.corePos());
+                     this.sleepBed = home == null ? null : TownStructures.findFreeBed(level, home, this::avoidedStation);
+                     BlockPos sleepTarget = this.sleepBed != null ? this.sleepBed : (home == null ? null : home.corePos());
+                     if (this.avoidedStation(sleepTarget)) {
+                        sleepTarget = null;
+                     }
                      if (sleepTarget != null && this.startTravel(level, sleepTarget, CitizenGoal.State.MOVING_SLEEP)) {
                         this.citizen.setActivity(this.sleepBed != null ? "回家上床睡觉" : "回家休息");
                      } else {
@@ -609,10 +611,10 @@ public final class CitizenGoal extends Goal {
                return false;
             }
          } else {
-            BlockPos table = CitizenTools.findCraftingTable(level, town, this.citizen);
+            BlockPos table = CitizenTools.findCraftingTable(level, town, this.citizen, this::avoidedStation);
             if (table == null) {
                BuildingInstance stationSite = this.targetBuilding != null && this.targetBuilding.hasSiteChest ? this.targetBuilding : this.findSiteWithItem(level, town, "minecraft:crafting_table");
-               if (stationSite != null && this.ensureStation(level, town, stationSite, "minecraft:crafting_table")) {
+               if (stationSite != null && this.ensureStation(level, town, stationSite, "minecraft:crafting_table", null)) {
                   this.citizen.setActivity("先去放一张合成台");
                   return false;
                } else {
@@ -734,21 +736,29 @@ public final class CitizenGoal extends Goal {
             }
          } else {
             ItemStack held = this.citizen.getMainHandItem();
-            ResourceLocation needed = ResourceLocation.tryParse(next.itemId());
-            if (held.isEmpty() || needed == null || !BuiltInRegistries.ITEM.getKey(held.getItem()).equals(needed)) {
-               String itemId = next.itemId();
-               if (itemId == null || itemId.isBlank()) {
-                  this.citizen.setActivity("蓝图方块缺少物品映射");
-                  this.decisionCooldown = 80;
-                  return false;
-               }
-
+            next = next.forExisting(level.getBlockState(next.pos()));
+            String itemId = next.itemId();
+            ResourceLocation needed = itemId == null || itemId.isBlank() ? null : ResourceLocation.tryParse(itemId);
+            if (needed == null) {
+               // Some blocks (e.g. potted flowers) have no single item form.
+               // Leave the cell pending and let other workers take the next task.
+               ConstructionManager.noteUnreachable(site, next.pos(), this.citizen.getUUID(), level.getGameTime());
+               this.debugLast = "unmapped:" + BuiltInRegistries.BLOCK.getKey(next.state().getBlock());
+               this.citizen.setActivity("蓝图方块缺少物品映射，先做其他工序");
+               this.decisionCooldown = 20;
+               return false;
+            }
+            if (held.isEmpty() || !BuiltInRegistries.ITEM.getKey(held.getItem()).equals(needed)) {
                if (!held.isEmpty()) {
                   this.releaseHeld(level, town);
                   if (!this.citizen.getMainHandItem().isEmpty()) {
-                     this.citizen.setActivity("背包已满，先腾出双手");
-                     this.decisionCooldown = 40;
-                     return false;
+                     if (this.makeInventoryRoom(level, site, itemId)) return true;
+                     // A full bag and chest need not block another cell that uses
+                     // what the worker already carries.
+                     ConstructionManager.noteUnreachable(site, next.pos(), this.citizen.getUUID(), level.getGameTime());
+                     this.citizen.setActivity("背包已满，先找能用上手中材料的工序");
+                     this.decisionCooldown = 20;
+                     return true;
                   }
                }
 
@@ -767,7 +777,7 @@ public final class CitizenGoal extends Goal {
                      return true;
                   }
 
-                  FetchPlanner.Pickup pickup = this.fetchPlanner.choose(level, town, site, itemId, this.citizen.blockPosition(), (pos) -> CitizenBlocks.inReach(this.citizen, pos) ? this.citizen.blockPosition() : this.findReachStand(level, pos));
+                  FetchPlanner.Pickup pickup = this.fetchPlanner.choose(level, town, site, itemId, this.citizen.blockPosition(), (pos) -> CitizenBlocks.inReach(this.citizen, pos) ? this.citizen.blockPosition() : this.findFetchStand(level, pos));
                   if (pickup.source() != null) {
                      this.pendingBuildItem = itemId;
                      this.targetBuilding = site;
@@ -813,7 +823,7 @@ public final class CitizenGoal extends Goal {
             this.targetBuilding = site;
             String var10001 = next.itemId();
             this.debugLast = "go:" + var10001 + "@" + next.pos().toShortString();
-            BlockPos stand = this.findReachStand(level, next.pos());
+            BlockPos stand = this.findReachStand(level, next.pos(), true);
             if (stand == null) {
                var10001 = next.itemId();
                this.debugLast = "go:" + var10001 + "@" + next.pos().toShortString() + ":nostand";
@@ -855,6 +865,7 @@ public final class CitizenGoal extends Goal {
          String var10001 = this.debugLast;
          this.debugLast = var10001 + "|op:" + obstacle.pos().toShortString();
          boolean cleared = this.startClearFallback(level, site, obstacle);
+         this.openingPassage = cleared;
          if (!cleared) {
             this.debugLast = this.debugLast + ":bail";
          }
@@ -874,7 +885,7 @@ public final class CitizenGoal extends Goal {
 
    private boolean startClearFallback(ServerLevel level, BuildingInstance site, TownStructures.BuildTarget next) {
       BlockState there = level.getBlockState(next.pos());
-      boolean lowerBlocked = !there.isAir() && !there.canBeReplaced() && !TownStructures.equivalent(there, next.state());
+      boolean lowerBlocked = next.obstructedBy(there);
       boolean upperBlocked = false;
       if (next.doorLower()) {
          BlockState upper = level.getBlockState(next.pos().above());
@@ -896,6 +907,7 @@ public final class CitizenGoal extends Goal {
             this.buildTarget = next;
             this.targetBuilding = site;
             this.clearingBlock = true;
+            this.openingPassage = false;
             String var10001 = next.itemId();
             this.debugLast = "clear:" + var10001 + "@" + next.pos().toShortString();
             this.target = stand;
@@ -1000,7 +1012,7 @@ public final class CitizenGoal extends Goal {
             ItemStack stack = this.citizen.inventory().getItem(i);
             if (stack.isEmpty()) {
                room += maxStack;
-            } else if (stack.is(item)) {
+            } else if (stack.is(item) && !CitizenEntity.isReserved(stack)) {
                room += Math.max(0, maxStack - stack.getCount());
             }
          }
@@ -1279,6 +1291,7 @@ public final class CitizenGoal extends Goal {
          Map<String, Integer> missing = TownManager.missingMaterials(level, town, site, site.type().buildMaterials());
          if (missing.isEmpty()) {
             TownStructures.BuildTarget next = TownStructures.currentBuildTarget(site);
+            if (next != null) next = next.forExisting(level.getBlockState(next.pos()));
             return next != null && next.itemId() != null && !next.itemId().isBlank() && TownStorage.countWarehouse(level, town, next.itemId()) <= 0 && TownStorage.countSite(level, site, next.itemId()) <= 0 && this.citizen.countItem(next.itemId()) <= 0 ? next.itemId() : null;
          } else {
             return (String)missing.keySet().iterator().next();
@@ -1554,9 +1567,13 @@ public final class CitizenGoal extends Goal {
             return false;
          } else {
             MaterialGatherer.SupplyPlan plan = MaterialGatherer.planSupply(this.citizen, itemId);
+            if (plan.step() == MaterialGatherer.SupplyStep.CRAFT && itemId.equals(plan.actionItemId())
+                  && this.makeInventoryRoom(level, site, itemId)) {
+               return true;
+            }
             if (plan.step() != MaterialGatherer.SupplyStep.SMELT || MaterialGatherer.hasFuel(this.citizen) || !this.startSupply(level, town, "minecraft:coal", site) && !this.startSupply(level, town, SitePlots.preferredPlanks(town), site)) {
                if (plan.step() == MaterialGatherer.SupplyStep.SMELT && !MaterialGatherer.nearBlock(this.citizen, Blocks.FURNACE, 8)) {
-                  if (this.ensureStation(level, town, site, "minecraft:furnace")) {
+                  if (this.ensureStation(level, town, site, "minecraft:furnace", itemId)) {
                      return true;
                   }
 
@@ -1566,7 +1583,7 @@ public final class CitizenGoal extends Goal {
                }
 
                if (plan.step() == MaterialGatherer.SupplyStep.CRAFT && MaterialGatherer.needsCraftingTable(itemId) && !MaterialGatherer.nearBlock(this.citizen, Blocks.CRAFTING_TABLE, 6)) {
-                  BlockPos table = CitizenTools.findCraftingTable(level, town, this.citizen);
+                  BlockPos table = CitizenTools.findCraftingTable(level, town, this.citizen, this::avoidedStation);
                   if (table != null) {
                      this.pendingBuildItem = itemId;
                      this.craftingTable = table;
@@ -1577,7 +1594,7 @@ public final class CitizenGoal extends Goal {
                         var10000.setActivity("走到工作台合成 " + var10001);
                         return true;
                      }
-                  } else if (this.ensureStation(level, town, site, "minecraft:crafting_table")) {
+                  } else if (this.ensureStation(level, town, site, "minecraft:crafting_table", itemId)) {
                      return true;
                   }
                }
@@ -1984,6 +2001,8 @@ public final class CitizenGoal extends Goal {
    }
 
    private boolean startTravel(ServerLevel level, BlockPos core, State nextState) {
+      // Remember the actual block. Navigation targets an adjacent standing position.
+      this.stationTarget = nextState == State.MOVING_SLEEP || nextState == State.MOVING_CRAFT ? core.immutable() : null;
       BlockPos stand = this.findStandNear(level, core);
       if (stand == null) {
          stand = core;
@@ -2003,6 +2022,31 @@ public final class CitizenGoal extends Goal {
       this.bestDistanceTick = 0;
       this.repath(level);
       return true;
+   }
+
+   // A worker touching a narrow fence can have its feet in the fence's block
+   // without intersecting the fence itself. Step back on the same side before
+   // asking navigation for a new path. Never cross the fence or jump a gap.
+   boolean stepOffFenceEdge(ServerLevel level) {
+      BlockPos feet = this.citizen.blockPosition();
+      Block obstacle = level.getBlockState(feet).getBlock();
+      if (!(obstacle instanceof FenceBlock || obstacle instanceof WallBlock)) return false;
+      double x = this.citizen.getX();
+      double z = this.citizen.getZ();
+      for (Direction dir : Direction.Plane.HORIZONTAL) {
+         BlockPos next = feet.relative(dir);
+         double dx = next.getX() + 0.5 - x;
+         double dz = next.getZ() + 0.5 - z;
+         if (dx * dx + dz * dz > 1.0 || !this.canStand(level, next)
+               || !level.noCollision(this.citizen, this.citizen.getBoundingBox().expandTowards(dx, 0, dz))) {
+            continue;
+         }
+         this.citizen.getNavigation().stop();
+         this.citizen.getMoveControl().setWantedPosition(x + dx, next.getY(), z + dz, 0.85);
+         this.debugLast = "fence-exit:" + next.toShortString();
+         return true;
+      }
+      return false;
    }
 
    private void repath(ServerLevel level) {
@@ -2049,6 +2093,8 @@ public final class CitizenGoal extends Goal {
       if (this.target == null) {
          this.state = CitizenGoal.State.IDLE;
       } else {
+         if (this.state == State.MOVING_BUILD_STEP && this.travelTicks % 10 == 0
+               && !this.checkBuildTarget(level, town)) return;
          boolean fetching = this.state == CitizenGoal.State.MOVING_BUILD_FETCH;
          if (fetching) {
             if (this.fetchSource == null || !this.fetchSource.matches(TownStorage.containerAt(level, this.fetchSource.pos()))) {
@@ -2074,7 +2120,12 @@ public final class CitizenGoal extends Goal {
                }
 
                if (this.citizen.distanceToSqr(Vec3.atCenterOf(this.fetchSource.pos())) <= (double)64.0F) {
-                  BlockPos stand = this.findReachStand(level, this.fetchSource.pos());
+                  // A path can finish beside a wall with the chest still hidden.
+                  // Try the next stand before deferring the entire source.
+                  if (this.progress.stuckTicks() >= 20 && this.citizen.getNavigation().isDone()) {
+                     this.standBan.put(this.target.asLong(), level.getGameTime() + 80L);
+                  }
+                  BlockPos stand = this.findFetchStand(level, this.fetchSource.pos());
                   if (stand == null) {
                      this.skipFetchSource(level);
                      return;
@@ -2082,6 +2133,7 @@ public final class CitizenGoal extends Goal {
 
                   if (!stand.equals(this.target)) {
                      this.target = stand;
+                     this.progress.reset();
                      this.bestDistance = Double.MAX_VALUE;
                      this.bestDistanceTick = this.travelTicks;
                      this.repath(level);
@@ -2095,10 +2147,28 @@ public final class CitizenGoal extends Goal {
          boolean nearPickup = this.state == CitizenGoal.State.MOVING_PICKUP && this.citizen.distanceToSqr((double)this.target.getX() + (double)0.5F, (double)this.target.getY(), (double)this.target.getZ() + (double)0.5F) <= (double)2.25F;
          boolean nearBuild = this.state == CitizenGoal.State.MOVING_BUILD_STEP && this.buildTarget != null && CitizenBlocks.inReach(this.citizen, this.buildTarget.pos());
          boolean nearGather = (this.state == CitizenGoal.State.MOVING_GATHER || this.state == CitizenGoal.State.MOVING_BLOCK) && this.targetBlock != null && this.citizen.distanceToSqr(Vec3.atCenterOf(this.targetBlock)) <= (double)20.0F;
-         BlockPos pullChest = this.state == CitizenGoal.State.MOVING_SITE_PULL && this.targetBuilding != null && this.targetBuilding.hasSiteChest ? SitePlots.chestAnchor(level, this.targetBuilding) : null;
+         BlockPos pullChest = this.state == CitizenGoal.State.MOVING_SITE_PULL && this.targetBuilding != null && this.targetBuilding.hasSiteChest ? siteChestPos(this.targetBuilding) : null;
          boolean nearSitePull = pullChest != null && CitizenBlocks.inReach(this.citizen, pullChest);
+         if (this.state == State.MOVING_SITE_PULL && this.returningForSpace && !nearSitePull) {
+            if (pullChest == null || this.travelTicks >= 400 || this.progress.stuckTicks() >= 60) {
+               this.returningForSpace = false;
+               this.abandonBuildFetch("工地箱暂时够不到，稍后再试");
+               return;
+            }
+            if (this.target.equals(pullChest) && this.citizen.blockPosition().distSqr(pullChest) < 256
+                  && this.travelTicks % 10 == 0) {
+               BlockPos stand = this.findReachStand(level, pullChest);
+               if (stand != null) {
+                  this.target = stand;
+                  this.repath(level);
+               }
+            }
+         }
          if (!closeEnough && !nearBuild && !nearGather && !nearPickup && !nearSitePull) {
             ++this.travelTicks;
+            if (this.progress.stuckTicks() >= 20 && this.travelTicks % 20 != 0 && this.stepOffFenceEdge(level)) {
+               return;
+            }
             if (this.citizen.horizontalCollision) {
                this.clearSoftBlockers(level);
                this.citizen.getJumpControl().jump();
@@ -2127,9 +2197,12 @@ public final class CitizenGoal extends Goal {
 
                boolean retryTarget = fetching || this.state == CitizenGoal.State.MOVING_GATHER || this.state == CitizenGoal.State.MOVING_BLOCK || this.state == CitizenGoal.State.MOVING_BUILD_STEP || this.state == CitizenGoal.State.MOVING_SCOUT || this.state == CitizenGoal.State.MOVING_DIG;
                if (stalled && this.progress.stuckTicks() >= 20 && (this.state == CitizenGoal.State.MOVING_SLEEP || this.state == CitizenGoal.State.MOVING_CRAFT)) {
-                   BlockPos blocked = this.target;
-                   this.avoidStationPos = blocked;
-                   this.avoidStationUntil = level.getGameTime() + 2400L;
+                   BlockPos blocked = this.stationTarget;
+                   long now = level.getGameTime();
+                   this.avoidedStations.values().removeIf(until -> until <= now);
+                   if (blocked != null) {
+                      this.avoidedStations.put(blocked, now + 2400L);
+                   }
                    this.citizen.getNavigation().stop();
                    if (this.state == CitizenGoal.State.MOVING_SLEEP) {
                       this.sleepBed = null;
@@ -2201,6 +2274,7 @@ public final class CitizenGoal extends Goal {
    }
 
    private void arrive(ServerLevel level, Town town) {
+      if (this.state == State.MOVING_BUILD_STEP && !this.checkBuildTarget(level, town)) return;
       if (this.clearingBlock && this.buildTarget != null && this.buildTarget.doorLower() && this.targetBuilding != null) {
          BlockPos above = this.buildTarget.pos().above();
          BlockState upper = level.getBlockState(above);
@@ -2430,14 +2504,10 @@ public final class CitizenGoal extends Goal {
                return;
             }
 
-            if (!this.checkBuildTarget(level, town)) {
-               return;
-            }
-
             ItemStack held = this.citizen.getMainHandItem();
-            ResourceLocation needed = ResourceLocation.tryParse(this.buildTarget.itemId());
+            ResourceLocation needed = this.buildTarget.itemId() == null ? null : ResourceLocation.tryParse(this.buildTarget.itemId());
             BlockState occupied = level.getBlockState(this.buildTarget.pos());
-            boolean wrongBlock = !occupied.isAir() && !occupied.canBeReplaced() && !TownStructures.equivalent(occupied, this.buildTarget.state());
+            boolean wrongBlock = this.buildTarget.obstructedBy(occupied);
             if ((held.isEmpty() || needed == null || !BuiltInRegistries.ITEM.getKey(held.getItem()).equals(needed)) && !wrongBlock) {
                this.citizen.setActivity("手中建材丢失，回去重新领取");
                this.state = CitizenGoal.State.IDLE;
@@ -2454,7 +2524,7 @@ public final class CitizenGoal extends Goal {
             }
 
             BlockState there = level.getBlockState(this.buildTarget.pos());
-            if (!TownStructures.equivalent(there, this.buildTarget.state()) && !there.isAir() && !there.canBeReplaced()) {
+            if (this.buildTarget.obstructedBy(there)) {
                this.beginBreak(level, this.buildTarget.pos(), true);
                return;
             }
@@ -2527,6 +2597,19 @@ public final class CitizenGoal extends Goal {
             this.decisionCooldown = 0;
             break;
          case 16: {
+            if (this.returningForSpace) {
+               this.returningForSpace = false;
+               this.state = State.IDLE;
+               this.decisionCooldown = 10;
+               BuildingInstance site = this.targetBuilding;
+               String product = this.pendingBuildItem;
+               this.pendingBuildItem = null;
+               if (site != null && town.buildings.get(site.id) == site && site.hasSiteChest
+                     && product != null && CitizenBlocks.inReach(this.citizen, siteChestPos(site))) {
+                  this.makeInventoryRoom(level, site, product);
+               }
+               return;
+            }
             if (this.targetBuilding == null || this.pendingBuildItem == null) {
                this.pendingBuildItem = null;
                this.pullCount = 0;
@@ -2534,7 +2617,7 @@ public final class CitizenGoal extends Goal {
                return;
             }
 
-            BlockPos chest = this.targetBuilding.hasSiteChest ? SitePlots.chestAnchor(level, this.targetBuilding) : null;
+            BlockPos chest = this.targetBuilding.hasSiteChest ? siteChestPos(this.targetBuilding) : null;
             if (chest == null || !CitizenBlocks.inReach(this.citizen, chest) || TownStorage.countSite(level, this.targetBuilding, this.pendingBuildItem) <= 0) {
                this.citizen.setActivity("没走到工地箱，稍后再试");
                this.pendingBuildItem = null;
@@ -2854,9 +2937,54 @@ public final class CitizenGoal extends Goal {
       return false;
    }
 
+   private static BlockPos siteChestPos(BuildingInstance site) {
+      return new BlockPos(site.siteChestX, site.siteChestY, site.siteChestZ);
+   }
+
+   // A recipe can have all its ingredients but no slot for the output.
+   // Recheck both containers on arrival, never reserve or remove a stack in transit.
+   boolean makeInventoryRoom(ServerLevel level, BuildingInstance site, String product) {
+      Container bag = this.citizen.inventory();
+      if (site == null || !site.hasSiteChest) return false;
+      for (int i = 0; i < bag.getContainerSize(); i++) {
+         if (bag.getItem(i).isEmpty()) return false;
+      }
+      Container chest = TownStorage.siteContainer(level, site);
+      if (chest == null) return false;
+      var ingredients = MaterialGatherer.craftIngredients(product);
+      BlockPos pos = siteChestPos(site);
+      for (int i = 0; i < bag.getContainerSize(); i++) {
+         ItemStack stack = bag.getItem(i);
+         if (CitizenEntity.isReserved(stack) || this.keepOnPerson(stack)) continue;
+         String id = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+         if (id.equals(product) || ingredients.stream().anyMatch(ing -> id.equals(ing.itemId()))) continue;
+         if (!TownStorage.fitsStack(chest, stack)) continue;
+         if (!CitizenBlocks.inReach(this.citizen, pos)) {
+            // A distant chest can be outside the navigation search radius.
+            // repath() uses intermediate waypoints until the site is close enough.
+            BlockPos stand = this.citizen.blockPosition().distSqr(pos) >= 256
+                  ? pos : this.findReachStand(level, pos);
+            if (stand == null) return false;
+            this.returningForSpace = true;
+            this.targetBuilding = site;
+            this.pendingBuildItem = product;
+            this.citizen.setActivity("去工地箱腾出背包空间");
+            return this.beginMove(level, stand, State.MOVING_SITE_PULL);
+         }
+         int left = TownStorage.insertIntoInventory(chest, stack);
+         bag.removeItem(i, stack.getCount() - left);
+         TownManager.markDirty(level);
+         this.debugLast = "craft-room:" + id;
+         this.citizen.setActivity("存放材料，腾出背包空间");
+         this.decisionCooldown = 4;
+         return true;
+      }
+      return false;
+   }
+
    private boolean pullFromSiteChest(ServerLevel level, Town town, BuildingInstance site, String itemId, int count) {
       if (site != null && site.hasSiteChest && itemId != null && count > 0) {
-         BlockPos chest = SitePlots.chestAnchor(level, site);
+         BlockPos chest = siteChestPos(site);
          if (chest != null && TownStorage.countSite(level, site, itemId) > 0) {
             if (CitizenBlocks.inReach(this.citizen, chest)) {
                this.stowHeld(level, town);
@@ -2877,6 +3005,7 @@ public final class CitizenGoal extends Goal {
                   return false;
                } else {
                   this.pendingBuildItem = itemId;
+                  this.returningForSpace = false;
                   this.pullCount = count;
                   this.targetBuilding = site;
                   CitizenEntity var10000 = this.citizen;
@@ -2947,22 +3076,15 @@ public final class CitizenGoal extends Goal {
             }
 
             long now = level.getGameTime();
-            int placedTables = SiteBoard.countTables(level, site, 16);
-            BlockPos sharedTable = SitePlots.findWorkBlock(level, site, Blocks.CRAFTING_TABLE, 16);
-            if (this.avoidedStation(sharedTable)) {
-               sharedTable = null;
-            }
-            if (sharedTable == null && placedTables > 0) {
-               sharedTable = site.corePos();
-            }
+            BlockPos sharedTable = SitePlots.findWorkBlock(level, site, Blocks.CRAFTING_TABLE, 16, this::avoidedStation);
 
             int myTables = SiteBoard.held(this.citizen, "minecraft:crafting_table");
-            if (placedTables > 0 && myTables > 0) {
+            if (sharedTable != null && myTables > 0) {
                this.stowHeld(level, town);
                this.citizen.setActivity("工地已有工作台，多余的留在背包");
                this.decisionCooldown = 20;
             } else {
-               if (placedTables == 0 && myTables > 0) {
+               if (sharedTable == null && myTables > 0) {
                   if (!SiteBoard.claim(site, "place_table", this.citizen.getUUID(), now, 200L)) {
                      this.citizen.setActivity("等别人放下唯一的工作台");
                      this.decisionCooldown = 20;
@@ -2989,7 +3111,7 @@ public final class CitizenGoal extends Goal {
                   return this.startTravelToBlock(level, anchor, CitizenGoal.BlockAction.PLACE_TABLE, "去放下唯一的工作台");
                }
 
-               if (placedTables == 0 && this.citizen.countItem(planks) >= 4 && SiteBoard.tablesInHands(town, level) == 0) {
+               if (sharedTable == null && this.citizen.countItem(planks) >= 4 && SiteBoard.tablesInHands(town, level) == 0) {
                   if (!SiteBoard.claim(site, "make_table", this.citizen.getUUID(), now, 80L)) {
                      this.citizen.setActivity("等别人做好工作台");
                      this.decisionCooldown = 20;
@@ -3005,15 +3127,15 @@ public final class CitizenGoal extends Goal {
                }
             }
 
-            boolean nearTable = placedTables > 0 && (sharedTable == null || this.citizen.distanceToSqr(Vec3.atCenterOf(sharedTable)) < (double)36.0F || MaterialGatherer.nearBlock(this.citizen, Blocks.CRAFTING_TABLE, 6));
-            if (this.citizen.countItem(planks) >= 8 && placedTables > 0) {
+            boolean nearTable = sharedTable != null && (this.citizen.distanceToSqr(Vec3.atCenterOf(sharedTable)) < (double)36.0F || MaterialGatherer.nearBlock(this.citizen, Blocks.CRAFTING_TABLE, 6));
+            if (this.citizen.countItem(planks) >= 8 && sharedTable != null) {
                if (!SitePlots.claimStation(site, this.citizen.getUUID(), now)) {
                   this.citizen.setActivity("等别人用完工作台");
                   this.decisionCooldown = 20;
                   return true;
                }
 
-               if (!nearTable && sharedTable != null) {
+               if (!nearTable) {
                   this.pendingBuildItem = "minecraft:chest";
                   this.craftingTable = sharedTable;
                   this.craftRecipe = null;
@@ -3061,14 +3183,11 @@ public final class CitizenGoal extends Goal {
       }
    }
 
-   private boolean ensureStation(ServerLevel level, Town town, BuildingInstance site, String itemId) {
+   private boolean ensureStation(ServerLevel level, Town town, BuildingInstance site, String itemId, String product) {
       if (site != null && "minecraft:crafting_table".equals(itemId)) {
-         BlockPos existing = SitePlots.findWorkBlock(level, site, Blocks.CRAFTING_TABLE, 12);
-         if (this.avoidedStation(existing)) {
-            existing = null;
-         }
+         BlockPos existing = SitePlots.findWorkBlock(level, site, Blocks.CRAFTING_TABLE, 12, this::avoidedStation);
          if (existing != null) {
-            this.pendingBuildItem = itemId;
+            this.pendingBuildItem = product;
             this.craftingTable = existing;
             this.craftRecipe = null;
             return this.startTravel(level, existing, CitizenGoal.State.MOVING_CRAFT);
@@ -3079,16 +3198,21 @@ public final class CitizenGoal extends Goal {
          int have = SitePlots.countWorkBlocks(level, site, Blocks.FURNACE, 12);
          boolean backlog = this.citizen.countItem("minecraft:raw_iron") > 0 || this.citizen.countItem("minecraft:raw_gold") > 0 || this.citizen.countItem("minecraft:sand") > 0;
          if (have >= 2 || have >= 1 && !backlog) {
-            BlockPos existing = SitePlots.findWorkBlock(level, site, Blocks.FURNACE, 12);
-            if (this.avoidedStation(existing)) {
-               existing = null;
+            BlockPos existing = SitePlots.findWorkBlock(level, site, Blocks.FURNACE, 12, this::avoidedStation);
+            if (existing != null) {
+               this.craftRecipe = null;
+               this.pendingBuildItem = product;
+               return this.startTravel(level, existing, CitizenGoal.State.MOVING_CRAFT);
             }
-            return existing != null ? this.startTravel(level, existing, CitizenGoal.State.MOVING_CRAFT) : false;
          }
       }
 
       if (this.citizen.countItem(itemId) > 0 && site != null) {
          BlockPos anchor = "minecraft:furnace".equals(itemId) ? SitePlots.stationAnchor(level, site).relative(Direction.WEST) : SitePlots.stationAnchor(level, site);
+         anchor = this.reachableAnchor(level, anchor);
+         if (anchor == null) {
+            return false;
+         }
          BlockAction action = "minecraft:furnace".equals(itemId) ? CitizenGoal.BlockAction.PLACE_FURNACE : CitizenGoal.BlockAction.PLACE_TABLE;
          this.targetBuilding = site;
          String var10004 = this.shortName(itemId);
@@ -4166,6 +4290,7 @@ public final class CitizenGoal extends Goal {
    }
 
    private void finishPlaceAfterBreak(ServerLevel level, Town town) {
+      if (!this.checkBuildTarget(level, town)) return;
       String itemId = this.buildTarget.itemId();
       ItemStack hand = this.citizen.getMainHandItem();
       ResourceLocation needed = ResourceLocation.tryParse(itemId);
@@ -4193,26 +4318,38 @@ public final class CitizenGoal extends Goal {
    }
 
    private boolean checkBuildTarget(ServerLevel level, Town town) {
-      if (this.clearingBlock && this.targetBuilding != null && this.buildTarget != null) {
-         BlockState there = level.getBlockState(this.buildTarget.pos());
-         if (!there.isAir() && !there.canBeReplaced() && !TownStructures.equivalent(there, this.buildTarget.state())) {
-            return true;
+      if (this.targetBuilding != null && town.buildings.get(this.targetBuilding.id) == this.targetBuilding
+            && !this.targetBuilding.isOperational() && this.buildTarget != null) {
+         BlockPos cell = this.buildTarget.pos();
+         BlockState there = level.hasChunkAt(cell) ? level.getBlockState(cell) : null;
+         // Opening a passage can clear a future doorway, but does not grant a placement lease.
+         if (this.clearingBlock && this.openingPassage && there != null) {
+            if (this.buildTarget.obstructedBy(there)) return true;
+            if (this.buildTarget.doorLower()) {
+               BlockState upper = level.getBlockState(cell.above());
+               if (!upper.isAir() && !upper.canBeReplaced() && !(upper.getBlock() instanceof DoorBlock)) return true;
+            }
          }
-
-         this.clearingBlock = false;
+         if (ConstructionManager.ownsTarget(this.targetBuilding, this.buildTarget,
+               this.citizen.getUUID(), level.getGameTime(), there)) return true;
       }
-
-      if (this.targetBuilding != null && this.buildTarget != null && ConstructionManager.ownsTarget(this.targetBuilding, this.buildTarget, this.citizen.getUUID(), level.getGameTime())) {
-         return true;
-      } else {
-         this.stowHeld(level, town);
-         this.buildTarget = null;
-         this.breakForPlace = false;
-         this.clearingBlock = false;
-         this.state = CitizenGoal.State.IDLE;
-         this.decisionCooldown = 5;
-         return false;
+      this.citizen.getNavigation().stop();
+      if (this.breakForPlace && this.targetBlock != null) {
+         level.destroyBlockProgress(this.citizen.getId(), this.targetBlock, -1);
       }
+      // Never deposit remotely when another builder takes over. Keep overflow in hand.
+      this.stashHand();
+      this.buildTarget = null;
+      this.targetBuilding = null;
+      this.target = null;
+      this.breakForPlace = false;
+      this.clearingBlock = false;
+      this.openingPassage = false;
+      this.state = State.IDLE;
+      this.decisionCooldown = 5;
+      this.debugLast = "build:claim-lost";
+      this.citizen.setActivity("施工任务已变化，重新安排");
+      return false;
    }
 
    private void placeBuildStep(ServerLevel level, Town town, ItemStack held) {
@@ -4292,8 +4429,13 @@ public final class CitizenGoal extends Goal {
             this.approachFails = 1;
          }
 
+         if (resume == State.MOVING_BUILD_STEP && this.target != null) {
+            // The path may finish one block below the requested stand. Do not
+            // keep selecting the same ledge while the target is out of sight.
+            this.standBan.put(this.target.asLong(), level.getGameTime() + 100L);
+         }
          if (this.approachFails <= 4) {
-            BlockPos stand = this.findReachStand(level, block);
+            BlockPos stand = this.findReachStand(level, block, resume == State.MOVING_BUILD_STEP);
             if (stand == null) {
                return false;
             } else if (this.citizen.blockPosition().equals(stand)) {
@@ -4317,34 +4459,50 @@ public final class CitizenGoal extends Goal {
    }
 
    private BlockPos findReachStand(ServerLevel level, BlockPos block) {
-      List<BlockPos> candidates = new ArrayList();
+      return this.findReachStand(level, block, false);
+   }
+
+   private BlockPos findFetchStand(ServerLevel level, BlockPos chest) {
+      return this.findReachStand(level, chest, false, true);
+   }
+
+   BlockPos findReachStand(ServerLevel level, BlockPos block, boolean allowLongHaul) {
+      return this.findReachStand(level, block, allowLongHaul, allowLongHaul);
+   }
+
+   private BlockPos findReachStand(ServerLevel level, BlockPos block, boolean allowLongHaul, boolean exact) {
+      List<BlockPos> candidates = new ArrayList<>();
       long now = level.getGameTime();
-
-      for(int dy = 4; dy >= -4; --dy) {
-         if (dy != 0) {
-            BlockPos pos = new BlockPos(block.getX(), block.getY() + dy, block.getZ());
-            if ((Long)this.standBan.getOrDefault(pos.asLong(), 0L) <= now && this.canStand(level, pos) && CitizenBlocks.couldReach(pos, block, (double)1.5F) && CitizenBlocks.clearSight(level, pos, block, this.citizen)) {
-               candidates.add(pos);
-            }
-         }
-      }
-
-      for(int radius = 1; radius <= 4; ++radius) {
-         for(int dx = -radius; dx <= radius; ++dx) {
-            for(int dz = -radius; dz <= radius; ++dz) {
-               if (Math.max(Math.abs(dx), Math.abs(dz)) == radius) {
-                  for(int dy = 4; dy >= -4; --dy) {
-                     BlockPos pos = new BlockPos(block.getX() + dx, block.getY() + dy, block.getZ() + dz);
-                     if ((Long)this.standBan.getOrDefault(pos.asLong(), 0L) <= now && this.canStand(level, pos) && CitizenBlocks.couldReach(pos, block, (double)1.5F) && CitizenBlocks.clearSight(level, pos, block, this.citizen)) {
-                        candidates.add(pos);
-                     }
-                  }
+      // At five blocks above the feet the nearest face is 3.38 blocks above
+      // eye level. Only builders with an exact route can use that smaller margin.
+      int minDy = allowLongHaul ? -5 : -4;
+      for (int dx = -4; dx <= 4; dx++) {
+         for (int dz = -4; dz <= 4; dz++) {
+            for (int dy = 4; dy >= minDy; dy--) {
+               if (dx == 0 && dy == 0 && dz == 0) continue;
+               BlockPos pos = block.offset(dx, dy, dz);
+               double margin = dy == -5 ? 0.5 : 1.5;
+               if (CitizenBlocks.couldReach(pos, block, margin)
+                     && (Long)this.standBan.getOrDefault(pos.asLong(), 0L) <= now
+                     && this.canStand(level, pos) && CitizenBlocks.clearSight(level, pos, block, this.citizen)) {
+                  candidates.add(pos);
                }
             }
          }
       }
 
       candidates.sort(Comparator.<BlockPos>comparingInt((posx) -> posx.getY() > block.getY() ? 1 : 0).thenComparingInt((posx) -> Math.abs(posx.getY() - block.getY())).thenComparingDouble((posx) -> this.citizen.distanceToSqr((double)posx.getX() + (double)0.5F, (double)posx.getY(), (double)posx.getZ() + (double)0.5F)));
+      // A builder carrying the block can approach in stages. The destination still
+      // needs a valid standing position with sight of the cell, and placement
+      // still checks actual reach. Keep short-range and source checks strict.
+      if (allowLongHaul && !candidates.isEmpty() && this.citizen.blockPosition().distSqr(block) > 24 * 24) {
+         return candidates.getFirst();
+      }
+      if (exact) {
+         // Do not spend the entire path budget testing the tops of walls.
+         // A nearby stand at foot level is preferable if it has a clear view.
+         candidates.sort(Comparator.comparingDouble(pos -> pos.distSqr(this.citizen.blockPosition())));
+      }
       int checks = 0;
 
       for(BlockPos pos : candidates) {
@@ -4353,7 +4511,17 @@ public final class CitizenGoal extends Goal {
             break;
          }
 
-         if (this.walkableTo(level, pos)) {
+         if (exact) {
+            if (pos.equals(this.citizen.blockPosition())) {
+               if (CitizenBlocks.inReach(this.citizen, block)) return pos;
+               continue;
+            }
+            // A route ending one block below a ledge is not a route onto it.
+            Path path = this.citizen.getNavigation().createPath(pos, 0);
+            if (path != null && path.getEndNode() != null && path.getEndNode().asBlockPos().equals(pos)) {
+               return pos;
+            }
+         } else if (this.walkableTo(level, pos)) {
             return pos;
          }
       }
@@ -4362,7 +4530,7 @@ public final class CitizenGoal extends Goal {
    }
 
    private boolean avoidedStation(BlockPos pos) {
-      return pos != null && pos.equals(this.avoidStationPos) && this.citizen.level().getGameTime() < this.avoidStationUntil;
+      return pos != null && this.citizen.level().getGameTime() < this.avoidedStations.getOrDefault(pos, Long.MIN_VALUE);
    }
 
    private boolean walkableTo(ServerLevel level, BlockPos pos) {
@@ -4397,18 +4565,16 @@ public final class CitizenGoal extends Goal {
                if (block.isEmpty()) {
                   return false;
                } else {
-                  ItemStack previous = this.citizen.getMainHandItem().copy();
+                  ItemStack previous = this.citizen.getMainHandItem();
                   this.citizen.setMainHandItem(block);
                   BlockState state = "minecraft:cobblestone".equals(fill) ? Blocks.COBBLESTONE.defaultBlockState() : Blocks.DIRT.defaultBlockState();
                   boolean placed = CitizenBlocks.place(level, this.citizen, placeAt, state);
+                  this.citizen.setMainHandItem(previous);
                   if (!placed) {
-                     this.citizen.addItem(block);
+                     this.storeOrDrop(level, block);
                      return false;
                   } else {
                      ++this.scaffoldCount;
-                     if (!previous.isEmpty()) {
-                        this.citizen.setMainHandItem(previous);
-                     }
 
                      this.citizen.setActivity("垫一块再靠近");
                      return true;

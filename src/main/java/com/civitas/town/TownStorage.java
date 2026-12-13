@@ -318,6 +318,20 @@ public final class TownStorage {
     }
 
     /** Insert as much of the stack as possible. Returns the number that did not fit. */
+    public static boolean fitsStack(Container container, ItemStack input) {
+        int remaining = input.getCount();
+        int max = Math.min(64, input.getMaxStackSize());
+        for (int i = 0; i < container.getContainerSize(); i++) {
+            ItemStack slot = container.getItem(i);
+            if (slot.isEmpty()) remaining -= max;
+            else if (ItemStack.isSameItemSameComponents(slot, input)) {
+                remaining -= Math.max(0, max - slot.getCount());
+            }
+            if (remaining <= 0) return true;
+        }
+        return false;
+    }
+
     public static int insert(List<Container> containers, ItemStack input) {
         if (input.isEmpty()) {
             return 0;

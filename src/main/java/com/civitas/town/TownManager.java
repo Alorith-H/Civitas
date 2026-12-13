@@ -1088,7 +1088,10 @@ public final class TownManager {
         long now = level.getGameTime();
         town.radius = Math.max(town.radius, CivitasData.rules().territoryRadius());
         TownStorage.ensureTownContainers(level, town);
-        if (now % 200L == 0L) {
+        // tick() samples server ticks, while saved world time may have any offset
+        // after a reload. Use the same clock so maintenance cannot be skipped forever.
+        int maintenanceTick = level.getServer().getTickCount();
+        if (maintenanceTick % 200 == 0) {
             TownStructures.ensureTownDoors(level, town);
             for (BuildingInstance building : town.buildingList()) {
                 // Never touch a building whose chunks are not loaded: placing fences or
@@ -1097,7 +1100,7 @@ public final class TownManager {
                     continue;
                 }
                 if (building.status == BuildingStatus.COMPLETE || building.status == BuildingStatus.ACTIVE) {
-                    if (now % 600L == 0L) {
+                    if (maintenanceTick % 600 == 0) {
                         SitePlots.gentleBorder(level, building);
                     }
                 } else if (building.type() != null) {
@@ -1146,7 +1149,7 @@ public final class TownManager {
             markDirty(level);
         }
 
-        if (now % 600L == 0L) {
+        if (maintenanceTick % 600 == 0) {
             maintainProductionSites(level, town);
         }
         distributeWages(level, town);
@@ -1248,8 +1251,9 @@ public final class TownManager {
             Civitas.LOGGER.warn("Planner failed to find a site for {} in town {}", target.id(), town.name);
             return;
         }
+        int[] footprint = target.rotateSize(proposal.facing);
         com.civitas.city.District siteDistrict = com.civitas.city.DistrictManager.findDistrict(town,
-                proposal.originX + target.sizeX() / 2, proposal.originZ + target.sizeZ() / 2);
+                proposal.originX + footprint[0] / 2, proposal.originZ + footprint[1] / 2);
         if (siteDistrict != null
                 && !com.civitas.city.DistrictManager.policyAllows(town, target, siteDistrict)) {
             town.plannerStatus = "城区政策不允许在此建造 " + target.name();
@@ -1930,7 +1934,8 @@ public final class TownManager {
                     return;
                 }
                 ItemStack held = player.getMainHandItem();
-                ResourceLocation needed = ResourceLocation.tryParse(target.itemId());
+                target = target.forExisting(level.getBlockState(target.pos()));
+                ResourceLocation needed = target.itemId() == null ? null : ResourceLocation.tryParse(target.itemId());
                 if (held.isEmpty() || needed == null || !BuiltInRegistries.ITEM.getKey(held.getItem()).equals(needed)) {
                     msg(player, "§e请手持 1 个 " + target.itemId() + " 再放置。");
                     return;

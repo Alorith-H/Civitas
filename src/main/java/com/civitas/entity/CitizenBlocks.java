@@ -273,7 +273,7 @@ public final class CitizenBlocks {
         }
         lookAt(citizen, pos);
         citizen.swing(InteractionHand.MAIN_HAND);
-        level.setBlock(pos, state, 3);
+        if (!level.setBlock(pos, state, 3) || !level.getBlockState(pos).is(state.getBlock())) return false;
         level.playSound(null, pos, state.getSoundType().getPlaceSound(), SoundSource.BLOCKS, 1.0F, 0.9F);
         return true;
     }

@@ -35,39 +35,20 @@ public final class Planner {
                 if (!level.hasChunkAt(new BlockPos(cx, town.center.getY(), cz))) {
                     continue;
                 }
+                // Every rotation is centered on the same district coordinate.
+                District district = DistrictManager.findDistrict(town, cx, cz);
+                if (!DistrictManager.policyAllows(town, type, district)) continue;
                 int facing = facingStreet(town, cx, cz, type);
                 for (int turn = 0; turn < 4; turn++) {
                     int useFacing = (facing + turn) & 3;
                     int[] size = type.rotateSize(useFacing);
                     int originX = cx - size[0] / 2;
                     int originZ = cz - size[1] / 2;
-                    int originY = TownStructures.resolveFloorY(level, type, originX, originZ, useFacing,
-                            TownStructures.groundY(level, cx, cz));
                     if (!TownStructures.insideTerritory(town, type, originX, originZ, useFacing)) {
                         continue;
                     }
-                    if (TownStructures.overlaps(town, type, originX, originY, originZ, useFacing,
-                            rules.minDistanceBetweenBuildings(), null)) {
-                        continue;
-                    }
-                    if (TownStructures.doorBlocked(town, type, originX, originY, originZ, useFacing)) {
-                        continue;
-                    }
-                    double dx = originX + size[0] / 2.0 - town.center.getX();
-                    double dz = originZ + size[1] / 2.0 - town.center.getZ();
-                    double minHall = rules.minDistanceFromHall();
-                    if (dx * dx + dz * dz < minHall * minHall) {
-                        continue;
-                    }
-                    District district = DistrictManager.findDistrict(town,
-                            originX + size[0] / 2, originZ + size[1] / 2);
-                    if (!DistrictManager.policyAllows(town, type, district)) {
-                        continue;
-                    }
-                    if (!TownStructures.flatEnough(level, type, originX, originY, originZ, useFacing,
-                            rules.flatnessTolerance())) {
-                        continue;
-                    }
+                    int originY = TownStructures.resolveFloorY(level, type, originX, originZ, useFacing,
+                            TownStructures.groundY(level, cx, cz));
                     if (!TownStructures.siteUsable(level, town, type, originX, originY, originZ, useFacing)) {
                         continue;
                     }

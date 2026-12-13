@@ -201,7 +201,7 @@ public final class DistrictManager {
             return true;
         }
         if (!district.allowedCategories.isEmpty()
-                && !containsCategory(district, type.category())) {
+                && !allowsCategory(district, type)) {
             return false;
         }
         return BlueprintRegistry.eraOf(type).rank() <= district.stylePreference.rank();
@@ -217,11 +217,20 @@ public final class DistrictManager {
         if (district == null) {
             return EraManager.blueprintEraAllowed(town, BlueprintRegistry.eraOf(type));
         }
-        if (!district.allowedCategories.isEmpty() && !containsCategory(district, type.category())) {
+        if (!district.allowedCategories.isEmpty() && !allowsCategory(district, type)) {
             return false;
         }
         Era townEra = EraManager.getEra(town);
         return BlueprintRegistry.eraOf(type).rank() <= townEra.rank();
+    }
+
+    private static boolean allowsCategory(District district, BuildingType type) {
+        if (containsCategory(district, type.category())) return true;
+        // The default civic core often has no room beyond the hall itself.
+        // Recognize the original residential preset without rewriting saved policies.
+        return district.type == DistrictType.RESIDENTIAL && "内环住宅".equals(district.name)
+                && district.allowedCategories.equals(java.util.Set.of("housing", "lodging"))
+                && "builder_hut".equals(type.kind()) && "construction".equals(type.category());
     }
 
     private static boolean containsCategory(District district, String category) {

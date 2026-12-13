@@ -1,8 +1,13 @@
 package com.civitas;
 
 import com.civitas.city.BuildTask;
+import com.civitas.city.ConstructionManager;
+import com.civitas.city.DistrictManager;
+import com.civitas.city.DistrictType;
+import com.civitas.data.CivitasData;
 import com.civitas.entity.CitizenBlocks;
 import com.civitas.entity.CitizenEntity;
+import com.civitas.entity.CitizenTools;
 import com.civitas.town.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.TitleScreen;
@@ -186,7 +191,31 @@ public final class ConstructionSmoke {
         return container;
     }
 
+    private void checkHutPlanning(ServerLevel level, ServerPlayer player) {
+        BlockPos center = player.blockPosition();
+        var sample = new Town(UUID.randomUUID(), "Planning", player.getUUID(), level.dimension(), center);
+        var hall = new BuildingInstance(UUID.randomUUID(), ResourceLocation.parse("civitas:town_hall"),
+                center.getX() - 13, center.getY() - 1, center.getZ() - 12, 0, BuildingStatus.COMPLETE);
+        sample.buildings.put(hall.id, hall);
+        var hut = CivitasData.building(ResourceLocation.parse("civitas:styles/medieval_oak/builder_hut")).orElseThrow();
+        var proposal = Planner.propose(level, sample, hut, "test");
+        check(proposal != null, "hut must fit outside the occupied civic core");
+        int[] size = hut.rotateSize(proposal.facing);
+        var district = DistrictManager.findDistrict(sample,
+                proposal.originX + size[0] / 2, proposal.originZ + size[1] / 2);
+        check(district != null && district.type == DistrictType.RESIDENTIAL
+                && DistrictManager.policyAllows(sample, hut, district), "hut district");
+        check(TownStructures.siteUsable(level, sample, hut, proposal.originX, proposal.originY,
+                proposal.originZ, proposal.facing), "hut footprint");
+        district.allowedCategories.remove("lodging");
+        check(!DistrictManager.policyAllows(sample, hut, district), "respect custom zoning");
+        note("builder hut planning PASS");
+    }
+
     private void setup(ServerLevel level, ServerPlayer player) {
+        PerimeterSmoke.run(level, player.blockPosition().above(6));
+        note("recessed perimeter exits PASS");
+        checkHutPlanning(level, player);
         origin = player.blockPosition().above(4);
         for (BlockPos floor : BlockPos.betweenClosed(origin.offset(-15,-1,-10),origin.offset(42,-1,25))) {
             level.setBlock(floor, Blocks.STONE.defaultBlockState(), 2);
@@ -240,7 +269,89 @@ public final class ConstructionSmoke {
         check(cells.size()==4, "fixture requires four open dirt cells");
         site.totalSteps = cells.size();
         a = spawn(level, "A", -4);
+        com.civitas.entity.FenceEdgeSmoke.run(level, town.id, origin.offset(-12, 0, 5));
+        note("fence edge PASS");
+        com.civitas.entity.BuildReachSmoke.run(level, town.id, origin.offset(-11, 0, 4));
+        note("upper wall reach PASS");
+        checkStationSearch(level);
+        checkPlanter(level);
+        com.civitas.entity.CraftRoomSmoke.run(level, site, a, box, chest);
+        note("full inventory craft PASS");
         note("ready " + cells);
+    }
+
+    private void checkPlanter(ServerLevel level) {
+        var house = new BuildingInstance(UUID.randomUUID(), ResourceLocation.parse("civitas:house"),
+                origin.getX() + 12, origin.getY(), origin.getZ(), 0, BuildingStatus.CONSTRUCTION);
+        var steps = house.type().buildSteps(1);
+        var step = steps.stream().filter(it -> it.state().is(Blocks.POTTED_POPPY)).findFirst().orElseThrow();
+        var task = new BuildTask();
+        task.steps.add(steps.indexOf(step));
+        task.steps.add(0); // Keep the fixture from finishing the entire house.
+        task.claim = a.getUUID();
+        task.claimUntil = level.getGameTime() + 200;
+        house.buildTasks.add(task);
+        ConstructionManager.ensureTasks(house);
+        ConstructionManager.ensureTasks(house);
+        check(house.buildTasks.size() == 2 && task.steps.size() == 1 && task.claim == null
+                && house.placedSteps == 0, "legacy planter split once");
+        task.done = true;
+        task.steps.clear();
+        task = house.buildTasks.getLast();
+        check("decor".equals(task.phase) && task.steps.size() == 1, "planter deferred until decor");
+        task.steps.add(0);
+        task.claim = a.getUUID();
+        task.claimUntil = level.getGameTime() + 200;
+        var pot = TownStructures.targetFor(house, step);
+        var pos = pot.pos();
+        check(level.isEmptyBlock(pos) && level.isEmptyBlock(pos.below()), "planter fixture");
+        check(house.type().buildMaterials().getOrDefault("minecraft:poppy", 0) > 0
+                && "minecraft:flower_pot".equals(pot.itemId()), "planter bill");
+        check(!TownStructures.placeTarget(level, house, pot).consumed(), "no floating planter");
+        level.setBlockAndUpdate(pos.below(), Blocks.STONE.defaultBlockState());
+        check(TownStructures.placeTarget(level, house, pot).consumed()
+                && level.getBlockState(pos).is(Blocks.FLOWER_POT) && house.placedSteps == 0, "pot only");
+        check(!TownStructures.placeTarget(level, house, pot).consumed(), "no duplicate pot");
+        var flower = ConstructionManager.nextOpen(house, task, level::getBlockState)
+                .forExisting(level.getBlockState(pos));
+        check("minecraft:poppy".equals(flower.itemId()) && !flower.obstructedBy(level.getBlockState(pos))
+                && ConstructionManager.fetchCount(house, a.getUUID(), flower.itemId(), level.getGameTime()) == 1,
+                "resume with flower");
+        check(ConstructionManager.ownsTarget(house, flower, a.getUUID(), level.getGameTime(), level.getBlockState(pos))
+                && !ConstructionManager.ownsTarget(house, pot, a.getUUID(), level.getGameTime(), level.getBlockState(pos)),
+                "only the flower delivery matches an empty pot");
+        level.removeBlock(pos, false);
+        check(!ConstructionManager.ownsTarget(house, flower, a.getUUID(), level.getGameTime(), level.getBlockState(pos)),
+                "stale flower delivery");
+        check(!TownStructures.placeTarget(level, house, flower).consumed(), "pot removed during delivery");
+        level.setBlockAndUpdate(pos, Blocks.FLOWER_POT.defaultBlockState());
+        check(TownStructures.placeTarget(level, house, flower).consumed()
+                && level.getBlockState(pos).is(Blocks.POTTED_POPPY) && house.placedSteps == 1, "finish planter");
+        check(!TownStructures.placeTarget(level, house, flower).consumed() && house.placedSteps == 1,
+                "no duplicate flower or progress");
+        level.removeBlock(pos, false);
+        level.removeBlock(pos.below(), false);
+        note("two-stage planter PASS");
+    }
+
+    private void checkStationSearch(ServerLevel level) {
+        BlockPos near = a.blockPosition().west();
+        BlockPos far = near.west(2);
+        BlockPos first = box.east(4);
+        BlockPos second = first.east();
+        for (var pos : java.util.List.of(near, far, first, second)) {
+            level.setBlockAndUpdate(pos, Blocks.CRAFTING_TABLE.defaultBlockState());
+        }
+        check(near.equals(CitizenTools.findCraftingTable(level, town, a)), "nearest table");
+        check(far.equals(CitizenTools.findCraftingTable(level, town, a, near::equals)), "alternate table");
+        check(CitizenTools.findCraftingTable(level, town, a, pos -> true) == null, "no available table");
+        check(first.equals(SitePlots.findWorkBlock(level, site, Blocks.CRAFTING_TABLE, 12)), "first site table");
+        check(second.equals(SitePlots.findWorkBlock(level, site, Blocks.CRAFTING_TABLE, 12, first::equals)),
+                "alternate site table");
+        for (var pos : java.util.List.of(near, far, first, second)) {
+            level.removeBlock(pos, false);
+        }
+        note("station search PASS");
     }
 
 
@@ -277,6 +388,9 @@ public final class ConstructionSmoke {
     private static boolean fetching(CitizenEntity worker) {
         return "MOVING_BUILD_FETCH".equals(worker.civitasGoal.debugStateName());
     }
+
+    private CitizenEntity expiredCarrier;
+    private boolean carrierStopped;
 
     private void step(ServerLevel level, ServerPlayer player) {
         if (phase < 6) {
@@ -331,7 +445,24 @@ public final class ConstructionSmoke {
                 phase++;
             }
             case 7 -> {
+                if (expiredCarrier == null) {
+                    for (var worker : List.of(a, b)) {
+                        if (!"MOVING_BUILD_STEP".equals(worker.civitasGoal.debugStateName())
+                                || !worker.getMainHandItem().is(Items.DIRT)) continue;
+                        var task = site.buildTasks.stream().filter(t -> !t.done && worker.getUUID().equals(t.claim))
+                                .findFirst().orElseThrow();
+                        task.claimUntil = level.getGameTime();
+                        expiredCarrier = worker;
+                        break;
+                    }
+                } else if (!carrierStopped && expiredCarrier.activity().contains("施工任务已变化")) {
+                    check(expiredCarrier.getNavigation().isDone(), "stale delivery still walking");
+                    check(expiredCarrier.countItem("minecraft:dirt") == 1, "lost or remotely deposited cargo");
+                    carrierStopped = true;
+                    note("expired carrier stopped with cargo PASS");
+                }
                 if (site.placedSteps < 3) return;
+                check(carrierStopped, "missed expired delivery");
                 check(site.placedSteps == 3, "skipped a cell");
                 assist(player, 3);
                 completedAt = ticks;

@@ -61,6 +61,8 @@ public final class MaterialGatherer {
             return null;
         }
         String path = pathOf(itemId);
+        if (path.equals("poppy")) return new Spec(itemId, ToolNeed.NONE, false);
+        if (path.equals("clay_ball")) return new Spec(itemId, ToolNeed.SHOVEL, false);
         if (path.endsWith("_log") || path.endsWith("_stem") || path.equals("bamboo_block")) {
             return new Spec(itemId, ToolNeed.AXE, false);
         }
@@ -114,6 +116,7 @@ public final class MaterialGatherer {
         String wood = woodPrefix(need);
         String planks = "minecraft:" + wood + "_planks";
         String sticks = "minecraft:stick";
+        if (need.equals("flower_pot")) return List.of(new Ingredient("minecraft:brick", 3));
         if (need.endsWith("_planks")) {
             list.add(new Ingredient("minecraft:" + wood + "_log", 1));
             return list;
@@ -207,6 +210,7 @@ public final class MaterialGatherer {
             return null;
         }
         return switch (pathOf(itemId)) {
+            case "brick" -> "minecraft:clay_ball";
             case "iron_ingot" -> "minecraft:raw_iron";
             case "copper_ingot" -> "minecraft:raw_copper";
             case "gold_ingot" -> "minecraft:raw_gold";
@@ -240,6 +244,14 @@ public final class MaterialGatherer {
         visiting.put(neededItemId, true);
         if (citizen.countItem(neededItemId) > 0) {
             return new SupplyPlan(SupplyStep.HAVE, neededItemId, neededItemId, ToolNeed.NONE);
+        }
+
+        // A partially filled brick stack still needs more smelting for a pot.
+        if ("minecraft:flower_pot".equals(neededItemId) && citizen.countItem("minecraft:brick") < 3) {
+            if (citizen.countItem("minecraft:clay_ball") > 0) {
+                return new SupplyPlan(SupplyStep.SMELT, "minecraft:brick", "minecraft:clay_ball", ToolNeed.NONE);
+            }
+            return planSupply(citizen, "minecraft:clay_ball", depth + 1, visiting);
         }
 
         // Already holding craftable ingredients? Prefer craft.
@@ -300,7 +312,7 @@ public final class MaterialGatherer {
                 break;
             }
             if (plan.step() == SupplyStep.SMELT) {
-                if (tryFieldSmelt(citizen, neededItemId)) {
+                if (tryFieldSmelt(citizen, plan.neededItemId())) {
                     return 2;
                 }
                 break;
@@ -499,7 +511,7 @@ public final class MaterialGatherer {
         if (gather.equals("gravel")) {
             return block == Blocks.GRAVEL;
         }
-        if (gather.equals("clay")) {
+        if (gather.equals("clay") || gather.equals("clay_ball")) {
             return block == Blocks.CLAY;
         }
         if (wanted.equals("cobblestone") || gather.equals("cobblestone") || gather.equals("stone")
@@ -606,6 +618,9 @@ public final class MaterialGatherer {
         String need = pathOf(neededItemId);
         String wood = woodPrefix(need);
         String planks = "minecraft:" + wood + "_planks";
+        if (need.equals("flower_pot")) {
+            return bag.take("minecraft:brick", 3) && bag.put(new ItemStack(Items.FLOWER_POT));
+        }
         if (need.equals("crafting_table")) {
             String plankId = firstPlanksHeld(bag);
             if (plankId == null || bag.countItem(plankId) < 4) {

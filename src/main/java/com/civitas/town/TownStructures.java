@@ -412,6 +412,18 @@ public final class TownStructures {
 
     /** A concrete world-space placement the builder must perform by hand. */
     public record BuildTarget(BlockPos pos, BlockState state, String itemId, boolean doorLower) {
+        // The empty pot is persistent partial progress, not an extra blueprint index.
+        public BuildTarget forExisting(BlockState existing) {
+            if (!state.is(Blocks.POTTED_POPPY)) return this;
+            String next = existing.is(Blocks.FLOWER_POT) ? "minecraft:poppy" : "minecraft:flower_pot";
+            return new BuildTarget(pos, state, next, doorLower);
+        }
+
+        public boolean obstructedBy(BlockState existing) {
+            return !existing.isAir() && !existing.canBeReplaced() && !equivalent(existing, state)
+                    && !(state.is(Blocks.POTTED_POPPY) && existing.is(Blocks.FLOWER_POT));
+        }
+
     }
 
     public static BuildTarget targetFor(BuildingInstance building, BuildingType.BuildStep step) {
@@ -547,8 +559,17 @@ public final class TownStructures {
         BlockState existing = level.getBlockState(pos);
         boolean same = equivalent(existing, target.state());
         if (!same) {
-            if (!existing.isAir() && !existing.canBeReplaced()) {
-                return Placement.BLOCKED;
+            if (target.obstructedBy(existing)) return Placement.BLOCKED;
+            if (target.state().is(Blocks.POTTED_POPPY)) {
+                // A second worker or player may have changed the pot during transport.
+                if (!target.forExisting(existing).itemId().equals(target.itemId())) return Placement.BLOCKED;
+                if (!existing.is(Blocks.FLOWER_POT)) {
+                    BlockState pot = Blocks.FLOWER_POT.defaultBlockState();
+                    if (level.isEmptyBlock(pos.below()) || !pot.canSurvive(level, pos)
+                            || !level.setBlockAndUpdate(pos, pot)
+                            || !level.getBlockState(pos).is(Blocks.FLOWER_POT)) return Placement.BLOCKED;
+                    return Placement.PLACED;
+                }
             }
             applyPlacedTarget(level, target);
             if (!equivalent(level.getBlockState(pos), target.state())) {
@@ -885,6 +906,11 @@ public final class TownStructures {
     }
 
     public static BlockPos findFreeBed(ServerLevel level, BuildingInstance building) {
+        return findFreeBed(level, building, pos -> false);
+    }
+
+    public static BlockPos findFreeBed(ServerLevel level, BuildingInstance building,
+                                         java.util.function.Predicate<BlockPos> excluded) {
         BuildingType type = building.type();
         if (type == null) {
             return null;
@@ -911,7 +937,7 @@ public final class TownStructures {
                                     && entity.getSleepingPos().isPresent()
                                     && (entity.getSleepingPos().get().equals(pos)
                                     || entity.getSleepingPos().get().equals(headPos))).isEmpty();
-                    if (!occupied) {
+                    if (!occupied && !excluded.test(pos)) {
                         return pos;
                     }
                 }
@@ -2008,6 +2034,7 @@ public final class TownStructures {
         for (BuildTarget target : upgradePlan(building, targetLevel)) {
             if (target.itemId() != null && !target.itemId().isBlank()) {
                 result.merge(target.itemId(), 1, Integer::sum);
+                if (target.state().is(Blocks.POTTED_POPPY)) result.merge("minecraft:poppy", 1, Integer::sum);
             }
         }
         return result;
