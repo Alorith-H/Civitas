@@ -250,6 +250,26 @@ tasks.register('regression', JavaExec) {
 }
 tasks.named('check') { dependsOn 'regression' }
 
+// Pure-JDK logic core tests. This source set intentionally has no Minecraft /
+// NeoForge jars on its compile or runtime classpath.
+sourceSets {
+    logic {
+        compileClasspath = sourceSets.main.output
+    }
+}
+sourceSets.logic.runtimeClasspath = sourceSets.logic.output + sourceSets.main.output
+tasks.named('compileLogicJava') { dependsOn tasks.named('compileJava') }
+tasks.register('logicCore', JavaExec) {
+    group = 'verification'
+    description = 'Run the pure-logic Civitas task-core test matrix.'
+    dependsOn tasks.named('logicClasses')
+    classpath = sourceSets.logic.runtimeClasspath
+    mainClass = 'com.civitas.ai.core.LogicCoreTests'
+    workingDir = layout.buildDirectory.get().asFile
+    enableAssertions = true
+}
+tasks.named('check') { dependsOn 'logicCore' }
+
 tasks.register('verifyReleaseJar') {
     def release = tasks.named('jar').flatMap { it.archiveFile }
     inputs.file(release)
