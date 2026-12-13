@@ -56,6 +56,14 @@ public final class McSettleModule implements CivitasWorldModule {
         LEVELS.clear();
     }
 
+    public static int openObligations(ServerLevel level) {
+        LevelSettle settle = LEVELS.get(level);
+        if (settle == null) {
+            return 0;
+        }
+        return settle.service().depositObligations().size();
+    }
+
     public static McSettleSession session(ServerLevel level) {
         return LEVELS.computeIfAbsent(level, ignored -> new LevelSettle()).session;
     }

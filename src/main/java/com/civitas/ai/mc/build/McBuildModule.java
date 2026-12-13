@@ -49,6 +49,24 @@ public final class McBuildModule implements CivitasWorldModule {
         LEVELS.clear();
     }
 
+    public static boolean playerTakeover(ServerLevel level, com.civitas.ai.core.TargetKey cell, String playerId) {
+        if (level == null || cell == null || playerId == null || playerId.isBlank()) {
+            return false;
+        }
+        LevelBuild build = LEVELS.computeIfAbsent(level, ignored -> new LevelBuild());
+        build.ensureLoaded(CivitasAiRuntime.get(level));
+        if (!build.ledger.locks().tryPlayerTakeover(cell, playerId, 0L)) {
+            return false;
+        }
+        build.playerHolds++;
+        return true;
+    }
+
+    public static int playerHolds(ServerLevel level) {
+        LevelBuild build = LEVELS.get(level);
+        return build == null ? 0 : build.playerHolds;
+    }
+
     public static McNavControl.Drive requestWalk(
             ServerLevel level,
             CivitasAiRuntime runtime,
@@ -97,6 +115,7 @@ public final class McBuildModule implements CivitasWorldModule {
 
     static final class LevelBuild {
         private final McBuildLedger ledger = new McBuildLedger();
+        private int playerHolds;
         private boolean loaded;
         private boolean dirty;
 

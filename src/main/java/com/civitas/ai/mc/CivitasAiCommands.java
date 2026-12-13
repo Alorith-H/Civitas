@@ -52,7 +52,7 @@ public final class CivitasAiCommands {
             say(player, "§7城镇：§f" + town.name + " §7模式 §f" + townMode.name());
         }
         say(player, "§7接入范围：§f" + ready + "/6 就绪"
-                + (ready == 1 ? "§7，§e2–6 待接入" : ""));
+                + (ready == 6 ? "§a（六个模块都已挂上）" : ready == 1 ? "§7，§e2–6 待接入" : ""));
         say(player, "§a - 1 控制路由与存档 §f就绪");
         for (AiModuleSlot slot : AiModuleSlot.values()) {
             boolean attached = CivitasAiRuntime.isModuleReady(slot);
@@ -60,6 +60,9 @@ public final class CivitasAiCommands {
                     + (attached ? " §f就绪" : " §f待接入"));
         }
         say(player, "§7Owner 计数：§f" + runtime.owners().holders().size());
+        say(player, "§7活动栈：§f" + com.civitas.ai.mc.need.McNeedModule.depth(level)
+                + " §7玩家锁：§f" + com.civitas.ai.mc.need.McNeedModule.playerHolds(level)
+                + " §7结算义务：§f" + com.civitas.ai.mc.settle.McSettleModule.openObligations(level));
         say(player, "§7SavedData：§f" + savedSummary(data));
         return 1;
     }
@@ -83,6 +86,9 @@ public final class CivitasAiCommands {
             say(player, "§7活跃模块：§f" + names);
         }
         say(player, "§7本维度驱动新 AI：§f" + (runtime.drivesThisLevel() ? "是" : "否"));
+        say(player, "§7活动栈深度：§f" + com.civitas.ai.mc.need.McNeedModule.depth(level)
+                + " §7玩家施工锁：§f" + com.civitas.ai.mc.need.McNeedModule.playerHolds(level)
+                + " §7未完成入库义务：§f" + com.civitas.ai.mc.settle.McSettleModule.openObligations(level));
         say(player, "§7最近保存：§f" + saveStatus(data));
         List<OwnerRegistry.Holder> holders = runtime.owners().holders();
         say(player, "§7Owner 列表：§f" + holders.size() + " §7（只在内存，不写入存档）");
