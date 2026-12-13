@@ -78,6 +78,22 @@ public final class McNavModule implements CivitasWorldModule {
         return nav == null ? List.of() : nav.drainRefunds();
     }
 
+    /**
+     * The only movement entry for later modules. Supply and construction call
+     * this; they do not touch {@code PathNavigation} themselves.
+     */
+    public static McNavControl.Drive requestMove(
+            ServerLevel level,
+            CivitasAiRuntime runtime,
+            CitizenEntity citizen,
+            com.civitas.ai.core.ClaimToken token,
+            com.civitas.ai.nav.StandPoint stand) {
+        if (level == null || runtime == null || citizen == null || token == null || stand == null) {
+            return McNavControl.Drive.SKIPPED_LEGACY;
+        }
+        return nav(level).request(level, runtime, citizen, token, stand);
+    }
+
     static LevelNav nav(ServerLevel level) {
         return LEVELS.computeIfAbsent(level, LevelNav::new);
     }
