@@ -1,5 +1,9 @@
 # Build output
 build/
+!src/main/java/com/civitas/ai/build/
+!src/main/java/com/civitas/ai/build/**
+!src/logic/java/com/civitas/ai/build/
+!src/logic/java/com/civitas/ai/build/**
 .gradle-home/
 .gradle/
 

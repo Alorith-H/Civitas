@@ -250,15 +250,22 @@ tasks.register('regression', JavaExec) {
 }
 tasks.named('check') { dependsOn 'regression' }
 
-// Pure-JDK logic core tests. This source set intentionally has no Minecraft /
-// NeoForge jars on its compile or runtime classpath.
+// Pure-JDK logic vertical. It compiles only com.civitas.ai, so the logic tests
+// never depend on the game classes or on the Minecraft/NeoForge compile path.
 sourceSets {
+    logicMain {
+        java {
+            srcDirs = ['src/main/java']
+            include 'com/civitas/ai/**'
+        }
+        compileClasspath = files()
+    }
     logic {
-        compileClasspath = sourceSets.main.output
+        compileClasspath = sourceSets.logicMain.output
     }
 }
-sourceSets.logic.runtimeClasspath = sourceSets.logic.output + sourceSets.main.output
-tasks.named('compileLogicJava') { dependsOn tasks.named('compileJava') }
+sourceSets.logic.runtimeClasspath = sourceSets.logicMain.output + sourceSets.logic.output
+tasks.named('compileLogicJava') { dependsOn tasks.named('compileLogicMainJava') }
 tasks.register('logicCore', JavaExec) {
     group = 'verification'
     description = 'Run the pure-logic Civitas task-core test matrix.'
@@ -302,6 +309,17 @@ tasks.register('supplyChain', JavaExec) {
     enableAssertions = true
 }
 tasks.named('check') { dependsOn 'supplyChain' }
+
+tasks.register('constructionProto', JavaExec) {
+    group = 'verification'
+    description = 'Run the pure-logic construction job/work-package/block-operation prototype tests.'
+    dependsOn tasks.named('logicClasses')
+    classpath = sourceSets.logic.runtimeClasspath
+    mainClass = 'com.civitas.ai.build.ConstructionPrototypeTests'
+    workingDir = layout.buildDirectory.get().asFile
+    enableAssertions = true
+}
+tasks.named('check') { dependsOn 'constructionProto' }
 
 tasks.register('verifyReleaseJar') {
     def release = tasks.named('jar').flatMap { it.archiveFile }
