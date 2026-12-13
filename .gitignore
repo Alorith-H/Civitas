@@ -4,6 +4,10 @@ build/
 !src/main/java/com/civitas/ai/build/**
 !src/logic/java/com/civitas/ai/build/
 !src/logic/java/com/civitas/ai/build/**
+!src/main/java/com/civitas/ai/mc/build/
+!src/main/java/com/civitas/ai/mc/build/**
+!src/regression/java/com/civitas/ai/mc/build/
+!src/regression/java/com/civitas/ai/mc/build/**
 .gradle-home/
 .gradle/
 

@@ -65,6 +65,17 @@ public final class McSettleSession {
                 itemId, count, "settle transfer"));
     }
 
+    public TransactionResult debit(boolean newAiEnabled, boolean ownerFree, ClaimToken token,
+                                  String operationId, String itemId, int count) {
+        if (!McSettleGate.allows(newAiEnabled, ownerFree)) {
+            return refused(operationId, token, "LEGACY or foreign owner; no debit");
+        }
+        return service.execute(new SettlementIntent.Debit(
+                operationId, token,
+                com.civitas.ai.settle.PortRef.backpack(token.citizenId()),
+                "build", itemId, count, "build place"));
+    }
+
     public TransactionResult deposit(boolean newAiEnabled, boolean ownerFree, ClaimToken token,
                                     String operationId, String obligationId, String containerId) {
         return depositTo(newAiEnabled, ownerFree, token, operationId, obligationId,
