@@ -125,6 +125,11 @@ public final class MaterialGatherer {
             list.add(new Ingredient("minecraft:oak_planks", 2));
             return list;
         }
+        if (need.equals("ladder")) {
+            // Vanilla ladder: 7 sticks.
+            list.add(new Ingredient(sticks, 7));
+            return list;
+        }
         if (need.equals("crafting_table")) {
             list.add(new Ingredient(planks, 4));
             return list;
@@ -670,6 +675,17 @@ public final class MaterialGatherer {
                 return false;
             }
             return bag.take(plankId, 2) && bag.put(new ItemStack(Items.STICK, 4));
+        }
+        if (need.equals("ladder")) {
+            while (bag.countItem("minecraft:stick") < 7) {
+                if (!craft(bag, "minecraft:stick")) {
+                    break;
+                }
+            }
+            if (bag.countItem("minecraft:stick") < 7) {
+                return false;
+            }
+            return bag.take("minecraft:stick", 7) && bag.put(new ItemStack(Items.LADDER, 3));
         }
         if (need.endsWith("_fence")) {
             return craftWithSticks(bag, planks, neededItemId, 4, 2, 3);

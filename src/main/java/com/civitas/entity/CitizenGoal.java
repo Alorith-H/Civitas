@@ -129,7 +129,7 @@ public final class CitizenGoal extends Goal {
    private UUID pickupDropId;
    private UUID failedDropId;
    private long failedDropUntil;
-   private int scaffoldCount;
+   int scaffoldCount;
    private int scoutTries;
    private String scoutItem;
    private int searchRadius;
@@ -824,8 +824,13 @@ public final class CitizenGoal extends Goal {
             String var10001 = next.itemId();
             this.debugLast = "go:" + var10001 + "@" + next.pos().toShortString();
             BlockPos stand = this.findReachStand(level, next.pos(), true);
-            if (stand == null && this.prepareHighAccess(level, site, next.pos())) {
+            if (stand == null) {
+               boolean climbing = this.prepareHighAccess(level, site, next.pos());
                stand = this.findReachStand(level, next.pos(), true);
+               if (stand == null && climbing) {
+                  // Crafting/fetching ladders or still stacking climb aids.
+                  return true;
+               }
             }
             if (stand == null) {
                var10001 = next.itemId();
@@ -3946,9 +3951,16 @@ public final class CitizenGoal extends Goal {
    private boolean canStand(ServerLevel level, BlockPos pos) {
       if (!level.isLoaded(pos)) {
          return false;
-      } else {
-         return bodyPassable(level.getBlockState(pos)) && bodyPassable(level.getBlockState(pos.above())) && walkableFloor(level.getBlockState(pos.below()));
       }
+      BlockState feet = level.getBlockState(pos);
+      BlockState head = level.getBlockState(pos.above());
+      BlockState below = level.getBlockState(pos.below());
+      // Climb aids are valid footing even though they are not full cubes.
+      if (feet.is(Blocks.LADDER) || feet.is(Blocks.SCAFFOLDING)
+            || below.is(Blocks.LADDER) || below.is(Blocks.SCAFFOLDING)) {
+         return bodyPassable(feet) && bodyPassable(head);
+      }
+      return bodyPassable(feet) && bodyPassable(head) && walkableFloor(below);
    }
 
    private static boolean bodyPassable(BlockState state) {
@@ -4634,12 +4646,14 @@ public final class CitizenGoal extends Goal {
       }
    }
 
-   private String takeScaffoldFill(ServerLevel level) {
-      if (this.citizen.countItem("minecraft:dirt") > 0) {
-         return "minecraft:dirt";
-      }
-      if (this.citizen.countItem("minecraft:cobblestone") > 0) {
-         return "minecraft:cobblestone";
+   private static final List<String> CLIMB_PRIORITY = List.of(
+         "minecraft:ladder", "minecraft:scaffolding", "minecraft:dirt", "minecraft:cobblestone");
+
+   private String takeClimbMaterial(ServerLevel level) {
+      for (String id : CLIMB_PRIORITY) {
+         if (this.citizen.countItem(id) > 0) {
+            return id;
+         }
       }
       if (this.targetBuilding == null || !this.targetBuilding.hasSiteChest) {
          return null;
@@ -4648,11 +4662,12 @@ public final class CitizenGoal extends Goal {
       if (chest == null || !CitizenBlocks.inReach(this.citizen, chest)) {
          return null;
       }
-      for (String id : List.of("minecraft:dirt", "minecraft:cobblestone")) {
+      for (String id : CLIMB_PRIORITY) {
          if (TownStorage.countSite(level, this.targetBuilding, id) <= 0) {
             continue;
          }
-         ItemStack pulled = TownStorage.extract(TownStorage.containersFor(level, this.targetBuilding), id, 1);
+         ItemStack pulled = TownStorage.extract(TownStorage.containersFor(level, this.targetBuilding), id, Math.min(8,
+               TownStorage.countSite(level, this.targetBuilding, id)));
          if (pulled.isEmpty()) {
             continue;
          }
@@ -4663,7 +4678,38 @@ public final class CitizenGoal extends Goal {
       return null;
    }
 
-   /** Place up to a few pads so a high wall cell gains a same-course ledge or climb. */
+   /** Craft or fetch climb gear when a high cell has no stand. */
+   private boolean ensureClimbGear(ServerLevel level, Town town, BuildingInstance site) {
+      if (this.citizen.countItem("minecraft:ladder") > 0 || this.citizen.countItem("minecraft:scaffolding") > 0) {
+         return false;
+      }
+      if (site != null && this.pullFromSiteChest(level, town, site, "minecraft:ladder", 8)) {
+         this.debugLast = "climb-pull:ladder";
+         return true;
+      }
+      if (site != null && this.pullFromSiteChest(level, town, site, "minecraft:scaffolding", 8)) {
+         this.debugLast = "climb-pull:scaffolding";
+         return true;
+      }
+      // Walk to a crafting table / make sticks→ladders via the normal supply path.
+      if (this.startSupply(level, town, "minecraft:ladder", site)) {
+         this.debugLast = "climb-supply:ladder";
+         return true;
+      }
+      int crafted = MaterialGatherer.advanceInventorySteps(this.citizen, "minecraft:ladder");
+      if (crafted > 0) {
+         this.citizen.setActivity("合成梯子");
+         this.decisionCooldown = 8;
+         this.debugLast = "climb-craft:ladder";
+         return true;
+      }
+      return false;
+   }
+
+   /**
+    * Place ladders / scaffolding (dirt pads only as fallback) so a high wall cell
+    * becomes reachable. Also true while crafting/fetching climb gear.
+    */
    boolean prepareHighAccess(ServerLevel level, BuildingInstance site, BlockPos goal) {
       if (goal == null || site == null) {
          return false;
@@ -4673,29 +4719,139 @@ public final class CitizenGoal extends Goal {
       if (goal.getY() < feet.getY() + 2) {
          return false;
       }
-      for (int i = 0; i < 3; i++) {
+      Town town = this.citizen.town();
+      if (this.takeClimbMaterial(level) == null && this.ensureClimbGear(level, town, site)) {
+         return true;
+      }
+      boolean placed = false;
+      for (int i = 0; i < 8; i++) {
          if (!this.tryScaffold(level, goal)) {
             break;
          }
+         placed = true;
          if (this.findReachStand(level, goal, true) != null) {
-            this.debugLast = "scaffold-stand:" + goal.toShortString();
+            this.debugLast = "climb-stand:" + goal.toShortString();
             return true;
          }
       }
-      return this.findReachStand(level, goal, true) != null;
+      return placed || this.findReachStand(level, goal, true) != null;
    }
 
    private boolean tryScaffold(ServerLevel level, BlockPos goal) {
-      if (this.scaffoldCount >= 3 || goal == null) {
+      if (goal == null) {
          return false;
       }
-      String fill = this.takeScaffoldFill(level);
+      String fill = this.takeClimbMaterial(level);
       if (fill == null) {
          return false;
       }
+      boolean climbAid = "minecraft:ladder".equals(fill) || "minecraft:scaffolding".equals(fill);
+      int limit = climbAid ? 8 : 3;
+      if (this.scaffoldCount >= limit) {
+         return false;
+      }
+      if ("minecraft:ladder".equals(fill)) {
+         if (this.placeLadderToward(level, goal)) {
+            return true;
+         }
+         // No attachable wall face yet: fall back without wasting the climb budget.
+         if (this.citizen.countItem("minecraft:scaffolding") > 0) {
+            return this.placeScaffoldingToward(level, goal);
+         }
+         if (this.citizen.countItem("minecraft:dirt") > 0) {
+            return this.placePadToward(level, goal, "minecraft:dirt");
+         }
+         if (this.citizen.countItem("minecraft:cobblestone") > 0) {
+            return this.placePadToward(level, goal, "minecraft:cobblestone");
+         }
+         return false;
+      }
+      if ("minecraft:scaffolding".equals(fill)) {
+         return this.placeScaffoldingToward(level, goal);
+      }
+      return this.placePadToward(level, goal, fill);
+   }
+
+   private boolean placeLadderToward(ServerLevel level, BlockPos goal) {
+      BlockPos feet = this.citizen.blockPosition();
+      // Climb column on the worker's side of the target cell.
+      double dx = this.citizen.getX() - (goal.getX() + 0.5);
+      double dz = this.citizen.getZ() - (goal.getZ() + 0.5);
+      Direction out = Direction.getNearest((float) dx, 0.0F, (float) dz);
+      if (out.getAxis() == Direction.Axis.Y) {
+         out = Direction.NORTH;
+      }
+      List<Direction> sides = new ArrayList<>();
+      sides.add(out);
+      for (Direction dir : Direction.Plane.HORIZONTAL) {
+         if (dir != out) {
+            sides.add(dir);
+         }
+      }
+      for (Direction face : sides) {
+         BlockPos column = goal.relative(face);
+         for (int y = feet.getY(); y < goal.getY(); y++) {
+            BlockPos at = new BlockPos(column.getX(), y, column.getZ());
+            BlockState cur = level.getBlockState(at);
+            if (cur.is(Blocks.LADDER) || cur.is(Blocks.SCAFFOLDING)) {
+               continue;
+            }
+            if (!cur.isAir() && !cur.canBeReplaced()) {
+               break;
+            }
+            BlockPos behind = at.relative(face.getOpposite());
+            if (!level.getBlockState(behind).isFaceSturdy(level, behind, face)) {
+               continue;
+            }
+            if (!CitizenBlocks.inReach(this.citizen, at)) {
+               return false;
+            }
+            BlockState ladder = Blocks.LADDER.defaultBlockState()
+                  .setValue(LadderBlock.FACING, face)
+                  .setValue(LadderBlock.WATERLOGGED, false);
+            return this.placeClimbBlock(level, at, "minecraft:ladder", ladder, "架梯子登高");
+         }
+      }
+      return false;
+   }
+
+   private boolean placeScaffoldingToward(ServerLevel level, BlockPos goal) {
+      BlockPos feet = this.citizen.blockPosition();
+      double dx = this.citizen.getX() - (goal.getX() + 0.5);
+      double dz = this.citizen.getZ() - (goal.getZ() + 0.5);
+      Direction out = Direction.getNearest((float) dx, 0.0F, (float) dz);
+      if (out.getAxis() == Direction.Axis.Y) {
+         out = Direction.NORTH;
+      }
+      BlockPos column = goal.relative(out);
+      for (int y = feet.getY(); y < goal.getY(); y++) {
+         BlockPos at = new BlockPos(column.getX(), y, column.getZ());
+         BlockState cur = level.getBlockState(at);
+         if (cur.is(Blocks.SCAFFOLDING) || cur.is(Blocks.LADDER)) {
+            continue;
+         }
+         if (!cur.isAir() && !cur.canBeReplaced()) {
+            break;
+         }
+         BlockState below = level.getBlockState(at.below());
+         if (y > feet.getY() && !below.is(Blocks.SCAFFOLDING) && !walkableFloor(below) && !below.is(Blocks.LADDER)) {
+            at = new BlockPos(column.getX(), feet.getY(), column.getZ());
+            if (!level.getBlockState(at).isAir() && !level.getBlockState(at).canBeReplaced()) {
+               return false;
+            }
+         }
+         if (!CitizenBlocks.inReach(this.citizen, at)) {
+            return false;
+         }
+         return this.placeClimbBlock(level, at, "minecraft:scaffolding",
+               Blocks.SCAFFOLDING.defaultBlockState(), "搭脚手架登高");
+      }
+      return false;
+   }
+
+   private boolean placePadToward(ServerLevel level, BlockPos goal, String fill) {
       BlockPos feet = this.citizen.blockPosition();
       BlockPos placeAt = null;
-      // High wall: build a ledge beside the target one course below, then climb.
       if (goal.getY() >= feet.getY() + 2) {
          for (Direction dir : Direction.Plane.HORIZONTAL) {
             BlockPos ledge = goal.relative(dir);
@@ -4732,6 +4888,15 @@ public final class CitizenGoal extends Goal {
          BlockPos step = feet.relative(facing);
          placeAt = level.getBlockState(step.below()).isAir() ? step.below() : step;
       }
+      BlockState state = "minecraft:cobblestone".equals(fill)
+            ? Blocks.COBBLESTONE.defaultBlockState() : Blocks.DIRT.defaultBlockState();
+      return this.placeClimbBlock(level, placeAt, fill, state, "垫一块再靠近");
+   }
+
+   private boolean placeClimbBlock(ServerLevel level, BlockPos placeAt, String fill, BlockState state, String activity) {
+      if (placeAt == null) {
+         return false;
+      }
       if (!level.getBlockState(placeAt).isAir() && !level.getBlockState(placeAt).canBeReplaced()) {
          return false;
       }
@@ -4744,7 +4909,6 @@ public final class CitizenGoal extends Goal {
       }
       ItemStack previous = this.citizen.getMainHandItem();
       this.citizen.setMainHandItem(block);
-      BlockState state = "minecraft:cobblestone".equals(fill) ? Blocks.COBBLESTONE.defaultBlockState() : Blocks.DIRT.defaultBlockState();
       boolean placed = CitizenBlocks.place(level, this.citizen, placeAt, state);
       this.citizen.setMainHandItem(previous);
       if (!placed) {
@@ -4752,7 +4916,7 @@ public final class CitizenGoal extends Goal {
          return false;
       }
       ++this.scaffoldCount;
-      this.citizen.setActivity("垫一块再靠近");
+      this.citizen.setActivity(activity);
       return true;
    }
 

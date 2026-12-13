@@ -277,6 +277,8 @@ public final class ConstructionSmoke {
         note("site entrance + walls bottom-up PASS");
         com.civitas.city.WallRetrySmoke.run(level);
         note("wall retry reopen PASS");
+        com.civitas.entity.ClimbAidSmoke.run(level, town.id, origin.offset(-14, 0, 16));
+        note("ladder climb aid PASS");
         checkStationSearch(level);
         checkPlanter(level);
         com.civitas.entity.CraftRoomSmoke.run(level, site, a, box, chest);
