@@ -270,6 +270,17 @@ tasks.register('logicCore', JavaExec) {
 }
 tasks.named('check') { dependsOn 'logicCore' }
 
+tasks.register('navClimb', JavaExec) {
+    group = 'verification'
+    description = 'Run the pure-logic navigation, arrival and climbing prototype tests.'
+    dependsOn tasks.named('logicClasses')
+    classpath = sourceSets.logic.runtimeClasspath
+    mainClass = 'com.civitas.ai.nav.NavClimbPrototypeTests'
+    workingDir = layout.buildDirectory.get().asFile
+    enableAssertions = true
+}
+tasks.named('check') { dependsOn 'navClimb' }
+
 tasks.register('verifyReleaseJar') {
     def release = tasks.named('jar').flatMap { it.archiveFile }
     inputs.file(release)
