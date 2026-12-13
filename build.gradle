@@ -321,6 +321,17 @@ tasks.register('constructionProto', JavaExec) {
 }
 tasks.named('check') { dependsOn 'constructionProto' }
 
+tasks.register('needActivity', JavaExec) {
+    group = 'verification'
+    description = 'Run the pure-logic need activity stack and player participation tests (default LEGACY).'
+    dependsOn tasks.named('logicClasses')
+    classpath = sourceSets.logic.runtimeClasspath
+    mainClass = 'com.civitas.ai.need.NeedActivityPrototypeTests'
+    workingDir = layout.buildDirectory.get().asFile
+    enableAssertions = true
+}
+tasks.named('check') { dependsOn 'needActivity' }
+
 tasks.register('verifyReleaseJar') {
     def release = tasks.named('jar').flatMap { it.archiveFile }
     inputs.file(release)
