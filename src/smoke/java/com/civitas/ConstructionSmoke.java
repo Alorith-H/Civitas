@@ -273,6 +273,8 @@ public final class ConstructionSmoke {
         note("fence edge PASS");
         com.civitas.entity.BuildReachSmoke.run(level, town.id, origin.offset(-11, 0, 4));
         note("upper wall reach PASS");
+        com.civitas.entity.SiteEntranceSmoke.run(level, town.id, origin.offset(-11, 0, 12));
+        note("site entrance + walls bottom-up PASS");
         checkStationSearch(level);
         checkPlanter(level);
         com.civitas.entity.CraftRoomSmoke.run(level, site, a, box, chest);

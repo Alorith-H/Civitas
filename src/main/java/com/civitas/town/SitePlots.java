@@ -143,6 +143,12 @@ public final class SitePlots {
         };
     }
 
+    /** One step outside the perimeter exit, used as a site-entry waypoint. */
+    public static BlockPos outsideEntrance(BuildingInstance building) {
+        BlockPos gap = perimeterEntrance(building);
+        return gap.relative(TownStructures.doorFacing(building.facing));
+    }
+
     /** Doorstep anchor for the chest and workstations, independent of the perimeter. */
     public static BlockPos gapCell(BuildingInstance building) {
         int[] size = building.footprint();

@@ -2067,7 +2067,55 @@ public final class CitizenGoal extends Goal {
       }
    }
 
+   /** Smoke helper: pretend the worker is walking a build stand inside {@code site}. */
+   void forceBuildTravel(BuildingInstance site, BlockPos stand) {
+      this.targetBuilding = site;
+      this.target = stand;
+      this.state = State.MOVING_BUILD_STEP;
+      this.buildTarget = null;
+   }
+
+   /**
+    * When a builder is outside the plot margin and the stand (or cell) is inside,
+    * walk to the perimeter exit first so straight chords do not skate along the fence.
+    */
+   BlockPos siteEntranceWaypoint(ServerLevel level, BlockPos goal) {
+      if (this.state != State.MOVING_BUILD_STEP && this.state != State.MOVING_BUILD_FETCH
+            && this.state != State.MOVING_SITE_PULL) {
+         return null;
+      }
+      BuildingInstance site = this.targetBuilding;
+      if (site == null || site.type() == null || goal == null) {
+         return null;
+      }
+      BlockPos feet = this.citizen.blockPosition();
+      if (SitePlots.marginContains(site, feet.getX(), feet.getZ())) {
+         return null;
+      }
+      boolean goalInside = SitePlots.marginContains(site, goal.getX(), goal.getZ());
+      if (!goalInside && this.buildTarget != null) {
+         BlockPos cell = this.buildTarget.pos();
+         goalInside = SitePlots.marginContains(site, cell.getX(), cell.getZ());
+      }
+      if (!goalInside) {
+         return null;
+      }
+      BlockPos outside = SitePlots.outsideEntrance(site);
+      int y = TownStructures.surfaceY(level, outside.getX(), outside.getZ());
+      BlockPos gate = new BlockPos(outside.getX(), y, outside.getZ());
+      if (Math.abs(feet.getX() - gate.getX()) <= 2 && Math.abs(feet.getZ() - gate.getZ()) <= 2) {
+         return null;
+      }
+      BlockPos stand = this.findStand(level, gate, 2, -2, false);
+      return stand == null ? gate : stand;
+   }
+
    private BlockPos approachPoint(ServerLevel level, BlockPos goal) {
+      BlockPos viaGate = this.siteEntranceWaypoint(level, goal);
+      if (viaGate != null) {
+         goal = viaGate;
+         this.debugLast = "gate:" + viaGate.toShortString();
+      }
       double dx = (double)goal.getX() + (double)0.5F - this.citizen.getX();
       double dz = (double)goal.getZ() + (double)0.5F - this.citizen.getZ();
       double dist = Math.sqrt(dx * dx + dz * dz);
@@ -2095,6 +2143,30 @@ public final class CitizenGoal extends Goal {
       } else {
          if (this.state == State.MOVING_BUILD_STEP && this.travelTicks % 10 == 0
                && !this.checkBuildTarget(level, town)) return;
+         // Once close enough for exact routing, drop a geometric long-haul stand
+         // that the navigator cannot actually finish on.
+         if (this.state == State.MOVING_BUILD_STEP && this.buildTarget != null && this.travelTicks % 40 == 0
+               && this.citizen.blockPosition().distSqr(this.buildTarget.pos()) <= 24 * 24) {
+            boolean standOk = false;
+            if (this.target != null) {
+               if (this.target.equals(this.citizen.blockPosition())) {
+                  standOk = CitizenBlocks.inReach(this.citizen, this.buildTarget.pos());
+               } else {
+                  Path toStand = this.citizen.getNavigation().createPath(this.target, 0);
+                  standOk = toStand != null && toStand.getEndNode() != null
+                        && toStand.getEndNode().asBlockPos().equals(this.target);
+               }
+            }
+            if (!standOk) {
+               BlockPos better = this.findReachStand(level, this.buildTarget.pos(), true);
+               if (better != null && !better.equals(this.target)) {
+                  this.target = better;
+                  this.progress.reset();
+                  this.repath(level);
+                  return;
+               }
+            }
+         }
          boolean fetching = this.state == CitizenGoal.State.MOVING_BUILD_FETCH;
          if (fetching) {
             if (this.fetchSource == null || !this.fetchSource.matches(TownStorage.containerAt(level, this.fetchSource.pos()))) {
@@ -4492,15 +4564,10 @@ public final class CitizenGoal extends Goal {
       }
 
       candidates.sort(Comparator.<BlockPos>comparingInt((posx) -> posx.getY() > block.getY() ? 1 : 0).thenComparingInt((posx) -> Math.abs(posx.getY() - block.getY())).thenComparingDouble((posx) -> this.citizen.distanceToSqr((double)posx.getX() + (double)0.5F, (double)posx.getY(), (double)posx.getZ() + (double)0.5F)));
-      // A builder carrying the block can approach in stages. The destination still
-      // needs a valid standing position with sight of the cell, and placement
-      // still checks actual reach. Keep short-range and source checks strict.
-      if (allowLongHaul && !candidates.isEmpty() && this.citizen.blockPosition().distSqr(block) > 24 * 24) {
-         return candidates.getFirst();
-      }
+      // Always prove a route onto the stand. Long hauls still approach in stages via
+      // approachPoint, but the chosen stand must be pathable from here.
       if (exact) {
-         // Do not spend the entire path budget testing the tops of walls.
-         // A nearby stand at foot level is preferable if it has a clear view.
+         // Prefer stands nearer the worker so path checks stay cheap.
          candidates.sort(Comparator.comparingDouble(pos -> pos.distSqr(this.citizen.blockPosition())));
       }
       int checks = 0;
@@ -4526,6 +4593,12 @@ public final class CitizenGoal extends Goal {
          }
       }
 
+      // Far from the cell with no proven route: keep a geometric stand so the
+      // builder can still stage toward the site; reselect once within 24 blocks.
+      if (allowLongHaul && !candidates.isEmpty() && this.citizen.blockPosition().distSqr(block) > 24 * 24) {
+         return candidates.getFirst();
+      }
+
       return null;
    }
 
@@ -4547,44 +4620,87 @@ public final class CitizenGoal extends Goal {
       }
    }
 
-   private boolean tryScaffold(ServerLevel level, BlockPos goal) {
-      if (this.scaffoldCount < 3 && goal != null) {
-         String fill = this.citizen.countItem("minecraft:dirt") > 0 ? "minecraft:dirt" : (this.citizen.countItem("minecraft:cobblestone") > 0 ? "minecraft:cobblestone" : null);
-         if (fill == null) {
-            return false;
-         } else {
-            Direction facing = Direction.getNearest((float)((double)goal.getX() + (double)0.5F - this.citizen.getX()), 0.0F, (float)((double)goal.getZ() + (double)0.5F - this.citizen.getZ()));
-            BlockPos step = this.citizen.blockPosition().relative(facing);
-            BlockPos placeAt = level.getBlockState(step.below()).isAir() ? step.below() : step;
-            if (!level.getBlockState(placeAt).isAir() && !level.getBlockState(placeAt).canBeReplaced()) {
-               return false;
-            } else if (!CitizenBlocks.inReach(this.citizen, placeAt)) {
-               return false;
-            } else {
-               ItemStack block = this.citizen.removeItem(fill, 1);
-               if (block.isEmpty()) {
-                  return false;
-               } else {
-                  ItemStack previous = this.citizen.getMainHandItem();
-                  this.citizen.setMainHandItem(block);
-                  BlockState state = "minecraft:cobblestone".equals(fill) ? Blocks.COBBLESTONE.defaultBlockState() : Blocks.DIRT.defaultBlockState();
-                  boolean placed = CitizenBlocks.place(level, this.citizen, placeAt, state);
-                  this.citizen.setMainHandItem(previous);
-                  if (!placed) {
-                     this.storeOrDrop(level, block);
-                     return false;
-                  } else {
-                     ++this.scaffoldCount;
-
-                     this.citizen.setActivity("垫一块再靠近");
-                     return true;
-                  }
-               }
-            }
+   private String takeScaffoldFill(ServerLevel level) {
+      if (this.citizen.countItem("minecraft:dirt") > 0) {
+         return "minecraft:dirt";
+      }
+      if (this.citizen.countItem("minecraft:cobblestone") > 0) {
+         return "minecraft:cobblestone";
+      }
+      if (this.targetBuilding == null || !this.targetBuilding.hasSiteChest) {
+         return null;
+      }
+      BlockPos chest = siteChestPos(this.targetBuilding);
+      if (chest == null || !CitizenBlocks.inReach(this.citizen, chest)) {
+         return null;
+      }
+      for (String id : List.of("minecraft:dirt", "minecraft:cobblestone")) {
+         if (TownStorage.countSite(level, this.targetBuilding, id) <= 0) {
+            continue;
          }
-      } else {
+         ItemStack pulled = TownStorage.extract(TownStorage.containersFor(level, this.targetBuilding), id, 1);
+         if (pulled.isEmpty()) {
+            continue;
+         }
+         this.storeOrDrop(level, pulled);
+         TownManager.markDirty(level);
+         return id;
+      }
+      return null;
+   }
+
+   private boolean tryScaffold(ServerLevel level, BlockPos goal) {
+      if (this.scaffoldCount >= 3 || goal == null) {
          return false;
       }
+      String fill = this.takeScaffoldFill(level);
+      if (fill == null) {
+         return false;
+      }
+      BlockPos feet = this.citizen.blockPosition();
+      BlockPos placeAt = null;
+      // High wall: pad under the target column at foot height, or stack one block up.
+      if (goal.getY() >= feet.getY() + 2) {
+         BlockPos underColumn = new BlockPos(goal.getX(), feet.getY(), goal.getZ());
+         if ((level.getBlockState(underColumn).isAir() || level.getBlockState(underColumn).canBeReplaced())
+               && CitizenBlocks.inReach(this.citizen, underColumn)
+               && this.canStand(level, underColumn.above())) {
+            placeAt = underColumn;
+         } else {
+            BlockPos up = feet.above();
+            if ((level.getBlockState(up).isAir() || level.getBlockState(up).canBeReplaced())
+                  && CitizenBlocks.inReach(this.citizen, up)) {
+               placeAt = up;
+            }
+         }
+      }
+      if (placeAt == null) {
+         Direction facing = Direction.getNearest((float)((double)goal.getX() + (double)0.5F - this.citizen.getX()), 0.0F, (float)((double)goal.getZ() + (double)0.5F - this.citizen.getZ()));
+         BlockPos step = feet.relative(facing);
+         placeAt = level.getBlockState(step.below()).isAir() ? step.below() : step;
+      }
+      if (!level.getBlockState(placeAt).isAir() && !level.getBlockState(placeAt).canBeReplaced()) {
+         return false;
+      }
+      if (!CitizenBlocks.inReach(this.citizen, placeAt)) {
+         return false;
+      }
+      ItemStack block = this.citizen.removeItem(fill, 1);
+      if (block.isEmpty()) {
+         return false;
+      }
+      ItemStack previous = this.citizen.getMainHandItem();
+      this.citizen.setMainHandItem(block);
+      BlockState state = "minecraft:cobblestone".equals(fill) ? Blocks.COBBLESTONE.defaultBlockState() : Blocks.DIRT.defaultBlockState();
+      boolean placed = CitizenBlocks.place(level, this.citizen, placeAt, state);
+      this.citizen.setMainHandItem(previous);
+      if (!placed) {
+         this.storeOrDrop(level, block);
+         return false;
+      }
+      ++this.scaffoldCount;
+      this.citizen.setActivity("垫一块再靠近");
+      return true;
    }
 
    private boolean scanOutward(ServerLevel level, Town town) {
