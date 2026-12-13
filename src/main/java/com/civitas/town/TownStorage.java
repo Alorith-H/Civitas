@@ -160,7 +160,19 @@ public final class TownStorage {
     }
 
     public static List<Container> containersFor(ServerLevel level, BuildingInstance building) {
-        return building == null ? List.of() : containersOf(level, building);
+        if (building == null) {
+            return List.of();
+        }
+        List<Container> result = new ArrayList<>(containersOf(level, building));
+        // Unfinished plots keep the site chest (and overflow neighbors) outside the footprint.
+        if (building.hasSiteChest) {
+            for (Container chest : siteContainers(level, building)) {
+                if (!result.contains(chest)) {
+                    result.add(chest);
+                }
+            }
+        }
+        return result;
     }
 
     /** Create the real chests for a building. Existing containers are never replaced. */
@@ -302,17 +314,39 @@ public final class TownStorage {
         return null;
     }
 
+    /**
+     * Site chest plus horizontally adjacent overflow chests placed when the primary is full.
+     * Primary stays the remembered site chest; neighbors are discovered by adjacency.
+     */
+    public static List<Container> siteContainers(ServerLevel level, BuildingInstance building) {
+        List<Container> result = new ArrayList<>();
+        Container primary = siteContainer(level, building);
+        if (primary == null) {
+            return result;
+        }
+        result.add(primary);
+        BlockPos pos = new BlockPos(building.siteChestX, building.siteChestY, building.siteChestZ);
+        for (net.minecraft.core.Direction dir : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+            BlockPos neighbor = pos.relative(dir);
+            if (!level.isLoaded(neighbor)) {
+                continue;
+            }
+            BlockEntity blockEntity = level.getBlockEntity(neighbor);
+            if (blockEntity instanceof Container container && !result.contains(container)) {
+                result.add(container);
+            }
+        }
+        return result;
+    }
+
     public static int countSite(ServerLevel level, BuildingInstance building, String itemId) {
-        Container container = siteContainer(level, building);
-        return container == null ? 0 : count(java.util.List.of(container), itemId);
+        List<Container> containers = siteContainers(level, building);
+        return containers.isEmpty() ? 0 : count(containers, itemId);
     }
 
     public static java.util.List<Container> siteAndWarehouse(ServerLevel level, Town town, BuildingInstance site) {
         java.util.List<Container> result = new java.util.ArrayList<>();
-        Container chest = siteContainer(level, site);
-        if (chest != null) {
-            result.add(chest);
-        }
+        result.addAll(siteContainers(level, site));
         result.addAll(warehouseContainers(level, town));
         return result;
     }

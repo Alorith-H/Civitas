@@ -2,7 +2,7 @@
   "name": "仓库",
   "description": "长条谷仓：中轴走道、两侧成排箱子和木桶、东北办公室、南侧装卸月台。",
   "category": "logistics",
-  "priority": 80,
+  "priority": 90,
   "max_level": 4,
   "level": 1,
   "size": [

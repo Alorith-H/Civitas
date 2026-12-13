@@ -63,5 +63,44 @@ public final class ClimbAidSmoke {
                 || crafter.countItem("minecraft:ladder") < 1) {
             throw new AssertionError("ladder must craft from sticks/planks");
         }
+
+        // Dirt pads must be recorded and dug away after use.
+        BlockPos padBase = origin.west(4);
+        level.setBlockAndUpdate(padBase.below(), Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(padBase, Blocks.AIR.defaultBlockState());
+        var cleaner = CitizenEntity.create(level, townId, "PadClean", 0, "civitas:builder", null);
+        cleaner.moveTo(padBase.getX() + 0.5, padBase.getY(), padBase.getZ() + 0.5, 0, 0);
+        cleaner.addItem(new ItemStack(Items.DIRT, 4));
+        cleaner.civitasGoal.scaffoldCount = 0;
+        cleaner.civitasGoal.climbPads.clear();
+        BlockPos highPad = padBase.above(3);
+        level.setBlockAndUpdate(highPad, Blocks.OAK_PLANKS.defaultBlockState());
+        if (!cleaner.civitasGoal.prepareHighAccess(level, site, highPad)) {
+            throw new AssertionError("dirt pad prepareHighAccess should place a pad");
+        }
+        if (cleaner.civitasGoal.climbPads.isEmpty()) {
+            throw new AssertionError("dirt pads must be tracked for cleanup");
+        }
+        // Step off any pad underfoot, then dig.
+        cleaner.moveTo(padBase.east().getX() + 0.5, padBase.getY(), padBase.east().getZ() + 0.5, 0, 0);
+        level.setBlockAndUpdate(padBase.east().below(), Blocks.STONE.defaultBlockState());
+        boolean cleaned = false;
+        for (int i = 0; i < 8; i++) {
+            if (cleaner.civitasGoal.cleanupClimbPads(level)) {
+                cleaned = true;
+            }
+            if (cleaner.civitasGoal.climbPads.isEmpty()) {
+                break;
+            }
+        }
+        if (!cleaned && !cleaner.civitasGoal.climbPads.isEmpty()) {
+            throw new AssertionError("cleanupClimbPads must dig temporary dirt pads");
+        }
+        for (BlockPos left : cleaner.civitasGoal.climbPads) {
+            var leftState = level.getBlockState(left);
+            if (leftState.is(Blocks.DIRT) || leftState.is(Blocks.COBBLESTONE)) {
+                throw new AssertionError("dirt/cobble climb pad left behind at " + left.toShortString());
+            }
+        }
     }
 }

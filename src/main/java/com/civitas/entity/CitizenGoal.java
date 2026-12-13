@@ -130,6 +130,8 @@ public final class CitizenGoal extends Goal {
    private UUID failedDropId;
    private long failedDropUntil;
    int scaffoldCount;
+   /** Temporary dirt/cobble/scaffold/ladder pads placed for climb access; dug after use. */
+   final List<BlockPos> climbPads = new ArrayList<>();
    private int scoutTries;
    private String scoutItem;
    private int searchRadius;
@@ -282,6 +284,9 @@ public final class CitizenGoal extends Goal {
    }
 
    private void chooseNext(ServerLevel level, Town town) {
+      if (!this.climbPads.isEmpty() && this.cleanupClimbPads(level)) {
+         return;
+      }
       if (!this.seekDrop(level)) {
          if (!this.escapeHole(level)) {
             if (this.citizen.hunger() >= 45 || !this.tryEat(level, town)) {
@@ -1036,7 +1041,8 @@ public final class CitizenGoal extends Goal {
       if ("builder_hut".equals(kind)) {
          score += 1000;
       } else if ("warehouse".equals(kind)) {
-         score += 800;
+         // Prefer finishing storage before the builder hut so material overflow has a home.
+         score += 1100;
       } else if ("town_hall".equals(kind)) {
          score += 600;
          if (building.status != BuildingStatus.COMPLETE && building.status != BuildingStatus.ACTIVE) {
@@ -3032,8 +3038,8 @@ public final class CitizenGoal extends Goal {
       for (int i = 0; i < bag.getContainerSize(); i++) {
          if (bag.getItem(i).isEmpty()) return false;
       }
-      Container chest = TownStorage.siteContainer(level, site);
-      if (chest == null) return false;
+      List<Container> chests = TownStorage.siteContainers(level, site);
+      if (chests.isEmpty()) return false;
       var ingredients = MaterialGatherer.craftIngredients(product);
       BlockPos pos = siteChestPos(site);
       for (int i = 0; i < bag.getContainerSize(); i++) {
@@ -3041,7 +3047,14 @@ public final class CitizenGoal extends Goal {
          if (CitizenEntity.isReserved(stack) || this.keepOnPerson(stack)) continue;
          String id = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
          if (id.equals(product) || ingredients.stream().anyMatch(ing -> id.equals(ing.itemId()))) continue;
-         if (!TownStorage.fitsStack(chest, stack)) continue;
+         Container dest = null;
+         for (Container chest : chests) {
+            if (TownStorage.fitsStack(chest, stack)) {
+               dest = chest;
+               break;
+            }
+         }
+         if (dest == null) continue;
          if (!CitizenBlocks.inReach(this.citizen, pos)) {
             // A distant chest can be outside the navigation search radius.
             // repath() uses intermediate waypoints until the site is close enough.
@@ -3054,7 +3067,7 @@ public final class CitizenGoal extends Goal {
             this.citizen.setActivity("去工地箱腾出背包空间");
             return this.beginMove(level, stand, State.MOVING_SITE_PULL);
          }
-         int left = TownStorage.insertIntoInventory(chest, stack);
+         int left = TownStorage.insertIntoInventory(dest, stack);
          bag.removeItem(i, stack.getCount() - left);
          TownManager.markDirty(level);
          this.debugLast = "craft-room:" + id;
@@ -3062,7 +3075,81 @@ public final class CitizenGoal extends Goal {
          this.decisionCooldown = 4;
          return true;
       }
+      // Bag and every known site chest are full: place a temporary overflow chest beside them.
+      if (this.placeOverflowChest(level, site)) {
+         return true;
+      }
       return false;
+   }
+
+   /** Place an extra chest next to the site chest when bag + chest are both full. */
+   private boolean placeOverflowChest(ServerLevel level, BuildingInstance site) {
+      if (site == null || !site.hasSiteChest) {
+         return false;
+      }
+      BlockPos primary = siteChestPos(site);
+      if (primary == null) {
+         return false;
+      }
+      // Only place when a chest is already in hand/bag. Do not start a supply walk from
+      // makeInventoryRoom — callers treat "false" as "no room and no local fix".
+      if (this.citizen.countItem("minecraft:chest") <= 0) {
+         int crafted = MaterialGatherer.advanceInventorySteps(this.citizen, "minecraft:chest");
+         if (crafted > 0) {
+            this.citizen.setActivity("合成临时箱子");
+            this.decisionCooldown = 8;
+            this.debugLast = "overflow-craft";
+            return true;
+         }
+         return false;
+      }
+      BlockPos spot = null;
+      for (Direction dir : Direction.Plane.HORIZONTAL) {
+         BlockPos cand = primary.relative(dir);
+         BlockState there = level.getBlockState(cand);
+         BlockState below = level.getBlockState(cand.below());
+         if ((there.isAir() || there.canBeReplaced())
+               && !below.isAir() && below.isFaceSturdy(level, cand.below(), Direction.UP)) {
+            spot = cand;
+            break;
+         }
+      }
+      if (spot == null) {
+         spot = this.findPlaceSpot(level, primary);
+      }
+      if (spot == null) {
+         return false;
+      }
+      if (!CitizenBlocks.inReach(this.citizen, spot)) {
+         BlockPos stand = this.findReachStand(level, spot);
+         if (stand == null) {
+            return false;
+         }
+         this.targetBuilding = site;
+         this.targetBlock = spot;
+         this.blockAction = BlockAction.PLACE_CHEST;
+         this.citizen.setActivity("去放临时箱子");
+         return this.beginMove(level, stand, State.MOVING_BLOCK);
+      }
+      ItemStack shown = this.citizen.removeItem("minecraft:chest", 1);
+      if (shown.isEmpty()) {
+         return false;
+      }
+      this.citizen.setMainHandItem(shown);
+      Direction out = TownStructures.doorFacing(site.facing);
+      BlockState placing = Blocks.CHEST.defaultBlockState()
+            .setValue(ChestBlock.FACING, out.getOpposite())
+            .setValue(ChestBlock.TYPE, ChestType.SINGLE);
+      if (!CitizenBlocks.place(level, this.citizen, spot, placing)) {
+         this.citizen.addItem(shown);
+         return false;
+      }
+      // Keep the remembered primary chest; overflow is discovered via adjacency scan.
+      this.citizen.setActivity("放好了临时箱子");
+      this.debugLast = "overflow-chest:" + spot.toShortString();
+      TownManager.markDirty(level);
+      this.decisionCooldown = 4;
+      return true;
    }
 
    private boolean pullFromSiteChest(ServerLevel level, Town town, BuildingInstance site, String itemId, int count) {
@@ -3443,8 +3530,11 @@ public final class CitizenGoal extends Goal {
          BlockPos pos = this.targetBlock;
          BlockState there = level.getBlockState(pos);
          if (this.blockAction == CitizenGoal.BlockAction.PLACE_CHEST && there.is(Blocks.CHEST)) {
-            SitePlots.rememberChest(this.targetBuilding, pos);
-            this.citizen.setActivity("工地箱已就位");
+            boolean overflow = this.targetBuilding.hasSiteChest;
+            if (!overflow) {
+               SitePlots.rememberChest(this.targetBuilding, pos);
+            }
+            this.citizen.setActivity(overflow ? "临时箱子已就位" : "工地箱已就位");
             this.state = CitizenGoal.State.IDLE;
             this.decisionCooldown = 10;
             TownManager.markDirty(level);
@@ -3507,8 +3597,12 @@ public final class CitizenGoal extends Goal {
                         this.decisionCooldown = 15;
                      } else {
                         if (this.blockAction == CitizenGoal.BlockAction.PLACE_CHEST) {
-                           SitePlots.rememberChest(this.targetBuilding, pos);
-                           this.citizen.setActivity("放好了工地箱");
+                           if (!this.targetBuilding.hasSiteChest) {
+                              SitePlots.rememberChest(this.targetBuilding, pos);
+                              this.citizen.setActivity("放好了工地箱");
+                           } else {
+                              this.citizen.setActivity("放好了临时箱子");
+                           }
                         } else if (this.blockAction == CitizenGoal.BlockAction.PLACE_FURNACE) {
                            this.citizen.setActivity("放好了熔炉");
                         } else {
@@ -4468,7 +4562,11 @@ public final class CitizenGoal extends Goal {
          this.buildTarget = null;
          this.targetBuilding = null;
          this.state = CitizenGoal.State.IDLE;
-         this.decisionCooldown = 5;
+         // Prefer cleaning climb litter before claiming the next cell.
+         this.decisionCooldown = this.climbPads.isEmpty() ? 5 : 0;
+         if (!this.climbPads.isEmpty()) {
+            this.cleanupClimbPads(level);
+         }
       }
    }
 
@@ -4916,8 +5014,73 @@ public final class CitizenGoal extends Goal {
          return false;
       }
       ++this.scaffoldCount;
+      // Dirt/cobble pads and scaffolding are temporary; ladders too once the cell is placed.
+      if ("minecraft:dirt".equals(fill) || "minecraft:cobblestone".equals(fill)
+            || "minecraft:scaffolding".equals(fill) || "minecraft:ladder".equals(fill)) {
+         this.climbPads.add(placeAt.immutable());
+      }
       this.citizen.setActivity(activity);
       return true;
+   }
+
+   /**
+    * Dig temporary climb pads after the high cell is placed. One block per call so
+    * the worker can step off a pad before removing the one under their feet.
+    */
+   boolean cleanupClimbPads(ServerLevel level) {
+      if (this.climbPads.isEmpty()) {
+         return false;
+      }
+      BlockPos feet = this.citizen.blockPosition();
+      this.climbPads.sort((a, b) -> Integer.compare(b.getY(), a.getY()));
+      for (int i = 0; i < this.climbPads.size(); i++) {
+         BlockPos pad = this.climbPads.get(i);
+         BlockState state = level.getBlockState(pad);
+         boolean temp = state.is(Blocks.DIRT) || state.is(Blocks.GRASS_BLOCK)
+               || state.is(Blocks.COBBLESTONE) || state.is(Blocks.SCAFFOLDING)
+               || state.is(Blocks.LADDER);
+         if (!temp) {
+            this.climbPads.remove(i);
+            i--;
+            continue;
+         }
+         // Never dig the block we are standing on or immediately below.
+         if (pad.equals(feet) || pad.equals(feet.below())) {
+            continue;
+         }
+         if (!CitizenBlocks.inReach(this.citizen, pad)) {
+            BlockPos stand = this.findReachStand(level, pad);
+            if (stand == null) {
+               continue;
+            }
+            this.targetBlock = pad;
+            this.blockAction = null;
+            this.citizen.setActivity("去拆临时垫块");
+            this.debugLast = "climb-clean-walk:" + pad.toShortString();
+            return this.beginMove(level, stand, State.MOVING_BLOCK);
+         }
+         level.destroyBlock(pad, true, this.citizen);
+         this.climbPads.remove(i);
+         this.scaffoldCount = Math.max(0, this.scaffoldCount - 1);
+         this.citizen.setActivity("拆掉临时垫块");
+         this.debugLast = "climb-clean:" + pad.toShortString();
+         this.decisionCooldown = 4;
+         this.state = State.IDLE;
+         return true;
+      }
+      // Only pads underfoot remain: step aside then retry next tick.
+      if (!this.climbPads.isEmpty()) {
+         for (Direction dir : Direction.Plane.HORIZONTAL) {
+            BlockPos side = feet.relative(dir);
+            if (this.canStand(level, side)) {
+               this.blockAction = null;
+               this.citizen.setActivity("让开垫块再拆");
+               this.debugLast = "climb-clean-sidestep";
+               return this.beginMove(level, side, State.MOVING_BLOCK);
+            }
+         }
+      }
+      return false;
    }
 
    private boolean scanOutward(ServerLevel level, Town town) {

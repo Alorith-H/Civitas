@@ -38,7 +38,8 @@ public final class CityPlanner {
 
     private static BuildingType nextByEra(ServerLevel level, Town town, Era era) {
         return switch (era) {
-            case PRIMITIVE -> firstMissing(town, "builder_hut", "warehouse");
+            // Warehouse first so early gather overflow has chests before the hut finishes.
+            case PRIMITIVE -> firstMissing(town, "warehouse", "builder_hut");
             case TRADITIONAL -> {
                 BuildingType market = firstMissing(town, "market");
                 if (market != null) {
@@ -57,11 +58,12 @@ public final class CityPlanner {
 
     private static BuildingType nextCoreNeeds(ServerLevel level, Town town) {
         PlanningRules rules = CivitasData.rules();
-        if (town.firstCompletedKind("builder_hut") == null && !pendingOrBuilding(town, "builder_hut")) {
-            return resolve(town, "builder_hut");
-        }
+        // Raise warehouse ahead of builder hut so storage lands before workshop capacity.
         if (town.warehouse() == null && !pendingOrBuilding(town, "warehouse")) {
             return resolve(town, "warehouse");
+        }
+        if (town.firstCompletedKind("builder_hut") == null && !pendingOrBuilding(town, "builder_hut")) {
+            return resolve(town, "builder_hut");
         }
         if (town.freeBeds() <= rules.housingBuffer()) {
             ResourceLocation housingId = TownEconomy.pickHousingType(town);
@@ -147,7 +149,7 @@ public final class CityPlanner {
         }
         Era era = EraManager.getEra(town);
         int bonus = switch (era) {
-            case PRIMITIVE -> type.storage() || "construction".equals(type.category()) ? 20 : 0;
+            case PRIMITIVE -> type.storage() ? 40 : ("construction".equals(type.category()) ? 20 : 0);
             case TRADITIONAL -> "commercial".equals(type.category()) || "civic".equals(type.category()) ? 20 : 0;
             case INDUSTRIAL -> "production".equals(type.category()) ? 20 : 0;
             default -> 0;
