@@ -292,6 +292,17 @@ tasks.register('settlement', JavaExec) {
 }
 tasks.named('check') { dependsOn 'settlement' }
 
+tasks.register('supplyChain', JavaExec) {
+    group = 'verification'
+    description = 'Run the pure-logic supply-chain migration prototype tests (default LEGACY).'
+    dependsOn tasks.named('logicClasses')
+    classpath = sourceSets.logic.runtimeClasspath
+    mainClass = 'com.civitas.ai.supply.SupplyChainPrototypeTests'
+    workingDir = layout.buildDirectory.get().asFile
+    enableAssertions = true
+}
+tasks.named('check') { dependsOn 'supplyChain' }
+
 tasks.register('verifyReleaseJar') {
     def release = tasks.named('jar').flatMap { it.archiveFile }
     inputs.file(release)

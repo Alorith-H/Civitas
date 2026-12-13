@@ -1,0 +1,22 @@
+# DSH_REPORT_STEP5
+
+- 步骤：Civitas AI 重构第 5 步（供应链迁移层，纯逻辑/协议，默认 LEGACY）。
+- 结论：纯逻辑门禁通过；未启动客户端，未接真实容器/背包/世界资源/CitizenGoal/施工/旧 SupplyBoard，未进入第 6 步。
+- 新增：`com.civitas.ai.supply`（`src/main/java/com/civitas/ai/supply/`）与 `SupplyChainPrototypeTests`（`src/logic/java/com/civitas/ai/supply/`）。
+- 控制权：`ControlRouter` + `OwnerRegistry`；城镇/市民/目标键三级，默认 LEGACY；LEGACY/NEW 所有权互斥，SHADOW 只能计划；切换有 actor/tick/reason 审计和纯逻辑状态快照；活跃所有者存在时拒绝导入。
+- 处理器：HAUL_ITEM（预留→转移→清理）、FETCH_MATERIAL（缺料 BLOCKED+依赖+释放）、DEPOSIT_ITEM（容量不足产生纯逻辑托管义务，剩余材料不丢）、GATHER_RESOURCE（世界资源端口预留→Provenance→CREDIT）、CHOP_TREE（树叶挡记 CLEAR 依赖）、CRAFT_ITEM/SMELT_ITEM（站点/工具/配方/燃料试算，失败不扣料）。
+- 需求/依赖：同一 DemandKey 只发一个有效任务；共享供料最后消费者取消才撤；依赖图引用计数与孤儿报告复用 core `DependencyGraph`。
+- 板：`ResourceBoard` 提供发布/认领/阻塞/完成，与旧 `com.civitas.town.SupplyBoard` 并存但不接线。
+- 结算：所有库存变化经 `WorldTransactionService`；GATHER 必须携带未消费的 provenance；缺料/缺工具/缺站点/无资源均不生成物品。
+- 构建集成：`build.gradle` 仅新增 `supplyChain` JavaExec，`check` 依赖它。
+- 测试结果（全部退出码 0）：
+  - `logicCore`：10/10 组，433 断言。
+  - `navClimb`：10/10 组，207 断言。
+  - `settlement`：14/14 组，240 断言。
+  - `supplyChain`：10/10 组，137 断言。
+  - `regression`：通过。
+  - `check`：通过（含四套逻辑测试、jar、verifyReleaseJar）。
+- 保护文件：DevBridge/CitizenGoal/MaterialGatherer/TownManager/WorkRamp/RampSmoke/make-civitas-warm.py 的 SHA-256 与本步开始时一致；`git status` 中的既有 `M` 不是本步修改。
+- 未做/未验证：真实 Minecraft 容器/背包/物品组件/NBT/区块/实体卸载/世界掉落/配方/工具/站点/主线程并发/性能/GUI；旧 SupplyBoard 与新板真实接线；真实 LEGACY 路径注册所有权。
+- 边界：未开客户端、未 push、未 commit、未 reset/checkout/stash、未读写 API key、未进入第 6 步。**不得宣称可接管真实物品。**
+- 详细报告：`docs/Civitas-AI重构-第5步报告.md`。
