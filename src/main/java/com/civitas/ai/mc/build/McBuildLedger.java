@@ -50,6 +50,23 @@ public final class McBuildLedger {
         return blocks.getOrDefault(key.display(), "minecraft:air");
     }
 
+    /** Records a live site's missing material without placing or debiting. */
+    public boolean noteSite(String siteId, String itemId) {
+        if (siteId == null || siteId.isBlank() || itemId == null || itemId.isBlank()) {
+            return false;
+        }
+        String taskId = "site-" + siteId + "-" + itemId.replace(':', '_');
+        if (supplyBoard.task(taskId) != null) {
+            return false;
+        }
+        supplyBoard.publish(new SupplyTask(taskId, "town", SupplyTaskType.FETCH_MATERIAL, itemId, 1, 0L));
+        return true;
+    }
+
+    public int openOrders() {
+        return supplyBoard.tasks().size();
+    }
+
     public Outcome place(McSettleSession session, boolean newAiEnabled, boolean ownerFree,
                          boolean chunkLoaded, ClaimToken token, String workerId,
                          String operationId, TargetKey cell, String expectedState, String itemId) {

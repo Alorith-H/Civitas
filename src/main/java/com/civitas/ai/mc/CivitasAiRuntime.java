@@ -2,6 +2,7 @@ package com.civitas.ai.mc;
 
 import com.civitas.Civitas;
 import com.civitas.ai.core.ControlMode;
+import com.civitas.ai.mc.need.McNeedModule;
 import com.civitas.ai.supply.ControlRouter;
 import com.civitas.ai.supply.OwnerRegistry;
 import java.util.ArrayList;
@@ -152,6 +153,7 @@ public final class CivitasAiRuntime {
         if (!drivesThisLevel()) {
             return;
         }
+        NewTownLive.tick(level, this);
         for (CivitasWorldModule module : MODULES) {
             module.tick(level, this);
         }
@@ -215,6 +217,9 @@ public final class CivitasAiRuntime {
             adoptTownMode(runtime, data, townId, mode, safeActor, tick);
         }
         flush(level.getServer(), "mode");
+        if (mode == ControlMode.LEGACY) {
+            McNeedModule.reset(level);
+        }
         return new ModeSwitch(townId, from, mode, released, true);
     }
 

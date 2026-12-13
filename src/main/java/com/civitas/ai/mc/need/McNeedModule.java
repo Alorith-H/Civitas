@@ -65,6 +65,31 @@ public final class McNeedModule implements CivitasWorldModule {
         return need == null ? 0 : need.ledger.stack().depth();
     }
 
+    public static McNeedLedger ledger(ServerLevel level) {
+        LevelNeed need = LEVELS.computeIfAbsent(level, ignored -> new LevelNeed());
+        need.ensureLoaded(CivitasAiRuntime.get(level));
+        return need.ledger;
+    }
+
+    public static void note(ServerLevel level) {
+        LevelNeed need = level == null ? null : LEVELS.get(level);
+        if (need != null) {
+            need.dirty = true;
+        }
+    }
+
+    public static void reset(ServerLevel level) {
+        if (level == null) {
+            return;
+        }
+        LevelNeed need = LEVELS.computeIfAbsent(level, ignored -> new LevelNeed());
+        need.ensureLoaded(CivitasAiRuntime.get(level));
+        need.ledger.stack().clear();
+        need.playerCells = 0;
+        need.dirty = true;
+        need.flush(CivitasAiRuntime.get(level));
+    }
+
     public static int playerHolds(ServerLevel level) {
         return McBuildModule.playerHolds(level);
     }

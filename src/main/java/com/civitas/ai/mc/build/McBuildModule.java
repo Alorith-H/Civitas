@@ -67,6 +67,18 @@ public final class McBuildModule implements CivitasWorldModule {
         return build == null ? 0 : build.playerHolds;
     }
 
+    /** Copies one live site's missing material onto the build board. */
+    public static void noteSite(ServerLevel level, String siteId, String itemId) {
+        if (level == null) {
+            return;
+        }
+        LevelBuild build = LEVELS.computeIfAbsent(level, ignored -> new LevelBuild());
+        build.ensureLoaded(CivitasAiRuntime.get(level));
+        if (build.ledger.noteSite(siteId, itemId)) {
+            build.dirty = true;
+        }
+    }
+
     public static McNavControl.Drive requestWalk(
             ServerLevel level,
             CivitasAiRuntime runtime,
