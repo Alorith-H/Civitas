@@ -51,6 +51,8 @@ public final class CitizenEntity extends PathfinderMob {
     private String activity = "刚迁入";
     /** 诊断通道读取市民行为状态用。 */
     public final CitizenGoal civitasGoal;
+    /** Runtime only. NEW navigation detaches {@link #civitasGoal} without deleting it. */
+    private boolean civitasNavSuppressing;
     /** A real 27-slot backpack. Cargo and crafting ingredients live here as ItemStacks. */
     private final SimpleContainer inventory = new SimpleContainer(27);
 
@@ -79,6 +81,9 @@ public final class CitizenEntity extends PathfinderMob {
 
     @Override
     public void tick() {
+        if (!level().isClientSide && level() instanceof ServerLevel serverLevel) {
+            com.civitas.ai.mc.nav.McNavControl.syncLegacyGoal(this, serverLevel);
+        }
         super.tick();
         if (!level().isClientSide) {
             // Follow the current path DEV_SPEED times per game tick. This is still
@@ -350,6 +355,27 @@ public final class CitizenEntity extends PathfinderMob {
 
     public UUID townId() {
         return townId;
+    }
+
+    public boolean civitasNavSuppressing() {
+        return civitasNavSuppressing;
+    }
+
+    /**
+     * Hands movement to the NEW navigator, or returns it to {@link CitizenGoal}.
+     * The goal instance stays on the entity either way.
+     */
+    public void civitasSetNavSuppressed(boolean suppress) {
+        if (suppress == civitasNavSuppressing) {
+            return;
+        }
+        if (suppress) {
+            this.goalSelector.removeGoal(this.civitasGoal);
+            this.getNavigation().stop();
+        } else {
+            this.goalSelector.addGoal(2, this.civitasGoal);
+        }
+        this.civitasNavSuppressing = suppress;
     }
 
     public String citizenName() {
