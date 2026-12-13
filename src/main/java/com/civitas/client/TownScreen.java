@@ -26,6 +26,7 @@ public final class TownScreen extends Screen {
     private int proposalPage;
     private int marketPage;
     private int sitePage;
+    private int siteScroll;
     private int citizenPage;
     private float scale = 1;
     private static final int GOLD = 0xFFEDC27D;
@@ -57,7 +58,7 @@ public final class TownScreen extends Screen {
                 this.tab = open;
                 this.proposalPage = 0;
                 this.marketPage = 0;
-                sitePage = citizenPage = 0;
+                siteScroll = sitePage = citizenPage = 0;
             }
         }
         this.rebuildWidgets();
@@ -67,7 +68,7 @@ public final class TownScreen extends Screen {
         this.tab = tab;
         this.proposalPage = 0;
         this.marketPage = 0;
-        sitePage = citizenPage = 0;
+        siteScroll = sitePage = citizenPage = 0;
         this.rebuildWidgets();
     }
 
@@ -252,7 +253,7 @@ public final class TownScreen extends Screen {
     private void initSites() {
         int pages = Math.max(1, snapshot.getList("sites", 10).size());
         sitePage = Math.min(sitePage, pages - 1);
-        pager(sitePage, pages, page -> sitePage = page);
+        pager(sitePage, pages, page -> { sitePage = page; siteScroll = 0; });
         addRenderableWidget(new PanelButton(Component.literal("刷新工地"), b -> sendAction("refresh", "", ""))
                 .bounds(left + 10, top + panelHeight - 28, 82, 18));
     }
@@ -274,15 +275,46 @@ public final class TownScreen extends Screen {
         g.drawString(font, percent + "%", x + 390, y + 7, MINT, false);
         g.fill(x + 10, y + 22, x + 418, y + 27, 0xFF0E1B21);
         g.fill(x + 10, y + 22, x + 10 + 408 * percent / 100, y + 27, MINT);
-        g.drawString(font, fit(site.getString("phase"), 403), x + 10, y + 34, TEXT, false);
-        g.drawString(font, fit("所有人   " + site.getString("owner"), 403), x + 10, y + 48, MUTED, false);
+        ListTag phases = site.getList("phases", 10);
+        if (phases.size() == 5) {
+            String[] names = {"地基", "墙体", "屋顶", "内装", "装饰"};
+            boolean current = true;
+            for (int i = 0; i < names.length; i++) {
+                CompoundTag phase = phases.getCompound(i);
+                int remaining = phase.getInt("left");
+                int color = remaining == 0 ? MINT : current ? GOLD : MUTED;
+                int sx = x + 10 + i * 82;
+                g.fill(sx, y + 31, sx + 79, y + 45, 0xFF14282F);
+                g.drawString(font, names[i] + " " + (remaining == 0 ? "完成" : "余" + remaining),
+                        sx + 4, y + 34, color, false);
+                if (phase.getInt("delayed") > 0) g.fill(sx + 74, y + 34, sx + 77, y + 41, 0xFFFFA086);
+                if (remaining > 0) current = false;
+            }
+        } else g.drawString(font, fit(site.getString("phase"), 403), x + 10, y + 34, TEXT, false);
+        g.drawString(font, fit("所有人  " + site.getString("owner"), 195), x + 10, y + 50, MUTED, false);
+        String counts = "工地箱 " + site.getInt("stores") + "    已建 " + site.getInt("placed") + "/" + site.getInt("total");
+        g.drawString(font, counts, x + 416 - font.width(counts), y + 50, TEXT, false);
         y += 71;
         g.fill(x, y, x + 210, y + 165, 0xFF1E3037);
         g.fill(x + 216, y, x + 428, y + 165, 0xFF1E3037);
+        boolean ramp = site.getInt("stairs") > 0;
+        if (ramp) {
+            int sy = y + 108;
+            g.fill(x + 5, sy, x + 205, sy + 52, 0xFF13262B);
+            String issue = site.getString("issue");
+            g.drawString(font, "施工楼梯  " + site.getInt("laid") + "/" + site.getInt("stairs"),
+                    x + 10, sy + 6, GOLD, false);
+            String state = issue.isEmpty() ? site.getString("access") : issue;
+            g.drawString(font, state, x + 199 - font.width(state), sy + 6, issue.isEmpty() ? MINT : 0xFFFFA086, false);
+            g.fill(x + 10, sy + 19, x + 199, sy + 22, 0xFF29434B);
+            g.fill(x + 10, sy + 19, x + 10 + 189 * site.getInt("laid") / site.getInt("stairs"), sy + 22, MINT);
+            g.drawString(font, fit("入口  " + site.getString("entry"), 189), x + 10, sy + 26, TEXT, false);
+            g.drawString(font, "工地箱橡木板  " + site.getInt("boards"), x + 10, sy + 39, MUTED, false);
+        }
         ListTag workers = site.getList("workers", 10);
         g.drawString(font, "施工人员   " + workers.size(), x + 8, y + 8, GOLD, false);
         if (workers.isEmpty()) g.drawString(font, "暂无人认领施工任务", x + 8, y + 31, MUTED, false);
-        for (int i = 0; i < Math.min(5, workers.size()); i++) {
+        for (int i = 0; i < Math.min(ramp ? 3 : 5, workers.size()); i++) {
             CompoundTag person = workers.getCompound(i);
             int row = y + 27 + i * 27;
             g.drawString(font, fit(person.getString("name") + "   " + person.getString("job"), 194), x + 8, row, TEXT, false);
@@ -290,20 +322,33 @@ public final class TownScreen extends Screen {
         }
         ListTag mats = site.getList("materials", 10);
         g.drawString(font, "材料缺口", x + 224, y + 8, GOLD, false);
-        g.drawString(font, "现有 / 需求", x + 356, y + 8, MUTED, false);
+        g.drawString(font, "库存 / 余需", x + 356, y + 8, MUTED, false);
         int rows = 0;
+        int shortage = 0;
+        for (int i = 0; i < mats.size(); i++) if (mats.getCompound(i).getInt("lack") > 0) shortage++;
+        siteScroll = Math.clamp(siteScroll, 0, Math.max(0, shortage - 8));
         for (int i = 0; i < mats.size(); i++) {
             CompoundTag mat = mats.getCompound(i);
             if (mat.getInt("lack") <= 0) continue;
-            if (++rows > 8) continue;
-            int row = y + 12 + rows * 15;
+            if (++rows <= siteScroll || rows > siteScroll + 8) continue;
+            int row = y + 12 + (rows - siteScroll) * 15;
             g.drawString(font, fit(itemLabel(mat.getString("item")), 93), x + 224, row, TEXT, false);
             g.drawString(font, "-" + mat.getInt("lack"), x + 319, row, 0xFFFFA086, false);
             g.drawString(font, mat.getInt("have") + " / " + mat.getInt("need"), x + 359, row, MUTED, false);
         }
-        if (rows == 0) g.drawString(font, mats.isEmpty() ? "暂无清单" : "材料已备齐", x + 224, y + 31, MINT, false);
-        if (rows > 8) g.drawString(font, "另有 " + (rows - 8) + " 项缺料", x + 224, y + 149, MUTED, false);
+        if (rows == 0) g.drawString(font, mats.isEmpty() ? "暂无待用材料" : "剩余材料已备齐", x + 224, y + 31, MINT, false);
+        if (rows > 8) g.drawString(font, "滚轮查看  " + (siteScroll + 1) + "–" + (siteScroll + 8) + " / " + rows, x + 224, y + 149, MUTED, false);
         g.drawCenteredString(font, "工地  " + (sitePage + 1) + " / " + sites.size(), left + 224, top + 321, MUTED);
+    }
+
+    @Override
+    public boolean mouseScrolled(double x, double y, double horizontal, double vertical) {
+        if (tab == 5 && x / scale >= left + 226 && x / scale < left + 438
+                && y / scale >= top + 139 && y / scale < top + 304 && vertical != 0) {
+            siteScroll = Math.max(0, siteScroll - (int) Math.signum(vertical));
+            return true;
+        }
+        return super.mouseScrolled(x, y, horizontal, vertical);
     }
 
     private void initMarket() {

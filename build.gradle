@@ -204,6 +204,16 @@ tasks.register('runClient', JavaExec) {
     def quickPlayWorld = replay ? 'Replay' : quickPlayFile.exists() ? quickPlayFile.getText('UTF-8').trim() : (project.hasProperty('quickPlayWorld') ? project.property('quickPlayWorld').toString() : null)
     if (smoke) {
         systemProperty 'civitas.smoke', UUID.randomUUID().toString()
+        if (project.hasProperty('smokeResume')) {
+            def previous = UUID.fromString(project.property('smokeResume').toString()).toString()
+            def previousReport = new File(gameDir, "result-${previous}.txt")
+            if (!previousReport.isFile() || !previousReport.text.startsWith('PASS') ||
+                    !previousReport.text.contains('restart fixture ready')) {
+                throw new GradleException('Resume requires a successful construction fixture')
+            }
+            systemProperty 'civitas.resume', previous
+            args('--quickPlaySingleplayer', "Construction-${previous}")
+        }
         doFirst {
             def options = new File(gameDir, 'options.txt')
             if (!options.exists()) {

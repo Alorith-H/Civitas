@@ -253,6 +253,8 @@ public final class CitizenEntity extends PathfinderMob {
     @Override
     public void addAdditionalSaveData(CompoundTag tag) {
         super.addAdditionalSaveData(tag);
+        civitasGoal.replants.save(tag);
+        civitasGoal.savePads(tag);
         if (townId != null) {
             tag.putUUID("townId", townId);
         }
@@ -273,6 +275,8 @@ public final class CitizenEntity extends PathfinderMob {
     @Override
     public void readAdditionalSaveData(CompoundTag tag) {
         super.readAdditionalSaveData(tag);
+        civitasGoal.replants.load(tag);
+        civitasGoal.loadPads(tag);
         townId = tag.contains("townId") ? tag.getUUID("townId") : null;
         citizenName = tag.getString("citizenName");
         if (citizenName.isBlank()) {

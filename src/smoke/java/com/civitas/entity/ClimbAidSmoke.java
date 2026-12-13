@@ -75,12 +75,36 @@ public final class ClimbAidSmoke {
         cleaner.civitasGoal.climbPads.clear();
         BlockPos highPad = padBase.above(3);
         level.setBlockAndUpdate(highPad, Blocks.OAK_PLANKS.defaultBlockState());
+        // The pad test is beyond the main platform. No floating support or
+        // block in the worker's head is allowed while neighbors are air.
+        cleaner.civitasGoal.prepareHighAccess(level, site, highPad);
+        if (!cleaner.civitasGoal.climbPads.isEmpty() || cleaner.countItem("minecraft:dirt") != 4
+                || !level.getBlockState(padBase.above()).isAir())
+            throw new AssertionError("unsupported pad or head obstruction");
+        level.setBlockAndUpdate(padBase.north().below(), Blocks.STONE.defaultBlockState());
         if (!cleaner.civitasGoal.prepareHighAccess(level, site, highPad)) {
             throw new AssertionError("dirt pad prepareHighAccess should place a pad");
         }
         if (cleaner.civitasGoal.climbPads.isEmpty()) {
             throw new AssertionError("dirt pads must be tracked for cleanup");
         }
+        var tag = new net.minecraft.nbt.CompoundTag();
+        cleaner.civitasGoal.savePads(tag);
+        cleaner.civitasGoal.loadPads(new net.minecraft.nbt.CompoundTag());
+        cleaner.civitasGoal.loadPads(tag);
+        if (cleaner.civitasGoal.climbPads.size() != 1) throw new AssertionError("personal pad reload");
+        var town = com.civitas.town.TownSavedData.get(level.getServer()).byId(townId);
+        town.buildings.put(site.id, site);
+        BlockPos step = padBase.north();
+        if (!level.getBlockState(step).is(Blocks.DIRT) || cleaner.countItem("minecraft:dirt") != 3)
+            throw new AssertionError("step support or accounting");
+        level.setBlockAndUpdate(step, Blocks.COBBLESTONE.defaultBlockState());
+        cleaner.civitasGoal.cleanupClimbPads(level);
+        if (!level.getBlockState(step).is(Blocks.COBBLESTONE) || !cleaner.civitasGoal.climbPads.isEmpty())
+            throw new AssertionError("replacement block must survive cleanup");
+        level.removeBlock(step, false);
+        cleaner.civitasGoal.prepareHighAccess(level, site, highPad);
+        if (!level.getBlockState(step).is(Blocks.DIRT)) throw new AssertionError("second step missing");
         // Step off any pad underfoot, then dig.
         cleaner.moveTo(padBase.east().getX() + 0.5, padBase.getY(), padBase.east().getZ() + 0.5, 0, 0);
         level.setBlockAndUpdate(padBase.east().below(), Blocks.STONE.defaultBlockState());
@@ -96,6 +120,8 @@ public final class ClimbAidSmoke {
         if (!cleaned && !cleaner.civitasGoal.climbPads.isEmpty()) {
             throw new AssertionError("cleanupClimbPads must dig temporary dirt pads");
         }
+        if (!level.isEmptyBlock(step)) throw new AssertionError("pad still in world");
+        town.buildings.remove(site.id);
         for (BlockPos left : cleaner.civitasGoal.climbPads) {
             var leftState = level.getBlockState(left);
             if (leftState.is(Blocks.DIRT) || leftState.is(Blocks.COBBLESTONE)) {

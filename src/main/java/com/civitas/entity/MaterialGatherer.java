@@ -399,6 +399,11 @@ public final class MaterialGatherer {
     }
 
     public static BlockPos findTarget(ServerLevel level, Town town, String itemId, BlockPos origin, int radius) {
+        return findTarget(level, town, itemId, origin, radius, pos -> false);
+    }
+
+    static BlockPos findTarget(ServerLevel level, Town town, String itemId, BlockPos origin, int radius,
+                               java.util.function.Predicate<BlockPos> excluded) {
         Spec spec = resolve(itemId);
         if (spec == null || level == null || origin == null) {
             return null;
@@ -414,43 +419,25 @@ public final class MaterialGatherer {
             }
         }
         int r = Math.max(4, Math.min(64, radius));
-        // Spiral by Chebyshev rings so the nearest hit is returned without a full-disk scan.
-        for (int ring = 0; ring <= r; ring++) {
-            BlockPos best = null;
-            double bestDist = Double.MAX_VALUE;
-            if (ring == 0) {
-                BlockPos column = closestMatch(level, town, spec, gatherId, origin.getX(), origin.getZ(), origin);
-                if (column != null) {
-                    return column;
-                }
-                continue;
-            }
+        BlockPos best = null;
+        double bestDist = Double.MAX_VALUE;
+        // Visit only the perimeter. A deeper hit on an inner ring can lose
+        // to a surface hit farther out, so stop on a distance lower bound.
+        for (int ring = 0; ring <= r && ring * ring < bestDist; ring++) {
             for (int dx = -ring; dx <= ring; dx++) {
-                for (int dz = -ring; dz <= ring; dz++) {
-                    if (Math.max(Math.abs(dx), Math.abs(dz)) != ring) {
-                        continue;
-                    }
-                    int x = origin.getX() + dx;
-                    int z = origin.getZ() + dz;
-                    if (!level.hasChunkAt(new BlockPos(x, origin.getY(), z))) {
-                        continue;
-                    }
-                    BlockPos column = closestMatch(level, town, spec, gatherId, x, z, origin);
-                    if (column == null) {
-                        continue;
-                    }
-                    double dist = column.distSqr(origin);
-                    if (dist < bestDist) {
-                        bestDist = dist;
-                        best = column;
+                int stride = Math.abs(dx) == ring ? 1 : 2 * ring;
+                for (int dz = -ring; dz <= ring; dz += stride) {
+                    if (dx * dx + dz * dz >= bestDist) continue;
+                    BlockPos hit = closestMatch(level, town, spec, gatherId,
+                            origin.getX() + dx, origin.getZ() + dz, origin, excluded);
+                    if (hit != null && hit.distSqr(origin) < bestDist) {
+                        best = hit;
+                        bestDist = hit.distSqr(origin);
                     }
                 }
-            }
-            if (best != null) {
-                return best;
             }
         }
-        return null;
+        return best;
     }
 
     /** One column, used while a citizen walks the search ring a few cells per tick. */
@@ -471,7 +458,7 @@ public final class MaterialGatherer {
         if (!level.hasChunkAt(new BlockPos(x, 64, z))) {
             return null;
         }
-        return closestMatch(level, town, spec, gatherId, x, z, new BlockPos(x, surfaceY(level, x, z), z));
+        return closestMatch(level, town, spec, gatherId, x, z, new BlockPos(x, surfaceY(level, x, z), z), pos -> false);
     }
 
     private static int surfaceY(ServerLevel level, int x, int z) {
@@ -480,21 +467,17 @@ public final class MaterialGatherer {
 
     /** Nearest matching block in the column, not the highest one hidden in the canopy. */
     private static BlockPos closestMatch(ServerLevel level, Town town, Spec spec, String gatherId,
-                                         int x, int z, BlockPos origin) {
+                                         int x, int z, BlockPos origin, java.util.function.Predicate<BlockPos> excluded) {
         if (!level.hasChunkAt(new BlockPos(x, 64, z))) {
             return null;
         }
         int surface = TownStructures.surfaceY(level, x, z);
         BlockPos best = null;
         double bestDist = Double.MAX_VALUE;
-        for (int y = surface + 6; y >= surface - 24 && y >= level.getMinBuildHeight(); y--) {
+        for (int y = Math.min(level.getMaxBuildHeight() - 1, surface + 6); y >= surface - 24 && y >= level.getMinBuildHeight(); y--) {
             BlockPos pos = new BlockPos(x, y, z);
-            if (TownStructures.gatherForbidden(level, town, pos)) {
-                continue;
-            }
-            if (!matchesGatherBlock(level.getBlockState(pos), spec, gatherId)) {
-                continue;
-            }
+            if (!matchesGatherBlock(level.getBlockState(pos), spec, gatherId)
+                    || excluded.test(pos) || TownStructures.gatherForbidden(level, town, pos)) continue;
             double dist = pos.distSqr(origin);
             if (dist < bestDist) {
                 bestDist = dist;

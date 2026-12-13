@@ -16,12 +16,28 @@ public final class Regression {
         travel();
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
+        cadence();
         crafting();
         smelting();
         com.civitas.client.VisualRegression.run();
         com.civitas.data.ConstructionRegression.run();
         com.civitas.town.StorageRegression.run();
-        System.out.println("Civitas regression passed: travel, crafting, smelting, skins, construction, storage");
+        com.civitas.town.RampRegression.run();
+        System.out.println("Civitas regression passed: travel, crafting, smelting, skins, construction, storage, ramps, cadence");
+    }
+
+    private static void cadence() {
+        for (int period : new int[]{10, 20, 200}) {
+            for (int parity = 0; parity <= 1; parity++) {
+                int pulses = 0;
+                for (int t = parity + 2; t <= 2000 + parity; t += 2)
+                    if (CitizenGoal.crossed(t - 2, t, period)) pulses++;
+                assert pulses == 2000 / period;
+            }
+            assert !CitizenGoal.crossed(-1, 200, period);
+            assert !CitizenGoal.crossed(200, 200, period);
+            assert !CitizenGoal.crossed(200, 1, period);
+        }
     }
 
     private static void travel() {

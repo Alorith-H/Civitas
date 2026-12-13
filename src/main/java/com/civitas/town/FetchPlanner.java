@@ -34,20 +34,27 @@ public final class FetchPlanner {
 
     public Pickup choose(ServerLevel level, Town town, BuildingInstance site, String item, BlockPos from,
                          Function<BlockPos, BlockPos> standFor) {
-        return choose(TownStorage.siteSlot(level, site), () -> TownStorage.warehouseSlots(level, town),
+        return chooseSources(TownStorage.siteSlots(level, site), () -> TownStorage.warehouseSlots(level, town),
                 item, from, level.getGameTime(), standFor);
     }
 
     Pickup choose(ContainerSlot site, Supplier<List<ContainerSlot>> warehouses, String item, BlockPos from,
                   long now, Function<BlockPos, BlockPos> standFor) {
+        return chooseSources(site == null ? List.of() : List.of(site), warehouses, item, from, now, standFor);
+    }
+
+    private Pickup chooseSources(List<ContainerSlot> sites, Supplier<List<ContainerSlot>> warehouses,
+                                 String item, BlockPos from, long now, Function<BlockPos, BlockPos> standFor) {
         retryAfter.values().removeIf(until -> until <= now);
-        boolean siteStock = stocked(site, item);
-        if (siteStock) {
-            Pickup pickup = route(site, now, standFor);
+        boolean siteStock = false;
+        for (ContainerSlot slot : sites) {
+            if (!stocked(slot, item)) continue;
+            siteStock = true;
+            Pickup pickup = route(slot, now, standFor);
             if (pickup != null) return pickup;
         }
         var candidates = warehouses.get().stream()
-                .filter(slot -> (site == null || !site.matches(slot.container())) && stocked(slot, item))
+                .filter(slot -> sites.stream().noneMatch(site -> site.matches(slot.container())) && stocked(slot, item))
                 .sorted(Comparator.comparingDouble(slot -> from.distSqr(slot.pos())))
                 .toList();
         for (ContainerSlot slot : candidates) {

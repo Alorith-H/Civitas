@@ -106,10 +106,19 @@ public final class TownStorage {
         return result;
     }
 
-    static ContainerSlot siteSlot(ServerLevel level, BuildingInstance site) {
-        Container chest = siteContainer(level, site);
-        return chest instanceof BlockEntity block
-                ? new ContainerSlot(block.getBlockPos(), chest, true) : null;
+    public static List<ContainerSlot> siteSlots(ServerLevel level, BuildingInstance site) {
+        List<ContainerSlot> slots = new ArrayList<>();
+        for (Container chest : siteContainers(level, site)) {
+            if (chest instanceof BlockEntity block) {
+                slots.add(new ContainerSlot(block.getBlockPos(), chest, true));
+            }
+        }
+        return slots;
+    }
+
+    public static boolean currentSiteSlot(ServerLevel level, BuildingInstance site, ContainerSlot slot) {
+        return slot != null && slot.matches(containerAt(level, slot.pos()))
+                && siteContainers(level, site).stream().anyMatch(slot::matches);
     }
 
     static List<ContainerSlot> warehouseSlots(ServerLevel level, Town town) {
@@ -314,10 +323,22 @@ public final class TownStorage {
         return null;
     }
 
-    /**
-     * Site chest plus horizontally adjacent overflow chests placed when the primary is full.
-     * Primary stays the remembered site chest; neighbors are discovered by adjacency.
-     */
+    private static final String OVERFLOW_SITE = "civitas:overflow_site";
+
+    // The offline compiler sees vanilla BlockEntity; NeoForge adds this interface at runtime.
+    private static net.minecraft.nbt.CompoundTag overflowData(BlockEntity chest) {
+        return ((net.neoforged.neoforge.common.extensions.IBlockEntityExtension) chest).getPersistentData();
+    }
+
+    /** Only called after our own successful placement. A replacement block loses the tag. */
+    public static void markOverflow(ServerLevel level, BuildingInstance site, BlockPos pos) {
+        if (level.getBlockEntity(pos) instanceof net.minecraft.world.level.block.entity.ChestBlockEntity chest) {
+            overflowData(chest).putUUID(OVERFLOW_SITE, site.id);
+            chest.setChanged();
+        }
+    }
+
+    /** Never adopt unmarked neighbors, including old chests of unknown ownership. */
     public static List<Container> siteContainers(ServerLevel level, BuildingInstance building) {
         List<Container> result = new ArrayList<>();
         Container primary = siteContainer(level, building);
@@ -332,8 +353,10 @@ public final class TownStorage {
                 continue;
             }
             BlockEntity blockEntity = level.getBlockEntity(neighbor);
-            if (blockEntity instanceof Container container && !result.contains(container)) {
-                result.add(container);
+            if (blockEntity instanceof net.minecraft.world.level.block.entity.ChestBlockEntity chest
+                    && overflowData(chest).hasUUID(OVERFLOW_SITE)
+                    && building.id.equals(overflowData(chest).getUUID(OVERFLOW_SITE))) {
+                result.add(chest);
             }
         }
         return result;

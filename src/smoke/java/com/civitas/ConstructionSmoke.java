@@ -23,6 +23,8 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.*;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.nbt.NbtIo;
 import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
 import net.neoforged.api.distmarker.Dist;
@@ -41,7 +43,8 @@ import java.util.UUID;
 @Mod(value = Civitas.MODID, dist = Dist.CLIENT)
 public final class ConstructionSmoke {
     private final String run = System.getProperty("civitas.smoke");
-    private final String world = "Construction-" + run;
+    private final String resume = System.getProperty("civitas.resume");
+    private final String world = "Construction-" + (resume == null ? run : resume);
     private boolean started;
     private volatile boolean finished;
     private final StringBuilder trace = new StringBuilder();
@@ -58,11 +61,12 @@ public final class ConstructionSmoke {
     private BuildingInstance site2;
     private final List<BlockPos> cells2 = new ArrayList<>();
     private Container chest2;
+    private TownStorage.ContainerSlot oldExtra;
     private BlockPos box2;
     private CitizenEntity c;
     private BlockPos origin2;
     private BlockPos reservePos;
-    private int placed2, awayAt, reserveBefore;
+    private int placed2, awayAt, returnedAt, reserveBefore;
 
     public ConstructionSmoke() {
         if (run == null || !UUID.fromString(run).toString().equals(run)) return;
@@ -78,7 +82,7 @@ public final class ConstructionSmoke {
             return;
         }
         if (mc.getOverlay() != null) return;
-        if (!started && mc.screen instanceof TitleScreen title) {
+        if (resume == null && !started && mc.screen instanceof TitleScreen title) {
             started = true;
             mc.options.pauseOnLostFocus = false;
             var settings = new LevelSettings(world, GameType.CREATIVE, false, Difficulty.PEACEFUL,
@@ -97,6 +101,22 @@ public final class ConstructionSmoke {
         var player = server.getPlayerList().getPlayers().getFirst();
         try {
             ticks++;
+            if (resume != null) {
+                if (ticks < 20) return;
+                var marker = Files.readString(Path.of("restart-" + resume + ".txt")).trim().split(" ");
+                Town restored = TownSavedData.get(server).byId(UUID.fromString(marker[0]));
+                check(restored != null, "town missing after restart");
+                var savedSite = restored.buildings.get(UUID.fromString(marker[1]));
+                check(savedSite != null && savedSite.hasSiteChest, "site or chest lost after restart");
+                BlockPos extra = BlockPos.of(Long.parseLong(marker[2]));
+                if (!level.isLoaded(extra) && ticks < 200) return;
+                check(TownStorage.siteSlots(level, savedSite).stream().anyMatch(slot -> extra.equals(slot.pos())
+                        && slot.container().countItem(Items.AMETHYST_SHARD) == 13), "overflow owner or stock lost after restart");
+                check(savedSite.placedSteps >= Integer.parseInt(marker[3]), "progress lost after restart");
+                note("full client restart: site, progress, overflow UUID and 13 shards PASS");
+                finish("PASS");
+                return;
+            }
             if (ticks == 20) setup(level, player);
             if (ticks <= 20) return;
             if (ticks % 20 == 0) note("phase=" + phase
@@ -222,10 +242,14 @@ public final class ConstructionSmoke {
         }
         player.teleportTo(origin.getX(), origin.getY(), origin.getZ());
         town = new Town(UUID.randomUUID(), "Test", player.getUUID(), level.dimension(), origin);
+        com.civitas.entity.ForestrySmoke.run(level, town, origin.offset(26, 0, 12));
+        note("nearest resource, high wall sight and replant NBT PASS");
         var member = new Member(player.getUUID(), "Tester", Member.Role.FOUNDER);
         member.jobId = "civitas:builder";
         town.members.put(member.playerId, member);
         TownSavedData.get(level.getServer()).add(town);
+        com.civitas.entity.RampSmoke.run(level, town, player, origin.above(16));
+        note("shared ramp supply + handover + dashboard + recovery PASS");
         // Builder hut keeps four oak-plank steps in its lowest two layers, so the
         // player can stand on the ground and assist them. Taller blueprints start
         // their planks above y=4 and would need a flying player.
@@ -283,6 +307,8 @@ public final class ConstructionSmoke {
         checkPlanter(level);
         com.civitas.entity.CraftRoomSmoke.run(level, site, a, box, chest);
         note("full inventory craft PASS");
+        com.civitas.entity.OverflowSmoke.run(level, town, site, a, box, chest);
+        note("overflow isolation + pickup PASS");
         note("ready " + cells);
     }
 
@@ -310,6 +336,9 @@ public final class ConstructionSmoke {
         task.claimUntil = level.getGameTime() + 200;
         var pot = TownStructures.targetFor(house, step);
         var pos = pot.pos();
+        var bill = ConstructionManager.outstanding(level, house);
+        check(bill.getOrDefault("minecraft:poppy", 0) == 1 && bill.getOrDefault("minecraft:flower_pot", 0) == 1
+                && bill.values().stream().mapToInt(Integer::intValue).sum() <= 3, "remaining materials only");
         check(level.isEmptyBlock(pos) && level.isEmptyBlock(pos.below()), "planter fixture");
         check(house.type().buildMaterials().getOrDefault("minecraft:poppy", 0) > 0
                 && "minecraft:flower_pot".equals(pot.itemId()), "planter bill");
@@ -337,7 +366,8 @@ public final class ConstructionSmoke {
                 "no duplicate flower or progress");
         level.removeBlock(pos, false);
         level.removeBlock(pos.below(), false);
-        note("two-stage planter PASS");
+        check(!ConstructionManager.outstanding(level, house).containsKey("minecraft:poppy"), "completed flower billed");
+        note("remaining bill and two-stage planter PASS");
     }
 
     private void checkStationSearch(ServerLevel level) {
@@ -395,6 +425,7 @@ public final class ConstructionSmoke {
         return "MOVING_BUILD_FETCH".equals(worker.civitasGoal.debugStateName());
     }
 
+    private Container overflow;
     private CitizenEntity expiredCarrier;
     private boolean carrierStopped;
 
@@ -441,6 +472,11 @@ public final class ConstructionSmoke {
                 if (fetching(a)) return;
                 check(chest.countItem(Items.DIRT) == 8, "old owner withdrew");
                 note("handoff cancelled; remote stock intact");
+                // The only local supply now lives in a registered overflow chest.
+                var extra = box.north();
+                overflow = stock(level, extra, 0, Blocks.CHEST);
+                TownStorage.markOverflow(level, site, extra);
+                overflow.setItem(0, chest.removeItem(0, 8));
                 phase++;
             }
             case 6 -> {
@@ -480,7 +516,10 @@ public final class ConstructionSmoke {
                 check(site.history.stream().filter(h -> "completed".equals(h.event)).count() == 1, "completion count");
                 for (var pos : cells) check(level.getBlockState(pos).is(Blocks.DIRT), "missing cell " + pos);
                 check(player.getMainHandItem().getCount() == 2, "player material count");
-                int left = chest.countItem(Items.DIRT);
+                check(overflow.countItem(Items.DIRT) == 6 && chest.countItem(Items.DIRT) == 0,
+                        "builders did not withdraw exactly two from overflow");
+                note("two builders supplied from overflow PASS");
+                int left = chest.countItem(Items.DIRT) + overflow.countItem(Items.DIRT);
                 for (var worker : List.of(a,b)) {
                     left += worker.countItem("minecraft:dirt");
                     if (worker.getMainHandItem().is(Items.DIRT)) left += worker.getMainHandItem().getCount();
@@ -507,6 +546,7 @@ public final class ConstructionSmoke {
             }
             case 10 -> {
                 if (ticks - awayAt < 100) return;
+                returnedAt = ticks;
                 boolean loaded = level.isLoaded(site2.corePos());
                 note("away for " + (ticks - awayAt) + " ticks, site2 loaded=" + loaded);
                 check(!loaded, "second site chunk stayed loaded, reload not exercised");
@@ -514,7 +554,7 @@ public final class ConstructionSmoke {
                 phase++;
             }
             case 11 -> {
-                if (ticks - awayAt < 155) return;
+                if (ticks - returnedAt < 55) return;
                 check(level.isLoaded(site2.corePos()), "second site chunk did not come back");
                 check(site2.placedSteps >= placed2, "construction progress lost after chunk reload");
                 check(site2.buildTasks.size() == cells2.size(), "build tasks lost after chunk reload");
@@ -522,7 +562,16 @@ public final class ConstructionSmoke {
                 check(level.getBlockState(box2).is(Blocks.CHEST), "site chest block vanished after chunk reload");
                 check(site.history.stream().filter(h -> "completed".equals(h.event)).count() == 1,
                         "completion history duplicated after chunk reload");
+                check(!TownStorage.currentSiteSlot(level, site2, oldExtra), "stale overflow handle survived reload");
+                var restored = TownStorage.siteSlots(level, site2).stream()
+                        .filter(slot -> slot.pos().equals(oldExtra.pos())).findFirst().orElseThrow();
+                check(TownStorage.currentSiteSlot(level, site2, restored)
+                        && TownStorage.countSite(level, site2, "minecraft:amethyst_shard") == 7,
+                        "overflow owner or stock lost across reload");
+                restored.container().clearContent();
+                level.removeBlock(restored.pos(), false);
                 note("chunk reload kept tasks, chest and progress");
+                note("overflow reload PASS");
                 // Chunks of the second site unloaded in phase 10: citizen entities and
                 // block entities there were saved and recreated, so rebind every handle
                 // by identity before checking that work continues.
@@ -566,14 +615,33 @@ public final class ConstructionSmoke {
             case 12 -> {
                 int reserveDirt = TownStorage.count(List.of(reserve), "minecraft:dirt");
                 if (site2.placedSteps <= placed2 || reserveDirt >= reserveBefore) {
-                    check(ticks - awayAt < 900, "blocked site chest did not reroute to warehouse");
+                    check(ticks - returnedAt < 800, "blocked site chest did not reroute to warehouse");
                     return;
                 }
                 note("blocked site chest: worker rerouted to remote stock (reserve "
                         + reserveBefore + " -> " + reserveDirt + ")");
+                prepareRestart(level);
                 finish("PASS");
             }
         }
+    }
+
+    private void prepareRestart(ServerLevel level) {
+        BlockPos extra = box2.north();
+        check(level.getBlockState(extra).is(Blocks.STONE), "restart fixture must replace test wall only");
+        level.setBlockAndUpdate(extra, Blocks.CHEST.defaultBlockState());
+        TownStorage.markOverflow(level, site2, extra);
+        var container = TownStorage.containerAt(level, extra);
+        container.setItem(0, new ItemStack(Items.AMETHYST_SHARD, 13));
+        container.setChanged();
+        TownManager.markDirty(level);
+        try {
+            Files.writeString(Path.of("restart-" + run + ".txt"),
+                    town.id + " " + site2.id + " " + extra.asLong() + " " + site2.placedSteps);
+        } catch (java.io.IOException ex) {
+            throw new AssertionError(ex);
+        }
+        note("restart fixture ready " + run);
     }
 
     private net.minecraft.world.phys.AABB siteBox() {
@@ -595,6 +663,34 @@ public final class ConstructionSmoke {
         box2 = o.offset(10, 0, -4);
         chest2 = stock(level, box2, 16, Blocks.CHEST);
         SitePlots.rememberChest(site2, box2);
+        BlockPos extra = box2.north();
+        level.setBlockAndUpdate(extra, Blocks.CHEST.defaultBlockState());
+        TownStorage.markOverflow(level, site2, extra);
+        oldExtra = TownStorage.siteSlots(level, site2).stream()
+                .filter(slot -> slot.pos().equals(extra)).findFirst().orElseThrow();
+        oldExtra.container().setItem(0, new ItemStack(Items.AMETHYST_SHARD, 7));
+        oldExtra.container().setChanged();
+        // Leaving simulation distance does not guarantee the chunk cache has
+        // evicted this chest. Force a separate disk round-trip before travel.
+        try {
+            Path file = Files.createTempFile("civitas-overflow-", ".nbt");
+            try {
+                BlockEntity entity = (BlockEntity) oldExtra.container();
+                NbtIo.write(entity.saveWithFullMetadata(level.registryAccess()), file);
+                var saved = java.util.Objects.requireNonNull(NbtIo.read(file));
+                var fresh = BlockEntity.loadStatic(extra, level.getBlockState(extra), saved, level.registryAccess());
+                check(fresh != null, "failed to deserialize overflow chest");
+                level.removeBlockEntity(extra);
+                level.setBlockEntity(fresh);
+                check(!TownStorage.currentSiteSlot(level, site2, oldExtra), "old disk handle still usable");
+                check(TownStorage.countSite(level, site2, "minecraft:amethyst_shard") == 7, "disk stock or owner lost");
+                note("overflow NBT disk round-trip PASS");
+            } finally {
+                Files.deleteIfExists(file);
+            }
+        } catch (java.io.IOException ex) {
+            throw new AssertionError("overflow disk round-trip", ex);
+        }
         var store = new BuildingInstance(UUID.randomUUID(), ResourceLocation.parse("civitas:warehouse"),
                 o.getX() + 12, o.getY(), o.getZ() + 8, 0, BuildingStatus.COMPLETE);
         town.buildings.put(store.id, store);

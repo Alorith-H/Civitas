@@ -47,6 +47,7 @@ public final class Civitas {
         NeoForge.EVENT_BUS.addListener(CivitasCommands::register);
         NeoForge.EVENT_BUS.addListener((ServerTickEvent.Post event) -> TownManager.tick(event.getServer()));
         NeoForge.EVENT_BUS.addListener(Civitas::onPlayerLogin);
+        NeoForge.EVENT_BUS.addListener(net.neoforged.bus.api.EventPriority.LOWEST, com.civitas.town.WorkRamp::onBreak);
         LOGGER.info("Civitas bootstrap: loading town simulation");
     }
 

@@ -2322,9 +2322,7 @@ public final class TownManager {
             return;
         }
         Map<String, Integer> missing = missingMaterials(player.serverLevel(), town, site,
-                site.status == BuildingStatus.UPGRADING
-                        ? TownStructures.upgradeMaterials(site, Math.max(site.level + 1, site.upgradeTarget))
-                        : site.type().buildMaterials());
+                com.civitas.city.ConstructionManager.outstanding(player.serverLevel(), site));
         String progress = com.civitas.city.ConstructionManager.statusLine(town, site, player.serverLevel().getGameTime());
         if (!progress.isEmpty()) {
             msg(player, "§7" + progress);
@@ -2781,10 +2779,36 @@ public final class TownManager {
             if (building.type() == null) {
                 continue;
             }
-            if (building.status == BuildingStatus.COMPLETE || building.status == BuildingStatus.ACTIVE) {
-                continue;
-            }
+            if ((building.status == BuildingStatus.COMPLETE || building.status == BuildingStatus.ACTIVE)
+                    && !building.ramp.active()) continue;
             CompoundTag site = new CompoundTag();
+            site.putInt("placed", building.status == BuildingStatus.UPGRADING ? building.upgradePlaced : building.placedSteps);
+            site.putInt("total", building.status == BuildingStatus.UPGRADING ? building.upgradeTotal : building.totalSteps);
+            site.putInt("stores", TownStorage.siteSlots(level, building).size());
+            WorkRamp ramp = building.ramp;
+            if (ramp.active()) {
+                site.putInt("stairs", ramp.size());
+                site.putInt("laid", ramp.built());
+                site.putString("access", ramp.retiring() ? "回收中" : ramp.ready() ? "可通行" : "搭建中");
+                site.putString("issue", ramp.issue().label);
+                site.putString("entry", ramp.entry().toShortString());
+                site.putInt("boards", TownStorage.countSite(level, building, WorkRamp.MATERIAL));
+            }
+            ListTag phases = new ListTag();
+            for (String key : List.of("foundation", "walls", "roof", "interior", "decor")) {
+                CompoundTag phase = new CompoundTag();
+                int remaining = 0;
+                int delayed = 0;
+                for (var task : building.buildTasks) {
+                    if (!key.equals(task.phase) || task.done) continue;
+                    remaining += task.steps.size();
+                    if (task.retryAfter > level.getGameTime()) delayed++;
+                }
+                phase.putInt("left", remaining);
+                phase.putInt("delayed", delayed);
+                phases.add(phase);
+            }
+            if (!building.buildTasks.isEmpty()) site.put("phases", phases);
             site.putString("name", building.typeName());
             site.putInt("level", building.level);
             site.putInt("progress", (int) Math.round(building.progress() * 100));
@@ -2793,7 +2817,7 @@ public final class TownManager {
             site.putString("phase", com.civitas.city.ConstructionManager.statusLine(town, building, level.getGameTime()));
             ListTag workers = new ListTag();
             for (CitizenRecord record : town.aliveCitizens()) {
-                if (record.entityId == null || building.buildTasks.stream().noneMatch(task ->
+                if (record.entityId == null || !ramp.assigned(record.entityId, level.getGameTime()) && building.buildTasks.stream().noneMatch(task ->
                         !task.done && record.entityId.equals(task.claim) && task.claimUntil > level.getGameTime())) {
                     continue;
                 }
@@ -2804,9 +2828,7 @@ public final class TownManager {
                 workers.add(worker);
             }
             site.put("workers", workers);
-            Map<String, Integer> bill = building.status == BuildingStatus.UPGRADING
-                    ? TownStructures.upgradeMaterials(building, Math.max(building.level + 1, building.upgradeTarget))
-                    : building.type().buildMaterials();
+            Map<String, Integer> bill = com.civitas.city.ConstructionManager.outstanding(level, building);
             ListTag mats = new ListTag();
             Map<String, Integer> missing = missingMaterials(level, town, building, bill);
             for (Map.Entry<String, Integer> material : bill.entrySet()) {

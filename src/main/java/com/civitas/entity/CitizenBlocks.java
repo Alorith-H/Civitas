@@ -37,33 +37,7 @@ public final class CitizenBlocks {
         if (eye.distanceToSqr(closest) > REACH * REACH) {
             return false;
         }
-        Vec3 center = Vec3.atCenterOf(pos);
-        Vec3 toward = center.subtract(closest);
-        Vec3 aim = toward.lengthSqr() < 1.0E-6 ? center : closest.add(toward.normalize().scale(0.05D));
-        Vec3 from = eye;
-        for (int hop = 0; hop < 6; hop++) {
-            BlockHitResult hit = level.clip(new ClipContext(from, aim, ClipContext.Block.COLLIDER,
-                    ClipContext.Fluid.NONE, citizen));
-            if (hit.getType() == HitResult.Type.MISS || pos.equals(hit.getBlockPos())) {
-                return true;
-            }
-            BlockState blocking = level.getBlockState(hit.getBlockPos());
-            boolean soft = blocking.isAir() || blocking.canBeReplaced()
-                    || blocking.is(net.minecraft.tags.BlockTags.LEAVES)
-                    || !blocking.blocksMotion();
-            if (!soft) {
-                return false;
-            }
-            Vec3 dir = aim.subtract(from);
-            if (dir.lengthSqr() < 1.0E-6) {
-                return false;
-            }
-            from = hit.getLocation().add(dir.normalize().scale(0.08D));
-            if (from.distanceToSqr(aim) < 0.01D) {
-                return true;
-            }
-        }
-        return false;
+        return visibleFace(level, eye, pos, citizen);
     }
 
     /** A leaf on the way to {@code target}, close enough to chop. Logs stay the real target. */
@@ -129,15 +103,38 @@ public final class CitizenBlocks {
             return false;
         }
         Vec3 eye = new Vec3(stand.getX() + 0.5D, stand.getY() + 1.62D, stand.getZ() + 0.5D);
-        Vec3 closest = closestOnBlock(eye, block);
-        Vec3 center = Vec3.atCenterOf(block);
+        return visibleFace(level, eye, block, viewer);
+    }
+
+    private static boolean visibleFace(ServerLevel level, Vec3 eye, BlockPos pos, net.minecraft.world.entity.Entity viewer) {
+        Vec3 closest = closestOnBlock(eye, pos);
+        Vec3 center = Vec3.atCenterOf(pos);
         Vec3 toward = center.subtract(closest);
         Vec3 aim = toward.lengthSqr() < 1.0E-6 ? center : closest.add(toward.normalize().scale(0.05D));
+        if (clearRay(level, eye, pos, aim, viewer)) return true;
+        // A diagonal ray through the lower edge can clip the course below.
+        // Aim just inside the exposed side, still within normal interaction range.
+        if (eye.y > pos.getY() + 1.0) {
+            // Aim into an open floor cell from the lip of the neighboring block.
+            Vec3 top = center.add(0, 0.499, 0);
+            if (eye.distanceToSqr(top) <= REACH * REACH && clearRay(level, eye, pos, top, viewer)) return true;
+            Vec3 rim = new Vec3(closest.x + toward.x * 0.15, top.y, closest.z + toward.z * 0.15);
+            if (eye.distanceToSqr(rim) <= REACH * REACH && clearRay(level, eye, pos, rim, viewer)) return true;
+            // The top may be covered, but the near vertical side can still be exposed.
+            Vec3 face = new Vec3(closest.x + toward.x * 0.002, center.y, closest.z + toward.z * 0.002);
+            return eye.distanceToSqr(face) <= REACH * REACH && clearRay(level, eye, pos, face, viewer);
+        }
+        if (eye.y >= pos.getY()) return false;
+        Vec3 side = new Vec3(closest.x + toward.x * 0.002, pos.getY() + 0.15, closest.z + toward.z * 0.002);
+        return eye.distanceToSqr(side) <= REACH * REACH && clearRay(level, eye, pos, side, viewer);
+    }
+
+    private static boolean clearRay(ServerLevel level, Vec3 eye, BlockPos pos, Vec3 aim, net.minecraft.world.entity.Entity viewer) {
         Vec3 from = eye;
         for (int hop = 0; hop < 6; hop++) {
             BlockHitResult hit = level.clip(new ClipContext(from, aim, ClipContext.Block.COLLIDER,
                     ClipContext.Fluid.NONE, viewer));
-            if (hit.getType() == HitResult.Type.MISS || block.equals(hit.getBlockPos())) {
+            if (hit.getType() == HitResult.Type.MISS || pos.equals(hit.getBlockPos())) {
                 return true;
             }
             BlockState blocking = level.getBlockState(hit.getBlockPos());

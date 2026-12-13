@@ -53,6 +53,7 @@ public final class BuildingInstance {
     public UUID stationLock;
     public long stationLockUntil;
     public transient boolean planterPhasesChecked;
+    public final WorkRamp ramp = new WorkRamp();
     public final List<BuildTask> buildTasks = new ArrayList<>();
     /** Hoarding / border posts, fixed when the site is marked out. Never recomputed from the heightmap. */
     public final List<BlockPos> ringPosts = new ArrayList<>();
@@ -219,6 +220,7 @@ public final class BuildingInstance {
             taskList.add(task.save());
         }
         tag.put("buildTasks", taskList);
+        ramp.save(tag);
         if (!ringPosts.isEmpty()) {
             ListTag posts = new ListTag();
             for (BlockPos pos : ringPosts) {
@@ -275,6 +277,7 @@ public final class BuildingInstance {
         BuildingInstance building = new BuildingInstance(tag.getUUID("id"),
                 typeId == null ? ResourceLocation.fromNamespaceAndPath("civitas", "house") : typeId,
                 tag.getInt("x"), tag.getInt("y"), tag.getInt("z"), tag.getInt("facing"), status);
+        building.ramp.load(tag, building.corePos());
         building.placedSteps = tag.getInt("placed");
         building.totalSteps = tag.getInt("total");
         building.workTicks = tag.getInt("work");
