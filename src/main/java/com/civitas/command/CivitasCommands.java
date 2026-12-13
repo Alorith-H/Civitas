@@ -1,5 +1,6 @@
 package com.civitas.command;
 
+import com.civitas.ai.mc.CivitasAiCommands;
 import com.civitas.data.CivitasData;
 import com.civitas.data.JobType;
 import com.civitas.town.Member;
@@ -459,6 +460,7 @@ public final class CivitasCommands {
                                     String job = normalizeJob(StringArgumentType.getString(ctx, "job"));
                                     return TownManager.commandTakeJob(player, town, job) ? 1 : 0;
                                 })))
+                .then(CivitasAiCommands.branch())
                 .then(Commands.literal("help")
                         .executes(ctx -> {
                             ServerPlayer player = ctx.getSource().getPlayerOrException();
@@ -484,6 +486,7 @@ public final class CivitasCommands {
                             player.sendSystemMessage(Component.literal("§f/civitas market buy|sell <物品> §7与市场按浮动价格交易"));
                             player.sendSystemMessage(Component.literal("§f/civitas hungry §7调试：让市民变饿（权限 2）"));
                             player.sendSystemMessage(Component.literal("§f/civitas abandon §7调试：移除当前城镇数据（权限 2）"));
+                            player.sendSystemMessage(Component.literal("§f/civitas ai status|mode|diag §7新 AI 协议层控制（mode 需权限 2）"));
                             return 1;
                         })));
     }

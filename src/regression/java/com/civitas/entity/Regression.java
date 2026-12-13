@@ -23,7 +23,8 @@ public final class Regression {
         com.civitas.data.ConstructionRegression.run();
         com.civitas.town.StorageRegression.run();
         com.civitas.town.RampRegression.run();
-        System.out.println("Civitas regression passed: travel, crafting, smelting, skins, construction, storage, ramps, cadence");
+        com.civitas.ai.mc.AiBridgeRegression.run();
+        System.out.println("Civitas regression passed: travel, crafting, smelting, skins, construction, storage, ramps, cadence, ai bridge");
     }
 
     private static void cadence() {

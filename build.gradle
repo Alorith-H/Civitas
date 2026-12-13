@@ -257,6 +257,10 @@ sourceSets {
         java {
             srcDirs = ['src/main/java']
             include 'com/civitas/ai/**'
+            // Minecraft/NeoForge adapters live under ai.mc and must stay on the
+            // game classpath. The pure-logic tasks compile this source set with
+            // an empty classpath, so a leaked adapter fails the build.
+            exclude 'com/civitas/ai/mc/**'
         }
         compileClasspath = files()
     }
@@ -266,6 +270,16 @@ sourceSets {
 }
 sourceSets.logic.runtimeClasspath = sourceSets.logicMain.output + sourceSets.logic.output
 tasks.named('compileLogicJava') { dependsOn tasks.named('compileLogicMainJava') }
+tasks.named('compileLogicMainJava') {
+    doLast {
+        def leaked = fileTree(destinationDirectory.get().asFile).matching {
+            include 'com/civitas/ai/mc/**'
+        }
+        if (!leaked.isEmpty()) {
+            throw new GradleException("logicMain must not compile com.civitas.ai.mc: ${leaked.files}")
+        }
+    }
+}
 tasks.register('logicCore', JavaExec) {
     group = 'verification'
     description = 'Run the pure-logic Civitas task-core test matrix.'
