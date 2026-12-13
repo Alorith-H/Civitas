@@ -3,6 +3,7 @@ package com.civitas.registry;
 import com.civitas.Civitas;
 import com.civitas.block.BlueprintMarkerBlock;
 import com.civitas.block.SiteFenceBlock;
+import com.civitas.block.StationBlock;
 import com.civitas.block.TownCoreBlock;
 import com.civitas.entity.CitizenEntity;
 import com.civitas.entity.CitizenMenu;
@@ -85,6 +86,44 @@ public final class CivitasRegistry {
     public static final DeferredItem<net.minecraft.world.item.BlockItem> SITE_FENCE_ITEM =
             ITEMS.registerSimpleBlockItem("site_fence", SITE_FENCE, new Item.Properties());
 
+
+    /** Building-specific workstations: {@code civitas:<kind>_station}. Kind to block, in creative-tab order. */
+    public static final java.util.Map<String, DeferredBlock<StationBlock>> STATIONS = new java.util.LinkedHashMap<>();
+    public static final java.util.Map<String, DeferredItem<net.minecraft.world.item.BlockItem>> STATION_ITEMS =
+            new java.util.LinkedHashMap<>();
+
+    static {
+        String[][] specs = {
+            {"town_hall", "16"},
+            {"house", "15"},
+            {"house_double", "16"},
+            {"house_family", "12"},
+            {"house_birch", "13"},
+            {"house_spruce", "16"},
+            {"house_stone", "13"},
+            {"inn", "16"},
+            {"mine", "13"},
+            {"warehouse", "16"},
+            {"farm", "14"},
+            {"lumber_camp", "16"},
+            {"market", "16"},
+            {"builder_hut", "12"}
+        };
+        for (String[] spec : specs) {
+            String kind = spec[0];
+            int height = Integer.parseInt(spec[1]);
+            DeferredBlock<StationBlock> block = BLOCKS.register(kind + "_station",
+                    () -> new StationBlock(BlockBehaviour.Properties.of()
+                            .mapColor(MapColor.WOOD)
+                            .strength(1.5F, 3.0F)
+                            .sound(SoundType.WOOD)
+                            .noOcclusion()
+                            .ignitedByLava(), kind, height));
+            STATIONS.put(kind, block);
+            STATION_ITEMS.put(kind, ITEMS.registerSimpleBlockItem(kind + "_station", block, new Item.Properties()));
+        }
+    }
+
     public static final DeferredHolder<EntityType<?>, EntityType<CitizenEntity>> CITIZEN =
             ENTITIES.register("citizen", () -> EntityType.Builder
                     .of(CitizenEntity::new, MobCategory.CREATURE)
@@ -115,6 +154,7 @@ public final class CivitasRegistry {
                         output.accept(NOTE_100.get());
                         output.accept(TOWN_CORE_ITEM.get());
                         output.accept(SITE_FENCE_ITEM.get());
+                        STATION_ITEMS.values().forEach(item -> output.accept(item.get()));
                     })
                     .build());
 

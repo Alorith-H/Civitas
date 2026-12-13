@@ -522,6 +522,9 @@ public final class TownStructures {
                     .setValue(LecternBlock.FACING, doorFacing(building.facing).getOpposite())
                     .setValue(LecternBlock.HAS_BOOK, false)
                     .setValue(LecternBlock.POWERED, false);
+        } else if (state.getBlock() instanceof com.civitas.block.StationBlock station) {
+            state = station.defaultBlockState()
+                    .setValue(com.civitas.block.StationBlock.FACING, doorFacing(building.facing).getOpposite());
         } else if (state.getBlock() instanceof LoomBlock loom) {
             state = loom.defaultBlockState()
                     .setValue(LoomBlock.FACING, doorFacing(building.facing).getOpposite());
@@ -934,7 +937,8 @@ public final class TownStructures {
                     if (!level.isLoaded(pos)) {
                         continue;
                     }
-                    if (level.getBlockState(pos).getBlock() instanceof LecternBlock) {
+                    if (level.getBlockState(pos).getBlock() instanceof LecternBlock
+                            || level.getBlockState(pos).getBlock() instanceof com.civitas.block.StationBlock) {
                         return pos;
                     }
                 }
@@ -2557,6 +2561,7 @@ public final class TownStructures {
                 || state.getBlock() instanceof ChestBlock
                 || state.getBlock() instanceof net.minecraft.world.level.block.BarrelBlock
                 || state.getBlock() instanceof LecternBlock
+                || state.getBlock() instanceof com.civitas.block.StationBlock
                 || state.getBlock() instanceof AnvilBlock
                 || state.getBlock() instanceof net.minecraft.world.level.block.BrewingStandBlock
                 || state.is(Blocks.CRAFTING_TABLE)

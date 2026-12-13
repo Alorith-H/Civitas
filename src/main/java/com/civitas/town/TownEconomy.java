@@ -397,7 +397,7 @@ public final class TownEconomy {
     public static ResourceLocation pickHousingType(Town town) {
         // Prefer variety: count existing housing styles, pick underused family/variant.
         String[] options = {
-                "house", "house_birch", "house_spruce", "house_stone", "house_family"
+                "house", "house_double", "house_birch", "house_spruce", "house_stone", "house_family"
         };
         int bestScore = Integer.MAX_VALUE;
         BuildingType fallback = CivitasData.resolveBuilding(town, "house");

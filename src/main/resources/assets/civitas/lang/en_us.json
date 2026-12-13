@@ -13,5 +13,19 @@
   "item.civitas.note_100": "100 Yuan Note",
   "item.civitas.town_core": "Town Core",
   "entity.civitas.citizen": "Citizen",
-  "entity.civitas.site_fence_mark": "Site Hoarding"
+  "entity.civitas.site_fence_mark": "Site Hoarding",
+  "block.civitas.town_hall_station": "Town Hall Council Desk",
+  "block.civitas.house_station": "House Registry Desk",
+  "block.civitas.house_double_station": "Double House Two-Key Desk",
+  "block.civitas.house_family_station": "Family House Registry Desk",
+  "block.civitas.house_birch_station": "Birch House Registry Desk",
+  "block.civitas.house_spruce_station": "Spruce House Registry Desk",
+  "block.civitas.house_stone_station": "Stone House Registry Desk",
+  "block.civitas.inn_station": "Inn Front Desk",
+  "block.civitas.mine_station": "Mine Workbench",
+  "block.civitas.warehouse_station": "Warehouse Sorting Desk",
+  "block.civitas.farm_station": "Farm Planting Bench",
+  "block.civitas.lumber_camp_station": "Lumber Camp Workbench",
+  "block.civitas.market_station": "Market Counter",
+  "block.civitas.builder_hut_station": "Builder Hut Workbench"
 }

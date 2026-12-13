@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "civitas:block/house_spruce_station"
+    },
+    "facing=east": {
+      "model": "civitas:block/house_spruce_station",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "civitas:block/house_spruce_station",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "civitas:block/house_spruce_station",
+      "y": 270
+    }
+  }
+}

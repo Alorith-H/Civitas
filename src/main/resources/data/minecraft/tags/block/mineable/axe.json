@@ -1,0 +1,18 @@
+{
+  "values": [
+    "civitas:town_hall_station",
+    "civitas:house_station",
+    "civitas:house_double_station",
+    "civitas:house_family_station",
+    "civitas:house_birch_station",
+    "civitas:house_spruce_station",
+    "civitas:house_stone_station",
+    "civitas:inn_station",
+    "civitas:mine_station",
+    "civitas:warehouse_station",
+    "civitas:farm_station",
+    "civitas:lumber_camp_station",
+    "civitas:market_station",
+    "civitas:builder_hut_station"
+  ]
+}

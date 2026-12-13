@@ -13,5 +13,19 @@
   "item.civitas.note_100": "100元钞票",
   "item.civitas.town_core": "城镇核心",
   "entity.civitas.citizen": "市民",
-  "entity.civitas.site_fence_mark": "施工围栏"
+  "entity.civitas.site_fence_mark": "施工围栏",
+  "block.civitas.town_hall_station": "市政厅议事案",
+  "block.civitas.house_station": "单人住宅登记桌",
+  "block.civitas.house_double_station": "双人住宅双钥匙登记桌",
+  "block.civitas.house_family_station": "四人住宅家庭登记桌",
+  "block.civitas.house_birch_station": "桦木住宅登记桌",
+  "block.civitas.house_spruce_station": "云杉住宅登记桌",
+  "block.civitas.house_stone_station": "石砌住宅登记桌",
+  "block.civitas.inn_station": "旅馆前台",
+  "block.civitas.mine_station": "矿场工作台",
+  "block.civitas.warehouse_station": "仓库分拣台",
+  "block.civitas.farm_station": "农场种植台",
+  "block.civitas.lumber_camp_station": "伐木场工作台",
+  "block.civitas.market_station": "市场柜台",
+  "block.civitas.builder_hut_station": "建造师小屋工作台"
 }

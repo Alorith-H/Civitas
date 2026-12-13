@@ -939,6 +939,7 @@ public final class BlueprintValidator {
                 || b == Blocks.LECTERN || b == Blocks.ANVIL || b == Blocks.CHIPPED_ANVIL
                 || b == Blocks.DAMAGED_ANVIL || b == Blocks.STONECUTTER || b == Blocks.GRINDSTONE
                 || b == Blocks.LOOM || b == Blocks.CARTOGRAPHY_TABLE || b == Blocks.SMITHING_TABLE
-                || b == Blocks.BELL || b == Blocks.BOOKSHELF;
+                || b == Blocks.BELL || b == Blocks.BOOKSHELF
+                || b instanceof com.civitas.block.StationBlock;
     }
 }

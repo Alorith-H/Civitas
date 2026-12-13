@@ -1,0 +1,29 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "stone_bricks": "minecraft:block/stone_bricks",
+    "polished_basalt_side": "minecraft:block/polished_basalt_side",
+    "polished_andesite": "minecraft:block/polished_andesite",
+    "polished_blackstone": "minecraft:block/polished_blackstone",
+    "magma": "minecraft:block/magma",
+    "basalt_side": "minecraft:block/basalt_side",
+    "polished_blackstone_bricks": "minecraft:block/polished_blackstone_bricks",
+    "iron_block": "minecraft:block/iron_block",
+    "particle": "minecraft:block/stone_bricks"
+  },
+  "elements": [
+    {"name":"stone_bricks","from":[0.5,1,0.5],"to":[15.5,8,15.5],"faces":{"north":{"uv":[0.5,8,15.5,15],"texture":"#stone_bricks"},"south":{"uv":[0.5,8,15.5,15],"texture":"#stone_bricks"},"east":{"uv":[0.5,8,15.5,15],"texture":"#stone_bricks"},"west":{"uv":[0.5,8,15.5,15],"texture":"#stone_bricks"}}},
+    {"name":"polished_basalt_side","from":[0,0,0],"to":[16,1,16],"faces":{"north":{"uv":[0,15,16,16],"texture":"#polished_basalt_side"},"south":{"uv":[0,15,16,16],"texture":"#polished_basalt_side"},"east":{"uv":[0,15,16,16],"texture":"#polished_basalt_side"},"west":{"uv":[0,15,16,16],"texture":"#polished_basalt_side"},"up":{"uv":[0,0,16,16],"texture":"#polished_basalt_side"},"down":{"uv":[0,0,16,16],"texture":"#polished_basalt_side","cullface":"down"}}},
+    {"name":"polished_andesite","from":[0,8,0],"to":[16,9,16],"faces":{"north":{"uv":[0,7,16,8],"texture":"#polished_andesite"},"south":{"uv":[0,7,16,8],"texture":"#polished_andesite"},"east":{"uv":[0,7,16,8],"texture":"#polished_andesite"},"west":{"uv":[0,7,16,8],"texture":"#polished_andesite"},"up":{"uv":[0,0,16,16],"texture":"#polished_andesite"},"down":{"uv":[0,0,16,16],"texture":"#polished_andesite"}}},
+    {"name":"polished_blackstone","from":[3,1,0.2],"to":[13,7,0.5],"faces":{"north":{"uv":[3,9,13,15],"texture":"#polished_blackstone"},"east":{"uv":[15.5,9,15.8,15],"texture":"#polished_blackstone"},"west":{"uv":[0.2,9,0.5,15],"texture":"#polished_blackstone"},"up":{"uv":[3,0.2,13,0.5],"texture":"#polished_blackstone"}}},
+    {"name":"magma","from":[4,1.5,0.1],"to":[12,5,0.2],"faces":{"north":{"uv":[4,11,12,14.5],"texture":"#magma"},"east":{"uv":[15.8,11,15.9,14.5],"texture":"#magma"},"west":{"uv":[0.1,11,0.2,14.5],"texture":"#magma"},"up":{"uv":[4,0.1,12,0.2],"texture":"#magma"},"down":{"uv":[4,0.1,12,0.2],"texture":"#magma"}}},
+    {"name":"basalt_side","from":[4,1.2,0],"to":[4.6,5.3,0.1],"faces":{"north":{"uv":[11.4,10.7,12.0,14.8],"texture":"#basalt_side"},"south":{"uv":[4,10.7,4.6,14.8],"texture":"#basalt_side"},"east":{"uv":[15.9,10.7,16.0,14.8],"texture":"#basalt_side"},"west":{"uv":[0,10.7,0.1,14.8],"texture":"#basalt_side"},"up":{"uv":[4,0,4.6,0.1],"texture":"#basalt_side"},"down":{"uv":[4,0,4.6,0.1],"texture":"#basalt_side"}}},
+    {"name":"basalt_side","from":[8,1.2,0],"to":[8.6,5.3,0.1],"faces":{"north":{"uv":[7.4,10.7,8.0,14.8],"texture":"#basalt_side"},"south":{"uv":[8,10.7,8.6,14.8],"texture":"#basalt_side"},"east":{"uv":[15.9,10.7,16.0,14.8],"texture":"#basalt_side"},"west":{"uv":[0,10.7,0.1,14.8],"texture":"#basalt_side"},"up":{"uv":[8,0,8.6,0.1],"texture":"#basalt_side"},"down":{"uv":[8,0,8.6,0.1],"texture":"#basalt_side"}}},
+    {"name":"basalt_side","from":[11,1.2,0],"to":[11.6,5.3,0.1],"faces":{"north":{"uv":[4.4,10.7,5.0,14.8],"texture":"#basalt_side"},"south":{"uv":[11,10.7,11.6,14.8],"texture":"#basalt_side"},"east":{"uv":[15.9,10.7,16.0,14.8],"texture":"#basalt_side"},"west":{"uv":[0,10.7,0.1,14.8],"texture":"#basalt_side"},"up":{"uv":[11,0,11.6,0.1],"texture":"#basalt_side"},"down":{"uv":[11,0,11.6,0.1],"texture":"#basalt_side"}}},
+    {"name":"polished_blackstone_bricks","from":[4,9,4],"to":[12,12,12],"faces":{"north":{"uv":[4,4,12,7],"texture":"#polished_blackstone_bricks"},"south":{"uv":[4,4,12,7],"texture":"#polished_blackstone_bricks"},"east":{"uv":[4,4,12,7],"texture":"#polished_blackstone_bricks"},"west":{"uv":[4,4,12,7],"texture":"#polished_blackstone_bricks"}}},
+    {"name":"iron_block","from":[3.5,12,3.5],"to":[12.5,12.5,12.5],"faces":{"north":{"uv":[3.5,3.5,12.5,4.0],"texture":"#iron_block"},"south":{"uv":[3.5,3.5,12.5,4.0],"texture":"#iron_block"},"east":{"uv":[3.5,3.5,12.5,4.0],"texture":"#iron_block"},"west":{"uv":[3.5,3.5,12.5,4.0],"texture":"#iron_block"},"up":{"uv":[3.5,3.5,12.5,12.5],"texture":"#iron_block"},"down":{"uv":[3.5,3.5,12.5,12.5],"texture":"#iron_block"}}},
+    {"name":"polished_blackstone","from":[7,12.5,7],"to":[9,13,9],"faces":{"north":{"uv":[7,3,9,3.5],"texture":"#polished_blackstone"},"south":{"uv":[7,3,9,3.5],"texture":"#polished_blackstone"},"east":{"uv":[7,3,9,3.5],"texture":"#polished_blackstone"},"west":{"uv":[7,3,9,3.5],"texture":"#polished_blackstone"},"up":{"uv":[7,7,9,9],"texture":"#polished_blackstone"}}},
+    {"name":"polished_blackstone","from":[2,10,6],"to":[4,11,10],"faces":{"north":{"uv":[12,5,14,6],"texture":"#polished_blackstone"},"south":{"uv":[2,5,4,6],"texture":"#polished_blackstone"},"west":{"uv":[6,5,10,6],"texture":"#polished_blackstone"},"up":{"uv":[2,6,4,10],"texture":"#polished_blackstone"},"down":{"uv":[2,6,4,10],"texture":"#polished_blackstone"}}},
+    {"name":"polished_blackstone","from":[12,10,6],"to":[14,11,10],"faces":{"north":{"uv":[2,5,4,6],"texture":"#polished_blackstone"},"south":{"uv":[12,5,14,6],"texture":"#polished_blackstone"},"east":{"uv":[6,5,10,6],"texture":"#polished_blackstone"},"up":{"uv":[12,6,14,10],"texture":"#polished_blackstone"},"down":{"uv":[12,6,14,10],"texture":"#polished_blackstone"}}}
+  ]
+}

@@ -743,7 +743,7 @@ public final class ConstructionManager {
             return "decor";
         }
         if (step.door() || name.contains("bed") || name.contains("chest") || name.contains("barrel")
-                || name.contains("furnace") || name.contains("crafting_table") || name.contains("lectern")
+                || name.contains("furnace") || name.contains("crafting_table") || name.contains("lectern") || name.contains("_station")
                 || name.contains("anvil") || name.contains("ladder") || name.contains("sign")) {
             return "interior";
         }

@@ -4164,7 +4164,8 @@ public final class CitizenGoal extends Goal {
       for(int dx = -2; dx <= 2; ++dx) {
          for(int dy = 0; dy <= 1; ++dy) {
             for(int dz = -2; dz <= 2; ++dz) {
-               if (level.getBlockState(feet.offset(dx, dy, dz)).getBlock() instanceof LecternBlock) {
+               if (level.getBlockState(feet.offset(dx, dy, dz)).getBlock() instanceof LecternBlock
+                  || level.getBlockState(feet.offset(dx, dy, dz)).getBlock() instanceof com.civitas.block.StationBlock) {
                   return true;
                }
             }
