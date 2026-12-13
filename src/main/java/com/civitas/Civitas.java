@@ -2,6 +2,7 @@ package com.civitas;
 
 import com.civitas.ai.mc.CivitasAiLifecycle;
 import com.civitas.ai.mc.nav.McNavModule;
+import com.civitas.ai.mc.settle.McSettleModule;
 import com.civitas.command.CivitasCommands;
 import com.civitas.data.CivitasDataListeners;
 import com.civitas.entity.CitizenEntity;
@@ -48,8 +49,11 @@ public final class Civitas {
         NeoForge.EVENT_BUS.addListener(Civitas::addReloadListeners);
         NeoForge.EVENT_BUS.addListener(CivitasCommands::register);
         McNavModule.install();
+        McSettleModule.install();
         NeoForge.EVENT_BUS.addListener(McNavModule::onLevelUnloaded);
+        NeoForge.EVENT_BUS.addListener(McSettleModule::onLevelUnloaded);
         NeoForge.EVENT_BUS.addListener(McNavModule::onServerStopping);
+        NeoForge.EVENT_BUS.addListener(McSettleModule::onServerStopping);
         NeoForge.EVENT_BUS.addListener(CivitasAiLifecycle::onLevelTick);
         NeoForge.EVENT_BUS.addListener(CivitasAiLifecycle::onLevelUnload);
         NeoForge.EVENT_BUS.addListener(CivitasAiLifecycle::onServerStopping);

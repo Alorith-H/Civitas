@@ -69,6 +69,15 @@ public final class McNavModule implements CivitasWorldModule {
         return nav == null ? List.of() : List.copyOf(nav.refunds);
     }
 
+    /**
+     * Hands corridor refunds to settlement exactly once. The caller must place
+     * every returned item into a backpack or a tracked drop.
+     */
+    public static List<String> drainPendingRefunds(ServerLevel level) {
+        LevelNav nav = LEVELS.get(level);
+        return nav == null ? List.of() : nav.drainRefunds();
+    }
+
     static LevelNav nav(ServerLevel level) {
         return LEVELS.computeIfAbsent(level, LevelNav::new);
     }
@@ -292,6 +301,16 @@ public final class McNavModule implements CivitasWorldModule {
                 refunds.add(itemId);
                 dirty = true;
             }
+        }
+
+        List<String> drainRefunds() {
+            if (refunds.isEmpty()) {
+                return List.of();
+            }
+            List<String> taken = List.copyOf(refunds);
+            refunds.clear();
+            dirty = true;
+            return taken;
         }
 
         private NavigationAdapter adapter(CitizenEntity citizen, ServerLevel level) {
