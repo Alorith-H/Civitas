@@ -281,6 +281,17 @@ tasks.register('navClimb', JavaExec) {
 }
 tasks.named('check') { dependsOn 'navClimb' }
 
+tasks.register('settlement', JavaExec) {
+    group = 'verification'
+    description = 'Run the pure-logic settlement, persistence and fault-injection prototype tests.'
+    dependsOn tasks.named('logicClasses')
+    classpath = sourceSets.logic.runtimeClasspath
+    mainClass = 'com.civitas.ai.settle.SettlementPrototypeTests'
+    workingDir = layout.buildDirectory.get().asFile
+    enableAssertions = true
+}
+tasks.named('check') { dependsOn 'settlement' }
+
 tasks.register('verifyReleaseJar') {
     def release = tasks.named('jar').flatMap { it.archiveFile }
     inputs.file(release)
