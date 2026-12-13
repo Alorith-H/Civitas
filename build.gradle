@@ -332,6 +332,19 @@ tasks.register('needActivity', JavaExec) {
 }
 tasks.named('check') { dependsOn 'needActivity' }
 
+// Step 8: long-running pure-logic 10/50/100 NPC baseline. Every timing printed
+// by this task is in-memory JDK simulation time, never Minecraft MSPT/TPS.
+tasks.register('stressTest', JavaExec) {
+    group = 'verification'
+    description = 'Run the pure-logic 10/50/100 NPC long-run stress baseline (not Minecraft MSPT/TPS).'
+    dependsOn tasks.named('logicClasses')
+    classpath = sourceSets.logic.runtimeClasspath
+    mainClass = 'com.civitas.ai.stress.StressTests'
+    workingDir = layout.buildDirectory.get().asFile
+    enableAssertions = true
+}
+tasks.named('check') { dependsOn 'stressTest' }
+
 tasks.register('verifyReleaseJar') {
     def release = tasks.named('jar').flatMap { it.archiveFile }
     inputs.file(release)
