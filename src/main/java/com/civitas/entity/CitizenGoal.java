@@ -824,6 +824,9 @@ public final class CitizenGoal extends Goal {
             String var10001 = next.itemId();
             this.debugLast = "go:" + var10001 + "@" + next.pos().toShortString();
             BlockPos stand = this.findReachStand(level, next.pos(), true);
+            if (stand == null && this.prepareHighAccess(level, site, next.pos())) {
+               stand = this.findReachStand(level, next.pos(), true);
+            }
             if (stand == null) {
                var10001 = next.itemId();
                this.debugLast = "go:" + var10001 + "@" + next.pos().toShortString() + ":nostand";
@@ -1633,6 +1636,9 @@ public final class CitizenGoal extends Goal {
       if (site != null && site.type() != null) {
          if (this.citizen.jobId() != null && this.citizen.jobId().contains("hauler") && !this.citizen.inventory().isEmpty() && this.chooseHaul(level, town)) {
             return true;
+         } else if (!site.buildTasks.isEmpty() && !site.isOperational() && ConstructionManager.phaseHasWork(site)) {
+            // Keep placing the open phase even when the full bill still lacks roof mats.
+            return this.chooseBuildStep(level, town);
          } else {
             Map<String, Integer> bill = site.status == BuildingStatus.UPGRADING ? TownStructures.upgradeMaterials(site, Math.max(site.level + 1, site.upgradeTarget)) : site.type().buildMaterials();
             Map<String, Integer> missing = TownManager.missingMaterials(level, town, site, bill);
@@ -4563,12 +4569,20 @@ public final class CitizenGoal extends Goal {
          }
       }
 
-      candidates.sort(Comparator.<BlockPos>comparingInt((posx) -> posx.getY() > block.getY() ? 1 : 0).thenComparingInt((posx) -> Math.abs(posx.getY() - block.getY())).thenComparingDouble((posx) -> this.citizen.distanceToSqr((double)posx.getX() + (double)0.5F, (double)posx.getY(), (double)posx.getZ() + (double)0.5F)));
+      // Prefer same-course ledges (wall tops) before distant below/above stands.
+      candidates.sort(Comparator
+            .<BlockPos>comparingInt(posx -> Math.abs(posx.getY() - block.getY()) <= 1 ? 0 : 1)
+            .thenComparingInt(posx -> posx.getY() > block.getY() ? 1 : 0)
+            .thenComparingInt(posx -> Math.abs(posx.getY() - block.getY()))
+            .thenComparingDouble(posx -> this.citizen.distanceToSqr(
+                  (double)posx.getX() + 0.5F, (double)posx.getY(), (double)posx.getZ() + 0.5F)));
       // Always prove a route onto the stand. Long hauls still approach in stages via
       // approachPoint, but the chosen stand must be pathable from here.
-      if (exact) {
-         // Prefer stands nearer the worker so path checks stay cheap.
-         candidates.sort(Comparator.comparingDouble(pos -> pos.distSqr(this.citizen.blockPosition())));
+      if (exact && this.citizen.blockPosition().distSqr(block) > 64) {
+         // Prefer stands nearer the worker so path checks stay cheap when far.
+         candidates.sort(Comparator
+               .<BlockPos>comparingInt(pos -> Math.abs(pos.getY() - block.getY()) <= 1 ? 0 : 1)
+               .thenComparingDouble(pos -> pos.distSqr(this.citizen.blockPosition())));
       }
       int checks = 0;
 
@@ -4649,6 +4663,28 @@ public final class CitizenGoal extends Goal {
       return null;
    }
 
+   /** Place up to a few pads so a high wall cell gains a same-course ledge or climb. */
+   boolean prepareHighAccess(ServerLevel level, BuildingInstance site, BlockPos goal) {
+      if (goal == null || site == null) {
+         return false;
+      }
+      this.targetBuilding = site;
+      BlockPos feet = this.citizen.blockPosition();
+      if (goal.getY() < feet.getY() + 2) {
+         return false;
+      }
+      for (int i = 0; i < 3; i++) {
+         if (!this.tryScaffold(level, goal)) {
+            break;
+         }
+         if (this.findReachStand(level, goal, true) != null) {
+            this.debugLast = "scaffold-stand:" + goal.toShortString();
+            return true;
+         }
+      }
+      return this.findReachStand(level, goal, true) != null;
+   }
+
    private boolean tryScaffold(ServerLevel level, BlockPos goal) {
       if (this.scaffoldCount >= 3 || goal == null) {
          return false;
@@ -4659,18 +4695,35 @@ public final class CitizenGoal extends Goal {
       }
       BlockPos feet = this.citizen.blockPosition();
       BlockPos placeAt = null;
-      // High wall: pad under the target column at foot height, or stack one block up.
+      // High wall: build a ledge beside the target one course below, then climb.
       if (goal.getY() >= feet.getY() + 2) {
-         BlockPos underColumn = new BlockPos(goal.getX(), feet.getY(), goal.getZ());
-         if ((level.getBlockState(underColumn).isAir() || level.getBlockState(underColumn).canBeReplaced())
-               && CitizenBlocks.inReach(this.citizen, underColumn)
-               && this.canStand(level, underColumn.above())) {
-            placeAt = underColumn;
-         } else {
-            BlockPos up = feet.above();
-            if ((level.getBlockState(up).isAir() || level.getBlockState(up).canBeReplaced())
-                  && CitizenBlocks.inReach(this.citizen, up)) {
-               placeAt = up;
+         for (Direction dir : Direction.Plane.HORIZONTAL) {
+            BlockPos ledge = goal.relative(dir);
+            BlockPos pad = ledge.below();
+            if (!(level.getBlockState(pad).isAir() || level.getBlockState(pad).canBeReplaced())) {
+               continue;
+            }
+            if (!CitizenBlocks.inReach(this.citizen, pad)) {
+               continue;
+            }
+            if (!bodyPassable(level.getBlockState(ledge)) || !bodyPassable(level.getBlockState(ledge.above()))) {
+               continue;
+            }
+            placeAt = pad;
+            break;
+         }
+         if (placeAt == null) {
+            BlockPos underColumn = new BlockPos(goal.getX(), feet.getY(), goal.getZ());
+            if ((level.getBlockState(underColumn).isAir() || level.getBlockState(underColumn).canBeReplaced())
+                  && CitizenBlocks.inReach(this.citizen, underColumn)
+                  && this.canStand(level, underColumn.above())) {
+               placeAt = underColumn;
+            } else {
+               BlockPos up = feet.above();
+               if ((level.getBlockState(up).isAir() || level.getBlockState(up).canBeReplaced())
+                     && CitizenBlocks.inReach(this.citizen, up)) {
+                  placeAt = up;
+               }
             }
          }
       }

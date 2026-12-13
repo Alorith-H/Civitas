@@ -370,6 +370,26 @@ public final class ConstructionManager {
                 break;
             }
         }
+        // Every slice in this phase is deferred: reopen the soonest one so workers
+        // keep building instead of wandering off to stock future materials.
+        if (mine == null) {
+            BuildTask soonest = null;
+            for (BuildTask task : building.buildTasks) {
+                if (task.done || task.steps.isEmpty() || !phase.equals(task.phase)) {
+                    continue;
+                }
+                if (task.claim != null && task.claimUntil > now && !task.claim.equals(citizenId)) {
+                    continue;
+                }
+                if (soonest == null || task.retryAfter < soonest.retryAfter) {
+                    soonest = task;
+                }
+            }
+            if (soonest != null) {
+                soonest.retryAfter = 0;
+                mine = soonest;
+            }
+        }
         if (mine == null) {
             return null;
         }
@@ -566,7 +586,14 @@ public final class ConstructionManager {
         task.retryAfter = now + 400L;
         if (task.steps.size() > 1) {
             task.steps.add(task.steps.removeFirst());
+            // After rotating the blocked head away, put lower courses back in front.
+            sortWallTask(task, steps(building));
         }
+    }
+
+    /** True when the open phase still has unfinished steps (even if all are deferred). */
+    public static boolean phaseHasWork(BuildingInstance building) {
+        return building != null && openPhase(building) != null;
     }
 
     private static void advance(BuildingInstance building, BuildTask task) {

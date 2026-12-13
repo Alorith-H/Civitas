@@ -50,8 +50,10 @@ public final class ConstructionRegression {
         restored.steps.add(index);
         site.buildTasks.add(restored);
         for (long now : new long[]{802, 1202, 1602}) {
-            assert ConstructionManager.claim(site, first, now - 1) == null;
-            assert ConstructionManager.claim(site, first, now) == restored;
+            // When every slice in the open phase is deferred, claim reopens the
+            // soonest one early so builders do not idle on future material runs.
+            assert ConstructionManager.claim(site, first, now - 1) == restored;
+            assert restored.retryAfter == 0;
             ConstructionManager.noteUnreachable(site, target.pos(), first, now);
             assert site.placedSteps == 0 && !restored.done;
         }
