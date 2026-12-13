@@ -53,7 +53,14 @@ public final class McNavControl {
         if (citizen == null || level == null) {
             return;
         }
-        citizen.civitasSetNavSuppressed(suppressLegacy(level, citizen.townId()));
+        boolean suppressed = suppressLegacy(level, citizen.townId());
+        citizen.civitasSetNavSuppressed(suppressed);
+        if (!suppressed) {
+            var follow = citizen.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.FOLLOW_RANGE);
+            if (follow != null && follow.getBaseValue() > 48.0D) {
+                follow.setBaseValue(48.0D);
+            }
+        }
     }
 
     public static boolean tryOwn(OwnerRegistry owners, String citizenId, String taskId,

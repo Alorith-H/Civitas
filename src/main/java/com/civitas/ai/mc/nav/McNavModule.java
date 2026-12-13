@@ -88,10 +88,20 @@ public final class McNavModule implements CivitasWorldModule {
             CitizenEntity citizen,
             com.civitas.ai.core.ClaimToken token,
             com.civitas.ai.nav.StandPoint stand) {
+        return requestMove(level, runtime, citizen, token, stand, McNavPace.WALK_SPEED);
+    }
+
+    public static McNavControl.Drive requestMove(
+            ServerLevel level,
+            CivitasAiRuntime runtime,
+            CitizenEntity citizen,
+            com.civitas.ai.core.ClaimToken token,
+            com.civitas.ai.nav.StandPoint stand,
+            double speed) {
         if (level == null || runtime == null || citizen == null || token == null || stand == null) {
             return McNavControl.Drive.SKIPPED_LEGACY;
         }
-        return nav(level).request(level, runtime, citizen, token, stand);
+        return nav(level).request(level, runtime, citizen, token, stand, speed);
     }
 
     static LevelNav nav(ServerLevel level) {
@@ -245,7 +255,8 @@ public final class McNavModule implements CivitasWorldModule {
                 CivitasAiRuntime runtime,
                 CitizenEntity citizen,
                 ClaimToken token,
-                StandPoint stand) {
+                StandPoint stand,
+                double speed) {
             boolean enabled = citizen.townId() != null && runtime.isNewAiEnabled(citizen.townId());
             boolean owned = enabled && McNavControl.tryOwn(
                     runtime.owners(), token.citizenId(), token.taskId(), ControlMode.NEW, level.getGameTime());
@@ -256,8 +267,10 @@ public final class McNavModule implements CivitasWorldModule {
                     long sequence = adapter.activeRequest() == null
                             ? adapter.pathComputeCount() + 1L
                             : adapter.activeRequest().sequence() + 1L;
+                    NavigationAdapter.Speed pace = speed >= McNavPace.SPRINT_SPEED
+                            ? NavigationAdapter.Speed.SPRINT : NavigationAdapter.Speed.WALK;
                     adapter.requestPath(new NavigationAdapter.Request(
-                            token, stand, NavigationAdapter.Speed.WALK,
+                            token, stand, pace,
                             NavigationAdapter.ArrivalCondition.standard(),
                             null, Math.max(1L, sequence),
                             200L, level.getGameTime(), NavigationAdapter.MoveKind.PATH));
@@ -276,7 +289,7 @@ public final class McNavModule implements CivitasWorldModule {
                 return drive;
             }
             boolean moved = McNavWorld.moveToStand(citizen, adapter.control(), token, stand,
-                    NavigationAdapter.Speed.WALK.value());
+                    speed > 0.0D ? speed : McNavPace.WALK_SPEED);
             if (!moved) {
                 NavigationAdapter.Request active = adapter.activeRequest();
                 if (active != null) {

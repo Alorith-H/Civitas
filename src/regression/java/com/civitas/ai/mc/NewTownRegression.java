@@ -1,14 +1,20 @@
 package com.civitas.ai.mc;
 
+import com.civitas.ai.build.TargetKeyLockTable;
 import com.civitas.ai.core.ControlMode;
+import com.civitas.ai.core.TargetKey;
 import com.civitas.ai.mc.build.McBuildLedger;
+import com.civitas.ai.mc.build.McBuildPhases;
+import com.civitas.ai.mc.nav.McNavPace;
 import com.civitas.ai.mc.need.McNeedLedger;
 import com.civitas.ai.mc.settle.McSettleSession;
 import com.civitas.ai.supply.OwnerRegistry;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * A freshly founded town has empty chests. Switching it to NEW and ticking
@@ -23,6 +29,12 @@ public final class NewTownRegression {
     public static void run() {
         legacyTickLeavesTheTownAlone();
         newTickBuildsFromABareSite();
+        farTreesAreFoundPastTheOldRadius();
+        groundIsClearedAndFilledBeforePlacement();
+        blockedCellIsDugBeforeItIsPlaced();
+        sprintTurnsOffBesideTheWork();
+        batchesCraftAndHandOff();
+        playerLockExpires();
         McBuildLedger orders = new McBuildLedger();
         assert orders.noteSite("hall", "minecraft:oak_planks");
         assert orders.openOrders() == 1;
@@ -58,9 +70,10 @@ public final class NewTownRegression {
         assert !world.grove.standing : "the nearby tree was never chopped";
         assert world.site.placed : "the site block was never placed";
         assert world.site.placements == 1 : "placements=" + world.site.placements;
-        assert world.builder("lin").count("minecraft:oak_planks") == 0;
-        assert world.builder("zhou").count("minecraft:oak_planks") == 3;
-        assert world.session.service().backpack("lin").quantity("minecraft:oak_planks") == 0;
+        assert world.builder("lin").count("minecraft:oak_planks") == 3;
+        assert world.builder("zhou").count("minecraft:oak_planks") == 0;
+        assert world.session.service().backpack("lin").quantity("minecraft:oak_planks") == 3;
+        assert world.ledger.activeWorkers() == 3;
         int completes = world.site.placements;
         int moves = world.moves;
         NewTownBrain.tick(false, world.people, List.of(world.site), world.grove,
@@ -72,6 +85,307 @@ public final class NewTownRegression {
                 world.owners, world.ledger, world.session, "dev");
         assert world.site.placements == 1 : "a second tick placed the same cell again";
         assert "核对已有方块".equals(world.builder("lin").activity);
+    }
+
+    private static void farTreesAreFoundPastTheOldRadius() {
+        assert NewTownScan.RINGS[0] == 24 && NewTownScan.RINGS[1] == 56 && NewTownScan.RINGS[2] == 96;
+        assert NewTownScan.FAR >= 80;
+        MapProbe probe = new MapProbe();
+        probe.wood.add(pack(8, 64, 0));
+        probe.wood.add(pack(80, 64, 0));
+        probe.wood.add(pack(120, 64, 0));
+        probe.unloaded.add(pack(4, 64, 0));
+        probe.wood.add(pack(4, 64, 0));
+        NewTownScan.Memory memory = new NewTownScan.Memory();
+        NewTownScan.Pos near = memory.nearestWood(0L, 0, 64, 0, probe);
+        assert near != null && near.x() == 8 : "near tree should win inside the first ring";
+        assert memory.scans() == 1;
+        NewTownScan.Pos cached = memory.nearestWood(5L, 0, 64, 0, probe);
+        assert cached != null && cached.x() == 8;
+        assert memory.scans() == 1 : "a fresh scan must be cached";
+
+        MapProbe distant = new MapProbe();
+        distant.wood.add(pack(80, 64, 0));
+        NewTownScan.Memory far = new NewTownScan.Memory();
+        assert far.nearestWood(0L, 0, 64, 0, distant) == null;
+        assert far.nearestWood(5L, 0, 64, 0, distant) == null;
+        assert far.scans() == 1 : "an empty ring waits before the next ring";
+        assert far.nearestWood(10L, 0, 64, 0, distant) == null;
+        NewTownScan.Pos found = far.nearestWood(20L, 0, 64, 0, distant);
+        assert found != null && found.x() == 80 : "a tree 80 blocks out is inside the far ring";
+        List<NewTownScan.Pos> onlyFar = new ArrayList<>();
+        NewTownScan.collect(0, 64, 0, distant, onlyFar, new ArrayList<>());
+        assert onlyFar.size() == 1 && onlyFar.get(0).x() == 80;
+    }
+
+    private static void groundIsClearedAndFilledBeforePlacement() {
+        assert McBuildPhases.withPrepare().get(0).equals("prepare");
+        assert McBuildPhases.withPrepare().get(1).equals("foundation");
+        PrepSite site = new PrepSite();
+        Fixture world = Fixture.oneBuilder(site);
+        NewTownBrain.tick(true, world.people, List.of(site), world.grove,
+                world.owners, world.ledger, world.session, "dev");
+        assert site.dug && !site.filled && !site.placed;
+        assert world.builder("lin").count(NewTownBrain.DIRT) == 1;
+        NewTownBrain.tick(true, world.people, List.of(site), world.grove,
+                world.owners, world.ledger, world.session, "dev");
+        assert site.filled && world.builder("lin").count(NewTownBrain.DIRT) == 0;
+        assert !site.placed : "the blueprint cell waits until the hole is filled";
+        assert site.filledWithDirt;
+    }
+
+    private static void blockedCellIsDugBeforeItIsPlaced() {
+        BlockedSite site = new BlockedSite();
+        Fixture world = Fixture.oneBuilder(site);
+        world.builder("lin").give("minecraft:oak_planks", 1);
+        NewTownBrain.tick(true, world.people, List.of(site), world.grove,
+                world.owners, world.ledger, world.session, "dev");
+        assert site.dug && !site.placed;
+        assert world.builder("lin").count(NewTownBrain.COBBLE) == 1;
+        assert world.builder("lin").count("minecraft:oak_planks") == 1;
+        assert "挖掉阻挡".equals(world.builder("lin").activity);
+        NewTownBrain.tick(true, world.people, List.of(site), world.grove,
+                world.owners, world.ledger, world.session, "dev");
+        assert site.placed;
+        assert world.builder("lin").count("minecraft:oak_planks") == 0;
+
+        BlockedSite locked = new BlockedSite();
+        locked.locked = true;
+        Fixture held = Fixture.oneBuilder(locked);
+        held.builder("lin").give("minecraft:oak_planks", 1);
+        NewTownBrain.tick(true, held.people, List.of(locked), held.grove,
+                held.owners, held.ledger, held.session, "dev");
+        assert !locked.dug && !locked.placed;
+        assert "这一格玩家占用".equals(held.builder("lin").activity);
+    }
+
+    private static void sprintTurnsOffBesideTheWork() {
+        assert McNavPace.sprint(7, false, false, 80, 80);
+        assert McNavPace.speed(7, false, false, 80, 80) == McNavPace.SPRINT_SPEED;
+        assert !McNavPace.sprint(6, false, false, 80, 80);
+        assert McNavPace.speed(6, false, false, 80, 80) == McNavPace.WALK_SPEED;
+        assert !McNavPace.sprint(20, true, false, 80, 80);
+        assert !McNavPace.sprint(20, false, true, 80, 80);
+        assert !McNavPace.sprint(20, false, false, McNavPace.MIN_HUNGER, 80);
+        assert !McNavPace.sprint(20, false, false, 80, McNavPace.MIN_ENERGY);
+    }
+
+    private static void batchesCraftAndHandOff() {
+        BatchGrove grove = new BatchGrove(1, 64, 0);
+        Fixture world = new Fixture();
+        world.people.add(world.body("lin", "builder", 30, 64, 0));
+        world.people.add(world.body("zhou", "hauler", 1, 64, 0));
+        SiteStub site = new SiteStub();
+        for (int tick = 0; tick < 6 && world.builder("lin").count("minecraft:oak_planks") == 0; tick++) {
+            NewTownBrain.tick(true, world.people, List.of(site), grove,
+                    world.owners, world.ledger, world.session, "dev");
+        }
+        assert grove.chopped == 3 : "chopped=" + grove.chopped;
+        assert world.builder("lin").count("minecraft:oak_planks") == 12;
+        assert world.builder("zhou").count("minecraft:oak_log") == 0;
+        assert world.builder("zhou").count("minecraft:oak_planks") == 0;
+        assert "拿到一批材料".equals(world.builder("lin").activity)
+                || world.builder("lin").count("minecraft:oak_planks") == 12;
+    }
+
+    private static void playerLockExpires() {
+        TargetKeyLockTable locks = new TargetKeyLockTable();
+        TargetKey cell = new TargetKey("minecraft:overworld", 1, 64, 1);
+        assert locks.tryPlayerTakeover(cell, "player", 1_000L);
+        assert locks.count(TargetKeyLockTable.Kind.PLAYER) == 1;
+        assert locks.releaseExpired(1_599L, TargetKeyLockTable.PLAYER_LEASE_TICKS) == 0;
+        assert locks.count(TargetKeyLockTable.Kind.PLAYER) == 1;
+        assert locks.releaseExpired(1_600L, TargetKeyLockTable.PLAYER_LEASE_TICKS) == 1;
+        assert locks.count(TargetKeyLockTable.Kind.PLAYER) == 0;
+        assert locks.tryPlayerTakeover(cell, "player", 2_000L);
+        assert locks.release(cell);
+        assert locks.count(TargetKeyLockTable.Kind.PLAYER) == 0;
+        assert TargetKeyLockTable.PLAYER_LEASE_TICKS == 600L;
+    }
+
+    private static long pack(int x, int y, int z) {
+        return (((long) x) << 42) ^ (((long) y) << 21) ^ (z & 0x1FFFFFL);
+    }
+
+    private static final class MapProbe implements NewTownScan.Probe {
+        final Set<Long> wood = new HashSet<>();
+        final Set<Long> unloaded = new HashSet<>();
+
+        @Override
+        public boolean loaded(int x, int y, int z) {
+            return !unloaded.contains(pack(x, y, z));
+        }
+
+        @Override
+        public boolean wood(int x, int y, int z) {
+            return wood.contains(pack(x, y, z));
+        }
+
+        @Override
+        public boolean rock(int x, int y, int z) {
+            return false;
+        }
+    }
+
+    private static final class PrepSite extends SiteStub {
+        boolean dug;
+        boolean filled;
+        boolean filledWithDirt;
+
+        @Override
+        public boolean needsLeveling() {
+            return !filled;
+        }
+
+        @Override
+        public NewTownBrain.Pos clutter() {
+            return dug ? null : new NewTownBrain.Pos(2, 64, 0);
+        }
+
+        @Override
+        public String clutterDrop() {
+            return NewTownBrain.DIRT;
+        }
+
+        @Override
+        public boolean digClutter() {
+            dug = true;
+            return true;
+        }
+
+        @Override
+        public NewTownBrain.Pos hole() {
+            return !dug || filled ? null : new NewTownBrain.Pos(2, 63, 0);
+        }
+
+        @Override
+        public boolean fillHole(String itemId) {
+            filled = true;
+            filledWithDirt = NewTownBrain.DIRT.equals(itemId);
+            return true;
+        }
+    }
+
+    private static final class BlockedSite extends SiteStub {
+        boolean dug;
+        boolean locked;
+
+        @Override
+        public boolean obstructed() {
+            return !dug;
+        }
+
+        @Override
+        public boolean cellLocked() {
+            return locked;
+        }
+
+        @Override
+        public String obstructionDrop() {
+            return NewTownBrain.COBBLE;
+        }
+
+        @Override
+        public boolean digObstruction() {
+            if (locked) {
+                return false;
+            }
+            dug = true;
+            return true;
+        }
+
+        @Override
+        public boolean complete() {
+            if (!dug) {
+                return false;
+            }
+            placed = true;
+            placements++;
+            return true;
+        }
+    }
+
+    private static final class BatchGrove implements NewTownBrain.Grove {
+        final int x;
+        final int y;
+        final int z;
+        int left = 3;
+        int chopped;
+
+        BatchGrove(int x, int y, int z) {
+            this.x = x;
+            this.y = y;
+            this.z = z;
+        }
+
+        @Override
+        public NewTownBrain.Pos nearestWood(int px, int py, int pz) {
+            return left > 0 ? new NewTownBrain.Pos(x, y, z) : null;
+        }
+
+        @Override
+        public boolean chopWood(NewTownBrain.Pos pos) {
+            if (left <= 0) {
+                return false;
+            }
+            left--;
+            chopped++;
+            return true;
+        }
+
+        @Override
+        public NewTownBrain.Pos nearestRock(int x, int y, int z) {
+            return null;
+        }
+
+        @Override
+        public boolean mineRock(NewTownBrain.Pos pos) {
+            return false;
+        }
+    }
+
+    private static class SiteStub implements NewTownBrain.Site {
+        boolean placed;
+        int placements;
+
+        @Override
+        public String id() {
+            return "town-hall";
+        }
+
+        @Override
+        public String itemId() {
+            return "minecraft:oak_planks";
+        }
+
+        @Override
+        public int x() {
+            return 0;
+        }
+
+        @Override
+        public int y() {
+            return 64;
+        }
+
+        @Override
+        public int z() {
+            return 0;
+        }
+
+        @Override
+        public boolean alreadyBuilt() {
+            return placed;
+        }
+
+        @Override
+        public boolean complete() {
+            if (!placed) {
+                placed = true;
+                placements++;
+            }
+            return true;
+        }
     }
 
     private static final class Fixture {
@@ -88,6 +402,12 @@ public final class NewTownRegression {
             world.people.add(world.body("lin", "builder", 0, 64, 0));
             world.people.add(world.body("su", "builder", 1, 64, 0));
             world.people.add(world.body("zhou", "hauler", 11, 64, 10));
+            return world;
+        }
+
+        static Fixture oneBuilder(NewTownBrain.Site ignored) {
+            Fixture world = new Fixture();
+            world.people.add(world.body("lin", "builder", 2, 64, 0));
             return world;
         }
 

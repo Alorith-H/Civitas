@@ -1,5 +1,7 @@
 package com.civitas.ai.mc.build;
 
+import com.civitas.ai.build.TargetKeyLockTable;
+import com.civitas.ai.core.TargetKey;
 import com.civitas.ai.mc.AiModuleSlot;
 import com.civitas.ai.mc.CivitasAiRuntime;
 import com.civitas.ai.mc.CivitasWorldModule;
@@ -55,16 +57,40 @@ public final class McBuildModule implements CivitasWorldModule {
         }
         LevelBuild build = LEVELS.computeIfAbsent(level, ignored -> new LevelBuild());
         build.ensureLoaded(CivitasAiRuntime.get(level));
-        if (!build.ledger.locks().tryPlayerTakeover(cell, playerId, 0L)) {
+        long now = Math.max(0L, level.getGameTime());
+        if (!build.ledger.locks().tryPlayerTakeover(cell, playerId, now)) {
             return false;
         }
-        build.playerHolds++;
+        build.dirty = true;
         return true;
     }
 
     public static int playerHolds(ServerLevel level) {
-        LevelBuild build = LEVELS.get(level);
-        return build == null ? 0 : build.playerHolds;
+        LevelBuild build = level == null ? null : LEVELS.get(level);
+        return build == null ? 0 : build.ledger.locks().count(TargetKeyLockTable.Kind.PLAYER);
+    }
+
+    public static boolean playerLocked(ServerLevel level, int x, int y, int z) {
+        LevelBuild build = level == null ? null : LEVELS.get(level);
+        if (build == null) {
+            return false;
+        }
+        TargetKey key = new TargetKey(level.dimension().location().toString(), x, y, z);
+        TargetKeyLockTable.Hold hold = build.ledger.locks().holder(key);
+        return hold != null && hold.kind() == TargetKeyLockTable.Kind.PLAYER;
+    }
+
+    /** Drops a player hold once the cell already matches the blueprint. */
+    public static void releasePlayerLock(ServerLevel level, int x, int y, int z) {
+        LevelBuild build = level == null ? null : LEVELS.get(level);
+        if (build == null) {
+            return;
+        }
+        TargetKey key = new TargetKey(level.dimension().location().toString(), x, y, z);
+        TargetKeyLockTable.Hold hold = build.ledger.locks().holder(key);
+        if (hold != null && hold.kind() == TargetKeyLockTable.Kind.PLAYER && build.ledger.locks().release(key)) {
+            build.dirty = true;
+        }
     }
 
     /** Copies one live site's missing material onto the build board. */
@@ -122,12 +148,15 @@ public final class McBuildModule implements CivitasWorldModule {
     public void tick(ServerLevel level, CivitasAiRuntime runtime) {
         LevelBuild build = LEVELS.computeIfAbsent(level, ignored -> new LevelBuild());
         build.ensureLoaded(runtime);
+        if (build.ledger.locks().releaseExpired(Math.max(0L, level.getGameTime()),
+                TargetKeyLockTable.PLAYER_LEASE_TICKS) > 0) {
+            build.dirty = true;
+        }
         build.flush(runtime);
     }
 
     static final class LevelBuild {
         private final McBuildLedger ledger = new McBuildLedger();
-        private int playerHolds;
         private boolean loaded;
         private boolean dirty;
 

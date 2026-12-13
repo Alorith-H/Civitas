@@ -9,6 +9,13 @@ import java.util.List;
 public final class McBuildPhases {
     public static final List<String> ORDER = List.of("foundation", "structure", "roof", "interior");
 
+    /** Ground is cleared and filled before the first foundation cell. */
+    public static final String PREPARE = "prepare";
+
+    public static List<String> withPrepare() {
+        return List.of(PREPARE, "foundation", "structure", "roof", "interior");
+    }
+
     /** The 14 workstation kinds registered as {@code civitas:<kind>_station}. */
     public static final List<String> STATION_KINDS = List.of(
             "town_hall", "house", "house_double", "house_family", "house_birch",

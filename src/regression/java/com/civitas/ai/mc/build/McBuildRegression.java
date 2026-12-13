@@ -62,6 +62,8 @@ public final class McBuildRegression {
     private static void phasesAndStations() {
         assert McBuildPhases.STATION_KINDS.size() == 14;
         assert McBuildPhases.ORDER.equals(List.of("foundation", "structure", "roof", "interior"));
+        assert McBuildPhases.withPrepare().equals(
+                List.of("prepare", "foundation", "structure", "roof", "interior"));
         for (String kind : McBuildPhases.STATION_KINDS) {
             String id = "civitas:" + kind + "_station";
             assert McBuildPhases.isStation(id);

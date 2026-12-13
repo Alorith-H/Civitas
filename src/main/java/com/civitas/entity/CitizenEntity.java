@@ -5,6 +5,7 @@ import com.civitas.data.CivitasData;
 import com.civitas.data.JobType;
 import com.civitas.registry.CivitasRegistry;
 import com.civitas.town.Town;
+import com.civitas.ai.mc.nav.McNavPace;
 import com.civitas.town.TownManager;
 import com.civitas.town.TownSavedData;
 import net.minecraft.nbt.CompoundTag;
@@ -112,7 +113,11 @@ public final class CitizenEntity extends PathfinderMob {
                         }
                     }
                 }
-                setSprinting(energy > 20);
+                boolean far = distSq > 36.0D;
+                boolean liquid = isInWater() || isInLava();
+                boolean climbing = onClimbable();
+                setSprinting(far && !liquid && !climbing && energy > McNavPace.MIN_ENERGY
+                        && hunger() > McNavPace.MIN_HUNGER);
                 boolean nearDoor = level().getBlockState(blockPosition())
                         .getBlock() instanceof net.minecraft.world.level.block.DoorBlock
                         || level().getBlockState(blockPosition().above())

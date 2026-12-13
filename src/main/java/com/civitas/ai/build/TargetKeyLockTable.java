@@ -85,6 +85,43 @@ public final class TargetKeyLockTable {
         return held.size();
     }
 
+    /** How long a player cell stays reserved after the last break or place. */
+    public static final long PLAYER_LEASE_TICKS = 600L;
+
+    public synchronized int count(Kind kind) {
+        if (kind == null) {
+            return 0;
+        }
+        int total = 0;
+        for (Hold hold : held.values()) {
+            if (hold.kind() == kind) {
+                total++;
+            }
+        }
+        return total;
+    }
+
+    public synchronized boolean release(TargetKey target) {
+        return target != null && held.remove(target) != null;
+    }
+
+    /** Drops player holds whose lease has elapsed. Other kinds stay. */
+    public synchronized int releaseExpired(long nowTick, long leaseTicks) {
+        if (nowTick < 0L || leaseTicks < 0L) {
+            return 0;
+        }
+        int removed = 0;
+        var iterator = held.entrySet().iterator();
+        while (iterator.hasNext()) {
+            Hold hold = iterator.next().getValue();
+            if (hold.kind() == Kind.PLAYER && nowTick - hold.acquiredTick() >= leaseTicks) {
+                iterator.remove();
+                removed++;
+            }
+        }
+        return removed;
+    }
+
     private static void requireText(String value, String name) {
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException(name + " must not be blank");

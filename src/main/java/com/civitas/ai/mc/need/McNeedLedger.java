@@ -12,7 +12,9 @@ import com.civitas.ai.need.NeedKind;
 import com.civitas.ai.need.NeedSignals;
 import com.civitas.ai.settle.TransactionResult;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Set;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
@@ -25,9 +27,25 @@ public final class McNeedLedger {
     private final ActivityStack stack = new ActivityStack();
     private final NeedEvaluator evaluator = new NeedEvaluator();
     private final Map<String, Integer> carried = new LinkedHashMap<>();
+    private final Set<String> workers = new LinkedHashSet<>();
 
     public ActivityStack stack() {
         return stack;
+    }
+
+    /** Drops the previous tick's worker frames before a town pass records the new ones. */
+    public void beginFrame() {
+        workers.clear();
+    }
+
+    public void noteWorker(String citizenId) {
+        if (citizenId != null && !citizenId.isBlank()) {
+            workers.add(citizenId);
+        }
+    }
+
+    public int activeWorkers() {
+        return workers.size();
     }
 
     public NeedEvaluator evaluator() {

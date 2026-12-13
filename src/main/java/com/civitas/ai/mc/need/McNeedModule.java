@@ -62,7 +62,10 @@ public final class McNeedModule implements CivitasWorldModule {
 
     public static int depth(ServerLevel level) {
         LevelNeed need = LEVELS.get(level);
-        return need == null ? 0 : need.ledger.stack().depth();
+        if (need == null) {
+            return 0;
+        }
+        return Math.max(need.ledger.stack().depth(), need.ledger.activeWorkers());
     }
 
     public static McNeedLedger ledger(ServerLevel level) {
