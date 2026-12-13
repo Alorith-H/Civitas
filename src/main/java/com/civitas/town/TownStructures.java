@@ -6,6 +6,7 @@ import com.civitas.registry.CivitasRegistry;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.StructureTags;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
@@ -171,13 +172,13 @@ public final class TownStructures {
         return false;
     }
 
-    /** Buildings, their fence margin, pending proposals, and road surfaces. */
+    /** Buildings, their fence margin, pending proposals, vanilla villages, and road surfaces. */
     public static boolean gatherForbidden(ServerLevel level, Town town, BlockPos pos) {
         if (pos == null) {
             return true;
         }
         if (town != null) {
-            if (containsWorldPosAny(town, pos)) {
+            if (containsWorldPosAny(town, pos) || nearTownBuilding(town, pos, 1)) {
                 return true;
             }
             if (SitePlots.reservedGround(town, pos.getX(), pos.getZ())) {
@@ -197,9 +198,46 @@ public final class TownStructures {
             }
         }
         if (level != null && level.hasChunkAt(pos)) {
+            // Never strip vanilla village houses, farms, or their structure pieces.
+            if (insideVanillaVillage(level, pos)) {
+                return true;
+            }
             int ground = terrainTop(level, pos.getX(), pos.getZ());
             BlockState surface = level.getBlockState(new BlockPos(pos.getX(), ground, pos.getZ()));
             if (surface.is(Blocks.DIRT_PATH) || surface.is(Blocks.GRAVEL) || surface.is(Blocks.STONE_BRICKS)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** True when the column sits inside a generated village structure piece. */
+    public static boolean insideVanillaVillage(ServerLevel level, BlockPos pos) {
+        if (level == null || pos == null || !level.hasChunkAt(pos)) {
+            return false;
+        }
+        try {
+            return level.structureManager().getStructureWithPieceAt(pos, StructureTags.VILLAGE).isValid();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** Footprint plus a small margin so we do not harvest against town walls. */
+    public static boolean nearTownBuilding(Town town, BlockPos pos, int margin) {
+        if (town == null || pos == null) {
+            return false;
+        }
+        int m = Math.max(0, margin);
+        for (BuildingInstance building : town.buildings.values()) {
+            BuildingType type = building.type();
+            if (type == null) {
+                continue;
+            }
+            int[] size = type.rotateSize(building.facing);
+            if (pos.getX() >= building.originX - m && pos.getX() <= building.originX + size[0] - 1 + m
+                    && pos.getZ() >= building.originZ - m && pos.getZ() <= building.originZ + size[1] - 1 + m
+                    && pos.getY() >= building.originY - 1 && pos.getY() <= building.originY + type.sizeY() + 1) {
                 return true;
             }
         }

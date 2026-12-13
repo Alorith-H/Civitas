@@ -143,6 +143,9 @@ public final class CitizenGoal extends Goal {
    private final Map standBan;
    private BlockPos approachBlockPos;
    private int reachAttempts;
+   /** Stump to replant after a log drop is picked up (sapling/propagule). */
+   private BlockPos pendingReplant;
+   private String pendingReplantItem;
 
    public CitizenGoal(CitizenEntity citizen) {
       this.state = CitizenGoal.State.IDLE;
@@ -285,6 +288,9 @@ public final class CitizenGoal extends Goal {
 
    private void chooseNext(ServerLevel level, Town town) {
       if (!this.climbPads.isEmpty() && this.cleanupClimbPads(level)) {
+         return;
+      }
+      if (this.tryPendingReplant(level, town)) {
          return;
       }
       if (!this.seekDrop(level)) {
@@ -1791,18 +1797,7 @@ public final class CitizenGoal extends Goal {
             var19.setActivity("采集 " + var21);
             return true;
          } else {
-            BlockPos origin = site != null ? site.corePos() : (town.center != null ? town.center : this.citizen.blockPosition());
-            BlockPos found = MaterialGatherer.findTarget(level, town, gatherItemId, this.citizen.blockPosition(), 12);
-            if (found == null) {
-               found = MaterialGatherer.findTarget(level, town, gatherItemId, origin, 16);
-            }
-
-            if (found == null && town != null) {
-               BlockPos mark = town.nearestScout(this.citizen.blockPosition(), (double)96.0F);
-               if (mark != null) {
-                  found = MaterialGatherer.findTarget(level, town, gatherItemId, mark, 24);
-               }
-            }
+            BlockPos found = this.findNearestGather(level, town, gatherItemId, site);
 
             if (found != null && (this.bannedGather(found) || this.ownFooting(found))) {
                found = null;
@@ -2910,25 +2905,27 @@ public final class CitizenGoal extends Goal {
             this.decisionCooldown = 40;
             break;
          }
-         case 23:
+         case 23: {
             if (this.scanOutward(level, town)) {
                return;
             }
-
             String looking = this.scoutItem == null ? this.pendingBuildItem : this.scoutItem;
-            BlockPos found = looking == null ? null : MaterialGatherer.findTarget(level, town, looking, this.citizen.blockPosition(), 28);
+            BlockPos found = looking == null ? null
+                  : this.findNearestGather(level, town, looking, this.targetBuilding);
             if (found != null) {
-               town.rememberScout(found);
+               if (town != null) {
+                  town.rememberScout(found);
+               }
                this.scoutTries = 0;
                this.startGather(level, town, looking, this.pendingBuildItem, this.targetBuilding);
                return;
             }
-
             if (!this.startScout(level, town, looking, this.pendingBuildItem, this.targetBuilding)) {
                this.state = CitizenGoal.State.IDLE;
                this.decisionCooldown = 40;
             }
             break;
+         }
          case 24:
             this.continueDig(level, town);
             break;
@@ -4447,7 +4444,7 @@ public final class CitizenGoal extends Goal {
                   this.citizen.setActivity("树叶清开了，去砍树干");
                } else {
                   if (before.is(BlockTags.LOGS)) {
-                     this.replantSapling(level, town, this.targetBlock, before);
+                     this.noteReplantAfterLog(this.targetBlock, before);
                   }
 
                   if (this.breakForPlace && this.buildTarget != null && this.buildTarget.doorLower()) {
@@ -4570,39 +4567,124 @@ public final class CitizenGoal extends Goal {
       }
    }
 
-   private void replantSapling(ServerLevel level, Town town, BlockPos stump, BlockState log) {
-      if (stump != null && level.getBlockState(stump).isAir()) {
-         if (TownStructures.isSoil(level.getBlockState(stump.below()))) {
-            if (!TownStructures.gatherForbidden(level, town, stump)) {
-               String path = BuiltInRegistries.BLOCK.getKey(log.getBlock()).getPath();
-               String wood = path.endsWith("_log") ? path.substring(0, path.length() - 4) : "oak";
-               String saplingId = "minecraft:" + wood + "_sapling";
-               if (this.citizen.countItem(saplingId) <= 0) {
-                  saplingId = "minecraft:oak_sapling";
-               }
+   /** Remember the stump so a dropped sapling/propagule can be planted after pickup. */
+   private void noteReplantAfterLog(BlockPos stump, BlockState log) {
+      if (stump == null || log == null) {
+         return;
+      }
+      this.pendingReplant = stump.immutable();
+      this.pendingReplantItem = saplingIdForLog(log);
+   }
 
-               if (this.citizen.countItem(saplingId) > 0) {
-                  ItemStack sapling = this.citizen.removeItem(saplingId, 1);
-                  Item item = (Item)BuiltInRegistries.ITEM.get(ResourceLocation.parse(saplingId));
-                  if (item instanceof BlockItem) {
-                     BlockItem blockItem = (BlockItem)item;
-                     ItemStack previous = this.citizen.getMainHandItem().copy();
-                     this.citizen.setMainHandItem(sapling);
-                     if (!CitizenBlocks.place(level, this.citizen, stump, blockItem.getBlock().defaultBlockState())) {
-                        this.citizen.addItem(sapling);
-                     }
+   private static String saplingIdForLog(BlockState log) {
+      String path = BuiltInRegistries.BLOCK.getKey(log.getBlock()).getPath();
+      if (path.endsWith("_stem")) {
+         // Crimson/warped fungi — treat as nether wart block fungi, skip overworld sapling.
+         return path.startsWith("warped") ? "minecraft:warped_fungus" : "minecraft:crimson_fungus";
+      }
+      if (path.startsWith("mangrove")) {
+         return "minecraft:mangrove_propagule";
+      }
+      String wood = path.endsWith("_log") ? path.substring(0, path.length() - 4)
+            : path.endsWith("_wood") ? path.substring(0, path.length() - 5) : "oak";
+      if (wood.endsWith("_wood")) {
+         wood = wood.substring(0, wood.length() - 5);
+      }
+      // stripped_oak → oak
+      if (wood.startsWith("stripped_")) {
+         wood = wood.substring("stripped_".length());
+      }
+      return "minecraft:" + wood + "_sapling";
+   }
 
-                     if (!previous.isEmpty()) {
-                        this.citizen.setMainHandItem(previous);
-                     }
-
-                  } else {
-                     this.citizen.addItem(sapling);
-                  }
-               }
+   /**
+    * After chopping, pick up the sapling drop then plant it on the stump.
+    * Returns true when the citizen is busy walking/planting.
+    */
+   private boolean tryPendingReplant(ServerLevel level, Town town) {
+      if (this.pendingReplant == null) {
+         return false;
+      }
+      BlockPos stump = this.pendingReplant;
+      if (!level.getBlockState(stump).isAir() && !level.getBlockState(stump).canBeReplaced()) {
+         this.pendingReplant = null;
+         this.pendingReplantItem = null;
+         return false;
+      }
+      if (!TownStructures.isSoil(level.getBlockState(stump.below()))
+            || TownStructures.gatherForbidden(level, town, stump)) {
+         this.pendingReplant = null;
+         this.pendingReplantItem = null;
+         return false;
+      }
+      String want = this.pendingReplantItem;
+      String have = null;
+      if (want != null && this.citizen.countItem(want) > 0) {
+         have = want;
+      } else {
+         // Any sapling/propagule/fungus in the bag after the chop drop.
+         for (String id : List.of(
+               want == null ? "minecraft:oak_sapling" : want,
+               "minecraft:oak_sapling", "minecraft:spruce_sapling", "minecraft:birch_sapling",
+               "minecraft:jungle_sapling", "minecraft:acacia_sapling", "minecraft:dark_oak_sapling",
+               "minecraft:cherry_sapling", "minecraft:mangrove_propagule",
+               "minecraft:crimson_fungus", "minecraft:warped_fungus")) {
+            if (id != null && this.citizen.countItem(id) > 0) {
+               have = id;
+               break;
             }
          }
       }
+      if (have == null) {
+         // Wait for the sapling drop: prefer seeking drops near the stump first.
+         return false;
+      }
+      if (!CitizenBlocks.inReach(this.citizen, stump)) {
+         BlockPos stand = this.findReachStand(level, stump);
+         if (stand == null) {
+            this.pendingReplant = null;
+            this.pendingReplantItem = null;
+            return false;
+         }
+         // Clear block action so arrival idles and chooseNext retries planting.
+         this.targetBlock = null;
+         this.blockAction = null;
+         this.citizen.setActivity("回去补种树苗");
+         this.debugLast = "replant-walk:" + stump.toShortString();
+         return this.beginMove(level, stand, State.MOVING_BLOCK);
+      }
+      ItemStack sapling = this.citizen.removeItem(have, 1);
+      if (sapling.isEmpty()) {
+         this.pendingReplant = null;
+         this.pendingReplantItem = null;
+         return false;
+      }
+      Item item = BuiltInRegistries.ITEM.get(ResourceLocation.parse(have));
+      if (!(item instanceof BlockItem blockItem)) {
+         this.citizen.addItem(sapling);
+         this.pendingReplant = null;
+         this.pendingReplantItem = null;
+         return false;
+      }
+      ItemStack previous = this.citizen.getMainHandItem().copy();
+      this.citizen.setMainHandItem(sapling);
+      boolean ok = CitizenBlocks.place(level, this.citizen, stump, blockItem.getBlock().defaultBlockState());
+      if (!ok) {
+         this.citizen.addItem(sapling);
+      }
+      if (!previous.isEmpty()) {
+         this.citizen.setMainHandItem(previous);
+      }
+      this.pendingReplant = null;
+      this.pendingReplantItem = null;
+      if (ok) {
+         this.citizen.setActivity("补种了树苗");
+         this.debugLast = "replant:" + have;
+         this.decisionCooldown = 6;
+         this.state = State.IDLE;
+         return true;
+      }
+      return false;
    }
 
    private boolean approachBlock(ServerLevel level, BlockPos block, State resume) {
@@ -5087,100 +5169,113 @@ public final class CitizenGoal extends Goal {
       String looking = this.scoutItem == null ? this.pendingBuildItem : this.scoutItem;
       if (looking == null) {
          return false;
-      } else {
-         BlockPos origin = this.citizen.blockPosition();
-         int inner = Math.max(0, this.searchRadius - 8);
-         int index = 0;
-         int seen = 0;
-
-         for(int dx = -this.searchRadius; dx <= this.searchRadius; ++dx) {
-            for(int dz = -this.searchRadius; dz <= this.searchRadius; ++dz) {
-               int dist2 = dx * dx + dz * dz;
-               if (dist2 >= inner * inner && dist2 <= this.searchRadius * this.searchRadius) {
-                  ++index;
-                  if (index > this.searchCursor) {
-                     ++seen;
-                     BlockPos hit = MaterialGatherer.columnTarget(level, town, looking, origin.getX() + dx, origin.getZ() + dz);
-                     if (hit != null) {
-                        if (town != null) {
-                           town.rememberScout(hit);
-                        }
-
-                        this.searchCursor = 0;
-                        this.scoutTries = 0;
-                        this.startGather(level, town, looking, this.pendingBuildItem, this.targetBuilding);
-                        return true;
-                     }
-
-                     if (seen >= 36) {
-                        this.searchCursor = index;
-                        CitizenEntity var10000 = this.citizen;
-                        String var10001 = this.shortName(looking);
-                        var10000.setActivity("往外找 " + var10001);
-                        return false;
-                     }
-                  }
-               }
-            }
+      }
+      // Prefer a true nearest search over walking a sparse ring.
+      BlockPos nearest = this.findNearestGather(level, town, looking, this.targetBuilding);
+      if (nearest != null) {
+         if (town != null) {
+            town.rememberScout(nearest);
          }
-
          this.searchCursor = 0;
-         this.searchRadius += 8;
-         if (this.searchRadius > 64) {
-            this.searchRadius = 16;
-            this.scoutTries = 6;
-            CitizenEntity var13 = this.citizen;
-            String var15 = this.shortName(looking);
-            var13.setActivity("附近找不到 " + var15);
-            return false;
-         } else {
-            CitizenEntity var12 = this.citizen;
-            String var14 = this.shortName(looking);
-            var12.setActivity("扩大范围找 " + var14);
-            return false;
+         this.scoutTries = 0;
+         return this.startGather(level, town, looking, this.pendingBuildItem, this.targetBuilding);
+      }
+      this.searchCursor = 0;
+      this.searchRadius = Math.min(64, Math.max(16, this.searchRadius + 8));
+      if (this.searchRadius >= 64) {
+         this.scoutTries = 6;
+         this.citizen.setActivity("附近找不到 " + this.shortName(looking));
+         return false;
+      }
+      this.citizen.setActivity("扩大范围找 " + this.shortName(looking));
+      return false;
+   }
+
+   /**
+    * Locate the nearest gatherable block: citizen → site/center → scout marks,
+    * expanding radius. Never aims at town buildings or vanilla villages
+    * ({@link TownStructures#gatherForbidden}).
+    */
+   private BlockPos findNearestGather(ServerLevel level, Town town, String gatherItemId, BuildingInstance site) {
+      BlockPos feet = this.citizen.blockPosition();
+      int[] radii = {16, 24, 32, 48};
+      for (int radius : radii) {
+         BlockPos hit = MaterialGatherer.findTarget(level, town, gatherItemId, feet, radius);
+         if (hit != null && !this.bannedGather(hit) && !this.ownFooting(hit)) {
+            return hit;
          }
       }
+      BlockPos origin = site != null ? site.corePos()
+            : (town != null && town.center != null ? town.center : feet);
+      if (!origin.equals(feet)) {
+         for (int radius : new int[]{24, 40, 56}) {
+            BlockPos hit = MaterialGatherer.findTarget(level, town, gatherItemId, origin, radius);
+            if (hit != null && !this.bannedGather(hit) && !this.ownFooting(hit)) {
+               return hit;
+            }
+         }
+      }
+      if (town != null) {
+         BlockPos mark = town.nearestScout(feet, 96.0D);
+         if (mark != null) {
+            BlockPos hit = MaterialGatherer.findTarget(level, town, gatherItemId, mark, 32);
+            if (hit != null && !this.bannedGather(hit) && !this.ownFooting(hit)) {
+               return hit;
+            }
+         }
+      }
+      return null;
    }
 
    private boolean startScout(ServerLevel level, Town town, String gatherItemId, String neededItemId, BuildingInstance site) {
       if (gatherItemId == null) {
          return false;
-      } else {
-         this.scoutItem = gatherItemId;
-         this.pendingBuildItem = neededItemId == null ? gatherItemId : neededItemId;
-         this.targetBuilding = site;
-         if (town != null && this.scoutTries >= 6) {
-            this.scoutTries = 0;
-            CitizenEntity var13 = this.citizen;
-            String var14 = this.shortName(gatherItemId);
-            var13.setActivity("附近找不到 " + var14 + "，先回镇");
-            if (town.lastScoutNote + 2400L < level.getGameTime()) {
-               town.lastScoutNote = level.getGameTime();
-               String var10002 = this.shortName(gatherItemId);
-               TownManager.noteTown(level, town, "§e市民暂时找不到 " + var10002 + "，会过一会儿再出去找。");
-            }
-
-            return town.center != null ? this.startTravel(level, town.center, CitizenGoal.State.MOVING_WANDER) : false;
-         } else {
-            ++this.scoutTries;
-            double angle = this.random.nextDouble() * Math.PI * (double)2.0F;
-            int dist = 12 + this.scoutTries * 8;
-            BlockPos from = this.citizen.blockPosition();
-            if (town != null && town.center != null && from.distSqr(town.center) > (double)6400.0F) {
-               return this.startTravel(level, town.center, CitizenGoal.State.MOVING_WANDER);
-            } else {
-               BlockPos dest = from.offset((int)Math.round(Math.cos(angle) * (double)dist), 0, (int)Math.round(Math.sin(angle) * (double)dist));
-               int y = TownStructures.terrainTop(level, dest.getX(), dest.getZ());
-               dest = new BlockPos(dest.getX(), y + 1, dest.getZ());
-               this.searchRadius = 16;
-               this.searchCursor = 0;
-               CitizenEntity var10000 = this.citizen;
-               String var10001 = this.shortName(gatherItemId);
-               var10000.setActivity("出去找 " + var10001);
-               return this.startTravel(level, dest, CitizenGoal.State.MOVING_SCOUT);
-            }
-         }
       }
+      this.scoutItem = gatherItemId;
+      this.pendingBuildItem = neededItemId == null ? gatherItemId : neededItemId;
+      this.targetBuilding = site;
+      // One more stationary nearest search before walking.
+      BlockPos nearby = this.findNearestGather(level, town, gatherItemId, site);
+      if (nearby != null) {
+         this.scoutTries = 0;
+         return this.startGather(level, town, gatherItemId, this.pendingBuildItem, site);
+      }
+      if (town != null && this.scoutTries >= 6) {
+         this.scoutTries = 0;
+         this.citizen.setActivity("附近找不到 " + this.shortName(gatherItemId) + "，先回镇");
+         if (town.lastScoutNote + 2400L < level.getGameTime()) {
+            town.lastScoutNote = level.getGameTime();
+            TownManager.noteTown(level, town, "§e市民暂时找不到 " + this.shortName(gatherItemId) + "，会过一会儿再出去找。");
+         }
+         return town.center != null ? this.startTravel(level, town.center, State.MOVING_WANDER) : false;
+      }
+      ++this.scoutTries;
+      BlockPos from = this.citizen.blockPosition();
+      if (town != null && town.center != null && from.distSqr(town.center) > 6400.0D) {
+         return this.startTravel(level, town.center, State.MOVING_WANDER);
+      }
+      // Walk straight to a remembered mark, or a fixed cardinal ring — never a random angle.
+      BlockPos dest = null;
+      if (town != null) {
+         dest = town.nearestScout(from, 128.0D);
+      }
+      if (dest == null || dest.distSqr(from) < 64.0D) {
+         int dist = 16 + this.scoutTries * 8;
+         Direction[] dirs = {Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST,
+               Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST};
+         Direction dir = dirs[Math.floorMod(this.scoutTries - 1, dirs.length)];
+         BlockPos tip = from.relative(dir, dist);
+         int y = TownStructures.terrainTop(level, tip.getX(), tip.getZ());
+         dest = new BlockPos(tip.getX(), y + 1, tip.getZ());
+      } else {
+         int y = TownStructures.terrainTop(level, dest.getX(), dest.getZ());
+         dest = new BlockPos(dest.getX(), y + 1, dest.getZ());
+      }
+      this.searchRadius = Math.min(48, 16 + this.scoutTries * 8);
+      this.searchCursor = 0;
+      this.citizen.setActivity("前往最近资源区找 " + this.shortName(gatherItemId));
+      this.debugLast = "scout-direct:" + dest.toShortString();
+      return this.startTravel(level, dest, State.MOVING_SCOUT);
    }
 
    private boolean seekDrop(ServerLevel level) {
@@ -5222,7 +5317,12 @@ public final class CitizenGoal extends Goal {
             return true;
          } else {
             String path = BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath();
-            return path.endsWith("_log") || path.endsWith("_planks") || path.endsWith("_sapling") || path.contains("ore") || path.startsWith("raw_") || path.equals("stick") || path.equals("cobblestone") || path.equals("dirt") || path.equals("apple") || path.equals("chest") || path.equals("crafting_table") || path.equals("furnace") || path.equals("coal") || path.equals("charcoal");
+            return path.endsWith("_log") || path.endsWith("_planks") || path.endsWith("_sapling")
+                  || path.equals("mangrove_propagule") || path.endsWith("_fungus") || path.equals("wheat_seeds")
+                  || path.contains("ore") || path.startsWith("raw_") || path.equals("stick")
+                  || path.equals("cobblestone") || path.equals("dirt") || path.equals("apple")
+                  || path.equals("chest") || path.equals("crafting_table") || path.equals("furnace")
+                  || path.equals("coal") || path.equals("charcoal");
          }
       } else {
          return false;

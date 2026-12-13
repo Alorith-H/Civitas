@@ -413,21 +413,32 @@ public final class MaterialGatherer {
                 return null;
             }
         }
-        BlockPos best = null;
-        double bestDist = Double.MAX_VALUE;
-        int r = Math.max(8, Math.min(48, radius));
-        for (int dx = -r; dx <= r; dx++) {
-            for (int dz = -r; dz <= r; dz++) {
-                if (dx * dx + dz * dz > r * r) {
-                    continue;
-                }
-                int x = origin.getX() + dx;
-                int z = origin.getZ() + dz;
-                if (!level.hasChunkAt(new BlockPos(x, origin.getY(), z))) {
-                    continue;
-                }
-                BlockPos column = closestMatch(level, town, spec, gatherId, x, z, origin);
+        int r = Math.max(4, Math.min(64, radius));
+        // Spiral by Chebyshev rings so the nearest hit is returned without a full-disk scan.
+        for (int ring = 0; ring <= r; ring++) {
+            BlockPos best = null;
+            double bestDist = Double.MAX_VALUE;
+            if (ring == 0) {
+                BlockPos column = closestMatch(level, town, spec, gatherId, origin.getX(), origin.getZ(), origin);
                 if (column != null) {
+                    return column;
+                }
+                continue;
+            }
+            for (int dx = -ring; dx <= ring; dx++) {
+                for (int dz = -ring; dz <= ring; dz++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) != ring) {
+                        continue;
+                    }
+                    int x = origin.getX() + dx;
+                    int z = origin.getZ() + dz;
+                    if (!level.hasChunkAt(new BlockPos(x, origin.getY(), z))) {
+                        continue;
+                    }
+                    BlockPos column = closestMatch(level, town, spec, gatherId, x, z, origin);
+                    if (column == null) {
+                        continue;
+                    }
                     double dist = column.distSqr(origin);
                     if (dist < bestDist) {
                         bestDist = dist;
@@ -435,8 +446,11 @@ public final class MaterialGatherer {
                     }
                 }
             }
+            if (best != null) {
+                return best;
+            }
         }
-        return best;
+        return null;
     }
 
     /** One column, used while a citizen walks the search ring a few cells per tick. */
