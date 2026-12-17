@@ -590,7 +590,8 @@ public final class NewTownLive {
                     BlockPos cell = new BlockPos(cx, y, cz);
                     BlockState state = level.getBlockState(cell);
                     if (!(state.isAir() || state.canBeReplaced())
-                            || McBuildModule.playerLocked(level, cx, y, cz)) {
+                            || McBuildModule.playerLocked(level, cx, y, cz)
+                            || occupiedByOther(level, live.citizen.getUUID(), cell)) {
                         clear = false;
                         break;
                     }
@@ -601,6 +602,7 @@ public final class NewTownLive {
                     BlockPos candidate = new BlockPos(cx + dir.getStepX(), baseY, cz + dir.getStepZ());
                     BlockPos standFloor = candidate.below();
                     if (candidate.equals(target) || !live.canReachStand(candidate)
+                            || occupiedByOther(level, live.citizen.getUUID(), candidate)
                             || !level.getBlockState(standFloor).isCollisionShapeFullBlock(level, standFloor)) {
                         continue;
                     }
@@ -878,6 +880,9 @@ public final class NewTownLive {
                 if (McBuildModule.playerLocked(live.level, cell.getX(), cell.getY(), cell.getZ())
                         || cellOccupiedByOther(cell)) {
                     live.activity("脚手架位置被占用");
+                    if (phaseTicks > 60) {
+                        phase = Phase.FAILED;
+                    }
                     return;
                 }
                 // Player-equivalent reach from the builder's real stand; the
@@ -982,10 +987,14 @@ public final class NewTownLive {
         }
 
         private boolean cellOccupiedByOther(BlockPos cell) {
+            return occupiedByOther(level, builderId, cell);
+        }
+
+        private static boolean occupiedByOther(ServerLevel level, UUID selfId, BlockPos cell) {
             AABB box = new AABB(cell.getX() + 0.05D, cell.getY() + 0.05D, cell.getZ() + 0.05D,
                     cell.getX() + 0.95D, cell.getY() + 0.95D, cell.getZ() + 0.95D);
             for (LivingEntity entity : level.getEntitiesOfClass(LivingEntity.class, box,
-                    entity -> entity.isAlive() && !entity.isSpectator() && !entity.getUUID().equals(builderId))) {
+                    entity -> entity.isAlive() && !entity.isSpectator() && !entity.getUUID().equals(selfId))) {
                 return true;
             }
             return false;
