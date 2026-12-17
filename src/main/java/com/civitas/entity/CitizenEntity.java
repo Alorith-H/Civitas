@@ -52,8 +52,6 @@ public final class CitizenEntity extends PathfinderMob {
     private String activity = "刚迁入";
     /** 诊断通道读取市民行为状态用。 */
     public final CitizenGoal civitasGoal;
-    /** Runtime only. NEW navigation detaches {@link #civitasGoal} without deleting it. */
-    private boolean civitasNavSuppressing;
     /** A real 27-slot backpack. Cargo and crafting ingredients live here as ItemStacks. */
     private final SimpleContainer inventory = new SimpleContainer(27);
 
@@ -63,8 +61,9 @@ public final class CitizenEntity extends PathfinderMob {
         setCustomNameVisible(true);
         this.goalSelector.addGoal(0, new FloatGoal(this));
         this.goalSelector.addGoal(1, new OpenDoorGoal(this, true));
+        // The legacy goal is instantiated only for retained pad/replant data
+        // and diagnostics. It is never added to the goal selector.
         this.civitasGoal = new CitizenGoal(this);
-        this.goalSelector.addGoal(2, this.civitasGoal);
         this.xpReward = 0;
         if (this.getNavigation() instanceof net.minecraft.world.entity.ai.navigation.GroundPathNavigation ground) {
             ground.setCanOpenDoors(true);
@@ -82,9 +81,6 @@ public final class CitizenEntity extends PathfinderMob {
 
     @Override
     public void tick() {
-        if (!level().isClientSide && level() instanceof ServerLevel serverLevel) {
-            com.civitas.ai.mc.nav.McNavControl.syncLegacyGoal(this, serverLevel);
-        }
         super.tick();
         if (!level().isClientSide) {
             // Follow the current path DEV_SPEED times per game tick. This is still
@@ -377,25 +373,15 @@ public final class CitizenEntity extends PathfinderMob {
         return townId;
     }
 
+    /** NEW-only runtime: the legacy goal is permanently detached. */
     public boolean civitasNavSuppressing() {
-        return civitasNavSuppressing;
+        return true;
     }
 
-    /**
-     * Hands movement to the NEW navigator, or returns it to {@link CitizenGoal}.
-     * The goal instance stays on the entity either way.
-     */
-    public void civitasSetNavSuppressed(boolean suppress) {
-        if (suppress == civitasNavSuppressing) {
-            return;
-        }
-        if (suppress) {
-            this.goalSelector.removeGoal(this.civitasGoal);
-            this.getNavigation().stop();
-        } else {
-            this.goalSelector.addGoal(2, this.civitasGoal);
-        }
-        this.civitasNavSuppressing = suppress;
+    /** Diagnostic/test view: whether the retired goal is still scheduled. */
+    public boolean civitasLegacyGoalScheduled() {
+        return this.goalSelector.getAvailableGoals().stream()
+                .anyMatch(wrapped -> wrapped.getGoal() == this.civitasGoal);
     }
 
     public String citizenName() {

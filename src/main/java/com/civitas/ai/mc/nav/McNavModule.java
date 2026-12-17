@@ -29,10 +29,9 @@ import net.minecraft.server.level.ServerLevel;
  * Module 2. It is registered as {@code nav} and stores corridor state in
  * {@link AiModuleSlot#NAV}.
  *
- * <p>{@link #tick} runs only after the bridge has already decided this
- * dimension may drive NEW control. Each citizen is checked again with
- * {@link CivitasAiRuntime#isNewAiEnabled(UUID)}. LEGACY citizens are not
- * pathed, and their {@code CitizenGoal} stays attached.</p>
+ * <p>{@link #tick} runs under the NEW-only bridge. Each citizen is checked
+ * with {@link CivitasAiRuntime#isNewAiEnabled(UUID)}; the retired
+ * {@code CitizenGoal} is never scheduled.</p>
  *
  * <p>Module 3 should take recovered corridor items from {@link #pendingRefunds}
  * and should not issue a second {@code moveTo} while this module owns a NEW

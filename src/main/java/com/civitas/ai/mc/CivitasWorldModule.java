@@ -8,10 +8,9 @@ import net.minecraft.server.level.ServerLevel;
  *
  * <p>Register an implementation with
  * {@link CivitasAiRuntime#registerModule(CivitasWorldModule)} during mod
- * setup. {@link #tick} is invoked only when this level is allowed to drive
- * {@code NEW} control. The implementation must still skip every town for which
- * {@link CivitasAiRuntime#isNewAiEnabled(UUID)} is false, so a NEW town cannot
- * make a LEGACY town run both paths.</p>
+ * setup. The bridge is NEW-only, so {@link #tick} runs on each loaded level;
+ * implementations must still filter towns by dimension and verify
+ * {@link CivitasAiRuntime#isNewAiEnabled(UUID)} for the town id they touch.</p>
  */
 public interface CivitasWorldModule {
     /** Stable id, matching {@link AiModuleSlot#id()}. */

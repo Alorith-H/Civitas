@@ -32,7 +32,7 @@ public final class McNavRegression {
 
     public static void run() {
         registration();
-        legacyDoesNotTakeOver();
+        newOnlyOwnershipGate();
         passage();
         materialsAndDismantle();
         navSlotRoundTrip();
@@ -50,14 +50,19 @@ public final class McNavRegression {
         assert CivitasAiRuntime.modules().get(0).index() == 2;
     }
 
-    private static void legacyDoesNotTakeOver() {
+    private static void newOnlyOwnershipGate() {
         UUID town = UUID.fromString("aaaaaaaa-0000-0000-0000-000000000002");
         CivitasAiSavedData data = new CivitasAiSavedData();
-        assert !McNavControl.suppressTown(null, town);
-        assert !McNavControl.suppressTown(data, null);
-        assert !McNavControl.suppressTown(data, town);
-        data.recordTownMode(town, "minecraft:overworld", ControlMode.LEGACY, "tester", 1L, "civitas ai mode");
-        assert !McNavControl.suppressTown(data, town);
+        assert data.defaultMode() == ControlMode.NEW;
+        assert data.townMode(town) == ControlMode.NEW;
+        boolean rejected = false;
+        try {
+            data.recordTownMode(town, "minecraft:overworld", ControlMode.LEGACY, "tester", 1L, "retired mode");
+        } catch (IllegalArgumentException expected) {
+            rejected = true;
+        }
+        assert rejected;
+        assert data.townMode(town) == ControlMode.NEW;
         assert McNavControl.decide(false, true, true, true, true) == McNavControl.Drive.SKIPPED_LEGACY;
         OwnerRegistry owners = new OwnerRegistry();
         assert !McNavControl.tryOwn(owners, "citizen", "task", ControlMode.LEGACY, 1L);
@@ -205,9 +210,9 @@ public final class McNavRegression {
     private static void noDualControl() {
         UUID town = UUID.fromString("bbbbbbbb-0000-0000-0000-000000000002");
         CivitasAiSavedData data = new CivitasAiSavedData();
-        data.recordTownMode(town, "minecraft:overworld", ControlMode.NEW, "tester", 2L, "civitas ai mode");
-        assert McNavControl.suppressTown(data, town);
-        assert !McNavControl.suppressTown(data, UUID.randomUUID());
+        data.recordTownMode(town, "minecraft:overworld", ControlMode.NEW, "tester", 2L, "new town");
+        assert data.townMode(town) == ControlMode.NEW;
+        assert data.townMode(UUID.randomUUID()) == ControlMode.NEW;
 
         OwnerRegistry owners = new OwnerRegistry();
         assert McNavControl.tryOwn(owners, "citizen", "nav-task", ControlMode.NEW, 2L);

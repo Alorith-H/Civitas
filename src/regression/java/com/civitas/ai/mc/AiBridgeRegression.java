@@ -5,12 +5,11 @@ import com.civitas.ai.core.TargetKey;
 import com.civitas.ai.core.VersionedDocument;
 import com.civitas.ai.supply.ControlRouter;
 import java.nio.charset.StandardCharsets;
-import java.util.List;
 import java.util.UUID;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 
-/** SavedData round-trip, damaged-file fallback, and the LEGACY drive gate. */
+/** NEW-only SavedData round-trip, damage normalization, and command-surface checks. */
 public final class AiBridgeRegression {
     private AiBridgeRegression() {
     }
@@ -22,8 +21,7 @@ public final class AiBridgeRegression {
         roundTrip();
         damagedFile();
         reloadDropsDamage();
-        driveGate();
-        releaseOwnersBeforeSwitch();
+        newOnlyCommandAndStorage();
         rejectUnknownModule();
         System.out.println("ai bridge regression passed");
     }
@@ -31,7 +29,7 @@ public final class AiBridgeRegression {
     private static void emptyFile() {
         CivitasAiSavedData loaded = CivitasAiSavedData.load(new CompoundTag(), null);
         assert !loaded.recovered();
-        assert loaded.defaultMode() == ControlMode.LEGACY;
+        assert loaded.defaultMode() == ControlMode.NEW;
         assert loaded.towns().isEmpty();
         assert loaded.persistSnapshot().isEmpty();
         for (AiModuleSlot slot : AiModuleSlot.values()) {
@@ -48,7 +46,10 @@ public final class AiBridgeRegression {
 
     private static void newWorldDefault() {
         assert CivitasAiRuntime.initialDefault(false) == ControlMode.NEW;
-        assert CivitasAiRuntime.initialDefault(true) == ControlMode.LEGACY;
+        assert CivitasAiRuntime.initialDefault(true) == ControlMode.NEW;
+        CivitasAiSavedData retiredDefault = new CivitasAiSavedData(ControlMode.LEGACY);
+        assert retiredDefault.defaultMode() == ControlMode.NEW && retiredDefault.recovered();
+
         UUID townId = UUID.fromString("22222222-3333-4444-5555-666666666666");
         CivitasAiSavedData data = new CivitasAiSavedData(ControlMode.NEW);
         data.recordTownMode(townId, "minecraft:overworld", ControlMode.NEW,
@@ -59,25 +60,36 @@ public final class AiBridgeRegression {
         assert loaded.defaultMode() == ControlMode.NEW;
         assert loaded.hasTown(townId) && loaded.townMode(townId) == ControlMode.NEW;
         assert "minecraft:overworld".equals(loaded.townDimension(townId));
-        // An explicit per-town downgrade survives a new-world default of NEW.
-        loaded.recordTownMode(townId, "minecraft:overworld", ControlMode.LEGACY,
-                "tester", 2L, "explicit legacy");
-        CivitasAiSavedData downgraded = CivitasAiSavedData.load(loaded.save(new CompoundTag(), null), null);
-        assert downgraded.defaultMode() == ControlMode.NEW;
-        assert downgraded.hasTown(townId) && downgraded.townMode(townId) == ControlMode.LEGACY;
+
+        boolean rejected = false;
+        try {
+            loaded.recordTownMode(townId, "minecraft:overworld", ControlMode.LEGACY,
+                    "tester", 2L, "retired legacy downgrade");
+        } catch (IllegalArgumentException expected) {
+            rejected = true;
+        }
+        assert rejected;
+        assert loaded.townMode(townId) == ControlMode.NEW;
+        CivitasAiSavedData after = CivitasAiSavedData.load(loaded.save(new CompoundTag(), null), null);
+        assert after.defaultMode() == ControlMode.NEW && after.townMode(townId) == ControlMode.NEW;
     }
 
     private static void roundTrip() {
         UUID townId = UUID.fromString("11111111-2222-3333-4444-555555555555");
         ControlRouter router = new ControlRouter();
         router.setTownMode(townId.toString(), ControlMode.NEW, "tester", 4L, "round-trip");
-        router.setCitizenMode("citizen-1", ControlMode.SHADOW, "tester", 5L, "watch");
+        router.setCitizenMode("citizen-1", ControlMode.SHADOW, "tester", 5L, "retired shadow");
         router.setTargetMode(new TargetKey("minecraft:overworld", 1, 2, 3),
                 ControlMode.NEW, "tester", 6L, "lock");
 
         CivitasAiSavedData data = new CivitasAiSavedData();
         data.replaceControlState(router.exportState());
-        data.recordTownMode(townId, "minecraft:overworld", ControlMode.NEW, "tester", 9L, "civitas ai mode");
+        assert data.defaultMode() == ControlMode.NEW;
+        assert data.routerState().defaultMode() == ControlMode.NEW;
+        assert data.routerState().citizens().get("citizen-1") == ControlMode.NEW;
+        assert data.recovered();
+
+        data.recordTownMode(townId, "minecraft:overworld", ControlMode.NEW, "tester", 9L, "new town");
         assert data.setPersistSnapshot(snapshot("FORMAT|settle-snapshot-v1\nWORLD|1\n"));
         assert !data.setPersistSnapshot("not-a-snapshot");
         assert VersionedDocument.read(data.persistSnapshot()).payload().contains("WORLD|1");
@@ -90,10 +102,12 @@ public final class AiBridgeRegression {
 
         CivitasAiSavedData loaded = CivitasAiSavedData.load(data.save(new CompoundTag(), null), null);
         assert !loaded.recovered();
-        assert loaded.defaultMode() == ControlMode.LEGACY;
+        assert loaded.defaultMode() == ControlMode.NEW;
         assert loaded.townMode(townId) == ControlMode.NEW;
         assert "minecraft:overworld".equals(loaded.townDimension(townId));
-        assert loaded.routerState().citizens().get("citizen-1") == ControlMode.SHADOW;
+        assert loaded.routerState().defaultMode() == ControlMode.NEW;
+        assert loaded.routerState().towns().get(townId.toString()) == ControlMode.NEW;
+        assert loaded.routerState().citizens().get("citizen-1") == ControlMode.NEW;
         assert loaded.routerState().targets().get("minecraft:overworld@1,2,3") == ControlMode.NEW;
         assert loaded.routerState().audit().size() >= 3;
         assert loaded.persistSnapshotBytes() == loaded.persistSnapshot().getBytes(StandardCharsets.UTF_8).length;
@@ -106,6 +120,7 @@ public final class AiBridgeRegression {
 
         CivitasAiSavedData again = CivitasAiSavedData.load(loaded.save(new CompoundTag(), null), null);
         assert again.townMode(townId) == ControlMode.NEW;
+        assert again.routerState().defaultMode() == ControlMode.NEW;
         assert "scaffold".equals(again.moduleSlot(AiModuleSlot.NAV).getString("anchor"));
         assert !again.recovered();
     }
@@ -133,9 +148,9 @@ public final class AiBridgeRegression {
 
         CivitasAiSavedData loaded = CivitasAiSavedData.load(tag, null);
         assert loaded.recovered();
-        assert loaded.defaultMode() == ControlMode.LEGACY;
+        assert loaded.defaultMode() == ControlMode.NEW;
         assert loaded.hasTown(townId);
-        assert loaded.townMode(townId) == ControlMode.LEGACY;
+        assert loaded.townMode(townId) == ControlMode.NEW;
         assert loaded.persistSnapshot().isEmpty();
         assert loaded.moduleSlot(AiModuleSlot.NAV).isEmpty();
         assert loaded.routerState().citizens().isEmpty();
@@ -147,7 +162,7 @@ public final class AiBridgeRegression {
         assert rejected.recovered();
         assert rejected.towns().isEmpty();
         assert rejected.persistSnapshot().isEmpty();
-        assert rejected.defaultMode() == ControlMode.LEGACY;
+        assert rejected.defaultMode() == ControlMode.NEW;
     }
 
     private static void reloadDropsDamage() {
@@ -156,48 +171,38 @@ public final class AiBridgeRegression {
         tag.putByteArray("snapshot", "not-a-document".getBytes(StandardCharsets.UTF_8));
         CivitasAiSavedData loaded = CivitasAiSavedData.load(tag, null);
         assert loaded.recovered();
-        assert loaded.defaultMode() == ControlMode.LEGACY;
+        assert loaded.defaultMode() == ControlMode.NEW;
         CivitasAiSavedData again = CivitasAiSavedData.load(loaded.save(new CompoundTag(), null), null);
         assert !again.recovered();
-        assert again.defaultMode() == ControlMode.LEGACY;
+        assert again.defaultMode() == ControlMode.NEW;
         assert again.persistSnapshot().isEmpty();
     }
 
-    private static void driveGate() {
-        UUID townId = UUID.randomUUID();
-        CivitasAiSavedData.TownControl legacy = new CivitasAiSavedData.TownControl(
-                townId, ControlMode.LEGACY, "minecraft:overworld");
-        CivitasAiSavedData.TownControl newer = new CivitasAiSavedData.TownControl(
-                townId, ControlMode.NEW, "minecraft:overworld");
-        CivitasAiSavedData.TownControl elsewhere = new CivitasAiSavedData.TownControl(
-                townId, ControlMode.NEW, "minecraft:the_nether");
-        CivitasAiSavedData.TownControl shadow = new CivitasAiSavedData.TownControl(
-                townId, ControlMode.SHADOW, "minecraft:overworld");
-        assert !CivitasAiRuntime.shouldDrive(ControlMode.LEGACY, "minecraft:overworld", List.of());
-        assert !CivitasAiRuntime.shouldDrive(ControlMode.LEGACY, "minecraft:overworld", List.of(legacy));
-        assert !CivitasAiRuntime.shouldDrive(ControlMode.LEGACY, "minecraft:overworld", List.of(shadow));
-        assert !CivitasAiRuntime.shouldDrive(ControlMode.LEGACY, "minecraft:overworld", List.of(elsewhere));
-        assert CivitasAiRuntime.shouldDrive(ControlMode.LEGACY, "minecraft:overworld", List.of(newer));
-        assert CivitasAiRuntime.shouldDrive(ControlMode.NEW, "minecraft:the_end", List.of(legacy));
-        assert !CivitasAiRuntime.shouldDrive(ControlMode.NEW, "minecraft:overworld", List.of(legacy));
-        assert CivitasAiRuntime.shouldDrive(ControlMode.NEW, "minecraft:overworld", List.of(newer));
-        assert CivitasAiRuntime.readyModuleCount() == 1;
-        assert !CivitasAiRuntime.isModuleReady(AiModuleSlot.NAV);
-    }
+    private static void newOnlyCommandAndStorage() {
+        var names = CivitasAiCommands.branch().build().getChildren().stream()
+                .map(node -> node.getName()).toList();
+        assert names.contains("status") && names.contains("diag");
+        assert !names.contains("mode") && names.size() == 2;
 
-    private static void releaseOwnersBeforeSwitch() {
-        ControlRouter router = new ControlRouter();
-        router.owners().acquireCitizen("keep", "task-keep", ControlMode.NEW, 1L, "stay");
-        router.owners().acquireCitizen("drop", "task-drop", ControlMode.LEGACY, 1L, "old");
-        router.owners().acquireTarget(new TargetKey("minecraft:overworld", 4, 5, 6),
-                "task-drop", ControlMode.LEGACY, 1L, "old-target");
-        int released = CivitasAiRuntime.releaseForeignOwners(router, ControlMode.NEW);
-        assert released == 2;
-        assert router.owners().holderOfCitizen("keep") != null;
-        assert router.owners().holderOfCitizen("drop") == null;
-        assert router.owners().holderOfTarget(new TargetKey("minecraft:overworld", 4, 5, 6)) == null;
-        router.setTownMode("town-1", ControlMode.NEW, "tester", 2L, "switch");
-        assert router.townMode("town-1") == ControlMode.NEW;
+        UUID townId = UUID.fromString("33333333-4444-5555-6666-777777777777");
+        CompoundTag legacy = new CompoundTag();
+        legacy.putString("defaultMode", "LEGACY");
+        ListTag towns = new ListTag();
+        CompoundTag town = new CompoundTag();
+        town.putUUID("id", townId);
+        town.putString("mode", "SHADOW");
+        town.putString("dimension", "minecraft:overworld");
+        towns.add(town);
+        legacy.put("towns", towns);
+        CivitasAiSavedData loaded = CivitasAiSavedData.load(legacy, null);
+        assert loaded.recovered();
+        assert loaded.defaultMode() == ControlMode.NEW;
+        assert loaded.townMode(townId) == ControlMode.NEW;
+        assert loaded.routerState().defaultMode() == ControlMode.NEW;
+        assert loaded.routerState().towns().get(townId.toString()) == ControlMode.NEW;
+        CivitasAiSavedData rewritten = CivitasAiSavedData.load(loaded.save(new CompoundTag(), null), null);
+        assert !rewritten.recovered();
+        assert rewritten.defaultMode() == ControlMode.NEW && rewritten.townMode(townId) == ControlMode.NEW;
     }
 
     private static void rejectUnknownModule() {

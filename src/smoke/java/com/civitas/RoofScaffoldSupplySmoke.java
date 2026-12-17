@@ -260,8 +260,42 @@ public final class RoofScaffoldSupplySmoke {
         note("ROOF SUPPLY #1 item=" + SLAB + " inserted=" + firstAdded + " allSupplied=" + suppliedTotal());
         server.tickRateManager().setTickRate(TICK_RATE);
         lastPlaced = site.placedSteps;
+        verifyNewOnlyBoundary(level, "setup", true);
         note("ROOF citizens " + people(level));
     }
+
+    private void verifyNewOnlyBoundary(ServerLevel level, String point, boolean expectCitizens) {
+        CivitasAiRuntime runtime = CivitasAiRuntime.get(level);
+        CivitasAiSavedData before = CivitasAiSavedData.getIfPresent(level.getServer());
+        check(before != null && before.defaultMode() == ControlMode.NEW && before.townMode(town.id) == ControlMode.NEW,
+                "NEW-only boundary failed before retired switch at " + point);
+        int ownersBefore = runtime.owners().holders().size();
+        CivitasAiRuntime.ModeSwitch switched = CivitasAiRuntime.switchTownMode(level, town.id,
+                level.dimension().location().toString(), ControlMode.LEGACY, "RoofScaffoldSupplySmoke");
+        check(!switched.changed() && switched.from() == ControlMode.NEW && switched.to() == ControlMode.NEW
+                        && switched.releasedOwners() == 0,
+                "retired LEGACY switch changed state at " + point + ": " + switched);
+        CivitasAiSavedData after = CivitasAiSavedData.getIfPresent(level.getServer());
+        check(after != null && after.defaultMode() == ControlMode.NEW && after.townMode(town.id) == ControlMode.NEW,
+                "retired LEGACY switch mutated saved mode at " + point);
+        check(runtime.drivesThisLevel() && runtime.isNewAiEnabled(town.id),
+                "retired LEGACY switch disabled NEW runtime at " + point);
+        check(runtime.owners().holders().size() == ownersBefore,
+                "retired LEGACY switch changed live owners at " + point);
+        List<CitizenEntity> people = citizens(level);
+        if (expectCitizens) {
+            check(!people.isEmpty(), "no citizens for legacy-goal check at " + point);
+        }
+        for (CitizenEntity citizen : people) {
+            check(citizen.civitasNavSuppressing(), "legacy suppression flag false at " + point);
+            check(!citizen.civitasLegacyGoalScheduled(),
+                    "retired CitizenGoal remained scheduled at " + point + " for " + citizen.citizenName());
+        }
+        note("ROOF NEW-only boundary " + point + " default=NEW town=NEW drives=true switchChanged=false"
+                + " owners=" + runtime.owners().holders().size()
+                + " legacyGoalsAttached=0 citizens=" + people.size());
+    }
+
     private static void placeBlueprintFixture(ServerLevel level, TownStructures.BuildTarget target) {
         BlockPos pos = target.pos();
         BlockState state = target.state();
@@ -391,6 +425,7 @@ public final class RoofScaffoldSupplySmoke {
         check(ai != null && ai.defaultMode() == ControlMode.NEW && ai.townMode(town.id) == ControlMode.NEW,
                 "restart lost default NEW");
         check(CivitasAiRuntime.get(level).drivesThisLevel(), "restart did not reattach NEW runtime");
+        verifyNewOnlyBoundary(level, "restart-" + ticks, true);
         verifyCompletion(level, "restart-" + ticks);
         verifyBlueprint(level);
         if (ticks < 70) {

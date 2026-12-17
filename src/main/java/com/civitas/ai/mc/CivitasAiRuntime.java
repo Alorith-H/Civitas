@@ -2,12 +2,8 @@ package com.civitas.ai.mc;
 
 import com.civitas.Civitas;
 import com.civitas.ai.core.ControlMode;
-import com.civitas.ai.mc.need.McNeedModule;
 import com.civitas.ai.supply.ControlRouter;
 import com.civitas.ai.supply.OwnerRegistry;
-import com.civitas.town.Town;
-import com.civitas.town.TownSavedData;
-import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -19,13 +15,13 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 
 /**
- * Per-{@link ServerLevel} coordinator for the new AI bridge.
+ * Per-{@link ServerLevel} coordinator for the NEW-only AI bridge.
  *
- * <p>New towns and fresh worlds default to {@link ControlMode#NEW}. Existing
- * saves without AI data keep LEGACY, and damaged AI data always falls back to
- * LEGACY. {@link #tick()} returns before any registered world module when this
- * dimension has no effective NEW town, so legacy and NEW paths never run the
- * same citizen together.</p>
+ * <p>The current development version supports only {@link ControlMode#NEW}.
+ * Current-version saves use a NEW default, damaged mode entries are normalized
+ * to NEW, and there is no mode switch or legacy fallback. Every tick drives the
+ * NEW live executor and registered world modules; modules still filter their
+ * own towns by dimension and town id.</p>
  *
  * <p>Module 2 mounts by calling {@link #registerModule(CivitasWorldModule)} with
  * index {@code 2} and id {@code nav}, then reading and writing
@@ -33,11 +29,12 @@ import net.minecraft.server.level.ServerLevel;
  * need. Each module must consult {@link #isNewAiEnabled(UUID)} per town.</p>
  */
 public final class CivitasAiRuntime {
-    static final String SWITCH_REASON = "civitas ai mode";
     static final String NEW_TOWN_REASON = "new town default";
 
     private static final Map<ServerLevel, CivitasAiRuntime> RUNTIMES = new IdentityHashMap<>();
     private static final List<CivitasWorldModule> MODULES = new CopyOnWriteArrayList<>();
+    private static final ControlRouter.State NEW_ROUTER_STATE = new ControlRouter.State(
+            ControlMode.NEW, Map.of(), Map.of(), Map.of(), List.of());
 
     private final ServerLevel level;
     private final ControlRouter router = new ControlRouter();
@@ -45,6 +42,7 @@ public final class CivitasAiRuntime {
 
     private CivitasAiRuntime(ServerLevel level) {
         this.level = level;
+        router.importState(NEW_ROUTER_STATE);
     }
 
     public static CivitasAiRuntime get(ServerLevel level) {
@@ -133,32 +131,25 @@ public final class CivitasAiRuntime {
         return router().owners();
     }
 
+    /** NEW-only runtime: every non-null current-version town id is eligible. */
     public boolean isNewAiEnabled(UUID townId) {
         ensureSynced();
-        CivitasAiSavedData data = CivitasAiSavedData.getIfPresent(level.getServer());
-        ControlMode mode = data == null ? defaultMode(level.getServer()) : data.townMode(townId);
-        return mode == ControlMode.NEW;
+        return townId != null;
     }
 
-    /** Fresh worlds start in NEW; a save that already contains towns keeps LEGACY. */
+    /** All worlds use NEW; retained as a query for regressions and diagnostics. */
     static ControlMode initialDefault(boolean hasExistingTowns) {
-        return hasExistingTowns ? ControlMode.LEGACY : ControlMode.NEW;
+        return ControlMode.NEW;
     }
 
     /** Effective default without creating SavedData. */
     public static ControlMode defaultMode(MinecraftServer server) {
-        CivitasAiSavedData data = server == null ? null : CivitasAiSavedData.getIfPresent(server);
-        if (data != null) {
-            return data.defaultMode();
-        }
-        TownSavedData towns = server == null ? null : TownSavedData.getIfPresent(server);
-        return initialDefault(towns != null && towns.count() > 0);
+        return ControlMode.NEW;
     }
 
     /**
-     * Records a newly founded town as NEW without requiring a manual command.
-     * If an old save has no AI data yet, its pre-existing towns are written as
-     * explicit LEGACY entries first so the new world default cannot migrate them.
+     * Records a newly founded town as NEW without requiring a command.
+     * No legacy town scan, migration, or fallback is performed.
      */
     public static void registerNewTown(ServerLevel level, UUID townId, String dimensionId, String actor) {
         Objects.requireNonNull(level, "level");
@@ -168,52 +159,27 @@ public final class CivitasAiRuntime {
         String safeActor = actor == null || actor.isBlank() ? "civitas" : actor;
         String safeDimension = dimensionId == null ? "" : dimensionId;
         long tick = Math.max(0L, level.getGameTime());
-        TownSavedData towns = TownSavedData.getIfPresent(server);
-        ControlMode initial = initialDefault(towns != null && towns.count() > 0);
-        CivitasAiSavedData data = CivitasAiSavedData.getIfPresent(server);
-        if (data == null) {
-            data = CivitasAiSavedData.getOrCreate(server, initial);
-            if (initial == ControlMode.LEGACY && towns != null) {
-                for (Town old : towns.towns()) {
-                    if (old == null || old.id == null || townId.equals(old.id)) {
-                        continue;
-                    }
-                    String oldDimension = old.dimension == null ? "" : old.dimension.location().toString();
-                    data.recordTownMode(old.id, oldDimension, ControlMode.LEGACY,
-                            safeActor, tick, "preserve legacy town");
-                }
-            }
-        }
+        CivitasAiSavedData data = CivitasAiSavedData.getOrCreate(server, ControlMode.NEW);
         data.recordTownMode(townId, safeDimension, ControlMode.NEW, safeActor, tick, NEW_TOWN_REASON);
-        for (CivitasAiRuntime runtime : new ArrayList<>(RUNTIMES.values())) {
-            adoptTownMode(runtime, data, townId, ControlMode.NEW, safeActor, tick);
+        for (CivitasAiRuntime runtime : List.copyOf(RUNTIMES.values())) {
+            adoptNewState(runtime, data);
         }
         flush(server, "new-town");
     }
 
-    /**
-     * Drives registered real-world modules only. LEGACY dimensions return
-     * immediately and do not touch citizens, blocks, containers, or the legacy
-     * managers.
-     */
+    /** Drives registered NEW modules only. */
     public void tick() {
         ensureSynced();
-        if (!drivesThisLevel()) {
-            return;
-        }
         NewTownLive.tick(level, this);
         for (CivitasWorldModule module : MODULES) {
             module.tick(level, this);
         }
     }
 
+    /** Compatibility diagnostic: the NEW-only runtime is active on every loaded level. */
     public boolean drivesThisLevel() {
         ensureSynced();
-        CivitasAiSavedData data = CivitasAiSavedData.getIfPresent(level.getServer());
-        ControlMode fallback = defaultMode(level.getServer());
-        List<CivitasAiSavedData.TownControl> towns = data == null ? List.of() : data.towns();
-        String dimension = level.dimension().location().toString();
-        return shouldDrive(fallback, dimension, towns);
+        return true;
     }
 
     public String persistSnapshot() {
@@ -222,7 +188,7 @@ public final class CivitasAiRuntime {
     }
 
     public boolean setPersistSnapshot(String snapshot) {
-        CivitasAiSavedData data = CivitasAiSavedData.getOrCreate(level.getServer(), defaultMode(level.getServer()));
+        CivitasAiSavedData data = CivitasAiSavedData.getOrCreate(level.getServer(), ControlMode.NEW);
         return data.setPersistSnapshot(snapshot);
     }
 
@@ -232,97 +198,27 @@ public final class CivitasAiRuntime {
     }
 
     public void putModuleSlot(AiModuleSlot slot, CompoundTag tag) {
-        CivitasAiSavedData data = CivitasAiSavedData.getOrCreate(level.getServer(), defaultMode(level.getServer()));
+        CivitasAiSavedData data = CivitasAiSavedData.getOrCreate(level.getServer(), ControlMode.NEW);
         data.putModuleSlot(slot, tag);
     }
 
+    /**
+     * Retired mode-switch compatibility shim. Commands no longer expose mode
+     * switching; this method cannot change saved data or live ownership.
+     */
+    @Deprecated
     public static ModeSwitch switchTownMode(ServerLevel level, UUID townId, String dimensionId,
-                                            ControlMode mode, String actor) {
+                                             ControlMode mode, String actor) {
         Objects.requireNonNull(level, "level");
         Objects.requireNonNull(townId, "townId");
         Objects.requireNonNull(mode, "mode");
-        if (mode != ControlMode.LEGACY && mode != ControlMode.NEW) {
-            throw new IllegalArgumentException("town control mode must be LEGACY or NEW");
-        }
-        String safeActor = actor == null || actor.isBlank() ? "civitas" : actor;
-        String safeDimension = dimensionId == null ? "" : dimensionId;
-        get(level);
-        CivitasAiSavedData existing = CivitasAiSavedData.getIfPresent(level.getServer());
-        ControlMode fallback = defaultMode(level.getServer());
-        ControlMode from = existing == null ? fallback : existing.townMode(townId);
-        boolean explicit = existing != null && existing.hasTown(townId);
-        if (from == mode && (explicit || mode == ControlMode.LEGACY)) {
-            return new ModeSwitch(townId, from, mode, 0, false);
-        }
-        List<CivitasAiRuntime> runtimes = new ArrayList<>(RUNTIMES.values());
-        int released = 0;
-        for (CivitasAiRuntime runtime : runtimes) {
-            released += releaseForeignOwners(runtime.router, mode);
-        }
-        CivitasAiSavedData data = CivitasAiSavedData.getOrCreate(level.getServer(), fallback);
-        long tick = Math.max(0L, level.getGameTime());
-        data.recordTownMode(townId, safeDimension, mode, safeActor, tick, SWITCH_REASON);
-        for (CivitasAiRuntime runtime : runtimes) {
-            adoptTownMode(runtime, data, townId, mode, safeActor, tick);
-        }
-        flush(level.getServer(), "mode");
-        if (mode == ControlMode.LEGACY) {
-            McNeedModule.reset(level);
-        }
-        return new ModeSwitch(townId, from, mode, released, true);
+        return new ModeSwitch(townId, ControlMode.NEW, ControlMode.NEW, 0, false);
     }
 
-    static boolean shouldDrive(ControlMode defaultMode, String levelDimension,
-                               Iterable<CivitasAiSavedData.TownControl> towns) {
-        if (levelDimension == null || levelDimension.isBlank() || towns == null) {
-            return defaultMode == ControlMode.NEW;
-        }
-        boolean controlledTownHere = false;
-        for (CivitasAiSavedData.TownControl town : towns) {
-            if (!levelDimension.equals(town.dimensionId())) {
-                continue;
-            }
-            controlledTownHere = true;
-            if (town.mode() == ControlMode.NEW) {
-                return true;
-            }
-        }
-        // A NEW default applies only where no explicit LEGACY town overrides it.
-        return defaultMode == ControlMode.NEW && !controlledTownHere;
-    }
-
-    /**
-     * Drops ownership records whose system is not {@code mode}, so a switch
-     * cannot leave the previous route holding a citizen or target.
-     */
-    static int releaseForeignOwners(ControlRouter router, ControlMode mode) {
-        Objects.requireNonNull(router, "router");
-        Objects.requireNonNull(mode, "mode");
-        List<OwnerRegistry.Holder> foreign = new ArrayList<>();
-        for (OwnerRegistry.Holder holder : router.owners().holders()) {
-            if (holder.ownerSystem() != mode) {
-                foreign.add(holder);
-            }
-        }
-        for (OwnerRegistry.Holder holder : foreign) {
-            router.owners().release(holder);
-        }
-        return foreign.size();
-    }
-
-    private static void adoptTownMode(CivitasAiRuntime runtime, CivitasAiSavedData data,
-                                      UUID townId, ControlMode mode, String actor, long tick) {
+    private static void adoptNewState(CivitasAiRuntime runtime, CivitasAiSavedData data) {
         if (runtime.router.owners().holders().isEmpty()) {
             runtime.router.importState(data.routerState());
             runtime.seenRevision = data.revision();
-            return;
-        }
-        try {
-            runtime.router.setTownMode(townId.toString(), mode, actor, tick, SWITCH_REASON);
-            runtime.seenRevision = data.revision();
-        } catch (RuntimeException failure) {
-            Civitas.LOGGER.warn("Civitas AI kept saved mode {} for {} but a live router rejected it",
-                    mode, townId, failure);
         }
     }
 

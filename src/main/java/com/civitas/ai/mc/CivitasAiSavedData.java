@@ -26,12 +26,12 @@ import net.minecraft.world.level.saveddata.SavedData;
 /**
  * Overworld {@link SavedData} for the AI bridge.
  *
- * <p>The file is {@code civitas_ai}. It stores the global default
- * {@link ControlMode} (LEGACY unless a later writer changes it), one mode per
- * town UUID, the pure-logic {@code PersistStore} snapshot text, and an empty
- * compound for each of modules 2–6. A damaged file never throws out of
- * {@link #load}; unreadable pieces fall back to LEGACY / empty and
- * {@link #recovered()} becomes true.</p>
+ * <p>The file is {@code civitas_ai}. It stores the NEW-only control mode,
+ * one mode per town UUID, the pure-logic {@code PersistStore} snapshot text,
+ * and an empty compound for each of modules 2–6. A damaged file never throws
+ * out of {@link #load}; unreadable mode entries are normalized to NEW, other
+ * unreadable pieces fall back to empty, and {@link #recovered()} becomes
+ * true.</p>
  */
 public final class CivitasAiSavedData extends SavedData {
     public static final String DATA_NAME = "civitas_ai";
@@ -44,7 +44,7 @@ public final class CivitasAiSavedData extends SavedData {
 
     private int revision;
     private boolean recovered;
-    private ControlMode defaultMode = ControlMode.LEGACY;
+    private final ControlMode defaultMode = ControlMode.NEW;
     private final Map<UUID, ControlMode> townModes = new LinkedHashMap<>();
     private final Map<UUID, String> dimensions = new LinkedHashMap<>();
     private final Map<String, ControlMode> citizens = new LinkedHashMap<>();
@@ -61,20 +61,25 @@ public final class CivitasAiSavedData extends SavedData {
         }
     }
 
-    /** Creates the first AI save for a world, inheriting the supplied default. */
+    /**
+     * Compatibility constructor. NEW-only save data ignores any old requested
+     * default and records that the caller supplied a retired mode.
+     */
     public CivitasAiSavedData(ControlMode initialDefault) {
         this();
-        this.defaultMode = Objects.requireNonNull(initialDefault, "initialDefault");
+        if (Objects.requireNonNull(initialDefault, "initialDefault") != ControlMode.NEW) {
+            recovered = true;
+        }
     }
 
     public static CivitasAiSavedData getOrCreate(MinecraftServer server) {
-        return getOrCreate(server, ControlMode.LEGACY);
+        return getOrCreate(server, ControlMode.NEW);
     }
 
     public static CivitasAiSavedData getOrCreate(MinecraftServer server, ControlMode defaultIfAbsent) {
         Objects.requireNonNull(defaultIfAbsent, "defaultIfAbsent");
         SavedData.Factory<CivitasAiSavedData> factory = new SavedData.Factory<>(
-                () -> new CivitasAiSavedData(defaultIfAbsent), CivitasAiSavedData::load, DataFixTypes.SAVED_DATA_MAP_DATA);
+                CivitasAiSavedData::new, CivitasAiSavedData::load, DataFixTypes.SAVED_DATA_MAP_DATA);
         return server.overworld().getDataStorage().computeIfAbsent(factory, DATA_NAME);
     }
 
@@ -91,13 +96,13 @@ public final class CivitasAiSavedData extends SavedData {
         try {
             data.read(tag);
         } catch (RuntimeException failure) {
-            Civitas.LOGGER.warn("Civitas AI save was unreadable; falling back to LEGACY", failure);
+            Civitas.LOGGER.warn("Civitas AI save was unreadable; falling back to NEW defaults", failure);
             CivitasAiSavedData fresh = new CivitasAiSavedData();
             fresh.recovered = true;
             return fresh;
         }
         if (data.recovered) {
-            Civitas.LOGGER.warn("Civitas AI save had damaged entries; unreadable pieces fell back to LEGACY");
+            Civitas.LOGGER.warn("Civitas AI save had damaged or retired mode entries; normalized to NEW");
         }
         return data;
     }
@@ -110,6 +115,7 @@ public final class CivitasAiSavedData extends SavedData {
         return revision;
     }
 
+    /** NEW-only storage: the default can never be LEGACY or SHADOW. */
     public ControlMode defaultMode() {
         return defaultMode;
     }
@@ -143,10 +149,11 @@ public final class CivitasAiSavedData extends SavedData {
 
     public ControlRouter.State routerState() {
         Map<String, ControlMode> townIds = new LinkedHashMap<>();
-        for (Map.Entry<UUID, ControlMode> entry : townModes.entrySet()) {
-            townIds.put(entry.getKey().toString(), entry.getValue());
+        for (UUID id : townModes.keySet()) {
+            townIds.put(id.toString(), ControlMode.NEW);
         }
-        return new ControlRouter.State(defaultMode, townIds, citizens, targets, audit);
+        return new ControlRouter.State(defaultMode, townIds,
+                newOnlyModes(citizens), newOnlyModes(targets), audit);
     }
 
     /**
@@ -157,20 +164,34 @@ public final class CivitasAiSavedData extends SavedData {
         if (state == null) {
             throw new IllegalArgumentException("state must not be null");
         }
-        defaultMode = state.defaultMode();
+        boolean retired = state.defaultMode() != ControlMode.NEW
+                || state.towns().values().stream().anyMatch(mode -> mode != ControlMode.NEW)
+                || state.citizens().values().stream().anyMatch(mode -> mode != ControlMode.NEW)
+                || state.targets().values().stream().anyMatch(mode -> mode != ControlMode.NEW);
+        if (retired) {
+            recovered = true;
+        }
         townModes.clear();
-        for (Map.Entry<String, ControlMode> entry : state.towns().entrySet()) {
+        for (String rawId : state.towns().keySet()) {
             try {
-                townModes.put(UUID.fromString(entry.getKey()), entry.getValue());
+                townModes.put(UUID.fromString(rawId), ControlMode.NEW);
             } catch (IllegalArgumentException failure) {
                 recovered = true;
             }
         }
         dimensions.keySet().retainAll(townModes.keySet());
         citizens.clear();
-        citizens.putAll(state.citizens());
+        for (String id : state.citizens().keySet()) {
+            if (id != null && !id.isBlank()) {
+                citizens.put(id, ControlMode.NEW);
+            }
+        }
         targets.clear();
-        targets.putAll(state.targets());
+        for (String id : state.targets().keySet()) {
+            if (id != null && !id.isBlank()) {
+                targets.put(id, ControlMode.NEW);
+            }
+        }
         audit.clear();
         audit.addAll(state.audit());
         trimAudit();
@@ -181,6 +202,9 @@ public final class CivitasAiSavedData extends SavedData {
                                String actor, long tick, String reason) {
         if (townId == null || mode == null) {
             throw new IllegalArgumentException("town and mode are required");
+        }
+        if (mode != ControlMode.NEW) {
+            throw new IllegalArgumentException("only NEW control mode is supported");
         }
         ControlMode from = townMode(townId);
         townModes.put(townId, mode);
@@ -292,10 +316,8 @@ public final class CivitasAiSavedData extends SavedData {
         if (tag.contains("schema") && tag.getInt("schema") != SCHEMA) {
             recovered = true;
         }
-        if (!tag.contains("defaultMode")) {
-            defaultMode = ControlMode.LEGACY;
-        } else {
-            defaultMode = parseMode(tag.getString("defaultMode"), true);
+        if (tag.contains("defaultMode")) {
+            parseMode(tag.getString("defaultMode"), true);
         }
         readTowns(tag);
         readModeMap(tag, "citizens", citizens);
@@ -446,20 +468,23 @@ public final class CivitasAiSavedData extends SavedData {
     }
 
     private ControlMode parseMode(String raw, boolean rememberDamage) {
-        if (raw == null || raw.isBlank()) {
-            if (rememberDamage) {
-                recovered = true;
-            }
-            return ControlMode.LEGACY;
+        if (raw != null && ControlMode.NEW.name().equals(raw.trim())) {
+            return ControlMode.NEW;
         }
-        try {
-            return ControlMode.valueOf(raw.trim());
-        } catch (IllegalArgumentException failure) {
-            if (rememberDamage) {
-                recovered = true;
-            }
-            return ControlMode.LEGACY;
+        if (rememberDamage) {
+            recovered = true;
         }
+        return ControlMode.NEW;
+    }
+
+    private static Map<String, ControlMode> newOnlyModes(Map<String, ControlMode> modes) {
+        Map<String, ControlMode> normalized = new LinkedHashMap<>();
+        for (String id : modes.keySet()) {
+            if (id != null && !id.isBlank()) {
+                normalized.put(id, ControlMode.NEW);
+            }
+        }
+        return normalized;
     }
 
     private static ListTag writeModes(Map<String, ControlMode> modes) {

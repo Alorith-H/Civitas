@@ -8,8 +8,8 @@ import net.neoforged.neoforge.event.tick.LevelTickEvent;
 /**
  * Server lifecycle hooks for the AI bridge.
  *
- * <p>The listeners are registered from {@code Civitas}. On LEGACY they do not
- * call into town, goal, ramp, or supply code. Unload and shutdown flush the
+ * <p>The listeners are registered from {@code Civitas}. The runtime is
+ * NEW-only, so no LEGACY dispatch branch exists. Unload and shutdown flush the
  * AI {@code SavedData} when it is dirty.</p>
  */
 public final class CivitasAiLifecycle {
