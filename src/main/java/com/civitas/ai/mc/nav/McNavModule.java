@@ -209,6 +209,7 @@ public final class McNavModule implements CivitasWorldModule {
             if (active == null) {
                 return;
             }
+            openNextDoor(level, citizen);
             if (citizen.townId() == null || !runtime.isNewAiEnabled(citizen.townId())
                     || !McNavControl.controlsOwned(adapter.control(), active.claim())) {
                 citizen.getNavigation().stop();
@@ -250,6 +251,60 @@ public final class McNavModule implements CivitasWorldModule {
             }
         }
 
+        private static void openNextDoor(ServerLevel level, CitizenEntity citizen) {
+            var path = citizen.getNavigation().getPath();
+            if (path == null || path.isDone()) return;
+            int from = Math.max(0, path.getNextNodeIndex());
+            int to = Math.min(path.getNodeCount(), from + 2);
+            for (int i = from; i < to; i++) {
+                var node = path.getNode(i);
+                for (int yOffset = 0; yOffset <= 1; yOffset++) {
+                    tryOpenDoor(level, citizen, new net.minecraft.core.BlockPos(
+                            node.x, node.y + yOffset, node.z));
+                }
+            }
+            // DoorInteractGoal inspects only two path nodes and can miss a
+            // recessed doorway once our exact path starts a few tiles away.
+            // Open adjacent wooden doors along the current NEW route too.
+            net.minecraft.core.BlockPos feet = citizen.blockPosition();
+            for (int dy = 0; dy <= 1; dy++) {
+                for (int dx = -1; dx <= 1; dx++) {
+                    for (int dz = -1; dz <= 1; dz++) {
+                        tryOpenDoor(level, citizen, feet.offset(dx, dy, dz));
+                    }
+                }
+            }
+        }
+
+        private static void tryOpenDoor(ServerLevel level, CitizenEntity citizen,
+                                        net.minecraft.core.BlockPos doorPos) {
+            net.minecraft.world.level.block.state.BlockState state = level.getBlockState(doorPos);
+            if (!(state.getBlock() instanceof net.minecraft.world.level.block.DoorBlock door)
+                    || !net.minecraft.world.level.block.DoorBlock.isWoodenDoor(state)) {
+                return;
+            }
+            if (citizen.distanceToSqr(doorPos.getX() + 0.5D, citizen.getY(),
+                    doorPos.getZ() + 0.5D) > 6.25D) {
+                return;
+            }
+            net.minecraft.core.BlockPos lower = state.getValue(net.minecraft.world.level.block.DoorBlock.HALF)
+                    == net.minecraft.world.level.block.state.properties.DoubleBlockHalf.LOWER
+                    ? doorPos : doorPos.below();
+            net.minecraft.world.level.block.state.BlockState lowerState = level.getBlockState(lower);
+            if (lowerState.getBlock() instanceof net.minecraft.world.level.block.DoorBlock lowerDoor
+                    && net.minecraft.world.level.block.DoorBlock.isWoodenDoor(lowerState)
+                    && !lowerState.getValue(net.minecraft.world.level.block.DoorBlock.OPEN)) {
+                lowerDoor.setOpen(citizen, level, lowerState, lower, true);
+            }
+            net.minecraft.core.BlockPos upper = lower.above();
+            net.minecraft.world.level.block.state.BlockState upperState = level.getBlockState(upper);
+            if (upperState.getBlock() instanceof net.minecraft.world.level.block.DoorBlock upperDoor
+                    && net.minecraft.world.level.block.DoorBlock.isWoodenDoor(upperState)
+                    && !upperState.getValue(net.minecraft.world.level.block.DoorBlock.OPEN)) {
+                upperDoor.setOpen(citizen, level, upperState, upper, true);
+            }
+        }
+
         McNavControl.Drive request(
                 ServerLevel level,
                 CivitasAiRuntime runtime,
@@ -271,7 +326,9 @@ public final class McNavModule implements CivitasWorldModule {
                             ? NavigationAdapter.Speed.SPRINT : NavigationAdapter.Speed.WALK;
                     adapter.requestPath(new NavigationAdapter.Request(
                             token, stand, pace,
-                            NavigationAdapter.ArrivalCondition.standard(),
+                            // 0.75 would accept the previous cell's edge before
+                            // blockPosition() crosses into a one-block-adjacent stand.
+                            new NavigationAdapter.ArrivalCondition(true, false, 0.5D),
                             null, Math.max(1L, sequence),
                             200L, level.getGameTime(), NavigationAdapter.MoveKind.PATH));
                     controls = McNavControl.controlsOwned(adapter.control(), token);

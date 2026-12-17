@@ -536,6 +536,12 @@ public final class TownStructures {
             state = ladder.defaultBlockState()
                     .setValue(LadderBlock.FACING, doorFacing(building.facing))
                     .setValue(LadderBlock.WATERLOGGED, false);
+        } else if (state.getBlock() instanceof net.minecraft.world.level.block.LeavesBlock leaves) {
+            // Blueprint foliage is an intentional construction material, not a
+            // decaying natural canopy. Keep it persistent so later leaf-ticks
+            // cannot erase a completed blueprint cell and drop apples/leaves.
+            state = leaves.defaultBlockState().setValue(
+                    net.minecraft.world.level.block.LeavesBlock.PERSISTENT, true);
         } else if (state.getBlock() instanceof ChestBlock chest) {
             state = chest.defaultBlockState()
                     .setValue(ChestBlock.FACING, doorFacing(building.facing).getOpposite())

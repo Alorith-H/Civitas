@@ -123,8 +123,11 @@ public final class CitizenEntity extends PathfinderMob {
                         || level().getBlockState(blockPosition().above())
                         .getBlock() instanceof net.minecraft.world.level.block.DoorBlock;
                 setShiftKeyDown(nearDoor);
-                if (horizontalCollision && onGround() && distSq > 4.0D) {
-                    getJumpControl().jump();
+                if (horizontalCollision && onGround() && distSq > 4.0D && !nearDoorway()) {
+                    var overHead = level().getBlockState(blockPosition().above(2));
+                    if (overHead.isAir() || overHead.canBeReplaced()) {
+                        getJumpControl().jump();
+                    }
                 }
             } else {
                 setSprinting(false);
@@ -133,6 +136,18 @@ public final class CitizenEntity extends PathfinderMob {
         }
     }
 
+    private boolean nearDoorway() {
+        net.minecraft.core.BlockPos feet = blockPosition();
+        for (net.minecraft.core.Direction dir : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+            net.minecraft.core.BlockPos side = feet.relative(dir);
+            if (level().getBlockState(side).getBlock() instanceof net.minecraft.world.level.block.DoorBlock
+                    || level().getBlockState(side.above()).getBlock() instanceof net.minecraft.world.level.block.DoorBlock) {
+                return true;
+            }
+        }
+        return level().getBlockState(feet).getBlock() instanceof net.minecraft.world.level.block.DoorBlock
+                || level().getBlockState(feet.above()).getBlock() instanceof net.minecraft.world.level.block.DoorBlock;
+    }
     private void pickupNearbyItems() {
         if (!(level() instanceof ServerLevel)) {
             return;

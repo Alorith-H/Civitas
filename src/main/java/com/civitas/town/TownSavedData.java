@@ -29,6 +29,11 @@ public final class TownSavedData extends SavedData {
         return server.overworld().getDataStorage().computeIfAbsent(FACTORY, DATA_NAME);
     }
 
+    /** Reads already-saved towns without creating the SavedData file. */
+    public static TownSavedData getIfPresent(MinecraftServer server) {
+        return server.overworld().getDataStorage().get(FACTORY, DATA_NAME);
+    }
+
     private static TownSavedData load(CompoundTag tag, HolderLookup.Provider provider) {
         TownSavedData data = new TownSavedData();
         for (var element : tag.getList("towns", 10)) {

@@ -5,6 +5,8 @@ import com.civitas.ai.core.ControlMode;
 import com.civitas.ai.mc.need.McNeedModule;
 import com.civitas.ai.supply.ControlRouter;
 import com.civitas.ai.supply.OwnerRegistry;
+import com.civitas.town.Town;
+import com.civitas.town.TownSavedData;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -19,10 +21,11 @@ import net.minecraft.server.level.ServerLevel;
 /**
  * Per-{@link ServerLevel} coordinator for the new AI bridge.
  *
- * <p>The default mode stays {@link ControlMode#LEGACY}. {@link #tick()} returns
- * before any registered world module when this dimension has no NEW town and
- * the global default is not NEW, so the legacy goal, ramp, supply, and
- * construction paths are not driven from here.</p>
+ * <p>New towns and fresh worlds default to {@link ControlMode#NEW}. Existing
+ * saves without AI data keep LEGACY, and damaged AI data always falls back to
+ * LEGACY. {@link #tick()} returns before any registered world module when this
+ * dimension has no effective NEW town, so legacy and NEW paths never run the
+ * same citizen together.</p>
  *
  * <p>Module 2 mounts by calling {@link #registerModule(CivitasWorldModule)} with
  * index {@code 2} and id {@code nav}, then reading and writing
@@ -31,6 +34,7 @@ import net.minecraft.server.level.ServerLevel;
  */
 public final class CivitasAiRuntime {
     static final String SWITCH_REASON = "civitas ai mode";
+    static final String NEW_TOWN_REASON = "new town default";
 
     private static final Map<ServerLevel, CivitasAiRuntime> RUNTIMES = new IdentityHashMap<>();
     private static final List<CivitasWorldModule> MODULES = new CopyOnWriteArrayList<>();
@@ -132,15 +136,59 @@ public final class CivitasAiRuntime {
     public boolean isNewAiEnabled(UUID townId) {
         ensureSynced();
         CivitasAiSavedData data = CivitasAiSavedData.getIfPresent(level.getServer());
-        ControlMode mode;
-        if (townId == null) {
-            mode = data == null ? router.defaultMode() : data.defaultMode();
-        } else if (data != null) {
-            mode = data.townMode(townId);
-        } else {
-            mode = router.townMode(townId.toString());
-        }
+        ControlMode mode = data == null ? defaultMode(level.getServer()) : data.townMode(townId);
         return mode == ControlMode.NEW;
+    }
+
+    /** Fresh worlds start in NEW; a save that already contains towns keeps LEGACY. */
+    static ControlMode initialDefault(boolean hasExistingTowns) {
+        return hasExistingTowns ? ControlMode.LEGACY : ControlMode.NEW;
+    }
+
+    /** Effective default without creating SavedData. */
+    public static ControlMode defaultMode(MinecraftServer server) {
+        CivitasAiSavedData data = server == null ? null : CivitasAiSavedData.getIfPresent(server);
+        if (data != null) {
+            return data.defaultMode();
+        }
+        TownSavedData towns = server == null ? null : TownSavedData.getIfPresent(server);
+        return initialDefault(towns != null && towns.count() > 0);
+    }
+
+    /**
+     * Records a newly founded town as NEW without requiring a manual command.
+     * If an old save has no AI data yet, its pre-existing towns are written as
+     * explicit LEGACY entries first so the new world default cannot migrate them.
+     */
+    public static void registerNewTown(ServerLevel level, UUID townId, String dimensionId, String actor) {
+        Objects.requireNonNull(level, "level");
+        Objects.requireNonNull(townId, "townId");
+        MinecraftServer server = level.getServer();
+        Objects.requireNonNull(server, "server");
+        String safeActor = actor == null || actor.isBlank() ? "civitas" : actor;
+        String safeDimension = dimensionId == null ? "" : dimensionId;
+        long tick = Math.max(0L, level.getGameTime());
+        TownSavedData towns = TownSavedData.getIfPresent(server);
+        ControlMode initial = initialDefault(towns != null && towns.count() > 0);
+        CivitasAiSavedData data = CivitasAiSavedData.getIfPresent(server);
+        if (data == null) {
+            data = CivitasAiSavedData.getOrCreate(server, initial);
+            if (initial == ControlMode.LEGACY && towns != null) {
+                for (Town old : towns.towns()) {
+                    if (old == null || old.id == null || townId.equals(old.id)) {
+                        continue;
+                    }
+                    String oldDimension = old.dimension == null ? "" : old.dimension.location().toString();
+                    data.recordTownMode(old.id, oldDimension, ControlMode.LEGACY,
+                            safeActor, tick, "preserve legacy town");
+                }
+            }
+        }
+        data.recordTownMode(townId, safeDimension, ControlMode.NEW, safeActor, tick, NEW_TOWN_REASON);
+        for (CivitasAiRuntime runtime : new ArrayList<>(RUNTIMES.values())) {
+            adoptTownMode(runtime, data, townId, ControlMode.NEW, safeActor, tick);
+        }
+        flush(server, "new-town");
     }
 
     /**
@@ -162,7 +210,7 @@ public final class CivitasAiRuntime {
     public boolean drivesThisLevel() {
         ensureSynced();
         CivitasAiSavedData data = CivitasAiSavedData.getIfPresent(level.getServer());
-        ControlMode fallback = data == null ? ControlMode.LEGACY : data.defaultMode();
+        ControlMode fallback = defaultMode(level.getServer());
         List<CivitasAiSavedData.TownControl> towns = data == null ? List.of() : data.towns();
         String dimension = level.dimension().location().toString();
         return shouldDrive(fallback, dimension, towns);
@@ -174,7 +222,7 @@ public final class CivitasAiRuntime {
     }
 
     public boolean setPersistSnapshot(String snapshot) {
-        CivitasAiSavedData data = CivitasAiSavedData.getOrCreate(level.getServer());
+        CivitasAiSavedData data = CivitasAiSavedData.getOrCreate(level.getServer(), defaultMode(level.getServer()));
         return data.setPersistSnapshot(snapshot);
     }
 
@@ -184,7 +232,7 @@ public final class CivitasAiRuntime {
     }
 
     public void putModuleSlot(AiModuleSlot slot, CompoundTag tag) {
-        CivitasAiSavedData data = CivitasAiSavedData.getOrCreate(level.getServer());
+        CivitasAiSavedData data = CivitasAiSavedData.getOrCreate(level.getServer(), defaultMode(level.getServer()));
         data.putModuleSlot(slot, tag);
     }
 
@@ -200,7 +248,8 @@ public final class CivitasAiRuntime {
         String safeDimension = dimensionId == null ? "" : dimensionId;
         get(level);
         CivitasAiSavedData existing = CivitasAiSavedData.getIfPresent(level.getServer());
-        ControlMode from = existing == null ? ControlMode.LEGACY : existing.townMode(townId);
+        ControlMode fallback = defaultMode(level.getServer());
+        ControlMode from = existing == null ? fallback : existing.townMode(townId);
         boolean explicit = existing != null && existing.hasTown(townId);
         if (from == mode && (explicit || mode == ControlMode.LEGACY)) {
             return new ModeSwitch(townId, from, mode, 0, false);
@@ -210,7 +259,7 @@ public final class CivitasAiRuntime {
         for (CivitasAiRuntime runtime : runtimes) {
             released += releaseForeignOwners(runtime.router, mode);
         }
-        CivitasAiSavedData data = CivitasAiSavedData.getOrCreate(level.getServer());
+        CivitasAiSavedData data = CivitasAiSavedData.getOrCreate(level.getServer(), fallback);
         long tick = Math.max(0L, level.getGameTime());
         data.recordTownMode(townId, safeDimension, mode, safeActor, tick, SWITCH_REASON);
         for (CivitasAiRuntime runtime : runtimes) {
@@ -225,18 +274,21 @@ public final class CivitasAiRuntime {
 
     static boolean shouldDrive(ControlMode defaultMode, String levelDimension,
                                Iterable<CivitasAiSavedData.TownControl> towns) {
-        if (defaultMode == ControlMode.NEW) {
-            return true;
-        }
         if (levelDimension == null || levelDimension.isBlank() || towns == null) {
-            return false;
+            return defaultMode == ControlMode.NEW;
         }
+        boolean controlledTownHere = false;
         for (CivitasAiSavedData.TownControl town : towns) {
-            if (town.mode() == ControlMode.NEW && levelDimension.equals(town.dimensionId())) {
+            if (!levelDimension.equals(town.dimensionId())) {
+                continue;
+            }
+            controlledTownHere = true;
+            if (town.mode() == ControlMode.NEW) {
                 return true;
             }
         }
-        return false;
+        // A NEW default applies only where no explicit LEGACY town overrides it.
+        return defaultMode == ControlMode.NEW && !controlledTownHere;
     }
 
     /**

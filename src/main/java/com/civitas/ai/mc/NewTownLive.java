@@ -5,39 +5,62 @@ import com.civitas.ai.core.ControlMode;
 import com.civitas.ai.mc.build.McBuildModule;
 import com.civitas.ai.mc.nav.McNavControl;
 import com.civitas.ai.mc.nav.McNavModule;
+import com.civitas.ai.mc.nav.McNavPassage;
 import com.civitas.ai.mc.nav.McNavPace;
 import com.civitas.ai.mc.need.McNeedLedger;
 import com.civitas.ai.mc.need.McNeedModule;
 import com.civitas.ai.mc.settle.McSettleModule;
 import com.civitas.ai.nav.GridPos;
 import com.civitas.ai.nav.StandPoint;
+import com.civitas.entity.CitizenBlocks;
 import com.civitas.entity.CitizenEntity;
 import com.civitas.data.BuildingType;
 import com.civitas.town.BuildingInstance;
 import com.civitas.town.Town;
+import com.civitas.town.TownManager;
 import com.civitas.town.TownSavedData;
+import com.civitas.town.TownStorage;
 import com.civitas.town.TownStructures;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.FenceBlock;
 import net.minecraft.world.level.block.WallBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 
 /** Builds a live town snapshot and runs {@link NewTownBrain} for every NEW town. */
 public final class NewTownLive {
     private static final Map<ServerLevel, NewTownScan.Memory> GROVES = new IdentityHashMap<>();
+    private static final Map<ServerLevel, Map<UUID, LiveBody>> BODIES = new IdentityHashMap<>();
     private static final Set<String> LEVELLED = new HashSet<>();
+    private static final Map<ServerLevel, Map<String, ScaffoldAccess>> ACCESS = new IdentityHashMap<>();
+    private static final Map<ServerLevel, Map<String, ApproachWait>> APPROACH_WAIT = new IdentityHashMap<>();
+
+    private static final class ApproachWait {
+        BlockPos target;
+        int placed;
+        int nearTicks;
+
+        ApproachWait(BlockPos target, int placed) {
+            this.target = target;
+            this.placed = placed;
+        }
+    }
 
     private NewTownLive() {
     }
@@ -65,10 +88,16 @@ public final class NewTownLive {
                 continue;
             }
             String townKey = town.id.toString();
+            Map<UUID, LiveBody> bodies = BODIES.computeIfAbsent(level, ignored -> new IdentityHashMap<>());
             List<NewTownBrain.Body> people = new ArrayList<>();
             for (CitizenEntity citizen : citizens) {
                 if (town.id.equals(citizen.townId())) {
-                    people.add(new LiveBody(level, runtime, citizen, townKey));
+                    LiveBody body = bodies.get(citizen.getUUID());
+                    if (body == null || body.citizen != citizen || !townKey.equals(body.townKey)) {
+                        body = new LiveBody(level, runtime, citizen, townKey);
+                        bodies.put(citizen.getUUID(), body);
+                    }
+                    people.add(body);
                 }
             }
             List<NewTownBrain.Site> sites = new ArrayList<>();
@@ -81,14 +110,38 @@ public final class NewTownLive {
                     continue;
                 }
                 McBuildModule.noteSite(level, building.id.toString(), target.itemId());
-                sites.add(new LiveSite(level, building, target));
+                sites.add(new LiveSite(level, town, building, target));
             }
             BlockPos origin = town.center != null ? town.center
                     : people.isEmpty() ? BlockPos.ZERO : ((LiveBody) people.get(0)).feet();
-            NewTownBrain.tick(true, people, sites, new LiveGrove(level, memory, origin, level.getGameTime()),
-                    runtime.owners(), ledger, session, townKey);
+            NewTownBrain.Depot depot = null;
+            if (!sites.isEmpty() && sites.getFirst() instanceof LiveSite liveSite && liveSite.building.hasSiteChest
+                    && TownStorage.siteContainer(level, liveSite.building) != null) {
+                depot = new LiveDepot(level, liveSite.building);
+            }
+            NewTownBrain.tick(true, people, sites, new LiveGrove(level, town, memory, origin, level.getGameTime()),
+                    runtime.owners(), ledger, session, townKey, depot);
+            cleanupCompletedAccess(level, bodies);
             if (!people.isEmpty()) {
                 McNeedModule.note(level);
+            }
+        }
+    }
+
+    private static void cleanupCompletedAccess(ServerLevel level, Map<UUID, LiveBody> bodies) {
+        Map<String, ScaffoldAccess> towers = ACCESS.get(level);
+        if (towers == null || towers.isEmpty()) return;
+        Iterator<Map.Entry<String, ScaffoldAccess>> iterator = towers.entrySet().iterator();
+        while (iterator.hasNext()) {
+            ScaffoldAccess tower = iterator.next().getValue();
+            if (tower.building != null && tower.building.status != null
+                    && tower.building.status.underWorks()) {
+                continue;
+            }
+            LiveBody builder = bodies.get(tower.builderId);
+            if (builder == null) continue;
+            if (tower.cleanupTick(builder)) {
+                iterator.remove();
             }
         }
     }
@@ -148,12 +201,34 @@ public final class NewTownLive {
             if (item == null || count <= 0) {
                 return;
             }
-            citizen.addItem(new ItemStack(item, count));
+            ItemStack leftover = citizen.addItem(new ItemStack(item, count));
+            if (!leftover.isEmpty()) {
+                net.minecraft.world.level.block.Block.popResource(level, citizen.blockPosition().above(), leftover);
+            }
         }
 
         @Override
         public boolean take(String itemId, int count) {
             return !citizen.removeItem(itemId, count).isEmpty();
+        }
+
+        @Override
+        public int roomFor(String itemId) {
+            net.minecraft.resources.ResourceLocation id = net.minecraft.resources.ResourceLocation.tryParse(itemId);
+            var item = id == null ? null : net.minecraft.core.registries.BuiltInRegistries.ITEM.get(id);
+            if (item == null) {
+                return 0;
+            }
+            int room = 0;
+            for (int i = 0; i < citizen.inventory().getContainerSize(); i++) {
+                ItemStack stack = citizen.inventory().getItem(i);
+                if (stack.isEmpty()) {
+                    room += 64;
+                } else if (stack.is(item) && !stack.has(net.minecraft.core.component.DataComponents.CUSTOM_NAME)) {
+                    room += Math.max(0, stack.getMaxStackSize() - stack.getCount());
+                }
+            }
+            return room;
         }
 
         private BlockPos feet() {
@@ -162,6 +237,17 @@ public final class NewTownLive {
 
         @Override
         public void moveTo(int x, int y, int z) {
+            BlockPos approach = approachStand(new BlockPos(x, y, z));
+            if (approach != null) {
+                moveToStand(approach);
+            }
+        }
+
+        /** Moves to an already validated stand (used for the one-step side shuffle). */
+        private void moveToStand(BlockPos standPos) {
+            int x = standPos.getX();
+            int y = standPos.getY();
+            int z = standPos.getZ();
             BlockPos feet = citizen.blockPosition();
             int horizontal = Math.max(Math.abs(x - feet.getX()), Math.abs(z - feet.getZ()));
             boolean liquid = citizen.isInWater() || citizen.isInLava();
@@ -175,6 +261,12 @@ public final class NewTownLive {
                 }
             }
             boolean sameGoal = goalX == x && goalY == y && goalZ == z;
+            if (sameGoal && !citizen.getNavigation().isDone()) {
+                // Let PathNavigation steer around door edges and corners;
+                // resetting/nudging an active path every few ticks wedges the
+                // citizen in one-block openings. McNavModule owns active-path stall timing.
+                return;
+            }
             if (sameGoal && feet.equals(lastFeet)) {
                 stuck++;
             } else {
@@ -184,9 +276,6 @@ public final class NewTownLive {
             if (stuck >= 20) {
                 nudge(feet);
                 stuck = 0;
-                return;
-            }
-            if (sameGoal && !citizen.getNavigation().isDone()) {
                 return;
             }
             goalX = x;
@@ -201,16 +290,97 @@ public final class NewTownLive {
             }
         }
 
+        /** The requested coordinates are a work cell; never stand inside the cell being built. */
+        private BlockPos approachStand(BlockPos work) {
+            BlockPos feet = citizen.blockPosition();
+            List<BlockPos> candidates = new ArrayList<>();
+            for (int dy = -2; dy <= 2; dy++) {
+                for (int dx = -2; dx <= 2; dx++) {
+                    for (int dz = -2; dz <= 2; dz++) {
+                        if (Math.max(Math.abs(dx), Math.max(Math.abs(dy), Math.abs(dz))) > 2) {
+                            continue;
+                        }
+                        BlockPos candidate = work.offset(dx, dy, dz);
+                        if (candidate.equals(feet) || candidate.equals(work)
+                                || !McNavPassage.canStand(level, candidate)) {
+                            continue;
+                        }
+                        // The stand must have an actual reachable, unobstructed face
+                        // to the work cell; a merely standable neighbor can leave the
+                        // builder looping at the edge of the wall.
+                        if (!CitizenBlocks.couldReach(candidate, work, 0.6D)
+                                || !CitizenBlocks.clearSight(level, candidate, work, citizen)) {
+                            continue;
+                        }
+                        candidates.add(candidate);
+                    }
+                }
+            }
+            candidates.sort(java.util.Comparator.comparingDouble(candidate -> {
+                double dx = candidate.getX() - feet.getX();
+                double dy = candidate.getY() - feet.getY();
+                double dz = candidate.getZ() - feet.getZ();
+                return dx * dx + dz * dz + 4.0D * dy * dy;
+            }));
+            if (citizen.onGround() || citizen.isInWater() || citizen.isInLava()) {
+                for (BlockPos candidate : candidates) {
+                    if (pathEndsAt(candidate)) {
+                        return candidate;
+                    }
+                }
+            }
+            return candidates.isEmpty() ? null : candidates.getFirst();
+        }
+
+        boolean hasReachableApproach(BlockPos work) {
+            if (CitizenBlocks.inReach(citizen, work)) return true;
+            if (!(citizen.onGround() || citizen.isInWater() || citizen.isInLava())) return false;
+            BlockPos feet = citizen.blockPosition();
+            for (int dy = -2; dy <= 2; dy++) {
+                for (int dx = -2; dx <= 2; dx++) {
+                    for (int dz = -2; dz <= 2; dz++) {
+                        if (Math.max(Math.abs(dx), Math.max(Math.abs(dy), Math.abs(dz))) > 2) continue;
+                        BlockPos candidate = work.offset(dx, dy, dz);
+                        if (candidate.equals(feet) || candidate.equals(work)
+                                || !McNavPassage.canStand(level, candidate)
+                                || !CitizenBlocks.couldReach(candidate, work, 0.6D)
+                                || !CitizenBlocks.clearSight(level, candidate, work, citizen)) {
+                            continue;
+                        }
+                        if (pathEndsAt(candidate)) return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        boolean canReachStand(BlockPos stand) {
+            if (stand == null || !McNavPassage.canStand(level, stand)) return false;
+            if (stand.equals(citizen.blockPosition())) return true;
+            if (!(citizen.onGround() || citizen.isInWater() || citizen.isInLava())) return false;
+            return pathEndsAt(stand);
+        }
+
+        private boolean pathEndsAt(BlockPos stand) {
+            var path = citizen.getNavigation().createPath(stand, 0);
+            return path != null && path.getEndNode() != null
+                    && path.getEndNode().asBlockPos().equals(stand);
+        }
+
         private void nudge(BlockPos feet) {
             citizen.getNavigation().stop();
+            citizen.setJumping(false);
             int step = citizen.tickCount % 4;
             int ox = step == 0 ? 1 : step == 1 ? -1 : 0;
             int oz = step == 2 ? 1 : step == 3 ? -1 : 0;
             BlockPos side = feet.offset(ox, 0, oz);
             boolean sideBlocked = !level.getBlockState(side).isAir();
-            boolean headRoom = level.getBlockState(feet.above()).isAir();
+            var headA = level.getBlockState(feet.above());
+            var headB = level.getBlockState(feet.above(2));
+            boolean headRoom = (headA.isAir() || headA.canBeReplaced())
+                    && (headB.isAir() || headB.canBeReplaced());
             if (sideBlocked && headRoom) {
-                citizen.setJumping(true);
+                citizen.getJumpControl().jump();
                 citizen.getNavigation().moveTo(feet.getX() + 0.5D, feet.getY() + 1.0D, feet.getZ() + 0.5D, 0.85D);
                 return;
             }
@@ -223,21 +393,659 @@ public final class NewTownLive {
         }
     }
 
+    private static final class LiveDepot implements NewTownBrain.Depot {
+        private final ServerLevel level;
+        private final BuildingInstance building;
+
+        private LiveDepot(ServerLevel level, BuildingInstance building) {
+            this.level = level;
+            this.building = building;
+        }
+
+        @Override
+        public int x() {
+            return building.siteChestX;
+        }
+
+        @Override
+        public int y() {
+            return building.siteChestY;
+        }
+
+        @Override
+        public int z() {
+            return building.siteChestZ;
+        }
+
+        @Override
+        public int count(String itemId) {
+            return TownStorage.count(TownStorage.siteContainers(level, building), itemId);
+        }
+
+        @Override
+        public int deposit(NewTownBrain.Body body, String itemId, int requested) {
+            if (!(body instanceof LiveBody live) || requested <= 0) {
+                return 0;
+            }
+            net.minecraft.resources.ResourceLocation id = net.minecraft.resources.ResourceLocation.tryParse(itemId);
+            var item = id == null ? null : net.minecraft.core.registries.BuiltInRegistries.ITEM.get(id);
+            if (item == null || item == Items.AIR) {
+                return 0;
+            }
+            int want = Math.min(requested, live.citizen.countItem(itemId));
+            if (want <= 0) {
+                return 0;
+            }
+            ItemStack removed = live.citizen.removeItem(itemId, want);
+            int taken = removed.getCount();
+            if (taken <= 0) {
+                return 0;
+            }
+            int leftover = TownStorage.insert(TownStorage.siteContainers(level, building), new ItemStack(item, taken));
+            if (leftover > 0) {
+                live.give(itemId, leftover);
+            }
+            return taken - leftover;
+        }
+
+        @Override
+        public int withdraw(NewTownBrain.Body body, String itemId, int requested) {
+            if (!(body instanceof LiveBody live) || requested <= 0) {
+                return 0;
+            }
+            var containers = TownStorage.siteContainers(level, building);
+            int amount = Math.min(requested, TownStorage.count(containers, itemId));
+            if (amount <= 0) {
+                return 0;
+            }
+            ItemStack pulled = TownStorage.extract(containers, itemId, amount);
+            if (pulled.isEmpty()) {
+                return 0;
+            }
+            int taken = pulled.getCount();
+            int leftover = TownStorage.insertIntoInventory(live.citizen.inventory(), pulled);
+            if (leftover > 0) {
+                ItemStack remainder = new ItemStack(pulled.getItem(), leftover);
+                int leftInChest = TownStorage.insert(containers, remainder);
+                if (leftInChest > 0) {
+                    net.minecraft.world.level.block.Block.popResource(level,
+                            new BlockPos(x(), y() + 1, z()), remainder.copyWithCount(leftInChest));
+                }
+            }
+            return taken - leftover;
+        }
+    }
+
+    static final class ScaffoldAccess {
+        private static final String SCAFFOLD = "minecraft:scaffolding";
+        private enum Phase { FETCH, BUILD, CLIMB, WORKING, RETURN_TO_TOP, DESCEND, GROUND_FETCH, FAILED }
+
+        private final ServerLevel level;
+        private final BlockPos target;
+        private final BlockPos column;
+        private final BlockPos baseStand;
+        private final int baseY;
+        private final int topY;
+        private final BlockPos topStand;
+        private final List<BlockPos> cells;
+        private final int startPlaced;
+        private final BuildingInstance building;
+        private final UUID builderId;
+        private final boolean persistent;
+        private final Set<BlockPos> ownedPlaced = new HashSet<>();
+        private int lastPlaced;
+        private Phase phase = Phase.FETCH;
+        private int phaseTicks;
+        private int pendingRemoveY;
+        private boolean descendForFetch;
+        private boolean finished;
+
+        private ScaffoldAccess(BlockPos target, BlockPos column, BlockPos baseStand, int baseY, int topY,
+                               int startPlaced, BuildingInstance building, UUID builderId, ServerLevel level) {
+            this.level = level;
+            this.target = target.immutable();
+            this.column = column.immutable();
+            this.baseStand = baseStand.immutable();
+            this.baseY = baseY;
+            this.topY = topY;
+            this.topStand = new BlockPos(column.getX(), topY + 1, column.getZ());
+            List<BlockPos> list = new ArrayList<>();
+            for (int y = baseY; y <= topY; y++) {
+                list.add(new BlockPos(column.getX(), y, column.getZ()));
+            }
+            this.cells = List.copyOf(list);
+            this.startPlaced = startPlaced;
+            this.lastPlaced = startPlaced;
+            this.building = building;
+            this.builderId = builderId;
+            this.persistent = target.getY() >= building.originY + 7;
+        }
+
+        static boolean scaffoldColumnCollides(Set<BlockPos> pending, int cx, int cz, int baseY, int topY,
+                                               BlockPos baseStand, BlockPos topStand) {
+            if (pending == null || pending.isEmpty()) return false;
+            for (int y = baseY; y <= topY; y++) {
+                if (pending.contains(new BlockPos(cx, y, cz))) return true;
+            }
+            return pending.contains(topStand) || pending.contains(topStand.above())
+                    || pending.contains(baseStand) || pending.contains(baseStand.above());
+        }
+
+        static ScaffoldAccess plan(ServerLevel level, LiveBody live, BuildingInstance building, BlockPos target) {
+            boolean persistentCandidate = target.getY() >= building.originY + 7;
+            Set<BlockPos> pending = new HashSet<>();
+            if (persistentCandidate && building.type() != null) {
+                for (BuildingType.BuildStep step : building.type().buildSteps(building.level)) {
+                    TownStructures.BuildTarget planned = TownStructures.targetFor(building, step);
+                    if (planned != null && !TownStructures.equivalent(
+                            level.getBlockState(planned.pos()), planned.state())) {
+                        pending.add(planned.pos().immutable());
+                    }
+                }
+            }
+            if (!(live.citizen.onGround() || live.citizen.isInWater() || live.citizen.isInLava())) return null;
+            List<int[]> offsets = new ArrayList<>();
+            for (int dx = -3; dx <= 3; dx++) {
+                for (int dz = -3; dz <= 3; dz++) {
+                    if ((dx == 0 && dz == 0) || Math.max(Math.abs(dx), Math.abs(dz)) > 3) continue;
+                    offsets.add(new int[]{dx, dz});
+                }
+            }
+            offsets.sort((a, b) -> {
+                int da = Math.abs(a[0]) + Math.abs(a[1]);
+                int db = Math.abs(b[0]) + Math.abs(b[1]);
+                return da != db ? Integer.compare(da, db)
+                        : Integer.compare(Math.abs(a[1]), Math.abs(b[1]));
+            });
+            for (int[] off : offsets) {
+                int cx = target.getX() + off[0];
+                int cz = target.getZ() + off[1];
+                BlockPos column = new BlockPos(cx, target.getY(), cz);
+                int baseY = target.getY();
+                while (baseY > level.getMinBuildHeight()) {
+                    BlockPos below = new BlockPos(cx, baseY - 1, cz);
+                    BlockState state = level.getBlockState(below);
+                    if (!(state.isAir() || state.canBeReplaced())
+                            || McBuildModule.playerLocked(level, cx, baseY - 1, cz)) {
+                        break;
+                    }
+                    baseY--;
+                }
+                BlockPos support = new BlockPos(cx, baseY - 1, cz);
+                if (!level.getBlockState(support).isFaceSturdy(level, support,
+                        net.minecraft.core.Direction.UP)) {
+                    continue;
+                }
+                int topY = Math.min(target.getY(), baseY + 5);
+                if (topY < baseY) continue;
+                BlockPos topStand = new BlockPos(cx, topY + 1, cz);
+                BlockState body = level.getBlockState(topStand);
+                BlockState head = level.getBlockState(topStand.above());
+                if (!(body.isAir() || body.canBeReplaced())
+                        || !(head.isAir() || head.canBeReplaced())) continue;
+                if (!CitizenBlocks.couldReach(topStand, target, 0.6D)
+                        || !CitizenBlocks.clearSight(level, topStand, target, live.citizen)) continue;
+                boolean clear = true;
+                for (int y = baseY; y <= topY; y++) {
+                    BlockPos cell = new BlockPos(cx, y, cz);
+                    BlockState state = level.getBlockState(cell);
+                    if (!(state.isAir() || state.canBeReplaced())
+                            || McBuildModule.playerLocked(level, cx, y, cz)) {
+                        clear = false;
+                        break;
+                    }
+                }
+                if (!clear) continue;
+                BlockPos base = null;
+                for (net.minecraft.core.Direction dir : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+                    BlockPos candidate = new BlockPos(cx + dir.getStepX(), baseY, cz + dir.getStepZ());
+                    BlockPos standFloor = candidate.below();
+                    if (candidate.equals(target) || !live.canReachStand(candidate)
+                            || !level.getBlockState(standFloor).isCollisionShapeFullBlock(level, standFloor)) {
+                        continue;
+                    }
+                    base = candidate;
+                    break;
+                }
+                if (base != null) {
+                    if (persistentCandidate && scaffoldColumnCollides(
+                            pending, cx, cz, baseY, topY, base, topStand)) {
+                        continue;
+                    }
+                    return new ScaffoldAccess(target, column, base, baseY, topY, building.placedSteps,
+                            building, live.citizen.getUUID(), level);
+                }
+            }
+            if (live.citizen.tickCount % 40 == 0) {
+                com.civitas.Civitas.LOGGER.info("SCAFFOLDPLAN none target={} feet={} reach={} approach={}",
+                        target, live.citizen.blockPosition(),
+                        CitizenBlocks.inReach(live.citizen, target), live.hasReachableApproach(target));
+            }
+            return null;
+        }
+
+        boolean tick(LiveBody live, NewTownBrain.Depot depot, BuildingInstance building,
+                     BlockPos currentTarget, String currentMaterial) {
+            phaseTicks++;
+            switch (phase) {
+                case FETCH -> fetch(live, depot);
+                case BUILD -> build(live);
+                case CLIMB -> climb(live);
+                case RETURN_TO_TOP -> {
+                    if (settleOnTop(live)) {
+                        beginDescend(building, true);
+                    }
+                    return true;
+                }
+                case WORKING -> {
+                    if (building.placedSteps > lastPlaced) {
+                        lastPlaced = building.placedSteps;
+                        if (!persistent || building.placedSteps >= building.totalSteps) {
+                            beginDescend(building, false);
+                            return true;
+                        }
+                    }
+                    if (!persistent || currentTarget == null || currentMaterial == null
+                            || currentMaterial.isBlank()) {
+                        return false;
+                    }
+                    if (live.citizen.countItem(currentMaterial) <= 0) {
+                        // Never let the roof worker run the ordinary fetch navigation:
+                        // return to the same valid column and descend to the ground
+                        // before the real site chest is used.
+                        if (live.citizen.getY() <= baseY + 1.2D) {
+                            phase = Phase.GROUND_FETCH;
+                            phaseTicks = 0;
+                            return false;
+                        }
+                        phase = Phase.RETURN_TO_TOP;
+                        phaseTicks = 0;
+                        return true;
+                    }
+                    if (CitizenBlocks.inReach(live.citizen, currentTarget)
+                            || live.hasReachableApproach(currentTarget)) {
+                        return false;
+                    }
+                    if (live.citizen.getY() <= baseY + 1.2D) {
+                        if (!live.citizen.blockPosition().equals(baseStand)) {
+                            live.moveToStand(baseStand);
+                            live.activity("返回脚手架登顶");
+                            return true;
+                        }
+                        phase = Phase.CLIMB;
+                        phaseTicks = 0;
+                        climb(live);
+                        return true;
+                    }
+                    return false;
+                }
+                case GROUND_FETCH -> {
+                    return groundFetch(live, depot, currentMaterial);
+                }
+                case DESCEND -> descend(live);
+                case FAILED -> {
+                    live.activity("脚手架流程中止");
+                    return true;
+                }
+            }
+            return true;
+        }
+
+        private boolean settleOnTop(LiveBody live) {
+            CitizenEntity citizen = live.citizen;
+            double centerX = column.getX() + 0.5D;
+            double centerZ = column.getZ() + 0.5D;
+            if (citizen.blockPosition().equals(topStand)) {
+                double dx = citizen.getX() - centerX;
+                double dz = citizen.getZ() - centerZ;
+                if (dx * dx + dz * dz > 0.04D) {
+                    citizen.getNavigation().stop();
+                    citizen.setJumping(false);
+                    citizen.getMoveControl().setWantedPosition(centerX, topStand.getY(), centerZ, 0.35D);
+                    live.activity("站稳回收脚手架");
+                    return false;
+                }
+                return citizen.onGround();
+            }
+            double hdx = citizen.getX() - centerX;
+            double hdz = citizen.getZ() - centerZ;
+            if (hdx * hdx + hdz * hdz <= 9.0D && Math.abs(citizen.getY() - topStand.getY()) <= 3.0D) {
+                citizen.getNavigation().stop();
+                citizen.setJumping(false);
+                citizen.getMoveControl().setWantedPosition(centerX, topStand.getY(), centerZ, 0.45D);
+                live.activity("回到原脚手架");
+                return false;
+            }
+            live.moveToStand(topStand);
+            live.activity("返回脚手架");
+            return false;
+        }
+
+        private boolean columnIntact() {
+            if (ownedPlaced.isEmpty()) return false;
+            for (BlockPos cell : ownedPlaced) {
+                if (!level.getBlockState(cell).is(Blocks.SCAFFOLDING)) return false;
+            }
+            return true;
+        }
+
+        private boolean groundFetch(LiveBody live, NewTownBrain.Depot depot, String material) {
+            boolean intact = columnIntact();
+            if (intact) {
+                if (material == null || material.isBlank() || live.citizen.countItem(material) <= 0) {
+                    return false;
+                }
+                if (!live.citizen.blockPosition().equals(baseStand)) {
+                    live.moveToStand(baseStand);
+                    live.activity("返回原柱脚");
+                    return true;
+                }
+                phase = Phase.CLIMB;
+                phaseTicks = 0;
+                climb(live);
+                return true;
+            }
+            if (live.citizen.countItem(SCAFFOLD) < cells.size()) {
+                int need = cells.size() - live.citizen.countItem(SCAFFOLD);
+                if (depot == null || depot.count(SCAFFOLD) <= 0) {
+                    live.activity("等待脚手架");
+                    return true;
+                }
+                BlockPos chest = new BlockPos(depot.x(), depot.y(), depot.z());
+                if (!CitizenBlocks.inReach(live.citizen, chest)) {
+                    live.moveTo(depot.x(), depot.y(), depot.z());
+                    live.activity("去工地箱取脚手架");
+                    return true;
+                }
+                int got = depot.withdraw(live, SCAFFOLD, Math.min(need, 16));
+                live.activity(got > 0 ? "拿到脚手架" : "工地箱脚手架取不出");
+                return true;
+            }
+            if (material == null || material.isBlank() || live.citizen.countItem(material) <= 0) {
+                // On the ground the normal NEW hauling pass may fetch from the real
+                // chest for the worker and let helpers keep depositing in the same
+                // tick. The roof worker never runs this path.
+                return false;
+            }
+            if (!live.citizen.blockPosition().equals(baseStand)) {
+                live.moveToStand(baseStand);
+                live.activity("回到原柱脚重建");
+                return true;
+            }
+            phase = Phase.BUILD;
+            phaseTicks = 0;
+            build(live);
+            return true;
+        }
+        boolean cleanupTick(LiveBody live) {
+            phaseTicks++;
+            if (phase == Phase.DESCEND) {
+                descend(live);
+                return finished;
+            }
+            if (phase == Phase.FAILED) {
+                live.activity("脚手架回收中止");
+                return false;
+            }
+            if (phase == Phase.CLIMB) {
+                climb(live);
+                return false;
+            }
+            if (phase == Phase.GROUND_FETCH) {
+                if (ownedPlaced.isEmpty()) {
+                    finished = true;
+                    return true;
+                }
+                if (!live.citizen.blockPosition().equals(baseStand)) {
+                    live.moveToStand(baseStand);
+                    live.activity("返回脚手架回收");
+                    return false;
+                }
+                phase = Phase.CLIMB;
+                phaseTicks = 0;
+                climb(live);
+                return false;
+            }
+            if (phase == Phase.FETCH && ownedPlaced.isEmpty()) {
+                finished = true;
+                return true;
+            }
+            if (settleOnTop(live)) {
+                beginDescend(building, false);
+                descend(live);
+                return finished;
+            }
+            return false;
+        }
+
+        private void beginDescend(BuildingInstance owner, boolean forFetch) {
+            this.descendForFetch = forFetch;
+            com.civitas.Civitas.LOGGER.info("SCAFFOLD descend target={} placed={} persistent={} reason={}",
+                    target, owner.placedSteps, persistent, forFetch ? "fetch" : "cleanup");
+            phase = Phase.DESCEND;
+            pendingRemoveY = topY;
+            phaseTicks = 0;
+        }
+        private void fetch(LiveBody live, NewTownBrain.Depot depot) {
+            int have = live.citizen.countItem(SCAFFOLD);
+            int need = cells.size() - have;
+            if (need <= 0) {
+                phase = Phase.BUILD;
+                return;
+            }
+            if (depot == null || depot.count(SCAFFOLD) <= 0) {
+                live.activity("等待脚手架");
+                if (phaseTicks > 200) phase = Phase.FAILED;
+                return;
+            }
+            BlockPos chest = new BlockPos(depot.x(), depot.y(), depot.z());
+            if (!CitizenBlocks.inReach(live.citizen, chest)) {
+                live.moveTo(depot.x(), depot.y(), depot.z());
+                live.activity("去工地箱取脚手架");
+                return;
+            }
+            int got = depot.withdraw(live, SCAFFOLD, Math.min(need, 16));
+            live.activity(got > 0 ? "拿到脚手架" : "工地箱脚手架取不出");
+            if (got > 0 && live.citizen.countItem(SCAFFOLD) >= cells.size()) {
+                phase = Phase.BUILD;
+            }
+            if (phaseTicks > 800) phase = Phase.FAILED;
+        }
+
+        private void build(LiveBody live) {
+            if (live.citizen.countItem(SCAFFOLD) < cells.size()) {
+                phase = Phase.FETCH;
+                return;
+            }
+            if (!live.citizen.blockPosition().equals(baseStand)) {
+                live.moveToStand(baseStand);
+                live.activity("去搭脚手架");
+                if (phaseTicks > 800) phase = Phase.FAILED;
+                return;
+            }
+            BlockPos buildFeet = live.citizen.blockPosition();
+            for (BlockPos rawCell : cells) {
+                BlockPos cell = rawCell.immutable();
+                BlockState existing = live.level.getBlockState(cell);
+                if (existing.is(Blocks.SCAFFOLDING)) {
+                    // Never claim a block placed by a player or another worker.
+                    continue;
+                }
+                if (!existing.isAir() && !existing.canBeReplaced()) {
+                    live.activity("脚手架位置被占用");
+                    return;
+                }
+                if (McBuildModule.playerLocked(live.level, cell.getX(), cell.getY(), cell.getZ())
+                        || cellOccupiedByOther(cell)) {
+                    live.activity("脚手架位置被占用");
+                    return;
+                }
+                // Player-equivalent reach from the builder's real stand; the
+                // supporting segment can occlude a ray to the new cell.
+                if (!CitizenBlocks.couldReach(buildFeet, cell, 0.0D)) {
+                    live.activity("脚手架位置够不到");
+                    com.civitas.Civitas.LOGGER.info("SCAFFOLD fail cell={} feet={}", cell, buildFeet);
+                    phase = Phase.FAILED;
+                    return;
+                }
+                if (!live.take(SCAFFOLD, 1)) {
+                    phase = Phase.FETCH;
+                    return;
+                }
+                boolean bottom = cell.getY() == baseY;
+                BlockState state = Blocks.SCAFFOLDING.defaultBlockState()
+                        .setValue(net.minecraft.world.level.block.ScaffoldingBlock.DISTANCE, 0)
+                        .setValue(net.minecraft.world.level.block.ScaffoldingBlock.BOTTOM, bottom);
+                if (!live.level.setBlock(cell, state, 3)) {
+                    live.give(SCAFFOLD, 1);
+                    phase = Phase.FAILED;
+                    return;
+                }
+                ownedPlaced.add(cell);
+                live.activity("搭设脚手架登高");
+            }
+            com.civitas.Civitas.LOGGER.info("SCAFFOLD built column={} owned={} remaining={}",
+                    column, ownedPlaced.size(), live.citizen.countItem(SCAFFOLD));
+            phase = Phase.CLIMB;
+            phaseTicks = 0;
+        }
+        private void climb(LiveBody live) {
+            CitizenEntity citizen = live.citizen;
+            citizen.getNavigation().stop();
+            citizen.setShiftKeyDown(false);
+            citizen.setJumping(true);
+            citizen.getMoveControl().setWantedPosition(column.getX() + 0.5D,
+                    topStand.getY() + 0.45D, column.getZ() + 0.5D, 0.65D);
+            if (citizen.onClimbable()) citizen.getJumpControl().jump();
+            live.activity("搭脚手架登高");
+            if (citizen.blockPosition().equals(topStand) && citizen.onGround()
+                    && Math.abs(citizen.getX() - (column.getX() + 0.5D)) <= 0.2D
+                    && Math.abs(citizen.getZ() - (column.getZ() + 0.5D)) <= 0.2D) {
+                citizen.setJumping(false);
+                citizen.setShiftKeyDown(false);
+                citizen.getMoveControl().setWantedPosition(citizen.getX(), citizen.getY(), citizen.getZ(), 0.0D);
+                citizen.getNavigation().stop();
+                com.civitas.Civitas.LOGGER.info("SCAFFOLD climb-top feet={} target={}", citizen.blockPosition(), target);
+                phase = Phase.WORKING;
+                phaseTicks = 0;
+                return;
+            }
+            if (phaseTicks > 800) phase = Phase.FAILED;
+        }
+
+        private void descend(LiveBody live) {
+            if (pendingRemoveY >= baseY) {
+                BlockPos cell = new BlockPos(column.getX(), pendingRemoveY, column.getZ());
+                if (ownedPlaced.contains(cell)) {
+                    if (live.level.getBlockState(cell).is(Blocks.SCAFFOLDING)) {
+                        if (!live.citizen.blockPosition().equals(cell.above())
+                                || !CitizenBlocks.inReach(live.citizen, cell)) {
+                            live.activity("等待落脚回收脚手架");
+                            if (phaseTicks > 600) phase = Phase.FAILED;
+                            return;
+                        }
+                        if (cellOccupiedByOther(cell)) {
+                            ownedPlaced.remove(cell);
+                            pendingRemoveY--;
+                            live.activity("脚手架被占用，保留");
+                            return;
+                        }
+                        if (!live.level.destroyBlock(cell, false)) {
+                            phase = Phase.FAILED;
+                            return;
+                        }
+                        ownedPlaced.remove(cell);
+                        live.give(SCAFFOLD, 1);
+                        live.activity("回收脚手架");
+                    } else {
+                        // Player replaced/removed it: never delete or refund a foreign block.
+                        ownedPlaced.remove(cell);
+                    }
+                }
+                pendingRemoveY--;
+                return;
+            }
+            if (live.citizen.onGround() && live.citizen.getY() <= baseY + 0.5D) {
+                if (descendForFetch) {
+                    descendForFetch = false;
+                    phase = Phase.GROUND_FETCH;
+                    phaseTicks = 0;
+                    live.activity("下柱取料");
+                    com.civitas.Civitas.LOGGER.info("SCAFFOLD grounded target={} scaffolding={} owned={}",
+                            target, live.citizen.countItem(SCAFFOLD), ownedPlaced.size());
+                    return;
+                }
+                com.civitas.Civitas.LOGGER.info("SCAFFOLD done target={} scaffolding={} owned={}",
+                        target, live.citizen.countItem(SCAFFOLD), ownedPlaced.size());
+                finished = true;
+            }
+        }
+
+        private boolean cellOccupiedByOther(BlockPos cell) {
+            AABB box = new AABB(cell.getX() + 0.05D, cell.getY() + 0.05D, cell.getZ() + 0.05D,
+                    cell.getX() + 0.95D, cell.getY() + 0.95D, cell.getZ() + 0.95D);
+            for (LivingEntity entity : level.getEntitiesOfClass(LivingEntity.class, box,
+                    entity -> entity.isAlive() && !entity.isSpectator() && !entity.getUUID().equals(builderId))) {
+                return true;
+            }
+            return false;
+        }
+        private boolean finished() {
+            return finished;
+        }
+    }
+
     private static final class LiveSite implements NewTownBrain.Site {
         private final ServerLevel level;
+        private final Town town;
         private final BuildingInstance building;
         private final TownStructures.BuildTarget target;
         private Survey survey;
+        private BlockPos worker;
 
-        private LiveSite(ServerLevel level, BuildingInstance building, TownStructures.BuildTarget target) {
+        private LiveSite(ServerLevel level, Town town, BuildingInstance building, TownStructures.BuildTarget target) {
             this.level = level;
+            this.town = town;
             this.building = building;
             this.target = target;
         }
 
+        @Override
+        public boolean stepAside(NewTownBrain.Body body) {
+            if (!(body instanceof LiveBody live)) {
+                return false;
+            }
+            BlockPos feet = live.feet();
+            // Stay within one vertical step of the current feet. A two-block
+            // jump is not walkable and used to leave the builder looping in
+            // place above dense terrain. If no adjacent stand is available,
+            // returning false lets levelGround clear the support instead.
+            for (int dy : new int[]{0, -1, 1}) {
+                for (net.minecraft.core.Direction dir : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+                    BlockPos side = feet.relative(dir).above(dy);
+                    if (!side.equals(feet) && McNavPassage.canStand(level, side)) {
+                        live.moveToStand(side);
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        @Override
+        public void observeWorker(NewTownBrain.Body body) {
+            if (body instanceof LiveBody live) {
+                BlockPos feet = live.feet();
+                if (worker == null || !worker.equals(feet)) {
+                    worker = feet.immutable();
+                    survey = null;
+                }
+            }
+        }
+
         private Survey survey() {
             if (survey == null) {
-                survey = Survey.of(level, building);
+                survey = Survey.of(level, building, worker);
             }
             return survey;
         }
@@ -277,11 +1085,71 @@ public final class NewTownLive {
         }
 
         @Override
+        public boolean manageAccess(NewTownBrain.Body body, NewTownBrain.Depot depot) {
+            if (!(body instanceof LiveBody live) || target == null) return false;
+            if (TownStructures.equivalent(level.getBlockState(target.pos()), target.state())) return false;
+            Map<String, ScaffoldAccess> towers = ACCESS.computeIfAbsent(level, ignored -> new HashMap<>());
+            String key = building.id.toString();
+            ScaffoldAccess tower = towers.get(key);
+            if (tower != null) {
+                boolean handled = tower.tick(live, depot, building, target.pos(), target.itemId());
+                if (tower.finished) {
+                    towers.remove(key);
+                    APPROACH_WAIT.computeIfAbsent(level, ignored -> new HashMap<>()).remove(key);
+                }
+                return handled;
+            }
+            Map<String, ApproachWait> waits = APPROACH_WAIT.computeIfAbsent(level, ignored -> new HashMap<>());
+            ApproachWait wait = waits.get(key);
+            if (wait == null || !wait.target.equals(target.pos()) || wait.placed != building.placedSteps) {
+                wait = new ApproachWait(target.pos().immutable(), building.placedSteps);
+                waits.put(key, wait);
+            }
+            if (CitizenBlocks.inReach(live.citizen, target.pos())) {
+                wait.nearTicks = 0;
+                return false;
+            }
+            BlockPos feet = live.citizen.blockPosition();
+            boolean near = Math.abs(feet.getX() - target.pos().getX()) <= 4
+                    && Math.abs(feet.getY() - target.pos().getY()) <= 5
+                    && Math.abs(feet.getZ() - target.pos().getZ()) <= 4;
+            if (near) {
+                wait.nearTicks++;
+            } else {
+                wait.nearTicks = 0;
+            }
+            boolean approach = live.hasReachableApproach(target.pos());
+            if (approach && wait.nearTicks < 120) return false;
+            String needed = target.itemId();
+            if (needed == null || needed.isBlank() || live.citizen.countItem(needed) <= 0) {
+                return false;
+            }
+            if ((depot == null || depot.count(ScaffoldAccess.SCAFFOLD) <= 0)
+                    && live.citizen.countItem(ScaffoldAccess.SCAFFOLD) <= 0) {
+                return false;
+            }
+            ScaffoldAccess planned = ScaffoldAccess.plan(level, live, building, target.pos());
+            if (planned == null) return false;
+            com.civitas.Civitas.LOGGER.info("SCAFFOLD start target={} column={} base={} top={} cells={}",
+                    target.pos(), planned.column, planned.baseStand, planned.topY, planned.cells.size());
+            towers.put(key, planned);
+            return planned.tick(live, depot, building, target.pos(), target.itemId());
+        }
+
+        @Override
+        public boolean inReach(NewTownBrain.Body body) {
+            return body instanceof LiveBody live && CitizenBlocks.inReach(live.citizen, target.pos());
+        }
+
+        @Override
         public boolean complete() {
             if (!level.hasChunkAt(target.pos())) {
                 return false;
             }
             TownStructures.Placement placement = TownStructures.placeTarget(level, building, target);
+            if (placement.finished()) {
+                TownManager.onBuildingCompleted(level, town, building, null);
+            }
             return placement != TownStructures.Placement.BLOCKED;
         }
 
@@ -414,7 +1282,7 @@ public final class NewTownLive {
     }
 
     private record Survey(NewTownBrain.Pos clutter, NewTownBrain.Pos locked, NewTownBrain.Pos hole) {
-        private static Survey of(ServerLevel level, BuildingInstance building) {
+        private static Survey of(ServerLevel level, BuildingInstance building, BlockPos worker) {
             BuildingType type = building.type();
             if (type == null) {
                 return new Survey(null, null, null);
@@ -457,7 +1325,7 @@ public final class NewTownLive {
                             continue;
                         }
                         BlockState state = level.getBlockState(pos);
-                        if (state.isAir() || protectedBlock(building, pos, state)) {
+                        if (state.isAir() || state.canBeReplaced() || protectedBlock(building, pos, state)) {
                             continue;
                         }
                         NewTownBrain.Pos spot = new NewTownBrain.Pos(pos.getX(), pos.getY(), pos.getZ());
@@ -468,13 +1336,61 @@ public final class NewTownLive {
                             }
                             continue;
                         }
-                        if (clutter == null) {
-                            clutter = spot;
+                        NewTownBrain.Pos work = spot;
+                        if (state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS)) {
+                            NewTownBrain.Pos base = treeWork(level, pos, keep);
+                            if (base == null) {
+                                // A lingering canopy without a trunk decays naturally;
+                                // it must not hide reachable ground work behind it.
+                                if (state.is(BlockTags.LEAVES)) continue;
+                            } else {
+                                work = base;
+                            }
+                        }
+                        if (clutter == null || workScore(work, worker) < workScore(clutter, worker)) {
+                            clutter = work;
                         }
                     }
                 }
             }
             return new Survey(clutter, locked, hole);
+        }
+
+        private static long workScore(NewTownBrain.Pos pos, BlockPos worker) {
+            if (worker == null) {
+                return pos.y() * 1000L + pos.z() * 32L + pos.x();
+            }
+            long dx = pos.x() - worker.getX();
+            long dz = pos.z() - worker.getZ();
+            long dy = pos.y() - worker.getY();
+            // Prefer nearby work on the worker's current course. A strong vertical
+            // penalty avoids both cliff tops and digging a pit out from underfoot.
+            return dx * dx + dz * dz + 6L * dy * dy;
+        }
+
+        /** Lowest remaining trunk log of a tree touching the footprint. */
+        private static NewTownBrain.Pos treeWork(ServerLevel level, BlockPos around, Set<BlockPos> keep) {
+            NewTownBrain.Pos best = null;
+            int minY = Math.max(level.getMinBuildHeight(), around.getY() - 16);
+            for (int y = minY; y <= around.getY() + 1; y++) {
+                for (int dx = -3; dx <= 3; dx++) {
+                    for (int dz = -3; dz <= 3; dz++) {
+                        BlockPos p = new BlockPos(around.getX() + dx, y, around.getZ() + dz);
+                        if (keep.contains(p) || !level.hasChunkAt(p) || !level.getBlockState(p).is(BlockTags.LOGS)) {
+                            continue;
+                        }
+                        int distance = Math.abs(dx) + Math.abs(dz);
+                        if (best == null || y < best.y() || (y == best.y()
+                                && distance < Math.abs(best.x() - around.getX()) + Math.abs(best.z() - around.getZ()))) {
+                            best = new NewTownBrain.Pos(p.getX(), p.getY(), p.getZ());
+                        }
+                    }
+                }
+                if (best != null) {
+                    return best;
+                }
+            }
+            return null;
         }
     }
 
@@ -518,12 +1434,14 @@ public final class NewTownLive {
 
     private static final class LiveGrove implements NewTownBrain.Grove {
         private final ServerLevel level;
+        private final Town town;
         private final NewTownScan.Memory memory;
         private final BlockPos origin;
         private final long now;
 
-        private LiveGrove(ServerLevel level, NewTownScan.Memory memory, BlockPos origin, long now) {
+        private LiveGrove(ServerLevel level, Town town, NewTownScan.Memory memory, BlockPos origin, long now) {
             this.level = level;
+            this.town = town;
             this.memory = memory;
             this.origin = origin;
             this.now = now;
@@ -558,14 +1476,26 @@ public final class NewTownLive {
 
                 @Override
                 public boolean wood(int x, int y, int z) {
-                    return level.getBlockState(new BlockPos(x, y, z)).is(BlockTags.LOGS);
+                    BlockPos pos = new BlockPos(x, y, z);
+                    return !insideTownBuilding(pos) && level.getBlockState(pos).is(BlockTags.LOGS);
                 }
 
                 @Override
                 public boolean rock(int x, int y, int z) {
-                    BlockState state = level.getBlockState(new BlockPos(x, y, z));
+                    BlockPos pos = new BlockPos(x, y, z);
+                    if (insideTownBuilding(pos)) return false;
+                    BlockState state = level.getBlockState(pos);
                     return state.is(Blocks.STONE) || state.is(Blocks.COBBLESTONE)
                             || state.is(Blocks.DEEPSLATE) || state.is(Blocks.ANDESITE);
+                }
+
+                private boolean insideTownBuilding(BlockPos pos) {
+                    if (town != null) {
+                        for (BuildingInstance building : town.buildings.values()) {
+                            if (building != null && building.contains(pos)) return true;
+                        }
+                    }
+                    return false;
                 }
             };
         }

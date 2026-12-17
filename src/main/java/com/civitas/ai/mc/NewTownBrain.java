@@ -68,7 +68,27 @@ public final class NewTownBrain {
         /** Advances the real site cursor. Returns false when the block could not be placed. */
         boolean complete();
 
+        /** Whether this body can physically reach the current target cell. */
+        default boolean inReach(Body body) {
+            return Math.max(Math.abs(body.x() - x()), Math.max(Math.abs(body.y() - y()),
+                    Math.abs(body.z() - z()))) <= 2;
+        }
+
         default boolean needsLeveling() {
+            return false;
+        }
+
+        /** Gives live sites the current worker position for reachable staging order. */
+        default void observeWorker(Body body) {
+        }
+
+        /** Handles real temporary access (fetch, build, climb, dismantle). */
+        default boolean manageAccess(Body body, Depot depot) {
+            return false;
+        }
+
+        /** Moves a live worker one stand aside when it is standing on the last clutter block. */
+        default boolean stepAside(Body body) {
             return false;
         }
 
@@ -117,6 +137,23 @@ public final class NewTownBrain {
         }
     }
 
+    /** A real world container used for fetch and haul between workers. */
+    public interface Depot {
+        int x();
+
+        int y();
+
+        int z();
+
+        int count(String itemId);
+
+        /** Removes up to requested from the body, inserts it, returns the amount stored. */
+        int deposit(Body body, String itemId, int requested);
+
+        /** Removes up to requested from the container, inserts it into the body, returns the amount moved. */
+        int withdraw(Body body, String itemId, int requested);
+    }
+
     public interface Grove {
         Pos nearestWood(int x, int y, int z);
 
@@ -133,6 +170,12 @@ public final class NewTownBrain {
     public static void tick(boolean newTown, List<Body> people, List<Site> sites, Grove grove,
                             OwnerRegistry owners, McNeedLedger ledger, McSettleSession session,
                             String townKey) {
+        tick(newTown, people, sites, grove, owners, ledger, session, townKey, null);
+    }
+
+    public static void tick(boolean newTown, List<Body> people, List<Site> sites, Grove grove,
+                            OwnerRegistry owners, McNeedLedger ledger, McSettleSession session,
+                            String townKey, Depot depot) {
         if (!newTown || people == null || people.isEmpty() || owners == null || ledger == null) {
             return;
         }
@@ -154,6 +197,11 @@ public final class NewTownBrain {
         if (builder == null) {
             builder = people.get(0);
         }
+        site.observeWorker(builder);
+        if (!site.needsLeveling() && site.manageAccess(builder, depot)) {
+            working(ledger, people);
+            return;
+        }
         if (site.needsLeveling()) {
             if (site.clutter() == null && site.hole() == null) {
                 builder.activity(site.waitingOnPlayer() ? "礼让玩家" : "地面已平整");
@@ -170,6 +218,11 @@ public final class NewTownBrain {
         }
         for (Body body : people) {
             craftPlanks(session, body, site.itemId());
+        }
+        if (depot != null) {
+            haulThroughDepot(session, people, builder, site, grove, depot);
+            working(ledger, people);
+            return;
         }
         if (site.alreadyBuilt() || site.obstructed() || builder.count(site.itemId()) > 0) {
             workSite(builder, site, session);
@@ -195,9 +248,109 @@ public final class NewTownBrain {
         working(ledger, people);
     }
 
+    /** Every finished batch passes through the real site chest; the builder fetches from it. */
+    private static void haulThroughDepot(McSettleSession session, List<Body> people, Body builder,
+                                         Site site, Grove grove, Depot depot) {
+        String item = site.itemId();
+        int builderBefore = builder.count(item);
+        if (site.alreadyBuilt() || site.obstructed() || builderBefore > 0) {
+            workSite(builder, site, session);
+        }
+        boolean builderJustFinishedBatch = builderBefore > 0 && builder.count(item) == 0;
+        // Other workers keep gathering/crafting and hauling into the chest while the
+        // builder consumes its current batch. This is what lets the builder run dry,
+        // fetch a real batch, and continue without blocking the whole supply chain.
+        for (Body body : people) {
+            if (body == builder) {
+                continue;
+            }
+            if (body.count(item) > 0) {
+                depositToDepot(session, body, depot, item);
+                continue;
+            }
+            // If the builder already has work or the real site chest holds the
+            // requested material, helpers must not keep chopping extra wood.
+            // They resume gathering only when both sources are empty.
+            if (builder.count(item) > 0 || depot.count(item) > 0) {
+                body.activity("等待工地箱材料");
+                continue;
+            }
+            // The builder may have placed the last block of this material on this
+            // very tick. Pause helpers one tick so a supplied chest can restock for
+            // the new target instead of racing off to salvage placed buildings.
+            if (builderJustFinishedBatch) {
+                body.activity("等待下一批材料");
+                continue;
+            }
+            String raw = rawFor(item);
+            if (body.count(raw) < GATHER_BATCH && body.roomFor(raw) > 0) {
+                gather(body, grove, item);
+            } else {
+                body.activity(body.count(raw) > 0 ? "带回原木" : "等待材料");
+            }
+        }
+        if (builder.count(item) == 0 && depot.count(item) > 0) {
+            fetchFromDepot(session, builder, depot, item);
+        }
+    }
+
+    private static boolean depositToDepot(McSettleSession session, Body body, Depot depot, String item) {
+        if (distance(body, depot.x(), depot.y(), depot.z()) > 2) {
+            body.moveTo(depot.x(), depot.y(), depot.z());
+            body.activity("搬运材料去工地箱");
+            return true;
+        }
+        int amount = Math.min(body.count(item), HANDOFF_BATCH);
+        if (amount <= 0) {
+            return false;
+        }
+        if (!settleTake(session, body, item, amount, "depot-in-" + body.id())) {
+            body.activity("结算未扣料");
+            return true;
+        }
+        int moved = depot.deposit(body, item, amount);
+        if (moved < amount) {
+            settleGive(session, body, item, amount - moved, "depot-refund-" + body.id());
+        }
+        body.activity(moved > 0 ? "存入工地箱" : "工地箱已满");
+        return true;
+    }
+
+    private static boolean fetchFromDepot(McSettleSession session, Body body, Depot depot, String item) {
+        if (distance(body, depot.x(), depot.y(), depot.z()) > 2) {
+            body.moveTo(depot.x(), depot.y(), depot.z());
+            body.activity("去工地箱取料");
+            return true;
+        }
+        int amount = Math.min(depot.count(item), HANDOFF_BATCH);
+        if (amount <= 0) {
+            return false;
+        }
+        int moved = depot.withdraw(body, item, amount);
+        if (moved <= 0) {
+            body.activity("工地箱取不出");
+            return true;
+        }
+        if (!settleGive(session, body, item, moved, "depot-out-" + body.id())) {
+            int returned = depot.deposit(body, item, moved);
+            if (returned < moved) {
+                body.give(item, moved - returned);
+            }
+            body.activity("结算未入账");
+            return true;
+        }
+        body.activity("从工地箱取料");
+        return true;
+    }
+
     private static void levelGround(Body body, Site site, Grove grove, McSettleSession session) {
         Pos clutter = site.clutter();
         if (clutter != null) {
+            if (clutter.x() == body.x() && clutter.z() == body.z() && clutter.y() == body.y() - 1
+                    && site.stepAside(body)) {
+                body.activity("让开整地站位");
+                return;
+            }
             if (site.cellLocked()) {
                 body.activity("礼让玩家");
                 return;
@@ -269,7 +422,7 @@ public final class NewTownBrain {
             body.activity("核对已有方块");
             return;
         }
-        if (distance(body, site.x(), site.y(), site.z()) > 2) {
+        if (!site.inReach(body)) {
             body.moveTo(site.x(), site.y(), site.z());
             body.activity("赶往工地");
             return;

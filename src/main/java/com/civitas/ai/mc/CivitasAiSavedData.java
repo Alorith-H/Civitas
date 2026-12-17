@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
@@ -60,8 +61,21 @@ public final class CivitasAiSavedData extends SavedData {
         }
     }
 
+    /** Creates the first AI save for a world, inheriting the supplied default. */
+    public CivitasAiSavedData(ControlMode initialDefault) {
+        this();
+        this.defaultMode = Objects.requireNonNull(initialDefault, "initialDefault");
+    }
+
     public static CivitasAiSavedData getOrCreate(MinecraftServer server) {
-        return server.overworld().getDataStorage().computeIfAbsent(FACTORY, DATA_NAME);
+        return getOrCreate(server, ControlMode.LEGACY);
+    }
+
+    public static CivitasAiSavedData getOrCreate(MinecraftServer server, ControlMode defaultIfAbsent) {
+        Objects.requireNonNull(defaultIfAbsent, "defaultIfAbsent");
+        SavedData.Factory<CivitasAiSavedData> factory = new SavedData.Factory<>(
+                () -> new CivitasAiSavedData(defaultIfAbsent), CivitasAiSavedData::load, DataFixTypes.SAVED_DATA_MAP_DATA);
+        return server.overworld().getDataStorage().computeIfAbsent(factory, DATA_NAME);
     }
 
     public static CivitasAiSavedData getIfPresent(MinecraftServer server) {

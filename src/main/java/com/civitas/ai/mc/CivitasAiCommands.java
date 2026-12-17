@@ -39,7 +39,7 @@ public final class CivitasAiCommands {
         Town town = findTown(player);
         CivitasAiRuntime runtime = CivitasAiRuntime.get(level);
         CivitasAiSavedData data = CivitasAiSavedData.getIfPresent(player.server);
-        ControlMode fallback = data == null ? ControlMode.LEGACY : data.defaultMode();
+        ControlMode fallback = CivitasAiRuntime.defaultMode(player.server);
         ControlMode townMode = town == null ? fallback : runtime.isNewAiEnabled(town.id)
                 ? ControlMode.NEW
                 : modeOf(data, town.id, fallback);
@@ -63,7 +63,7 @@ public final class CivitasAiCommands {
         say(player, "§7活动栈：§f" + com.civitas.ai.mc.need.McNeedModule.depth(level)
                 + " §7玩家锁：§f" + com.civitas.ai.mc.need.McNeedModule.playerHolds(level)
                 + " §7结算义务：§f" + com.civitas.ai.mc.settle.McSettleModule.openObligations(level));
-        say(player, "§7SavedData：§f" + savedSummary(data));
+        say(player, "§7SavedData：§f" + savedSummary(data, fallback));
         return 1;
     }
 
@@ -167,9 +167,9 @@ public final class CivitasAiCommands {
         return mode;
     }
 
-    private static String savedSummary(CivitasAiSavedData data) {
+    private static String savedSummary(CivitasAiSavedData data, ControlMode fallback) {
         if (data == null) {
-            return "尚未创建（默认 LEGACY，未落盘）";
+            return "尚未创建（当前默认 " + fallback.name() + "，新建城镇会自动落盘）";
         }
         String dirty = data.isDirty() ? "§c脏" : "§a干净";
         String recovered = data.recovered() ? " §e已兜底" : "";
@@ -180,7 +180,7 @@ public final class CivitasAiCommands {
 
     private static String saveStatus(CivitasAiSavedData data) {
         if (data == null) {
-            return "尚未创建存档（默认 LEGACY）";
+            return "尚未创建存档（新建城镇首次落盘）";
         }
         if (data.lastSaveTick() < 0L) {
             return "已加载，还没有成功写盘记录" + (data.isDirty() ? "（当前有未写盘改动）" : "");

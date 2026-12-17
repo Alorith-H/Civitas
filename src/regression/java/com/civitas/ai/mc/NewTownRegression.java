@@ -9,12 +9,14 @@ import com.civitas.ai.mc.nav.McNavPace;
 import com.civitas.ai.mc.need.McNeedLedger;
 import com.civitas.ai.mc.settle.McSettleSession;
 import com.civitas.ai.supply.OwnerRegistry;
+import com.civitas.entity.CitizenBlocks;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import net.minecraft.core.BlockPos;
 
 /**
  * A freshly founded town has empty chests. Switching it to NEW and ticking
@@ -27,6 +29,7 @@ public final class NewTownRegression {
     }
 
     public static void run() {
+        scaffoldColumnAvoidsBlueprintHeadConflict();
         legacyTickLeavesTheTownAlone();
         newTickBuildsFromABareSite();
         farTreesAreFoundPastTheOldRadius();
@@ -34,6 +37,7 @@ public final class NewTownRegression {
         blockedCellIsDugBeforeItIsPlaced();
         sprintTurnsOffBesideTheWork();
         batchesCraftAndHandOff();
+        depotPerformsFetchAndHaul();
         playerLockExpires();
         McBuildLedger orders = new McBuildLedger();
         assert orders.noteSite("hall", "minecraft:oak_planks");
@@ -42,6 +46,26 @@ public final class NewTownRegression {
         System.out.println("new town tick regression passed");
     }
 
+    private static void scaffoldColumnAvoidsBlueprintHeadConflict() {
+        Set<BlockPos> pending = new HashSet<>();
+        pending.add(new BlockPos(0, -54, -17));
+        pending.add(new BlockPos(1, -54, -17));
+        BlockPos oldBase = new BlockPos(1, -61, -17);
+        BlockPos oldTop = new BlockPos(0, -55, -17);
+        assert NewTownLive.ScaffoldAccess.scaffoldColumnCollides(
+                pending, 0, -17, -61, -56, oldBase, oldTop)
+                : "the r44 roof column overlaps a future blueprint block above the worker";
+        BlockPos altBase = new BlockPos(1, -61, -18);
+        BlockPos altTop = new BlockPos(1, -55, -18);
+        assert !NewTownLive.ScaffoldAccess.scaffoldColumnCollides(
+                pending, 1, -18, -61, -56, altBase, altTop)
+                : "outside-edge column must stay available";
+        assert CitizenBlocks.couldReach(altTop, new BlockPos(1, -54, -17), 0.6D)
+                : "outside-edge top stand cannot reach the roof target";
+        assert NewTownLive.ScaffoldAccess.scaffoldColumnCollides(
+                Set.of(new BlockPos(1, -59, -18)), 1, -18, -61, -56, altBase, altTop)
+                : "a future blueprint block inside the column must reject it";
+    }
     private static void legacyTickLeavesTheTownAlone() {
         Fixture world = Fixture.founded();
         NewTownBrain.tick(false, world.people, List.of(world.site), world.grove,
@@ -85,6 +109,90 @@ public final class NewTownRegression {
                 world.owners, world.ledger, world.session, "dev");
         assert world.site.placements == 1 : "a second tick placed the same cell again";
         assert "核对已有方块".equals(world.builder("lin").activity);
+    }
+
+    private static void depotPerformsFetchAndHaul() {
+        Fixture world = Fixture.founded();
+        BatchGrove grove = new BatchGrove(12, 64, 10);
+        FakeDepot depot = new FakeDepot(1, 64, 10);
+        for (int tick = 0; tick < 60 && !world.site.placed; tick++) {
+            NewTownBrain.tick(true, world.people, List.of(world.site), grove,
+                    world.owners, world.ledger, world.session, "dev", depot);
+        }
+        assert world.site.placed && world.site.placements == 1 : "depot path did not place";
+        assert grove.chopped == 3 : "fixture logs chopped=" + grove.chopped;
+        assert depot.deposited > 0 && depot.withdrawn > 0
+                : "expected real depot deposit and fetch, deposited=" + depot.deposited + " withdrawn=" + depot.withdrawn;
+        int planks = depot.count("minecraft:oak_planks") + world.site.placements;
+        for (NewTownBrain.Body body : world.people) {
+            planks += body.count("minecraft:oak_planks");
+            planks += body.count("minecraft:oak_log") * 4;
+        }
+        assert planks == grove.chopped * 4 : "planks conserved=" + planks + " expected=" + (grove.chopped * 4);
+        NewTownBrain.tick(true, world.people, List.of(world.site), grove,
+                world.owners, world.ledger, world.session, "dev", depot);
+        assert world.site.placements == 1 : "depot path settled the completed block twice";
+    }
+
+    private static final class FakeDepot implements NewTownBrain.Depot {
+        final int x;
+        final int y;
+        final int z;
+        final Map<String, Integer> stock = new LinkedHashMap<>();
+        int deposited;
+        int withdrawn;
+
+        FakeDepot(int x, int y, int z) {
+            this.x = x;
+            this.y = y;
+            this.z = z;
+        }
+
+        @Override
+        public int x() {
+            return x;
+        }
+
+        @Override
+        public int y() {
+            return y;
+        }
+
+        @Override
+        public int z() {
+            return z;
+        }
+
+        @Override
+        public int count(String itemId) {
+            return stock.getOrDefault(itemId, 0);
+        }
+
+        @Override
+        public int deposit(NewTownBrain.Body body, String itemId, int requested) {
+            int amount = Math.min(requested, body.count(itemId));
+            if (amount <= 0 || !body.take(itemId, amount)) {
+                return 0;
+            }
+            stock.merge(itemId, amount, Integer::sum);
+            deposited += amount;
+            return amount;
+        }
+
+        @Override
+        public int withdraw(NewTownBrain.Body body, String itemId, int requested) {
+            int amount = Math.min(requested, count(itemId));
+            if (amount <= 0) {
+                return 0;
+            }
+            stock.put(itemId, count(itemId) - amount);
+            if (stock.get(itemId) == 0) {
+                stock.remove(itemId);
+            }
+            body.give(itemId, amount);
+            withdrawn += amount;
+            return amount;
+        }
     }
 
     private static void farTreesAreFoundPastTheOldRadius() {

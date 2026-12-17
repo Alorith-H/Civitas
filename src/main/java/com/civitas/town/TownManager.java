@@ -187,6 +187,8 @@ public final class TownManager {
         town.lastMigrationTick = level.getGameTime();
         town.lastPlanTick = level.getGameTime();
         town.nextCitizenVariant = spawned;
+        com.civitas.ai.mc.CivitasAiRuntime.registerNewTown(level, town.id,
+                level.dimension().location().toString(), player.getScoreboardName());
         data.add(town);
         data.setDirty();
 

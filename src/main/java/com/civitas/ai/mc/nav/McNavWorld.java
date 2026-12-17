@@ -107,11 +107,20 @@ public final class McNavWorld {
         if (!(citizen.level() instanceof ServerLevel level) || !level.hasChunkAt(block(stand.cell()))) {
             return false;
         }
-        if (!McNavPassage.canStand(level, block(stand.cell()))) {
+        BlockPos target = block(stand.cell());
+        if (!McNavPassage.canStand(level, target)) {
             return false;
         }
-        return citizen.getNavigation().moveTo(
-                stand.center().x(), stand.center().y(), stand.center().z(), speed);
+        if (target.equals(citizen.blockPosition())) {
+            return true;
+        }
+        // PathNavigation.moveTo(x,y,z,speed) uses accuracy 1, which marks an
+        // adjacent goal as already reached and returns a zero-length path.
+        // Exact cell targeting keeps one-block stand steps and work-cell
+        // approaches movable.
+        var path = citizen.getNavigation().createPath(
+                stand.center().x(), stand.center().y(), stand.center().z(), 0);
+        return path != null && citizen.getNavigation().moveTo(path, speed);
     }
 
     private static void refund(CitizenEntity recipient, String itemId) {

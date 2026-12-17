@@ -113,8 +113,10 @@ def smokeJar = tasks.register('smokeJar', Jar) {
     from sourceSets.main.output, sourceSets.smoke.output
 }
 def smoke = providers.gradleProperty('constructionSmoke').orNull == 'true'
+def smokeScenario = providers.gradleProperty('smokeScenario').orNull ?: 'legacy'
 def replay = providers.gradleProperty('devReplay').orNull == 'true' && providers.gradleProperty('devTools').orNull == 'true'
-def gameDir = smoke ? layout.buildDirectory.dir('smoke/game').get().asFile : replay ? layout.buildDirectory.dir('replay/game').get().asFile : file('run')
+def isolatedGameDir = providers.gradleProperty('isolatedGameDir').orNull
+def gameDir = isolatedGameDir ? file(isolatedGameDir) : smoke ? layout.buildDirectory.dir('smoke/game').get().asFile : replay ? layout.buildDirectory.dir('replay/game').get().asFile : file('run')
 def clientJar = smoke ? smokeJar : (providers.gradleProperty('devTools').orNull == 'true' ? devJar : tasks.named('jar'))
 tasks.register('prepareRunClient', Copy) {
     dependsOn clientJar
@@ -204,6 +206,7 @@ tasks.register('runClient', JavaExec) {
     def quickPlayWorld = replay ? 'Replay' : quickPlayFile.exists() ? quickPlayFile.getText('UTF-8').trim() : (project.hasProperty('quickPlayWorld') ? project.property('quickPlayWorld').toString() : null)
     if (smoke) {
         systemProperty 'civitas.smoke', UUID.randomUUID().toString()
+        systemProperty 'civitas.smokeScenario', smokeScenario
         if (project.hasProperty('smokeResume')) {
             def previous = UUID.fromString(project.property('smokeResume').toString()).toString()
             def previousReport = new File(gameDir, "result-${previous}.txt")
@@ -212,7 +215,10 @@ tasks.register('runClient', JavaExec) {
                 throw new GradleException('Resume requires a successful construction fixture')
             }
             systemProperty 'civitas.resume', previous
-            args('--quickPlaySingleplayer', "Construction-${previous}")
+            def prefix = smokeScenario == 'new-town' ? 'NewAi-' : smokeScenario == 'supplied-new' ? 'SupplyAi-' : smokeScenario == 'supplied-legacy-house' ? 'LegacySupplyAi-' : smokeScenario == 'legacy-downgrade' ? 'ModeAi-' : 'Construction-'
+            args('--quickPlaySingleplayer', prefix + previous)
+        } else if (project.hasProperty('smokeQuickPlay')) {
+            args('--quickPlaySingleplayer', project.property('smokeQuickPlay').toString())
         }
         doFirst {
             def options = new File(gameDir, 'options.txt')

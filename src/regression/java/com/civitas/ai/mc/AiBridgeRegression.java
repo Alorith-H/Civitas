@@ -18,6 +18,7 @@ public final class AiBridgeRegression {
     public static void run() {
         assert "civitas_ai".equals(CivitasAiSavedData.DATA_NAME);
         emptyFile();
+        newWorldDefault();
         roundTrip();
         damagedFile();
         reloadDropsDamage();
@@ -43,6 +44,27 @@ public final class AiBridgeRegression {
         assert saved.getCompound("slots").contains("supply");
         assert saved.getCompound("slots").contains("build");
         assert saved.getCompound("slots").contains("need");
+    }
+
+    private static void newWorldDefault() {
+        assert CivitasAiRuntime.initialDefault(false) == ControlMode.NEW;
+        assert CivitasAiRuntime.initialDefault(true) == ControlMode.LEGACY;
+        UUID townId = UUID.fromString("22222222-3333-4444-5555-666666666666");
+        CivitasAiSavedData data = new CivitasAiSavedData(ControlMode.NEW);
+        data.recordTownMode(townId, "minecraft:overworld", ControlMode.NEW,
+                "civitas", 1L, CivitasAiRuntime.NEW_TOWN_REASON);
+        assert data.defaultMode() == ControlMode.NEW && data.hasTown(townId);
+        CivitasAiSavedData loaded = CivitasAiSavedData.load(data.save(new CompoundTag(), null), null);
+        assert !loaded.recovered();
+        assert loaded.defaultMode() == ControlMode.NEW;
+        assert loaded.hasTown(townId) && loaded.townMode(townId) == ControlMode.NEW;
+        assert "minecraft:overworld".equals(loaded.townDimension(townId));
+        // An explicit per-town downgrade survives a new-world default of NEW.
+        loaded.recordTownMode(townId, "minecraft:overworld", ControlMode.LEGACY,
+                "tester", 2L, "explicit legacy");
+        CivitasAiSavedData downgraded = CivitasAiSavedData.load(loaded.save(new CompoundTag(), null), null);
+        assert downgraded.defaultMode() == ControlMode.NEW;
+        assert downgraded.hasTown(townId) && downgraded.townMode(townId) == ControlMode.LEGACY;
     }
 
     private static void roundTrip() {
@@ -157,6 +179,8 @@ public final class AiBridgeRegression {
         assert !CivitasAiRuntime.shouldDrive(ControlMode.LEGACY, "minecraft:overworld", List.of(elsewhere));
         assert CivitasAiRuntime.shouldDrive(ControlMode.LEGACY, "minecraft:overworld", List.of(newer));
         assert CivitasAiRuntime.shouldDrive(ControlMode.NEW, "minecraft:the_end", List.of(legacy));
+        assert !CivitasAiRuntime.shouldDrive(ControlMode.NEW, "minecraft:overworld", List.of(legacy));
+        assert CivitasAiRuntime.shouldDrive(ControlMode.NEW, "minecraft:overworld", List.of(newer));
         assert CivitasAiRuntime.readyModuleCount() == 1;
         assert !CivitasAiRuntime.isModuleReady(AiModuleSlot.NAV);
     }
