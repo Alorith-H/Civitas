@@ -67,6 +67,12 @@ public final class NewTownLive {
     private static final Map<ServerLevel, Map<String, BlockPos>> CREW_SOURCES = new IdentityHashMap<>();
     private static final Map<ServerLevel, Map<UUID, NewTownLogistics.Board>> LOGISTICS_BOARDS = new IdentityHashMap<>();
     private static final long ROUTE_BLOCKED_GRACE_TICKS = 80L;
+    private static final long ROUTE_PROGRESS_STALL_TICKS = 80L;
+    private static final long REACH_CACHE_TICKS = 40L;
+    private static final int REACH_CACHE_ENTRIES = 64;
+
+    private record ReachCache(long until, boolean reachable) {
+    }
 
     private static final class ApproachWait {
         BlockPos target;
@@ -133,6 +139,66 @@ public final class NewTownLive {
         return board == null ? List.of() : board.drainEvents();
     }
 
+    /** Read-only live-body lookup probe for the real-path acceptance fixture. */
+    public static boolean logisticsBodyPresent(ServerLevel level, String actorId) {
+        return liveBody(level, actorId) != null;
+    }
+
+    /** Read-only body-key snapshot for the real-path acceptance fixture. */
+    public static String logisticsBodyIds(ServerLevel level) {
+        Map<UUID, LiveBody> bodies = BODIES.get(level);
+        if (bodies == null) {
+            return "<no-map>";
+        }
+        return bodies.keySet().stream().map(UUID::toString).sorted().toList().toString();
+    }
+
+    /** Read-only grounded-state snapshot for the real-path acceptance fixture. */
+    public static String logisticsBodySnapshot(ServerLevel level, String actorId) {
+        LiveBody body = liveBody(level, actorId);
+        if (body == null) {
+            return "missing";
+        }
+        return "pos=" + body.citizen.blockPosition().toShortString()
+                + " onGround=" + body.citizen.onGround()
+                + " water=" + body.citizen.isInWater()
+                + " lava=" + body.citizen.isInLava();
+    }
+
+    /** True once the live body can run vanilla navigation from a grounded state. */
+    public static boolean logisticsBodyReady(ServerLevel level, String actorId) {
+        LiveBody body = liveBody(level, actorId);
+        return body != null
+                && (body.citizen.onGround() || body.citizen.isInWater() || body.citizen.isInLava());
+    }
+
+    /** Read-only local container exposure probe for the real-path acceptance fixture. */
+    public static boolean logisticsLocallyExposed(ServerLevel level, String actorId, BlockPos work) {
+        LiveBody body = liveBody(level, actorId);
+        return body != null && work != null && containerExposed(body, work);
+    }
+
+    /** Read-only real navigation probe from one live hauler to a local stand around work. */
+    public static boolean logisticsPathReachable(ServerLevel level, String actorId, BlockPos work) {
+        LiveBody body = liveBody(level, actorId);
+        return body != null && work != null && body.hasReachableApproach(work);
+    }
+
+    private static LiveBody liveBody(ServerLevel level, String actorId) {
+        if (level == null || actorId == null || actorId.isBlank()) {
+            return null;
+        }
+        Map<UUID, LiveBody> bodies = BODIES.get(level);
+        if (bodies == null) {
+            return null;
+        }
+        try {
+            return bodies.get(UUID.fromString(actorId));
+        } catch (IllegalArgumentException ignored) {
+            return null;
+        }
+    }
+
     public static void tick(ServerLevel level, CivitasAiRuntime runtime) {
         if (level == null || runtime == null || !runtime.drivesThisLevel()) {
             return;
@@ -156,7 +222,7 @@ public final class NewTownLive {
                 continue;
             }
             String townKey = town.id.toString();
-            Map<UUID, LiveBody> bodies = BODIES.computeIfAbsent(level, ignored -> new IdentityHashMap<>());
+            Map<UUID, LiveBody> bodies = BODIES.computeIfAbsent(level, ignored -> new HashMap<>());
             List<NewTownBrain.Body> people = new ArrayList<>();
             for (CitizenEntity citizen : citizens) {
                 if (town.id.equals(citizen.townId())) {
@@ -367,7 +433,10 @@ public final class NewTownLive {
                 board.clearRequest(siteId, item);
                 NewTownBrain.workSite(builder, live, session);
             } else if (task.depot != null && task.depot.count(item) > 0) {
-                int moved = NewTownBrain.fetchExactFromDepot(session, builder, task.depot, item, 1);
+                BlockPos depotPos = new BlockPos(task.depot.x(), task.depot.y(), task.depot.z());
+                int moved = CitizenBlocks.inReach(builder.citizen, depotPos)
+                        ? NewTownBrain.fetchExactFromDepotAtReach(session, builder, task.depot, item, 1)
+                        : NewTownBrain.fetchExactFromDepot(session, builder, task.depot, item, 1);
                 if (moved > 0) {
                     board.clearRequest(siteId, item);
                     board.note("fetched", siteId, builder.id(), item, moved, now,
@@ -429,7 +498,14 @@ public final class NewTownLive {
             boolean destinationReady = destination != null
                     && destination.site.building.status == BuildingStatus.CONSTRUCTION
                     && destination.depot != null;
-            if (!destinationReady || !deliveryAccessible(hauler, destination.depot)) {
+            BlockPos chestPos = destinationReady
+                    ? new BlockPos(destination.depot.x(), destination.depot.y(), destination.depot.z()) : null;
+            boolean atChest = destinationReady && CitizenBlocks.inReach(hauler.citizen, chestPos);
+            boolean pathReady = destinationReady && deliveryAccessible(hauler, destination.depot, now);
+            boolean stalled = pathReady && !atChest
+                    && board.routeProgressStalled(hauler.id(), hauler.x(), hauler.y(), hauler.z(), now,
+                            ROUTE_PROGRESS_STALL_TICKS);
+            if (!destinationReady || !pathReady || stalled) {
                 boolean graceElapsed = board.routeBlocked(hauler.id(), route.siteId(), route.itemId(), now,
                         hauler.x(), hauler.y(), hauler.z(), ROUTE_BLOCKED_GRACE_TICKS);
                 if (graceElapsed) {
@@ -445,13 +521,12 @@ public final class NewTownLive {
             } else {
                 board.clearBlocked(hauler.id());
                 LiveDepot depot = destination.depot;
-                BlockPos chestPos = new BlockPos(depot.x(), depot.y(), depot.z());
-                if (!CitizenBlocks.inReach(hauler.citizen, chestPos)) {
+                if (!atChest) {
                     hauler.moveTo(depot.x(), depot.y(), depot.z());
                     hauler.activity("搬运补给去工地箱");
                 } else {
                     int before = depot.count(route.itemId());
-                    NewTownBrain.depositToDepot(session, hauler, depot, route.itemId());
+                    NewTownBrain.depositToDepotAtReach(session, hauler, depot, route.itemId());
                     int after = depot.count(route.itemId());
                     if (after > before) {
                         int moved = after - before;
@@ -473,7 +548,7 @@ public final class NewTownLive {
             List<NewTownLogistics.Need> reachable = new ArrayList<>();
             for (NewTownLogistics.Need candidate : needs) {
                 SiteContext context = bySite.get(candidate.siteId());
-                if (context != null && deliveryAccessible(hauler, context.depot)) {
+                if (context != null && deliveryAccessible(hauler, context.depot, now)) {
                     reachable.add(candidate);
                 }
             }
@@ -491,6 +566,7 @@ public final class NewTownLive {
                 } else {
                     int moved = pickUpSupply(level, source, hauler, session, need.itemId(), 1);
                     if (moved > 0) {
+                        hauler.lastWarehouseSource = source.pos.immutable();
                         board.pickedUp(hauler.id(), need.siteId(), need.itemId(), moved, now,
                                 source.pos.getX(), source.pos.getY(), source.pos.getZ(), "warehouse->carry");
                         hauler.activity("从共享仓库取料");
@@ -514,7 +590,7 @@ public final class NewTownLive {
             board.clearRoute(hauler.id());
             return true;
         }
-        SupplySource target = findWarehouseReturnTarget(hauler, warehouse, itemId);
+        SupplySource target = findWarehouseReturnTarget(hauler, warehouse, itemId, now);
         if (target == null) {
             return false;
         }
@@ -547,33 +623,57 @@ public final class NewTownLive {
         return true;
     }
 
-    private static SupplySource findWarehouseReturnTarget(LiveBody hauler, List<Container> warehouse, String itemId) {
+    private static SupplySource findWarehouseReturnTarget(LiveBody hauler, List<Container> warehouse,
+                                                          String itemId, long now) {
         var id = net.minecraft.resources.ResourceLocation.tryParse(itemId);
         var item = id == null ? null : net.minecraft.core.registries.BuiltInRegistries.ITEM.get(id);
         if (item == null || item == Items.AIR) {
             return null;
         }
         ItemStack probe = new ItemStack(item, 1);
-        SupplySource best = null;
-        double bestDistance = Double.MAX_VALUE;
+        BlockPos preferredPos = hauler.lastWarehouseSource;
+        SupplySource preferred = null;
+        SupplySource immediate = null;
+        List<SupplySource> candidates = new ArrayList<>();
         for (Container container : warehouse) {
             if (!(container instanceof BlockEntity blockEntity)) {
                 continue;
             }
             BlockPos pos = blockEntity.getBlockPos().immutable();
-            if (!CitizenBlocks.inReach(hauler.citizen, pos) && !containerExposed(hauler, pos)) {
+            boolean fits = TownStorage.fitsStack(container, probe);
+            if (pos.equals(preferredPos) && fits) {
+                preferred = new SupplySource(container, pos);
                 continue;
             }
-            if (!TownStorage.fitsStack(container, probe)) {
+            if (CitizenBlocks.inReach(hauler.citizen, pos)) {
+                if (fits && (immediate == null
+                        || pos.distSqr(hauler.feet()) < immediate.pos().distSqr(hauler.feet()))) {
+                    immediate = new SupplySource(container, pos);
+                }
                 continue;
             }
-            double distance = pos.distSqr(hauler.feet());
-            if (distance < bestDistance) {
-                bestDistance = distance;
-                best = new SupplySource(container, pos);
+            if (fits) {
+                candidates.add(new SupplySource(container, pos));
             }
         }
-        return best;
+        if (preferred != null && (CitizenBlocks.inReach(hauler.citizen, preferred.pos())
+                || hauler.canReachWorkCached(preferred.pos(), now, REACH_CACHE_TICKS))) {
+            return preferred;
+        }
+        if (immediate != null) {
+            return immediate;
+        }
+        candidates.sort(Comparator.comparingDouble(candidate -> candidate.pos().distSqr(hauler.feet())));
+        int checked = 0;
+        for (SupplySource candidate : candidates) {
+            if (checked++ >= 24) {
+                break;
+            }
+            if (hauler.canReachWorkCached(candidate.pos(), now, REACH_CACHE_TICKS)) {
+                return candidate;
+            }
+        }
+        return null;
     }
 
     private static String carriedDemandItem(LiveBody hauler, List<NewTownLogistics.Need> needs,
@@ -621,12 +721,18 @@ public final class NewTownLive {
         return exposed != null ? exposed : nearest;
     }
 
-    private static boolean deliveryAccessible(LiveBody hauler, LiveDepot depot) {
+    private static boolean deliveryAccessible(LiveBody hauler, LiveDepot depot, long now) {
         if (hauler == null || depot == null) {
             return false;
         }
         BlockPos chest = new BlockPos(depot.x(), depot.y(), depot.z());
-        return CitizenBlocks.inReach(hauler.citizen, chest) || containerExposed(hauler, chest);
+        if (CitizenBlocks.inReach(hauler.citizen, chest)) {
+            return true;
+        }
+        if (!containerExposed(hauler, chest)) {
+            return false;
+        }
+        return hauler.canReachWorkCached(chest, now, REACH_CACHE_TICKS);
     }
 
     private static boolean containerExposed(LiveBody hauler, BlockPos work) {
@@ -1138,6 +1244,8 @@ public final class NewTownLive {
         private int goalZ;
         private int stuck;
         private BlockPos lastFeet;
+        private BlockPos lastWarehouseSource;
+        private final Map<BlockPos, ReachCache> reachCache = new HashMap<>();
 
         private LiveBody(ServerLevel level, CivitasAiRuntime runtime, CitizenEntity citizen, String townKey) {
             this.level = level;
@@ -1277,9 +1385,9 @@ public final class NewTownLive {
             BlockPos feet = citizen.blockPosition();
             List<BlockPos> candidates = new ArrayList<>();
             for (int dy = -2; dy <= 2; dy++) {
-                for (int dx = -2; dx <= 2; dx++) {
-                    for (int dz = -2; dz <= 2; dz++) {
-                        if (Math.max(Math.abs(dx), Math.max(Math.abs(dy), Math.abs(dz))) > 2) {
+                for (int dx = -4; dx <= 4; dx++) {
+                    for (int dz = -4; dz <= 4; dz++) {
+                        if (Math.abs(dy) > 2 || Math.abs(dx) > 4 || Math.abs(dz) > 4) {
                             continue;
                         }
                         BlockPos candidate = work.offset(dx, dy, dz);
@@ -1314,26 +1422,66 @@ public final class NewTownLive {
             return candidates.isEmpty() ? null : candidates.getFirst();
         }
 
-        boolean hasReachableApproach(BlockPos work) {
-            if (CitizenBlocks.inReach(citizen, work)) return true;
-            if (!(citizen.onGround() || citizen.isInWater() || citizen.isInLava())) return false;
-            BlockPos feet = citizen.blockPosition();
+        boolean canReachWorkCached(BlockPos work, long now, long leaseTicks) {
+            if (work == null) {
+                return false;
+            }
+            BlockPos key = work.immutable();
+            ReachCache cached = reachCache.get(key);
+            if (cached != null && now < cached.until) {
+                return cached.reachable;
+            }
+            boolean reachable = hasReachableApproach(key);
+            if (reachCache.size() >= REACH_CACHE_ENTRIES) {
+                reachCache.clear();
+            }
+            reachCache.put(key, new ReachCache(now + Math.max(1L, leaseTicks), reachable));
+            return reachable;
+        }
+
+        private boolean hasReachableApproach(BlockPos work) {
+            if (work == null) {
+                return false;
+            }
+            if (CitizenBlocks.inReach(citizen, work)) {
+                return true;
+            }
+            if (!(citizen.onGround() || citizen.isInWater() || citizen.isInLava())) {
+                return false;
+            }
+            LinkedHashSet<BlockPos> candidates = new LinkedHashSet<>();
+            BlockPos farthest = null;
+            int farthestDistance = -1;
             for (int dy = -2; dy <= 2; dy++) {
-                for (int dx = -2; dx <= 2; dx++) {
-                    for (int dz = -2; dz <= 2; dz++) {
-                        if (Math.max(Math.abs(dx), Math.max(Math.abs(dy), Math.abs(dz))) > 2) continue;
+                for (int dx = -4; dx <= 4; dx++) {
+                    for (int dz = -4; dz <= 4; dz++) {
+                        if (Math.abs(dy) > 2 || Math.abs(dx) > 4 || Math.abs(dz) > 4) {
+                            continue;
+                        }
                         BlockPos candidate = work.offset(dx, dy, dz);
-                        if (candidate.equals(feet) || candidate.equals(work)
+                        if (candidate.equals(work)
                                 || !McNavPassage.canStand(level, candidate)
                                 || !CitizenBlocks.couldReach(candidate, work, 0.6D)
                                 || !CitizenBlocks.clearSight(level, candidate, work, citizen)) {
                             continue;
                         }
-                        if (pathEndsAt(candidate)) return true;
+                        candidates.add(candidate.immutable());
+                        int distance = Math.max(Math.abs(candidate.getX() - citizen.blockPosition().getX()),
+                                Math.abs(candidate.getZ() - citizen.blockPosition().getZ()));
+                        if (distance > farthestDistance) {
+                            farthestDistance = distance;
+                            farthest = candidate;
+                        }
                     }
                 }
             }
-            return false;
+            if (candidates.isEmpty()) {
+                return false;
+            }
+            ensurePathRange(farthest);
+            var path = citizen.getNavigation().createPath(candidates, 0);
+            return path != null && path.getEndNode() != null
+                    && candidates.contains(path.getEndNode().asBlockPos());
         }
 
         boolean canReachStand(BlockPos stand) {
@@ -1344,9 +1492,24 @@ public final class NewTownLive {
         }
 
         private boolean pathEndsAt(BlockPos stand) {
+            ensurePathRange(stand);
             var path = citizen.getNavigation().createPath(stand, 0);
             return path != null && path.getEndNode() != null
                     && path.getEndNode().asBlockPos().equals(stand);
+        }
+
+        private void ensurePathRange(BlockPos target) {
+            int horizontal = Math.max(Math.abs(target.getX() - citizen.blockPosition().getX()),
+                    Math.abs(target.getZ() - citizen.blockPosition().getZ()));
+            if (horizontal > 32) {
+                var follow = citizen.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.FOLLOW_RANGE);
+                if (follow != null) {
+                    double needed = Math.min(128.0D, horizontal + 16.0D);
+                    if (follow.getBaseValue() < needed) {
+                        follow.setBaseValue(needed);
+                    }
+                }
+            }
         }
 
         private void nudge(BlockPos feet) {

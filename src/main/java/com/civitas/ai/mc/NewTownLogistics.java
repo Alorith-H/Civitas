@@ -65,9 +65,24 @@ public final class NewTownLogistics {
         private String lastSiteId = "";
         private final Map<String, Route> routes = new LinkedHashMap<>();
         private final Map<String, Long> routeBlockedSince = new LinkedHashMap<>();
+        private final Map<String, RouteProgress> routeProgress = new LinkedHashMap<>();
         private final Map<String, String> siteBuilders = new LinkedHashMap<>();
         private final Set<String> openRequests = new LinkedHashSet<>();
         private final Deque<Event> events = new ArrayDeque<>();
+
+        private static final class RouteProgress {
+            int x;
+            int y;
+            int z;
+            long lastProgress;
+
+            RouteProgress(int x, int y, int z, long lastProgress) {
+                this.x = x;
+                this.y = y;
+                this.z = z;
+                this.lastProgress = lastProgress;
+            }
+        }
 
         public Board(String townId) {
             this.townId = townId == null ? "" : townId;
@@ -159,6 +174,7 @@ public final class NewTownLogistics {
             Route route = new Route(chosen.siteId(), itemId, 1);
             routes.put(actorId, route);
             routeBlockedSince.remove(actorId);
+            routeProgress.remove(actorId);
             lastSiteId = route.siteId();
             addEvent(new Event(0L, "carry-recovered", chosen.siteId(), actorId, itemId, 1,
                     0, 0, 0, "restored-from-real-inventory"));
@@ -173,6 +189,7 @@ public final class NewTownLogistics {
             }
             routes.put(actorId, route);
             routeBlockedSince.remove(actorId);
+            routeProgress.remove(actorId);
             lastSiteId = route.siteId();
             addEvent(new Event(tick, "picked-up", route.siteId(), actorId, route.itemId(), route.count(),
                     x, y, z, detail));
@@ -183,6 +200,7 @@ public final class NewTownLogistics {
             if (actorId != null) {
                 routes.remove(actorId);
                 routeBlockedSince.remove(actorId);
+                routeProgress.remove(actorId);
             }
             addEvent(new Event(tick, "delivered", siteId, actorId, itemId, count, x, y, z, detail));
         }
@@ -191,7 +209,29 @@ public final class NewTownLogistics {
             if (actorId != null) {
                 routes.remove(actorId);
                 routeBlockedSince.remove(actorId);
+                routeProgress.remove(actorId);
             }
+        }
+
+        /** Advances arrival-progress tracking while a real route is making its way to its chest. */
+        public synchronized boolean routeProgressStalled(String actorId, int x, int y, int z,
+                                                         long tick, long stallTicks) {
+            if (actorId == null || actorId.isBlank()) {
+                return false;
+            }
+            RouteProgress progress = routeProgress.get(actorId);
+            if (progress == null) {
+                routeProgress.put(actorId, new RouteProgress(x, y, z, tick));
+                return false;
+            }
+            if (progress.x != x || progress.y != y || progress.z != z) {
+                progress.x = x;
+                progress.y = y;
+                progress.z = z;
+                progress.lastProgress = tick;
+                return false;
+            }
+            return tick - progress.lastProgress >= Math.max(1L, stallTicks);
         }
 
         /** Tracks a real route whose destination became inaccessible; returns true after the grace lease. */
@@ -222,6 +262,7 @@ public final class NewTownLogistics {
             if (actorId != null) {
                 routes.remove(actorId);
                 routeBlockedSince.remove(actorId);
+                routeProgress.remove(actorId);
             }
             addEvent(new Event(tick, "returned", siteId, actorId, itemId, count, x, y, z, detail));
         }

@@ -111,6 +111,11 @@ public final class MultiSiteLogisticsSmoke {
     private boolean fourBCarrySealed;
     private boolean fourBCarryReturnChecked;
     private boolean fourBUnsealed;
+    private boolean fourBPathCutPlaced;
+    private boolean fourBPathHoldStarted;
+    private boolean fourBPathRestored;
+    private int fourBPathHoldStartTick = -1;
+    private int fourBPathHoldPickups = -1;
 
     private Town town;
     private BuildingInstance siteA;
@@ -135,6 +140,8 @@ public final class MultiSiteLogisticsSmoke {
     private long externalSuppliedB;
     private String markerMode = "";
     private final List<BlockPos> unreachableBarrier = new ArrayList<>();
+    private final Map<BlockPos, BlockState> sealedOriginals = new LinkedHashMap<>();
+    private final Map<BlockPos, BlockState> pathBarrierOriginals = new LinkedHashMap<>();
     private long containerCacheTick = -1L;
     private List<Container> warehouseCache = List.of();
 
@@ -328,6 +335,9 @@ public final class MultiSiteLogisticsSmoke {
         for (CitizenEntity citizen : people) {
             check(!citizen.civitasLegacyGoalScheduled(), "legacy goal scheduled for " + citizen.citizenName());
         }
+        if (fourB() && "path-before".equals(fourBMode)) {
+            placePathCut(level, siteAChest);
+        }
         note("MULTISITE setup world=" + world + " town=" + town.name + " townId=" + town.id
                 + " siteA=" + siteA.id + " siteB=" + siteB.id + " warehouse=" + warehouse.id
                 + " warehouseContainers=" + TownStorage.warehouseContainers(level, town).size()
@@ -460,6 +470,7 @@ public final class MultiSiteLogisticsSmoke {
 
     private void sealSiteChest(ServerLevel level, BlockPos chest) {
         unreachableBarrier.clear();
+        sealedOriginals.clear();
         for (int dy = 0; dy <= 2; dy++) {
             for (int dx = -1; dx <= 1; dx++) {
                 for (int dz = -1; dz <= 1; dz++) {
@@ -467,9 +478,12 @@ public final class MultiSiteLogisticsSmoke {
                     if (pos.equals(chest)) {
                         continue;
                     }
+                    BlockState original = level.getBlockState(pos);
                     level.setBlock(pos, Blocks.STONE.defaultBlockState(), 3);
                     if (level.getBlockState(pos).is(Blocks.STONE)) {
-                        unreachableBarrier.add(pos.immutable());
+                        BlockPos saved = pos.immutable();
+                        sealedOriginals.put(saved, original);
+                        unreachableBarrier.add(saved);
                     }
                 }
             }
@@ -478,14 +492,131 @@ public final class MultiSiteLogisticsSmoke {
     }
 
     private void unsealSiteChest(ServerLevel level) {
+        int restored = 0;
         for (BlockPos pos : unreachableBarrier) {
-            if (level.getBlockState(pos).is(Blocks.STONE)) {
-                level.setBlock(pos, Blocks.AIR.defaultBlockState(), 3);
+            BlockState original = sealedOriginals.get(pos);
+            if (original == null) {
+                continue;
             }
+            level.setBlock(pos, original, 3);
+            check(level.getBlockState(pos).equals(original),
+                    "sealed-box cell did not restore original BlockState at " + shortPos(pos));
+            restored++;
         }
         note("MULTISITE 4B unsealed siteA chest=" + shortPos(siteAChest)
-                + " cleared=" + unreachableBarrier.size());
+                + " restored=" + restored + " originalBlockStates=true");
         unreachableBarrier.clear();
+        sealedOriginals.clear();
+    }
+
+    private void placePathCut(ServerLevel level, BlockPos chest) {
+        check(pathBarrierOriginals.isEmpty(), "real path barrier is already active");
+        int cx = chest.getX();
+        int cz = chest.getZ();
+        int y0 = chest.getY();
+        int exposed = 0;
+
+        // Keep a small pocket around the chest exposed, while isolating that pocket
+        // from the hauler with a real five-block-high obstacle ring. Preserve every
+        // changed cell's original state so this remains a reversible world test.
+        for (int dy = 0; dy <= 2; dy++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dz = -1; dz <= 1; dz++) {
+                    BlockPos pos = new BlockPos(cx + dx, y0 + dy, cz + dz);
+                    if (pos.equals(chest) || isActiveTargetPos(pos)) {
+                        continue;
+                    }
+                    BlockState original = level.getBlockState(pos);
+                    if (!original.isAir() && !original.canBeReplaced()) {
+                        pathBarrierOriginals.putIfAbsent(pos.immutable(), original);
+                        level.setBlock(pos, Blocks.AIR.defaultBlockState(), 3);
+                        exposed++;
+                    }
+                }
+            }
+        }
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                BlockPos floor = new BlockPos(cx + dx, y0 - 1, cz + dz);
+                BlockState original = level.getBlockState(floor);
+                if (!original.isFaceSturdy(level, floor, Direction.UP)) {
+                    pathBarrierOriginals.putIfAbsent(floor.immutable(), original);
+                    level.setBlock(floor, Blocks.STONE.defaultBlockState(), 3);
+                    exposed++;
+                }
+            }
+        }
+
+        int placed = 0;
+        int skippedSolid = 0;
+        int skippedTarget = 0;
+        for (int dx = -2; dx <= 2; dx++) {
+            for (int dz = -2; dz <= 2; dz++) {
+                if (Math.abs(dx) != 2 && Math.abs(dz) != 2) {
+                    continue;
+                }
+                for (int dy = -1; dy <= 3; dy++) {
+                    BlockPos pos = new BlockPos(cx + dx, y0 + dy, cz + dz);
+                    if (pos.equals(chest) || pos.equals(siteAChest) || pos.equals(siteBChest)
+                            || isActiveTargetPos(pos)) {
+                        skippedTarget++;
+                        continue;
+                    }
+                    BlockState original = level.getBlockState(pos);
+                    if (!original.isAir() && !original.canBeReplaced()) {
+                        skippedSolid++;
+                        continue;
+                    }
+                    pathBarrierOriginals.putIfAbsent(pos.immutable(), original);
+                    level.setBlock(pos, Blocks.STONE.defaultBlockState(), 3);
+                    check(level.getBlockState(pos).is(Blocks.STONE),
+                            "could not place real path-cut wall at " + shortPos(pos));
+                    placed++;
+                }
+            }
+        }
+        check(skippedTarget == 0, "active target intersected real path-cut boundary: " + skippedTarget);
+        check(placed + skippedSolid >= 70, "real path-cut wall was incomplete: placed=" + placed
+                + " skippedExistingSolid=" + skippedSolid);
+        note("MULTISITE 4B real path-cut placed=" + placed + " skippedExistingSolid=" + skippedSolid
+                + " pocketChanges=" + exposed + " size=5x5 ring y=5 center=" + shortPos(cx, y0, cz)
+                + " trackedOriginalStates=" + pathBarrierOriginals.size());
+    }
+
+    private void restorePathCut(ServerLevel level) {
+        check(!pathBarrierOriginals.isEmpty(), "no active path barrier to restore");
+        int restored = 0;
+        for (Map.Entry<BlockPos, BlockState> entry : new ArrayList<>(pathBarrierOriginals.entrySet())) {
+            BlockPos pos = entry.getKey();
+            BlockState original = entry.getValue();
+            level.setBlock(pos, original, 3);
+            check(level.getBlockState(pos).equals(original),
+                    "path-cut cell did not restore original BlockState at " + shortPos(pos));
+            restored++;
+        }
+        pathBarrierOriginals.clear();
+        note("MULTISITE 4B real path-cut restored=" + restored + " originalBlockStates=true");
+    }
+
+    private boolean isActiveTargetPos(BlockPos pos) {
+        return pos.equals(targetA1) || pos.equals(targetA2)
+                || pos.equals(targetB1) || pos.equals(targetB2);
+    }
+
+    private void verifyPathCutProbe(ServerLevel level, String phase) {
+        check(!pathBarrierOriginals.isEmpty(), "path barrier is not active during probe " + phase);
+        boolean exposedA = NewTownLive.logisticsLocallyExposed(level, haulerId, siteAChest);
+        boolean pathA = NewTownLive.logisticsPathReachable(level, haulerId, siteAChest);
+        boolean pathB = NewTownLive.logisticsPathReachable(level, haulerId, siteBChest);
+        boolean exposedB = NewTownLive.logisticsLocallyExposed(level, haulerId, siteBChest);
+        boolean bodyPresent = NewTownLive.logisticsBodyPresent(level, haulerId);
+        note("MULTISITE 4B path probe phase=" + phase + " bodyPresent=" + bodyPresent
+                + " hauler=" + haulerId + " " + NewTownLive.logisticsBodySnapshot(level, haulerId)
+                + " exposedA=" + exposedA + " exposedB=" + exposedB
+                + " pathA=" + pathA + " pathB=" + pathB);
+        check(exposedA, "site A chest is not locally exposed because of sealed box: phase=" + phase);
+        check(!pathA, "site A real path is still reachable through path cut: phase=" + phase);
+        check(pathB, "control site B real path unexpectedly unreachable: phase=" + phase);
     }
 
     private void monitorFresh(ServerLevel level, MinecraftServer server) {
@@ -568,6 +699,14 @@ public final class MultiSiteLogisticsSmoke {
     private void monitorFourB(ServerLevel level, MinecraftServer server) {
         pollEvents(level);
         updateProgress(level);
+        if ("path-before".equals(fourBMode)) {
+            monitorFourBPathBefore(level, server);
+            return;
+        }
+        if ("path-after-pickup".equals(fourBMode)) {
+            monitorFourBPathAfterPickup(level, server);
+            return;
+        }
         if (!"starvation".equals(fourBMode) && !"unreachable".equals(fourBMode)
                 && !"carry-blocked".equals(fourBMode)) {
             throw new AssertionError("unknown 4B mode: " + fourBMode);
@@ -726,6 +865,179 @@ public final class MultiSiteLogisticsSmoke {
             }
         }
         checkStall(level, "4b-carry-blocked-waiting-final");
+    }
+
+    private void monitorFourBPathBefore(ServerLevel level, MinecraftServer server) {
+        if (!fourBInitialSupplied) {
+            if (hasRequest(siteA) && hasRequest(siteB)) {
+                if (!NewTownLive.logisticsBodyReady(level, haulerId)) {
+                    check(ticks < 60, "hauler live body not grounded at tick=" + ticks
+                            + " actor=" + haulerId + " " + NewTownLive.logisticsBodySnapshot(level, haulerId)
+                            + " bodies=" + NewTownLive.logisticsBodyIds(level));
+                    return;
+                }
+                verifyPathCutProbe(level, "before-supply");
+                fourBInitialSupplied = true;
+                supplyItem(level, targetItemObj, targetItem, 2, false, "4b path-before A stocked");
+                supplyItem(level, targetItemBObj, targetItemB, 2, true, "4b path-before B stocked");
+            }
+            checkStall(level, "4b-path-before-wait-request");
+            return;
+        }
+        if (!fourBPathHoldStarted) {
+            if (siteB.status == BuildingStatus.COMPLETE && completions(siteB) == 1) {
+                verifyPathBlockedProof(level, "path-before-B-complete", 0);
+                fourBPathHoldStarted = true;
+                fourBPathHoldStartTick = ticks;
+                fourBPathHoldPickups = 0;
+                note("MULTISITE 4B path-before proof siteB complete=2/2 historyB=1 siteA placed=0/2 waiting"
+                        + " exposedA=true pathA=false holdStart=30");
+            }
+            checkStall(level, "4b-path-before-wait-B");
+            return;
+        }
+        if (!fourBPathRestored) {
+            if (ticks < fourBPathHoldStartTick + 30) {
+                return;
+            }
+            verifyPathHoldNoTheft(level, 0);
+            restorePathCut(level);
+            fourBPathRestored = true;
+            return;
+        }
+        if (siteA.status == BuildingStatus.COMPLETE && siteB.status == BuildingStatus.COMPLETE) {
+            if (completeTick < 0) {
+                completeTick = ticks;
+                note("MULTISITE 4B path-before both complete after real path restore; stability window started");
+            } else if (ticks >= completeTick + 20) {
+                check(pathBarrierOriginals.isEmpty(), "path-before barrier map not empty at finish");
+                verifyFourBFinal(level, 2);
+                freezeAndFinish(server, "PASS 4B-PATH-BEFORE tick=" + ticks + " historyA=1 historyB=1");
+            }
+        }
+        checkStall(level, "4b-path-before-wait-final");
+    }
+
+    private void monitorFourBPathAfterPickup(ServerLevel level, MinecraftServer server) {
+        if (!fourBInitialSupplied) {
+            if (hasRequest(siteA) && hasRequest(siteB)
+                    && NewTownLive.logisticsBodyPresent(level, haulerId)) {
+                fourBInitialSupplied = true;
+                supplyItem(level, targetItemObj, targetItem, 2, false, "4b path-after-pickup A initial");
+            }
+            checkStall(level, "4b-path-after-wait-request");
+            return;
+        }
+        if (!fourBPathCutPlaced) {
+            boolean pickedA = events.stream().anyMatch(e -> "picked-up".equals(e.action())
+                    && targetItem.equals(e.itemId()) && haulerId.equals(e.actorId()));
+            if (pickedA && haulerItemCount(level, targetItem) == 1) {
+                placePathCut(level, siteAChest);
+                verifyPathCutProbe(level, "after-pickup");
+                fourBPathCutPlaced = true;
+                note("MULTISITE 4B path-cut placed after real pickup chest=" + shortPos(siteAChest)
+                        + " barrierCells=" + pathBarrierOriginals.size() + " carriedA=1");
+                supplyItem(level, targetItemBObj, targetItemB, 2, true, "4b path-after-pickup B stocked");
+            }
+            checkStall(level, "4b-path-after-wait-pickup");
+            return;
+        }
+        if (!fourBPathHoldStarted) {
+            if (siteB.status == BuildingStatus.COMPLETE && completions(siteB) == 1) {
+                int pickupsA = countItemEvents("picked-up", targetItem);
+                check(pickupsA == 1, "path-after expected one real A pickup before hold, got " + pickupsA);
+                verifyPathBlockedProof(level, "path-after-B-complete", 1);
+                fourBPathHoldStarted = true;
+                fourBPathHoldStartTick = ticks;
+                fourBPathHoldPickups = pickupsA;
+                note("MULTISITE 4B path-after-pickup proof siteB complete=2/2 historyB=1 siteA placed=0/2 waiting"
+                        + " returnedA=1 exposedA=true pathA=false aPickups=" + pickupsA + " holdStart=30");
+            }
+            checkStall(level, "4b-path-after-wait-B");
+            return;
+        }
+        if (!fourBPathRestored) {
+            if (ticks < fourBPathHoldStartTick + 30) {
+                return;
+            }
+            verifyPathHoldNoTheft(level, fourBPathHoldPickups);
+            restorePathCut(level);
+            fourBPathRestored = true;
+            return;
+        }
+        if (siteA.status == BuildingStatus.COMPLETE && siteB.status == BuildingStatus.COMPLETE) {
+            if (completeTick < 0) {
+                completeTick = ticks;
+                note("MULTISITE 4B path-after both complete after real path restore; stability window started");
+            } else if (ticks >= completeTick + 20) {
+                check(pathBarrierOriginals.isEmpty(), "path-after barrier map not empty at finish");
+                verifyReturnedToWarehouseEvidence(level);
+                verifyFourBFinal(level, 2);
+                freezeAndFinish(server, "PASS 4B-PATH-AFTER-PICKUP tick=" + ticks + " historyA=1 historyB=1");
+            }
+        }
+        checkStall(level, "4b-path-after-wait-final");
+    }
+
+    private void verifyPathBlockedProof(ServerLevel level, String phase, int expectedAPickups) {
+        check(siteB.status == BuildingStatus.COMPLETE && completions(siteB) == 1
+                        && siteB.placedSteps == siteB.totalSteps && activePlacedB(level) == 2,
+                "path-blocked control site B did not complete: phase=" + phase);
+        check(siteA.status == BuildingStatus.CONSTRUCTION && completions(siteA) == 0
+                        && siteA.placedSteps == firstIndexA && activePlacedA(level) == 0,
+                "path-blocked site A progressed through disconnected path: phase=" + phase);
+        check(externalSupplied == 2 && externalSuppliedB == 2,
+                "path-blocked supply accounting mismatch: " + externalSupplied + "/" + externalSuppliedB);
+        check(warehouseItemCount(level, targetItem) == 2
+                        && warehouseItemCount(level, targetItemB) == 0
+                        && siteAChestCount(level) == 0 && siteBChestCount(level) == 0
+                        && citizenItemTotal(level, targetItem) == 0
+                        && citizenItemTotal(level, targetItemB) == 0
+                        && targetDropCount(level, targetItemObj) == 0
+                        && targetDropCount(level, targetItemBObj) == 0,
+                "path-blocked inventory mismatch: " + stateSummary(level));
+        int pickupsA = countItemEvents("picked-up", targetItem);
+        check(pickupsA == expectedAPickups,
+                "path-blocked A pickups expected=" + expectedAPickups + " actual=" + pickupsA);
+        if (expectedAPickups > 0) {
+            check(countItemEvents("delivery-blocked", targetItem) >= 1,
+                    "blocked carried route was not recorded for A");
+            check(countItemEvents("returned", targetItem) == 1,
+                    "blocked carried A item was not returned exactly once");
+            verifyReturnedToWarehouseEvidence(level);
+            check(events.stream().noneMatch(e -> ("delivered".equals(e.action())
+                            || "fetched".equals(e.action()) || "placed".equals(e.action()))
+                            && targetItem.equals(e.itemId())),
+                    "blocked A item crossed into a chest or placement before path restore");
+        } else {
+            check(countItemEvents("picked-up", targetItem) == 0,
+                    "blocked A item was picked up before path restore");
+        }
+        verifyPathCutProbe(level, phase);
+        note("MULTISITE 4B path-blocked proof phase=" + phase + " siteB=2/2 historyB=1 siteA=0/2 waiting"
+                + " exposedA=true pathA=false warehouseA=2 warehouseB=0 aPickups=" + pickupsA);
+    }
+
+    private void verifyPathHoldNoTheft(ServerLevel level, int expectedAPickups) {
+        int heldTicks = ticks - fourBPathHoldStartTick;
+        check(heldTicks >= 20 && heldTicks <= 40, "path hold window out of 20-40 ticks: " + heldTicks);
+        check(siteA.status == BuildingStatus.CONSTRUCTION && completions(siteA) == 0
+                        && siteA.placedSteps == firstIndexA && activePlacedA(level) == 0,
+                "path hold allowed site A to progress");
+        check(haulerItemCount(level, targetItem) == 0
+                        && warehouseItemCount(level, targetItem) == 2
+                        && warehouseItemCount(level, targetItemB) == 0,
+                "path hold changed A/B stock: " + stateSummary(level));
+        check(countItemEvents("picked-up", targetItem) == expectedAPickups,
+                "path hold added an A pickup: expected=" + expectedAPickups
+                        + " actual=" + countItemEvents("picked-up", targetItem));
+        verifyPathCutProbe(level, "after-" + heldTicks + "-tick-hold");
+        note("MULTISITE 4B path hold PASS heldTicks=" + heldTicks + " aPickups=" + expectedAPickups
+                + " warehouseA=2 siteA=0/2 noTheft=true");
+    }
+
+    private int countItemEvents(String action, String itemId) {
+        return (int) events.stream().filter(e -> action.equals(e.action()) && itemId.equals(e.itemId())).count();
     }
 
     private void verifyFourBFinal(ServerLevel level, int minPlacesPerSite) {

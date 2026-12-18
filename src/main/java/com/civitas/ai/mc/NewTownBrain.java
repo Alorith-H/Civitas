@@ -295,7 +295,17 @@ public final class NewTownBrain {
     }
 
     static boolean depositToDepot(McSettleSession session, Body body, Depot depot, String item) {
-        if (distance(body, depot.x(), depot.y(), depot.z()) > 2) {
+        return depositToDepot(session, body, depot, item, false);
+    }
+
+    /** Multi-site caller already validated real interaction reach for this depot. */
+    static boolean depositToDepotAtReach(McSettleSession session, Body body, Depot depot, String item) {
+        return depositToDepot(session, body, depot, item, true);
+    }
+
+    private static boolean depositToDepot(McSettleSession session, Body body, Depot depot,
+                                          String item, boolean atDepot) {
+        if (!atDepot && distance(body, depot.x(), depot.y(), depot.z()) > 2) {
             body.moveTo(depot.x(), depot.y(), depot.z());
             body.activity("搬运材料去工地箱");
             return true;
@@ -345,10 +355,21 @@ public final class NewTownBrain {
 
     /** Moves exactly the requested count from the real site chest into one crew builder. */
     static int fetchExactFromDepot(McSettleSession session, Body body, Depot depot, String item, int requested) {
+        return fetchExactFromDepot(session, body, depot, item, requested, false);
+    }
+
+    /** Multi-site caller already validated real interaction reach for this depot. */
+    static int fetchExactFromDepotAtReach(McSettleSession session, Body body, Depot depot,
+                                           String item, int requested) {
+        return fetchExactFromDepot(session, body, depot, item, requested, true);
+    }
+
+    private static int fetchExactFromDepot(McSettleSession session, Body body, Depot depot,
+                                           String item, int requested, boolean atDepot) {
         if (body == null || depot == null || item == null || item.isBlank() || requested <= 0) {
             return 0;
         }
-        if (distance(body, depot.x(), depot.y(), depot.z()) > 2) {
+        if (!atDepot && distance(body, depot.x(), depot.y(), depot.z()) > 2) {
             body.moveTo(depot.x(), depot.y(), depot.z());
             body.activity("去工地箱取料");
             return 0;
