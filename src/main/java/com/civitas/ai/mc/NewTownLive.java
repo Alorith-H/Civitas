@@ -1401,12 +1401,20 @@ public final class NewTownLive {
                     }
                 }
             }
-            candidates.sort(java.util.Comparator.comparingDouble(candidate -> {
-                double dx = candidate.getX() - feet.getX();
-                double dy = candidate.getY() - feet.getY();
-                double dz = candidate.getZ() - feet.getZ();
-                return dx * dx + dz * dz + 4.0D * dy * dy;
-            }));
+            // Prefer a stand physically close to the work cell. Legacy depot callers
+            // still require <=2 blocks, while the wider true-reach fallback remains
+            // available only when no nearer stand has a path.
+            candidates.sort(java.util.Comparator
+                    .comparingInt((BlockPos candidate) -> Math.max(
+                            Math.abs(candidate.getX() - work.getX()),
+                            Math.max(Math.abs(candidate.getY() - work.getY()),
+                                    Math.abs(candidate.getZ() - work.getZ()))))
+                    .thenComparingDouble(candidate -> {
+                        double dx = candidate.getX() - feet.getX();
+                        double dy = candidate.getY() - feet.getY();
+                        double dz = candidate.getZ() - feet.getZ();
+                        return dx * dx + dz * dz + 4.0D * dy * dy;
+                    }));
             if (citizen.onGround() || citizen.isInWater() || citizen.isInLava()) {
                 for (BlockPos candidate : candidates) {
                     if (pathEndsAt(candidate)) {
@@ -1774,7 +1782,7 @@ public final class NewTownLive {
                 case BUILD -> build(live);
                 case CLIMB -> climb(live);
                 case RETURN_TO_TOP -> {
-                    if (settleOnTop(live)) {
+                    if (settleAt(live, topStand)) {
                         beginDescend(building, true);
                     }
                     return true;
@@ -1833,17 +1841,17 @@ public final class NewTownLive {
             return true;
         }
 
-        private boolean settleOnTop(LiveBody live) {
+        private boolean settleAt(LiveBody live, BlockPos stand) {
             CitizenEntity citizen = live.citizen;
             double centerX = column.getX() + 0.5D;
             double centerZ = column.getZ() + 0.5D;
-            if (citizen.blockPosition().equals(topStand)) {
+            if (citizen.blockPosition().equals(stand)) {
                 double dx = citizen.getX() - centerX;
                 double dz = citizen.getZ() - centerZ;
                 if (dx * dx + dz * dz > 0.04D) {
                     citizen.getNavigation().stop();
                     citizen.setJumping(false);
-                    citizen.getMoveControl().setWantedPosition(centerX, topStand.getY(), centerZ, 0.35D);
+                    citizen.getMoveControl().setWantedPosition(centerX, stand.getY(), centerZ, 0.35D);
                     live.activity("站稳回收脚手架");
                     return false;
                 }
@@ -1851,14 +1859,14 @@ public final class NewTownLive {
             }
             double hdx = citizen.getX() - centerX;
             double hdz = citizen.getZ() - centerZ;
-            if (hdx * hdx + hdz * hdz <= 9.0D && Math.abs(citizen.getY() - topStand.getY()) <= 3.0D) {
+            if (hdx * hdx + hdz * hdz <= 9.0D && Math.abs(citizen.getY() - stand.getY()) <= 3.0D) {
                 citizen.getNavigation().stop();
                 citizen.setJumping(false);
-                citizen.getMoveControl().setWantedPosition(centerX, topStand.getY(), centerZ, 0.45D);
+                citizen.getMoveControl().setWantedPosition(centerX, stand.getY(), centerZ, 0.45D);
                 live.activity("回到原脚手架");
                 return false;
             }
-            live.moveToStand(topStand);
+            live.moveToStand(stand);
             live.activity("返回脚手架");
             return false;
         }
@@ -1952,7 +1960,7 @@ public final class NewTownLive {
                 finished = true;
                 return true;
             }
-            if (settleOnTop(live)) {
+            if (settleAt(live, topStand)) {
                 beginDescend(building, false);
                 descend(live);
                 return finished;
@@ -2015,13 +2023,16 @@ public final class NewTownLive {
                 }
                 if (!existing.isAir() && !existing.canBeReplaced()) {
                     live.activity("脚手架位置被占用");
+                    if (ownedPlaced.isEmpty() && phaseTicks > 200) {
+                        finished = true;
+                    }
                     return;
                 }
                 if (McBuildModule.playerLocked(live.level, cell.getX(), cell.getY(), cell.getZ())
                         || cellOccupiedByOther(cell)) {
                     live.activity("脚手架位置被占用");
-                    if (phaseTicks > 60) {
-                        phase = Phase.FAILED;
+                    if (ownedPlaced.isEmpty() && phaseTicks > 200) {
+                        finished = true;
                     }
                     return;
                 }
@@ -2030,7 +2041,11 @@ public final class NewTownLive {
                 if (!CitizenBlocks.couldReach(buildFeet, cell, 0.0D)) {
                     live.activity("脚手架位置够不到");
                     com.civitas.Civitas.LOGGER.info("SCAFFOLD fail cell={} feet={}", cell, buildFeet);
-                    phase = Phase.FAILED;
+                    if (ownedPlaced.isEmpty()) {
+                        finished = true;
+                    } else {
+                        phase = Phase.FAILED;
+                    }
                     return;
                 }
                 if (!live.take(SCAFFOLD, 1)) {
@@ -2043,7 +2058,11 @@ public final class NewTownLive {
                         .setValue(net.minecraft.world.level.block.ScaffoldingBlock.BOTTOM, bottom);
                 if (!live.level.setBlock(cell, state, 3)) {
                     live.give(SCAFFOLD, 1);
-                    phase = Phase.FAILED;
+                    if (ownedPlaced.isEmpty()) {
+                        finished = true;
+                    } else {
+                        phase = Phase.FAILED;
+                    }
                     return;
                 }
                 ownedPlaced.add(cell);
@@ -2083,7 +2102,7 @@ public final class NewTownLive {
             // off-centre worker: an adjacent newly placed block can still
             // support the hitbox, leaving the worker standing at topY+1 while
             // the next cell waits for feet on topY.
-            if (pendingRemoveY == topY && !settleOnTop(live)) {
+            if (pendingRemoveY == topY && !settleAt(live, topStand)) {
                 if (phaseTicks > 600) phase = Phase.FAILED;
                 return;
             }
@@ -2093,7 +2112,7 @@ public final class NewTownLive {
                     if (live.level.getBlockState(cell).is(Blocks.SCAFFOLDING)) {
                         if (!live.citizen.blockPosition().equals(cell.above())
                                 || !CitizenBlocks.inReach(live.citizen, cell)) {
-                            live.activity("等待落脚回收脚手架");
+                            settleAt(live, cell.above());
                             if (phaseTicks > 600) phase = Phase.FAILED;
                             return;
                         }
