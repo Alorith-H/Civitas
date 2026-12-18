@@ -37,6 +37,7 @@ public final class NewTownRegression {
         blockedCellIsDugBeforeItIsPlaced();
         sprintTurnsOffBesideTheWork();
         batchesCraftAndHandOff();
+        crewBoardExclusivityDependenciesAndRequests();
         depotPerformsFetchAndHaul();
         playerLockExpires();
         McBuildLedger orders = new McBuildLedger();
@@ -294,6 +295,54 @@ public final class NewTownRegression {
         assert world.builder("zhou").count("minecraft:oak_planks") == 0;
         assert "拿到一批材料".equals(world.builder("lin").activity)
                 || world.builder("lin").count("minecraft:oak_planks") == 12;
+    }
+
+    private static void crewBoardExclusivityDependenciesAndRequests() {
+        List<NewTownCrew.StepView> steps = List.of(
+                new NewTownCrew.StepView(0, 0, 0, 0, true),
+                new NewTownCrew.StepView(1, 1, 0, 0, false),
+                new NewTownCrew.StepView(2, 2, 0, 0, false),
+                new NewTownCrew.StepView(3, 1, 1, 0, false));
+        assert NewTownCrew.availableSteps(steps, 1, Set.of(), 2).equals(List.of(1, 2))
+                : "two horizontal current-layer steps must be available";
+        assert !NewTownCrew.supportReady(steps, 3)
+                : "an upper step must wait for its lower unbuilt column support";
+        assert NewTownCrew.availableSteps(steps, 1, Set.of(1), 2).equals(List.of(2))
+                : "a claimed step must be excluded from another worker's candidates";
+
+        NewTownCrew.Board board = new NewTownCrew.Board("site-1");
+        NewTownCrew.Claim first = board.claim("lin", 1, "minecraft:oak_planks", 10, 1, 0, 100L, 50L);
+        assert first != null;
+        assert board.claim("su", 1, "minecraft:oak_planks", 10, 1, 0, 100L, 50L) == null
+                : "the same step must be exclusive";
+        assert board.claim("lin", 2, "minecraft:oak_planks", 11, 1, 0, 100L, 50L) == null
+                : "one worker may hold only one claim";
+        assert board.claim("su", 2, "minecraft:oak_planks", 11, 1, 0, 100L, 50L) != null;
+
+        board.request("lin", "minecraft:oak_planks", 1, 105L);
+        board.request("su", "minecraft:oak_planks", 1, 105L);
+        assert board.demand("minecraft:oak_planks") == 2;
+        board.touch("lin", 11, 1, 0, 120L, 50L);
+        assert board.expire(Set.of("lin", "su"), 151L) == 1
+                : "a stationary unreachable claim must expire after its lease";
+        assert board.claimOf("lin") != null && board.claimOf("su") == null;
+        assert board.demand("minecraft:oak_planks") == 1
+                : "releasing an expired worker must clear its supply request";
+        assert board.claim("su", 2, "minecraft:oak_planks", 11, 1, 0, 152L, 50L) != null
+                : "a freed claim must be claimable again";
+        assert board.expire(Set.of("su"), 198L) == 1
+                : "an exited owner must release its claim";
+        assert board.claimOf("lin") == null && board.claimOf("su") != null;
+        assert board.release("su", "exit", 199L) != null;
+        assert board.claim("zhou", 2, "minecraft:oak_planks", 11, 1, 0, 203L, 50L) != null;
+        board.request("zhou", "minecraft:oak_planks", 2, 204L);
+        assert board.demand("minecraft:oak_planks") == 2;
+        assert board.complete("zhou", "placed", 210L) != null;
+        assert board.activeClaims() == 0 && board.demand("minecraft:oak_planks") == 0;
+        assert board.events().stream().anyMatch(event -> event.action().equals("claimed"));
+        assert board.events().stream().anyMatch(event -> event.action().equals("requested"));
+        assert board.events().stream().anyMatch(event -> event.action().equals("released"));
+        assert board.events().stream().anyMatch(event -> event.action().equals("placed"));
     }
 
     private static void playerLockExpires() {

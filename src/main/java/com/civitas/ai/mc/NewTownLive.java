@@ -2,6 +2,7 @@ package com.civitas.ai.mc;
 
 import com.civitas.ai.core.ClaimToken;
 import com.civitas.ai.core.ControlMode;
+import com.civitas.ai.core.TaskStatus;
 import com.civitas.ai.mc.build.McBuildModule;
 import com.civitas.ai.mc.nav.McNavControl;
 import com.civitas.ai.mc.nav.McNavModule;
@@ -10,18 +11,21 @@ import com.civitas.ai.mc.nav.McNavPace;
 import com.civitas.ai.mc.need.McNeedLedger;
 import com.civitas.ai.mc.need.McNeedModule;
 import com.civitas.ai.mc.settle.McSettleModule;
+import com.civitas.ai.mc.settle.McSettleSession;
 import com.civitas.ai.nav.GridPos;
 import com.civitas.ai.nav.StandPoint;
 import com.civitas.entity.CitizenBlocks;
 import com.civitas.entity.CitizenEntity;
 import com.civitas.data.BuildingType;
 import com.civitas.town.BuildingInstance;
+import com.civitas.town.BuildingStatus;
 import com.civitas.town.Town;
 import com.civitas.town.TownManager;
 import com.civitas.town.TownSavedData;
 import com.civitas.town.TownStorage;
 import com.civitas.town.TownStructures;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
@@ -33,14 +37,19 @@ import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
+import net.minecraft.world.Container;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.FenceBlock;
 import net.minecraft.world.level.block.WallBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BedPart;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.phys.AABB;
 
 /** Builds a live town snapshot and runs {@link NewTownBrain} for every NEW town. */
@@ -50,6 +59,8 @@ public final class NewTownLive {
     private static final Set<String> LEVELLED = new HashSet<>();
     private static final Map<ServerLevel, Map<String, ScaffoldAccess>> ACCESS = new IdentityHashMap<>();
     private static final Map<ServerLevel, Map<String, ApproachWait>> APPROACH_WAIT = new IdentityHashMap<>();
+    private static final Map<ServerLevel, Map<UUID, NewTownCrew.Board>> CREW_BOARDS = new IdentityHashMap<>();
+    private static final Map<ServerLevel, Map<String, BlockPos>> CREW_SOURCES = new IdentityHashMap<>();
 
     private static final class ApproachWait {
         BlockPos target;
@@ -63,6 +74,19 @@ public final class NewTownLive {
     }
 
     private NewTownLive() {
+    }
+
+    /** Read-only crew event snapshot for the real-client acceptance fixture. */
+    public static List<NewTownCrew.Event> crewEvents(ServerLevel level, UUID buildingId) {
+        if (level == null || buildingId == null) {
+            return List.of();
+        }
+        Map<UUID, NewTownCrew.Board> boards = CREW_BOARDS.get(level);
+        if (boards == null) {
+            return List.of();
+        }
+        NewTownCrew.Board board = boards.get(buildingId);
+        return board == null ? List.of() : board.events();
     }
 
     public static void tick(ServerLevel level, CivitasAiRuntime runtime) {
@@ -105,6 +129,11 @@ public final class NewTownLive {
                 if (building == null || building.status == null || !building.status.underWorks()) {
                     continue;
                 }
+                if (building.status == BuildingStatus.CONSTRUCTION && building.buildTasks.isEmpty()
+                        && TownStructures.reconcileBuiltPrefix(level, building)) {
+                    TownManager.onBuildingCompleted(level, town, building, null);
+                    continue;
+                }
                 TownStructures.BuildTarget target = TownStructures.currentBuildTarget(building);
                 if (target == null || target.itemId() == null || target.itemId().isBlank()) {
                     continue;
@@ -119,8 +148,14 @@ public final class NewTownLive {
                     && TownStorage.siteContainer(level, liveSite.building) != null) {
                 depot = new LiveDepot(level, liveSite.building);
             }
-            NewTownBrain.tick(true, people, sites, new LiveGrove(level, town, memory, origin, level.getGameTime()),
-                    runtime.owners(), ledger, session, townKey, depot);
+            boolean crewHandled = false;
+            if (sites.size() == 1 && sites.getFirst() instanceof LiveSite liveSite) {
+                crewHandled = tickCrew(level, runtime.owners(), townKey, town, liveSite, people, ledger, session, depot);
+            }
+            if (!crewHandled) {
+                NewTownBrain.tick(true, people, sites, new LiveGrove(level, town, memory, origin, level.getGameTime()),
+                        runtime.owners(), ledger, session, townKey, depot);
+            }
             cleanupCompletedAccess(level, bodies);
             if (!people.isEmpty()) {
                 McNeedModule.note(level);
@@ -143,6 +178,467 @@ public final class NewTownLive {
             if (tower.cleanupTick(builder)) {
                 iterator.remove();
             }
+        }
+    }
+
+    /**
+     * First stage-3 cooperative slice: at most two real builders claim two
+     * support-ready horizontal steps in the same low direct-reachable layer,
+     * while one dedicated supplier hauls requested material from a real
+     * container into the real site chest. High/roof work and multi-site
+     * dispatch stay on the existing single-builder path for a later slice.
+     */
+    private static boolean tickCrew(ServerLevel level, com.civitas.ai.supply.OwnerRegistry owners,
+                                    String townKey, Town town, LiveSite liveSite,
+                                    List<NewTownBrain.Body> people, McNeedLedger ledger,
+                                    McSettleSession session, NewTownBrain.Depot depot) {
+        BuildingInstance building = liveSite.building;
+        if (building == null || building.type() == null || building.status != BuildingStatus.CONSTRUCTION
+                || !building.buildTasks.isEmpty()) {
+            return false;
+        }
+        List<LiveBody> builders = new ArrayList<>();
+        List<LiveBody> suppliers = new ArrayList<>();
+        for (NewTownBrain.Body body : people) {
+            if (!(body instanceof LiveBody live)) {
+                continue;
+            }
+            String job = live.job() == null ? "" : live.job();
+            if (job.contains("builder")) {
+                if (builders.size() < NewTownCrew.MAX_BUILDERS) {
+                    builders.add(live);
+                }
+            } else if (suppliers.isEmpty()) {
+                suppliers.add(live);
+            }
+        }
+        Map<UUID, NewTownCrew.Board> boards = CREW_BOARDS.computeIfAbsent(level, ignored -> new HashMap<>());
+        NewTownCrew.Board board = boards.get(building.id);
+        long now = Math.max(0L, level.getGameTime());
+        if (builders.size() < 2 || suppliers.isEmpty() || depot == null) {
+            if (board != null) {
+                board.advanceTo(now);
+                board.releaseAll("crew-fallback", now);
+            }
+            return false;
+        }
+
+        List<BuildingType.BuildStep> steps = building.type().buildSteps(building.level);
+        int placedIndex = building.placedSteps;
+        if (placedIndex < 0 || placedIndex >= steps.size()
+                || steps.get(placedIndex).y() > NewTownCrew.MAX_DIRECT_STEP_Y) {
+            if (board != null) {
+                board.advanceTo(now);
+                board.releaseAll("outside-direct-slice", now);
+            }
+            return false;
+        }
+        int placedBeforeReconcile = building.placedSteps;
+        boolean reconciled = TownStructures.reconcileBuiltPrefix(level, building);
+        boolean prefixChanged = building.placedSteps != placedBeforeReconcile;
+        if (reconciled) {
+            if (board != null) {
+                board.advanceTo(now);
+                board.releaseAll("building-complete", now);
+            }
+            TownManager.onBuildingCompleted(level, town, building, null);
+            return true;
+        }
+        placedIndex = building.placedSteps;
+        if (placedIndex < 0 || placedIndex >= steps.size()
+                || steps.get(placedIndex).y() > NewTownCrew.MAX_DIRECT_STEP_Y) {
+            if (board != null) {
+                board.advanceTo(now);
+                board.releaseAll("outside-direct-slice", now);
+            }
+            // Do not let the normal path use a stale LiveSite built before prefix reconciliation.
+            return prefixChanged;
+        }
+        List<NewTownCrew.StepView> views = new ArrayList<>(steps.size());
+        for (int i = 0; i < steps.size(); i++) {
+            BuildingType.BuildStep step = steps.get(i);
+            TownStructures.BuildTarget target = TownStructures.targetFor(building, step);
+            boolean built = target != null
+                    && TownStructures.equivalent(level.getBlockState(target.pos()), target.state());
+            views.add(new NewTownCrew.StepView(i, step.x(), step.y(), step.z(), built));
+        }
+        List<Integer> initialPool = NewTownCrew.availableSteps(
+                views, placedIndex, Set.of(), NewTownCrew.MAX_BUILDERS);
+        if (board == null) {
+            if (initialPool.size() < 2) {
+                return prefixChanged;
+            }
+            board = new NewTownCrew.Board(building.id.toString());
+            boards.put(building.id, board);
+        }
+        board.advanceTo(now);
+        Set<String> liveBuilderIds = new HashSet<>();
+        for (LiveBody builder : builders) {
+            liveBuilderIds.add(builder.id());
+            NewTownBrain.claim(owners, builder.id(), townKey);
+        }
+        LiveBody supplier = suppliers.getFirst();
+        NewTownBrain.claim(owners, supplier.id(), townKey);
+        board.expire(liveBuilderIds, now);
+
+        List<Integer> pool = NewTownCrew.availableSteps(
+                views, placedIndex, Set.of(), NewTownCrew.MAX_BUILDERS);
+        if (pool.isEmpty()) {
+            board.releaseAll("no-direct-work", now);
+            return prefixChanged;
+        }
+        if (ledger.stack().isEmpty()) {
+            TownStructures.BuildTarget base = TownStructures.targetFor(building, steps.get(placedIndex));
+            String ledgerItem = base == null || base.itemId() == null || base.itemId().isBlank()
+                    ? "minecraft:air" : base.itemId();
+            ledger.stack().pushWork(building.id.toString(), null, 0L, 1L, 1_000_000L,
+                    TaskStatus.RUNNING, 0L, Map.of(ledgerItem, 1));
+        }
+
+        for (LiveBody builder : builders) {
+            NewTownCrew.Claim claim = board.claimOf(builder.id());
+            if (claim != null) {
+                if (claim.stepIndex() < 0 || claim.stepIndex() >= steps.size()) {
+                    board.release(builder.id(), "step-out-of-range", now);
+                } else {
+                    TownStructures.BuildTarget target = TownStructures.targetFor(building, steps.get(claim.stepIndex()));
+                    if (target == null
+                            || TownStructures.equivalent(level.getBlockState(target.pos()), target.state())) {
+                        board.release(builder.id(), "step-already-built", now);
+                    }
+                }
+                continue;
+            }
+            for (int stepIndex : pool) {
+                if (board.ownerOf(stepIndex) != null) {
+                    continue;
+                }
+                TownStructures.BuildTarget target = TownStructures.targetFor(building, steps.get(stepIndex));
+                if (target == null || target.itemId() == null || target.itemId().isBlank()
+                        || TownStructures.equivalent(level.getBlockState(target.pos()), target.state())) {
+                    continue;
+                }
+                if (board.claim(builder.id(), stepIndex, target.itemId(),
+                        target.pos().getX(), target.pos().getY(), target.pos().getZ(),
+                        now, NewTownCrew.CLAIM_LEASE_TICKS) != null) {
+                    break;
+                }
+            }
+        }
+
+        for (LiveBody builder : builders) {
+            if (building.status == BuildingStatus.COMPLETE) {
+                break;
+            }
+            NewTownCrew.Claim claim = board.claimOf(builder.id());
+            if (claim == null) {
+                builder.activity("等待协作工位");
+                continue;
+            }
+            TownStructures.BuildTarget target = TownStructures.targetFor(building, steps.get(claim.stepIndex()));
+            if (target == null) {
+                board.release(builder.id(), "missing-target", now);
+                continue;
+            }
+            if (TownStructures.equivalent(level.getBlockState(target.pos()), target.state())) {
+                board.release(builder.id(), "step-already-built", now);
+                TownStructures.reconcileBuiltPrefix(level, building);
+                continue;
+            }
+            String item = target.itemId();
+            CrewStepSite site = new CrewStepSite(level, town, building, target, claim.stepIndex(), board);
+            boolean hasMaterial = builder.count(item) > 0;
+            if (hasMaterial) {
+                board.clearRequest(builder.id(), item);
+                NewTownBrain.workSite(builder, site, session);
+            } else if (depot.count(item) > 0) {
+                int moved = NewTownBrain.fetchExactFromDepot(session, builder, depot, item, 1);
+                if (moved > 0) {
+                    board.clearRequest(builder.id(), item);
+                } else if (site.inReach(builder)) {
+                    board.hold(builder.id(), now, NewTownCrew.CLAIM_LEASE_TICKS);
+                }
+            } else {
+                board.request(builder.id(), item, 1, now);
+                board.hold(builder.id(), now, NewTownCrew.CLAIM_LEASE_TICKS);
+                builder.activity("等待补料");
+            }
+            board.touch(builder.id(), builder.x(), builder.y(), builder.z(), now, NewTownCrew.CLAIM_LEASE_TICKS);
+        }
+
+        if (building.status == BuildingStatus.COMPLETE) {
+            board.releaseAll("building-complete", now);
+            for (LiveBody builder : builders) {
+                ledger.noteWorker(builder.id());
+            }
+            ledger.noteWorker(supplier.id());
+            return true;
+        }
+
+        String carrying = null;
+        for (String item : board.knownItems()) {
+            if (supplier.count(item) > 0) {
+                carrying = item;
+                break;
+            }
+        }
+        if (carrying != null) {
+            BlockPos depotPos = new BlockPos(depot.x(), depot.y(), depot.z());
+            if (!CitizenBlocks.inReach(supplier.citizen, depotPos)) {
+                supplier.moveTo(depot.x(), depot.y(), depot.z());
+                supplier.activity("搬运补给去工地箱");
+            } else {
+                int before = depot.count(carrying);
+                NewTownBrain.depositToDepot(session, supplier, depot, carrying);
+                int after = depot.count(carrying);
+                if (after > before) {
+                    board.recordSupply(supplier.id(), carrying, after - before, now);
+                    supplier.activity("补给已入工地箱");
+                } else {
+                    supplier.activity("工地箱暂不可用");
+                }
+            }
+        } else {
+            Map<String, Integer> demand = board.demand();
+            boolean acted = false;
+            for (Map.Entry<String, Integer> entry : demand.entrySet()) {
+                String itemId = entry.getKey();
+                int needed = entry.getValue() - depot.count(itemId);
+                if (needed <= 0) {
+                    continue;
+                }
+                acted = true;
+                SupplySource source = findSupplySource(level, building, itemId, supplier);
+                if (source == null) {
+                    supplier.activity("等待补给源");
+                    break;
+                }
+                if (!CitizenBlocks.inReach(supplier.citizen, source.pos)) {
+                    supplier.moveTo(source.pos.getX(), source.pos.getY(), source.pos.getZ());
+                    supplier.activity("去补给源取料");
+                    break;
+                }
+                int available = TownStorage.count(List.of(source.container), itemId);
+                int take = Math.min(needed, available);
+                int moved = pickUpSupply(level, source, supplier, session, itemId, take);
+                if (moved > 0) {
+                    board.recordPickup(supplier.id(), itemId, moved, now);
+                    supplier.activity("携带补给");
+                } else {
+                    forgetSupplySource(level, building, itemId);
+                    supplier.activity("补给源无料");
+                }
+                break;
+            }
+            if (!acted) {
+                supplier.activity("待命补给");
+            }
+        }
+        for (LiveBody builder : builders) {
+            ledger.noteWorker(builder.id());
+        }
+        ledger.noteWorker(supplier.id());
+        return true;
+    }
+
+    private static int pickUpSupply(ServerLevel level, SupplySource source, LiveBody supplier,
+                                    McSettleSession session, String itemId, int requested) {
+        if (source == null || requested <= 0) {
+            return 0;
+        }
+        ItemStack pulled = TownStorage.extract(List.of(source.container), itemId, requested);
+        if (pulled.isEmpty()) {
+            return 0;
+        }
+        int taken = pulled.getCount();
+        int leftover = TownStorage.insertIntoInventory(supplier.citizen.inventory(), pulled);
+        int moved = taken - leftover;
+        if (leftover > 0) {
+            int back = TownStorage.insert(List.of(source.container), pulled.copyWithCount(leftover));
+            if (back > 0) {
+                net.minecraft.world.level.block.Block.popResource(level, supplier.feet(),
+                        pulled.copyWithCount(back));
+            }
+        }
+        if (moved <= 0) {
+            return 0;
+        }
+        if (!NewTownBrain.settleGive(session, supplier, itemId, moved, "crew-source-" + supplier.id())) {
+            if (supplier.take(itemId, moved)) {
+                var id = net.minecraft.resources.ResourceLocation.tryParse(itemId);
+                var item = id == null ? null
+                        : net.minecraft.core.registries.BuiltInRegistries.ITEM.get(id);
+                if (item != null) {
+                    int back = TownStorage.insert(List.of(source.container), new ItemStack(item, moved));
+                    if (back > 0) {
+                        net.minecraft.world.level.block.Block.popResource(level, supplier.feet(),
+                                new ItemStack(item, back));
+                    }
+                }
+            }
+            return 0;
+        }
+        return moved;
+    }
+
+    private static SupplySource findSupplySource(ServerLevel level, BuildingInstance building,
+                                                 String itemId, LiveBody supplier) {
+        Map<String, BlockPos> cached = CREW_SOURCES.computeIfAbsent(level, ignored -> new HashMap<>());
+        String key = building.id + "|" + itemId;
+        BlockPos remembered = cached.get(key);
+        if (remembered != null) {
+            SupplySource existing = supplySourceAt(level, building, remembered, itemId);
+            if (existing != null) {
+                return existing;
+            }
+            cached.remove(key);
+        }
+        BlockPos center = building.hasSiteChest
+                ? new BlockPos(building.siteChestX, building.siteChestY, building.siteChestZ)
+                : building.corePos();
+        Set<Container> siteContainers = Collections.newSetFromMap(new IdentityHashMap<>());
+        siteContainers.addAll(TownStorage.siteContainers(level, building));
+        SupplySource best = null;
+        double bestDistance = Double.MAX_VALUE;
+        int radius = 24;
+        for (BlockPos raw : BlockPos.betweenClosed(center.offset(-radius, -8, -radius),
+                center.offset(radius, 12, radius))) {
+            BlockPos pos = raw.immutable();
+            if (!level.isLoaded(pos) || !level.hasChunkAt(pos)) {
+                continue;
+            }
+            if (!(level.getBlockEntity(pos) instanceof Container container)
+                    || siteContainers.contains(container)
+                    || TownStorage.count(List.of(container), itemId) <= 0) {
+                continue;
+            }
+            double distance = pos.distSqr(supplier.feet());
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                best = new SupplySource(container, pos);
+            }
+        }
+        if (best != null) {
+            cached.put(key, best.pos);
+        }
+        return best;
+    }
+
+    private static SupplySource supplySourceAt(ServerLevel level, BuildingInstance building,
+                                               BlockPos pos, String itemId) {
+        if (!level.isLoaded(pos) || !level.hasChunkAt(pos)) {
+            return null;
+        }
+        if (!(level.getBlockEntity(pos) instanceof Container container)) {
+            return null;
+        }
+        for (Container site : TownStorage.siteContainers(level, building)) {
+            if (site == container) {
+                return null;
+            }
+        }
+        return TownStorage.count(List.of(container), itemId) > 0
+                ? new SupplySource(container, pos.immutable()) : null;
+    }
+
+    private static void forgetSupplySource(ServerLevel level, BuildingInstance building, String itemId) {
+        Map<String, BlockPos> cached = CREW_SOURCES.get(level);
+        if (cached != null) {
+            cached.remove(building.id + "|" + itemId);
+        }
+    }
+
+    private record SupplySource(Container container, BlockPos pos) {
+    }
+
+    private static final class CrewStepSite implements NewTownBrain.Site {
+        private final ServerLevel level;
+        private final Town town;
+        private final BuildingInstance building;
+        private final TownStructures.BuildTarget target;
+        private final int stepIndex;
+        private final NewTownCrew.Board board;
+        private final LiveSite delegate;
+
+        private CrewStepSite(ServerLevel level, Town town, BuildingInstance building,
+                             TownStructures.BuildTarget target, int stepIndex, NewTownCrew.Board board) {
+            this.level = level;
+            this.town = town;
+            this.building = building;
+            this.target = target;
+            this.stepIndex = stepIndex;
+            this.board = board;
+            this.delegate = new LiveSite(level, town, building, target);
+        }
+
+        @Override
+        public String id() {
+            return building.id + ":crew:" + stepIndex;
+        }
+
+        @Override
+        public String itemId() {
+            return target.itemId();
+        }
+
+        @Override
+        public int x() {
+            return target.pos().getX();
+        }
+
+        @Override
+        public int y() {
+            return target.pos().getY();
+        }
+
+        @Override
+        public int z() {
+            return target.pos().getZ();
+        }
+
+        @Override
+        public boolean alreadyBuilt() {
+            return delegate.alreadyBuilt();
+        }
+
+        @Override
+        public boolean complete() {
+            boolean wasComplete = building.status == BuildingStatus.COMPLETE;
+            TownStructures.Placement placement = TownStructures.placeTargetAt(level, building, stepIndex, target);
+            boolean ok = placement != TownStructures.Placement.BLOCKED;
+            if (ok && TownStructures.equivalent(level.getBlockState(target.pos()), target.state())) {
+                board.completeStep(stepIndex, placement.name().toLowerCase(java.util.Locale.ROOT),
+                        level.getGameTime());
+                if (!wasComplete && placement.finished()) {
+                    TownManager.onBuildingCompleted(level, town, building, null);
+                }
+            }
+            return ok;
+        }
+
+        @Override
+        public boolean inReach(NewTownBrain.Body body) {
+            return body instanceof LiveBody live && CitizenBlocks.inReach(live.citizen, target.pos());
+        }
+
+        @Override
+        public boolean obstructed() {
+            return delegate.obstructed();
+        }
+
+        @Override
+        public boolean cellLocked() {
+            return McBuildModule.playerLocked(level, target.pos().getX(), target.pos().getY(), target.pos().getZ());
+        }
+
+        @Override
+        public String obstructionDrop() {
+            return delegate.obstructionDrop();
+        }
+
+        @Override
+        public boolean digObstruction() {
+            return delegate.digObstruction();
         }
     }
 
@@ -1164,12 +1660,20 @@ public final class NewTownLive {
 
         @Override
         public boolean needsLeveling() {
-            if (LEVELLED.contains(building.id.toString())) {
+            String key = building.id.toString();
+            if (LEVELLED.contains(key)) {
+                return false;
+            }
+            // A NEW site is levelled before its first placement. After a reload the
+            // in-memory LEVELLED set is empty, so a partial construction must not
+            // re-enter terrain cleanup and mistake already built companions for clutter.
+            if (building.status == BuildingStatus.CONSTRUCTION && building.placedSteps > 0) {
+                LEVELLED.add(key);
                 return false;
             }
             Survey found = survey();
             if (found.clutter == null && found.locked == null && found.hole == null) {
-                LEVELLED.add(building.id.toString());
+                LEVELLED.add(key);
                 return false;
             }
             return true;
@@ -1301,10 +1805,12 @@ public final class NewTownLive {
             Set<BlockPos> keep = new HashSet<>();
             for (BuildingType.BuildStep step : type.buildSteps(building.level)) {
                 TownStructures.BuildTarget planned = TownStructures.targetFor(building, step);
-                if (planned != null && level.hasChunkAt(planned.pos())
-                        && TownStructures.equivalent(level.getBlockState(planned.pos()), planned.state())) {
-                    keep.add(planned.pos());
+                if (planned == null || !level.hasChunkAt(planned.pos())
+                        || !TownStructures.equivalent(level.getBlockState(planned.pos()), planned.state())) {
+                    continue;
                 }
+                keep.add(planned.pos());
+                keepPlacedCompanion(level, planned, keep);
             }
             keep.addAll(building.ringPosts);
             if (building.hasSiteChest) {
@@ -1363,6 +1869,42 @@ public final class NewTownLive {
                 }
             }
             return new Survey(clutter, locked, hole);
+        }
+
+        /**
+         * Door uppers and bed heads are placed together with their lower/foot
+         * blueprint target. A reload clears in-memory levelling state, so a
+         * survey must recognise those companion cells as real building work
+         * instead of digging them up as site clutter.
+         */
+        private static void keepPlacedCompanion(ServerLevel level, TownStructures.BuildTarget planned,
+                                                Set<BlockPos> keep) {
+            if (planned.doorLower() && planned.state().getBlock() instanceof DoorBlock) {
+                BlockPos upperPos = planned.pos().above();
+                if (!level.hasChunkAt(upperPos)) {
+                    return;
+                }
+                BlockState upper = level.getBlockState(upperPos);
+                if (upper.getBlock() instanceof DoorBlock
+                        && upper.getValue(DoorBlock.HALF) == DoubleBlockHalf.UPPER
+                        && upper.getValue(DoorBlock.FACING) == planned.state().getValue(DoorBlock.FACING)) {
+                    keep.add(upperPos);
+                }
+                return;
+            }
+            if (planned.state().getBlock() instanceof BedBlock
+                    && planned.state().getValue(BedBlock.PART) == BedPart.FOOT) {
+                BlockPos headPos = planned.pos().relative(planned.state().getValue(BedBlock.FACING));
+                if (!level.hasChunkAt(headPos)) {
+                    return;
+                }
+                BlockState head = level.getBlockState(headPos);
+                if (head.getBlock() instanceof BedBlock
+                        && head.getValue(BedBlock.PART) == BedPart.HEAD
+                        && head.getValue(BedBlock.FACING) == planned.state().getValue(BedBlock.FACING)) {
+                    keep.add(headPos);
+                }
+            }
         }
 
         private static long workScore(NewTownBrain.Pos pos, BlockPos worker) {

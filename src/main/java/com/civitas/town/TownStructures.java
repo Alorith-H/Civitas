@@ -638,6 +638,95 @@ public final class TownStructures {
         return same ? Placement.EXISTING : Placement.PLACED;
     }
 
+    /**
+     * Places a specifically claimed step and advances placedSteps only over
+     * the contiguous built prefix. Two crew workers may finish independent
+     * steps out of order without skipping an earlier cell or settling twice.
+     */
+    public static Placement placeTargetAt(ServerLevel level, BuildingInstance building,
+                                          int stepIndex, BuildTarget target) {
+        if (level == null || building == null || target == null || stepIndex < 0) {
+            return Placement.BLOCKED;
+        }
+        if (building.status == BuildingStatus.COMPLETE) {
+            return Placement.EXISTING;
+        }
+        if (!building.buildTasks.isEmpty() || building.status == BuildingStatus.UPGRADING) {
+            return placeTarget(level, building, target);
+        }
+        BuildingType type = building.type();
+        if (type == null) {
+            return Placement.BLOCKED;
+        }
+        List<BuildingType.BuildStep> steps = type.buildSteps(building.level);
+        if (stepIndex >= steps.size()) {
+            return Placement.BLOCKED;
+        }
+        BuildTarget expected = targetFor(building, steps.get(stepIndex));
+        if (expected == null || !expected.pos().equals(target.pos())) {
+            return Placement.BLOCKED;
+        }
+        BlockPos pos = target.pos();
+        BlockState existing = level.getBlockState(pos);
+        boolean same = equivalent(existing, target.state());
+        boolean placed = false;
+        if (!same) {
+            if (target.obstructedBy(existing)) {
+                return Placement.BLOCKED;
+            }
+            if (target.state().is(Blocks.POTTED_POPPY)) {
+                if (!target.forExisting(existing).itemId().equals(target.itemId())) {
+                    return Placement.BLOCKED;
+                }
+                if (!existing.is(Blocks.FLOWER_POT)) {
+                    BlockState pot = Blocks.FLOWER_POT.defaultBlockState();
+                    if (level.isEmptyBlock(pos.below()) || !pot.canSurvive(level, pos)
+                            || !level.setBlockAndUpdate(pos, pot)
+                            || !level.getBlockState(pos).is(Blocks.FLOWER_POT)) {
+                        return Placement.BLOCKED;
+                    }
+                    return Placement.PLACED;
+                }
+            }
+            applyPlacedTarget(level, target);
+            if (!equivalent(level.getBlockState(pos), target.state())) {
+                return Placement.BLOCKED;
+            }
+            placed = true;
+        }
+        boolean finished = advanceBuiltPrefix(level, building, steps);
+        if (finished) {
+            return placed ? Placement.PLACED_LAST : Placement.EXISTING_LAST;
+        }
+        return placed ? Placement.PLACED : Placement.EXISTING;
+    }
+
+    /** Reconciles a construction prefix after an interrupted/out-of-order crew run. */
+    public static boolean reconcileBuiltPrefix(ServerLevel level, BuildingInstance building) {
+        if (level == null || building == null || building.status != BuildingStatus.CONSTRUCTION
+                || !building.buildTasks.isEmpty() || building.type() == null) {
+            return false;
+        }
+        List<BuildingType.BuildStep> steps = building.type().buildSteps(building.level);
+        return advanceBuiltPrefix(level, building, steps);
+    }
+
+    private static boolean advanceBuiltPrefix(ServerLevel level, BuildingInstance building,
+                                              List<BuildingType.BuildStep> steps) {
+        while (building.placedSteps >= 0 && building.placedSteps < steps.size()) {
+            BuildTarget next = targetFor(building, steps.get(building.placedSteps));
+            if (next == null || !equivalent(level.getBlockState(next.pos()), next.state())) {
+                break;
+            }
+            building.placedSteps++;
+        }
+        if (building.placedSteps >= steps.size()) {
+            finish(level, building);
+            return true;
+        }
+        return false;
+    }
+
     public static boolean flatEnough(ServerLevel level, BuildingType type, int originX, int originY, int originZ,
                                      int facing, int tolerance) {
         int[] size = type.rotateSize(facing);

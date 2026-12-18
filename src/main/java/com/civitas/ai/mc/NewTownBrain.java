@@ -294,7 +294,7 @@ public final class NewTownBrain {
         }
     }
 
-    private static boolean depositToDepot(McSettleSession session, Body body, Depot depot, String item) {
+    static boolean depositToDepot(McSettleSession session, Body body, Depot depot, String item) {
         if (distance(body, depot.x(), depot.y(), depot.z()) > 2) {
             body.moveTo(depot.x(), depot.y(), depot.z());
             body.activity("搬运材料去工地箱");
@@ -316,7 +316,7 @@ public final class NewTownBrain {
         return true;
     }
 
-    private static boolean fetchFromDepot(McSettleSession session, Body body, Depot depot, String item) {
+    static boolean fetchFromDepot(McSettleSession session, Body body, Depot depot, String item) {
         if (distance(body, depot.x(), depot.y(), depot.z()) > 2) {
             body.moveTo(depot.x(), depot.y(), depot.z());
             body.activity("去工地箱取料");
@@ -341,6 +341,37 @@ public final class NewTownBrain {
         }
         body.activity("从工地箱取料");
         return true;
+    }
+
+    /** Moves exactly the requested count from the real site chest into one crew builder. */
+    static int fetchExactFromDepot(McSettleSession session, Body body, Depot depot, String item, int requested) {
+        if (body == null || depot == null || item == null || item.isBlank() || requested <= 0) {
+            return 0;
+        }
+        if (distance(body, depot.x(), depot.y(), depot.z()) > 2) {
+            body.moveTo(depot.x(), depot.y(), depot.z());
+            body.activity("去工地箱取料");
+            return 0;
+        }
+        int amount = Math.min(requested, depot.count(item));
+        if (amount <= 0) {
+            return 0;
+        }
+        int moved = depot.withdraw(body, item, amount);
+        if (moved <= 0) {
+            body.activity("工地箱取不出");
+            return 0;
+        }
+        if (!settleGive(session, body, item, moved, "crew-fetch-" + body.id())) {
+            int returned = depot.deposit(body, item, moved);
+            if (returned < moved) {
+                body.give(item, moved - returned);
+            }
+            body.activity("结算未入账");
+            return 0;
+        }
+        body.activity("从工地箱取料");
+        return moved;
     }
 
     private static void levelGround(Body body, Site site, Grove grove, McSettleSession session) {
@@ -397,7 +428,7 @@ public final class NewTownBrain {
         body.activity("填平地基");
     }
 
-    private static void workSite(Body body, Site site, McSettleSession session) {
+    static void workSite(Body body, Site site, McSettleSession session) {
         if (site.obstructed()) {
             if (site.cellLocked()) {
                 body.activity("这一格玩家占用");
@@ -564,7 +595,7 @@ public final class NewTownBrain {
         }
     }
 
-    private static boolean settleGive(McSettleSession session, Body body, String item, int count, String source) {
+    static boolean settleGive(McSettleSession session, Body body, String item, int count, String source) {
         if (session == null || body == null || item == null || item.isBlank() || count <= 0) {
             return false;
         }
@@ -595,7 +626,7 @@ public final class NewTownBrain {
         return new ClaimToken("town-work-" + id, id, 1L, 0L, 1_000_000_000L, ControlMode.NEW);
     }
 
-    private static void claim(OwnerRegistry owners, String citizenId, String townKey) {
+    static void claim(OwnerRegistry owners, String citizenId, String townKey) {
         try {
             owners.acquireCitizen(citizenId, "new-town-" + townKey, ControlMode.NEW, 0L, "new town tick");
         } catch (RuntimeException ignored) {
