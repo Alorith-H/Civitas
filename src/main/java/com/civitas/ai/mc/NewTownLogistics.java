@@ -1,0 +1,236 @@
+package com.civitas.ai.mc;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Deque;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+
+/**
+ * Pure multi-site demand and haul-route bookkeeping for the NEW executor.
+ *
+ * <p>This board never creates, reserves or moves real items. World containers
+ * remain authoritative: the live layer extracts an item only when a dedicated
+ * hauler reaches a warehouse container, and deposits only into the site chest
+ * named by the active route. The board supplies deterministic site ordering,
+ * fair round-robin choice during shortages, restart route recovery, and bounded
+ * diagnostics for the real-client acceptance fixture.</p>
+ */
+public final class NewTownLogistics {
+    public static final int MAX_EVENTS = 512;
+
+    public record Need(String siteId, String itemId, int count) {
+        public Need {
+            siteId = siteId == null ? "" : siteId;
+            itemId = itemId == null ? "" : itemId;
+            count = Math.max(0, count);
+        }
+
+        public boolean valid() {
+            return !siteId.isBlank() && !itemId.isBlank() && count > 0;
+        }
+    }
+
+    public record Route(String siteId, String itemId, int count) {
+        public Route {
+            siteId = siteId == null ? "" : siteId;
+            itemId = itemId == null ? "" : itemId;
+            count = Math.max(0, count);
+        }
+
+        public boolean valid() {
+            return !siteId.isBlank() && !itemId.isBlank() && count > 0;
+        }
+    }
+
+    public record Event(long tick, String action, String siteId, String actorId,
+                        String itemId, int count, int x, int y, int z, String detail) {
+        public Event {
+            action = action == null ? "" : action;
+            siteId = siteId == null ? "" : siteId;
+            actorId = actorId == null ? "" : actorId;
+            itemId = itemId == null ? "" : itemId;
+            count = Math.max(0, count);
+            detail = detail == null ? "" : detail;
+        }
+    }
+
+    public static final class Board {
+        private final String townId;
+        private String lastSiteId = "";
+        private final Map<String, Route> routes = new LinkedHashMap<>();
+        private final Map<String, String> siteBuilders = new LinkedHashMap<>();
+        private final Set<String> openRequests = new LinkedHashSet<>();
+        private final Deque<Event> events = new ArrayDeque<>();
+
+        public Board(String townId) {
+            this.townId = townId == null ? "" : townId;
+        }
+
+        public String townId() {
+            return townId;
+        }
+
+        /**
+         * Chooses one demand for the next haul, cycling past previously served
+         * sites. The returned count is still only a request; the caller must
+         * extract the real items before recording a pickup route.
+         */
+        public synchronized Need choose(Collection<Need> needs, Map<String, Integer> stock, int unit) {
+            if (needs == null || needs.isEmpty()) {
+                return null;
+            }
+            int needUnit = Math.max(1, unit);
+            Map<String, Need> eligible = new TreeMap<>();
+            for (Need need : needs) {
+                if (need == null || !need.valid() || need.count() < needUnit) {
+                    continue;
+                }
+                if (stock == null || stock.getOrDefault(need.itemId(), 0) < needUnit) {
+                    continue;
+                }
+                eligible.putIfAbsent(need.siteId(), need);
+            }
+            if (eligible.isEmpty()) {
+                return null;
+            }
+            String chosen = null;
+            String after = lastSiteId == null ? "" : lastSiteId;
+            if (!after.isBlank()) {
+                for (String siteId : eligible.keySet()) {
+                    if (siteId.compareTo(after) > 0) {
+                        chosen = siteId;
+                        break;
+                    }
+                }
+            }
+            if (chosen == null) {
+                chosen = eligible.keySet().iterator().next();
+            }
+            return eligible.get(chosen);
+        }
+
+        public synchronized String assignedBuilder(String siteId) {
+            return siteId == null ? null : siteBuilders.get(siteId);
+        }
+
+        public synchronized void assignBuilder(String siteId, String builderId) {
+            if (siteId == null || siteId.isBlank() || builderId == null || builderId.isBlank()) {
+                return;
+            }
+            siteBuilders.put(siteId, builderId);
+        }
+
+        public synchronized void clearBuilderAssignment(String siteId) {
+            if (siteId != null) {
+                siteBuilders.remove(siteId);
+            }
+        }
+
+        public synchronized Route route(String actorId) {
+            return actorId == null ? null : routes.get(actorId);
+        }
+
+        public synchronized Map<String, Route> activeRoutes() {
+            return Map.copyOf(routes);
+        }
+
+        /** Reattaches a persisted hauler inventory item to a real active site need after restart. */
+        public synchronized Route recoverRoute(String actorId, String itemId, Collection<Need> needs) {
+            if (actorId == null || actorId.isBlank() || itemId == null || itemId.isBlank() || needs == null) {
+                return null;
+            }
+            List<Need> matching = new ArrayList<>();
+            for (Need need : needs) {
+                if (need != null && need.valid() && itemId.equals(need.itemId())) {
+                    matching.add(need);
+                }
+            }
+            Need chosen = choose(matching, Map.of(itemId, 1), 1);
+            if (chosen == null) {
+                return null;
+            }
+            Route route = new Route(chosen.siteId(), itemId, 1);
+            routes.put(actorId, route);
+            lastSiteId = route.siteId();
+            addEvent(new Event(0L, "carry-recovered", chosen.siteId(), actorId, itemId, 1,
+                    0, 0, 0, "restored-from-real-inventory"));
+            return route;
+        }
+
+        public synchronized void pickedUp(String actorId, String siteId, String itemId, int count,
+                                           long tick, int x, int y, int z, String detail) {
+            Route route = new Route(siteId, itemId, count);
+            if (actorId == null || actorId.isBlank() || !route.valid()) {
+                return;
+            }
+            routes.put(actorId, route);
+            lastSiteId = route.siteId();
+            addEvent(new Event(tick, "picked-up", route.siteId(), actorId, route.itemId(), route.count(),
+                    x, y, z, detail));
+        }
+
+        public synchronized void delivered(String actorId, String siteId, String itemId, int count,
+                                           long tick, int x, int y, int z, String detail) {
+            if (actorId != null) {
+                routes.remove(actorId);
+            }
+            addEvent(new Event(tick, "delivered", siteId, actorId, itemId, count, x, y, z, detail));
+        }
+
+        public synchronized void clearRoute(String actorId) {
+            if (actorId != null) {
+                routes.remove(actorId);
+            }
+        }
+
+        public synchronized void request(String actorId, String siteId, String itemId, int count,
+                                         long tick, int x, int y, int z, String detail) {
+            String key = (siteId == null ? "" : siteId) + "|" + (itemId == null ? "" : itemId);
+            if (count <= 0 || !openRequests.add(key)) {
+                return;
+            }
+            addEvent(new Event(tick, "requested", siteId, actorId, itemId, count, x, y, z, detail));
+        }
+
+        public synchronized void clearRequest(String siteId, String itemId) {
+            openRequests.remove((siteId == null ? "" : siteId) + "|" + (itemId == null ? "" : itemId));
+        }
+
+        public synchronized void note(String action, String siteId, String actorId, String itemId,
+                                      int count, long tick, int x, int y, int z, String detail) {
+            if (action == null || action.isBlank()) {
+                return;
+            }
+            addEvent(new Event(tick, action, siteId, actorId, itemId, count, x, y, z, detail));
+        }
+
+        public synchronized List<Event> events() {
+            return List.copyOf(events);
+        }
+
+        public synchronized List<Event> drainEvents() {
+            if (events.isEmpty()) {
+                return List.of();
+            }
+            List<Event> copy = List.copyOf(events);
+            events.clear();
+            return copy;
+        }
+
+        private void addEvent(Event event) {
+            events.addLast(event);
+            while (events.size() > MAX_EVENTS) {
+                events.removeFirst();
+            }
+        }
+    }
+
+    private NewTownLogistics() {
+    }
+}

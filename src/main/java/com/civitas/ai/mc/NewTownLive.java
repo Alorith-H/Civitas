@@ -26,7 +26,10 @@ import com.civitas.town.TownStorage;
 import com.civitas.town.TownStructures;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
@@ -47,6 +50,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.FenceBlock;
 import net.minecraft.world.level.block.WallBlock;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
@@ -61,6 +65,7 @@ public final class NewTownLive {
     private static final Map<ServerLevel, Map<String, ApproachWait>> APPROACH_WAIT = new IdentityHashMap<>();
     private static final Map<ServerLevel, Map<UUID, NewTownCrew.Board>> CREW_BOARDS = new IdentityHashMap<>();
     private static final Map<ServerLevel, Map<String, BlockPos>> CREW_SOURCES = new IdentityHashMap<>();
+    private static final Map<ServerLevel, Map<UUID, NewTownLogistics.Board>> LOGISTICS_BOARDS = new IdentityHashMap<>();
 
     private static final class ApproachWait {
         BlockPos target;
@@ -113,6 +118,18 @@ public final class NewTownLive {
         }
         NewTownCrew.Board board = boards.get(buildingId);
         return board == null ? Map.of() : board.demand();
+    }
+
+    /** Read-only multi-site logistics events for the stage-4 real-client fixture. */
+    public static List<NewTownLogistics.Event> logisticsEvents(ServerLevel level, UUID townId) {
+        NewTownLogistics.Board board = logisticsBoard(level, townId, false);
+        return board == null ? List.of() : board.events();
+    }
+
+    /** Drains the bounded multi-site diagnostics queue. */
+    public static List<NewTownLogistics.Event> drainLogisticsEvents(ServerLevel level, UUID townId) {
+        NewTownLogistics.Board board = logisticsBoard(level, townId, false);
+        return board == null ? List.of() : board.drainEvents();
     }
 
     public static void tick(ServerLevel level, CivitasAiRuntime runtime) {
@@ -175,8 +192,14 @@ public final class NewTownLive {
                 depot = new LiveDepot(level, liveSite.building);
             }
             boolean crewHandled = false;
-            if (sites.size() == 1 && sites.getFirst() instanceof LiveSite liveSite) {
+            boolean multiBoardActive = logisticsBoard(level, town.id, false) != null;
+            if (sites.isEmpty()) {
+                removeLogisticsBoard(level, town.id);
+            } else if (sites.size() == 1 && !multiBoardActive && sites.getFirst() instanceof LiveSite liveSite) {
                 crewHandled = tickCrew(level, runtime.owners(), townKey, town, liveSite, people, ledger, session, depot);
+            } else {
+                crewHandled = tickMultiSite(level, runtime.owners(), townKey, town, sites, people, ledger, session,
+                        multiBoardActive);
             }
             if (!crewHandled) {
                 NewTownBrain.tick(true, people, sites, new LiveGrove(level, town, memory, origin, level.getGameTime()),
@@ -187,6 +210,337 @@ public final class NewTownLive {
                 McNeedModule.note(level);
             }
         }
+    }
+
+    private static NewTownLogistics.Board logisticsBoard(ServerLevel level, UUID townId, boolean create) {
+        if (level == null || townId == null) {
+            return null;
+        }
+        Map<UUID, NewTownLogistics.Board> boards = LOGISTICS_BOARDS.get(level);
+        if (boards == null) {
+            if (!create) {
+                return null;
+            }
+            boards = new HashMap<>();
+            LOGISTICS_BOARDS.put(level, boards);
+        }
+        NewTownLogistics.Board board = boards.get(townId);
+        if (board == null && create) {
+            board = new NewTownLogistics.Board(townId.toString());
+            boards.put(townId, board);
+        }
+        return board;
+    }
+
+    private static void removeLogisticsBoard(ServerLevel level, UUID townId) {
+        if (level == null || townId == null) {
+            return;
+        }
+        Map<UUID, NewTownLogistics.Board> boards = LOGISTICS_BOARDS.get(level);
+        if (boards != null) {
+            boards.remove(townId);
+        }
+    }
+
+    private record SiteContext(LiveSite site, LiveDepot depot, LiveBody builder) {
+    }
+
+    /**
+     * Stage-4A coordinator: each real site gets one real builder, while one
+     * dedicated hauler moves real items from the shared warehouse into that
+     * site's own chest. World containers remain authoritative; no numeric
+     * stock reservation is created here, so a single item cannot be claimed,
+     * deducted or delivered to two sites.
+     */
+    private static boolean tickMultiSite(ServerLevel level, com.civitas.ai.supply.OwnerRegistry owners,
+                                         String townKey, Town town, List<NewTownBrain.Site> rawSites,
+                                         List<NewTownBrain.Body> people, McNeedLedger ledger,
+                                         McSettleSession session, boolean continuingBoard) {
+        List<LiveSite> sites = new ArrayList<>();
+        for (NewTownBrain.Site raw : rawSites) {
+            if (raw instanceof LiveSite live && live.building != null && live.target != null
+                    && live.building.status == BuildingStatus.CONSTRUCTION
+                    && live.building.buildTasks.isEmpty()) {
+                sites.add(live);
+            }
+        }
+        if (sites.isEmpty() || (!continuingBoard && sites.size() < 2)) {
+            return false;
+        }
+        List<LiveBody> builders = new ArrayList<>();
+        List<LiveBody> haulers = new ArrayList<>();
+        for (NewTownBrain.Body raw : people) {
+            if (!(raw instanceof LiveBody live)) {
+                continue;
+            }
+            String job = live.job();
+            if (job.contains("builder")) {
+                builders.add(live);
+            } else if (job.contains("hauler")) {
+                haulers.add(live);
+            }
+        }
+        List<Container> warehouse = TownStorage.warehouseContainers(level, town);
+        if (builders.isEmpty() || haulers.isEmpty() || warehouse.isEmpty()
+                || (!continuingBoard && builders.size() < 2)) {
+            return false;
+        }
+        sites.sort(Comparator.comparingLong((LiveSite live) -> live.building.createdTick)
+                .thenComparing(live -> live.building.id.toString()));
+        builders.sort(Comparator.comparing(LiveBody::id));
+        haulers.sort(Comparator.comparing(LiveBody::id));
+        LiveBody hauler = haulers.getFirst();
+        NewTownLogistics.Board board = logisticsBoard(level, town.id, true);
+        if (board == null) {
+            return false;
+        }
+        long now = Math.max(0L, level.getGameTime());
+        Map<String, LiveBody> buildersById = new LinkedHashMap<>();
+        for (LiveBody builder : builders) {
+            buildersById.put(builder.id(), builder);
+        }
+        LinkedHashSet<String> usedBuilders = new LinkedHashSet<>();
+        Map<String, LiveBody> assigned = new LinkedHashMap<>();
+        for (LiveSite live : sites) {
+            String siteId = live.building.id.toString();
+            String previous = board.assignedBuilder(siteId);
+            LiveBody builder = previous == null ? null : buildersById.get(previous);
+            if (builder != null && !usedBuilders.contains(builder.id())) {
+                assigned.put(siteId, builder);
+                usedBuilders.add(builder.id());
+            }
+        }
+        int builderCursor = 0;
+        for (LiveSite live : sites) {
+            String siteId = live.building.id.toString();
+            if (assigned.containsKey(siteId)) {
+                continue;
+            }
+            while (builderCursor < builders.size()
+                    && usedBuilders.contains(builders.get(builderCursor).id())) {
+                builderCursor++;
+            }
+            if (builderCursor >= builders.size()) {
+                break;
+            }
+            LiveBody builder = builders.get(builderCursor++);
+            assigned.put(siteId, builder);
+            usedBuilders.add(builder.id());
+            board.assignBuilder(siteId, builder.id());
+        }
+        List<SiteContext> tasks = new ArrayList<>(assigned.size());
+        Map<String, SiteContext> bySite = new LinkedHashMap<>();
+        for (LiveSite live : sites) {
+            String siteId = live.building.id.toString();
+            LiveBody builder = assigned.get(siteId);
+            if (builder == null) {
+                continue;
+            }
+            LiveDepot depot = live.building.hasSiteChest
+                    && TownStorage.siteContainer(level, live.building) != null
+                    ? new LiveDepot(level, live.building) : null;
+            SiteContext context = new SiteContext(live, depot, builder);
+            tasks.add(context);
+            bySite.put(siteId, context);
+            NewTownBrain.claim(owners, builder.id(), townKey);
+        }
+        if (tasks.isEmpty()) {
+            return false;
+        }
+        NewTownBrain.claim(owners, hauler.id(), townKey);
+
+        for (SiteContext task : tasks) {
+            LiveSite live = task.site;
+            BuildingInstance building = live.building;
+            LiveBody builder = task.builder;
+            String item = live.target.itemId();
+            String siteId = building.id.toString();
+            if (building.status != BuildingStatus.CONSTRUCTION || item == null || item.isBlank()) {
+                builder.activity("工地已完成");
+                ledger.noteWorker(builder.id());
+                continue;
+            }
+            int placedBefore = building.placedSteps;
+            boolean wasComplete = building.status == BuildingStatus.COMPLETE;
+            if (builder.count(item) > 0) {
+                board.clearRequest(siteId, item);
+                NewTownBrain.workSite(builder, live, session);
+            } else if (task.depot != null && task.depot.count(item) > 0) {
+                int moved = NewTownBrain.fetchExactFromDepot(session, builder, task.depot, item, 1);
+                if (moved > 0) {
+                    board.clearRequest(siteId, item);
+                    board.note("fetched", siteId, builder.id(), item, moved, now,
+                            task.depot.x(), task.depot.y(), task.depot.z(), "siteChest->builder");
+                }
+            } else {
+                int chest = task.depot == null ? 0 : task.depot.count(item);
+                board.request(builder.id(), siteId, item, 1, now,
+                        live.target.pos().getX(), live.target.pos().getY(), live.target.pos().getZ(),
+                        "hand=" + builder.count(item) + " siteChest=" + chest);
+                builder.activity("等待共享仓库补料");
+            }
+            if (building.placedSteps > placedBefore) {
+                board.note("placed", siteId, builder.id(), item, 1, now,
+                        live.target.pos().getX(), live.target.pos().getY(), live.target.pos().getZ(),
+                        "placed=" + building.placedSteps + "/" + building.totalSteps
+                                + " delta=" + (building.placedSteps - placedBefore));
+            }
+            if (!wasComplete && building.status == BuildingStatus.COMPLETE) {
+                board.clearRequest(siteId, item);
+                board.note("completed", siteId, builder.id(), item, 1, now,
+                        live.target.pos().getX(), live.target.pos().getY(), live.target.pos().getZ(),
+                        "history=" + building.history.stream().filter(h -> "completed".equals(h.event)).count());
+            }
+            ledger.noteWorker(builder.id());
+        }
+
+        List<NewTownLogistics.Need> needs = new ArrayList<>();
+        Map<String, Integer> stock = new LinkedHashMap<>();
+        for (SiteContext task : tasks) {
+            BuildingInstance building = task.site.building;
+            if (building.status != BuildingStatus.CONSTRUCTION) {
+                continue;
+            }
+            TownStructures.BuildTarget current = TownStructures.currentBuildTarget(building);
+            if (current == null || current.itemId() == null || current.itemId().isBlank()) {
+                continue;
+            }
+            String item = current.itemId();
+            int hand = task.builder.count(item);
+            int chest = task.depot == null ? 0 : task.depot.count(item);
+            if (hand <= 0 && chest <= 0) {
+                needs.add(new NewTownLogistics.Need(building.id.toString(), item, 1));
+                stock.computeIfAbsent(item, id -> TownStorage.count(warehouse, id));
+            }
+        }
+
+        NewTownLogistics.Route route = board.route(hauler.id());
+        String carrying = carriedDemandItem(hauler, needs, route);
+        if (route != null && (carrying == null || !route.itemId().equals(carrying))) {
+            board.clearRoute(hauler.id());
+            route = null;
+        }
+        if (route == null && carrying != null) {
+            route = board.recoverRoute(hauler.id(), carrying, needs);
+        }
+        if (route != null && carrying != null) {
+            SiteContext destination = bySite.get(route.siteId());
+            if (destination == null || destination.site.building.status != BuildingStatus.CONSTRUCTION
+                    || destination.depot == null) {
+                board.clearRoute(hauler.id());
+                hauler.activity("等待工地箱");
+            } else {
+                LiveDepot depot = destination.depot;
+                BlockPos chestPos = new BlockPos(depot.x(), depot.y(), depot.z());
+                if (!CitizenBlocks.inReach(hauler.citizen, chestPos)) {
+                    hauler.moveTo(depot.x(), depot.y(), depot.z());
+                    hauler.activity("搬运补给去工地箱");
+                } else {
+                    int before = depot.count(route.itemId());
+                    NewTownBrain.depositToDepot(session, hauler, depot, route.itemId());
+                    int after = depot.count(route.itemId());
+                    if (after > before) {
+                        int moved = after - before;
+                        board.delivered(hauler.id(), route.siteId(), route.itemId(), moved, now,
+                                depot.x(), depot.y(), depot.z(), "carry->siteChest");
+                        hauler.activity("补给已入工地箱");
+                    } else {
+                        hauler.activity("工地箱暂不可用");
+                    }
+                }
+            }
+        } else if (carrying != null) {
+            hauler.activity("携带补给等待合适工地");
+        } else {
+            NewTownLogistics.Need need = board.choose(needs, stock, 1);
+            if (need == null) {
+                hauler.activity(needs.isEmpty() ? "待命搬运" : "等待共享仓库补料");
+            } else {
+                SupplySource source = findWarehouseSource(hauler, warehouse, need.itemId());
+                if (source == null) {
+                    hauler.activity("共享仓库无可用补料");
+                } else if (!CitizenBlocks.inReach(hauler.citizen, source.pos)) {
+                    hauler.moveTo(source.pos.getX(), source.pos.getY(), source.pos.getZ());
+                    hauler.activity("去共享仓库取料");
+                } else {
+                    int moved = pickUpSupply(level, source, hauler, session, need.itemId(), 1);
+                    if (moved > 0) {
+                        board.pickedUp(hauler.id(), need.siteId(), need.itemId(), moved, now,
+                                source.pos.getX(), source.pos.getY(), source.pos.getZ(), "warehouse->carry");
+                        hauler.activity("从共享仓库取料");
+                    } else {
+                        hauler.activity("共享仓库取不出");
+                    }
+                }
+            }
+        }
+        ledger.noteWorker(hauler.id());
+        return true;
+    }
+
+    private static String carriedDemandItem(LiveBody hauler, List<NewTownLogistics.Need> needs,
+                                            NewTownLogistics.Route route) {
+        LinkedHashSet<String> candidates = new LinkedHashSet<>();
+        if (route != null && route.itemId() != null && !route.itemId().isBlank()) {
+            candidates.add(route.itemId());
+        }
+        for (NewTownLogistics.Need need : needs) {
+            if (need != null && need.itemId() != null && !need.itemId().isBlank()) {
+                candidates.add(need.itemId());
+            }
+        }
+        for (String item : candidates) {
+            if (hauler.count(item) > 0) {
+                return item;
+            }
+        }
+        return null;
+    }
+
+    private static SupplySource findWarehouseSource(LiveBody hauler, List<Container> warehouse, String itemId) {
+        SupplySource exposed = null;
+        SupplySource nearest = null;
+        double exposedDistance = Double.MAX_VALUE;
+        double nearestDistance = Double.MAX_VALUE;
+        for (Container container : warehouse) {
+            if (TownStorage.count(List.of(container), itemId) <= 0) {
+                continue;
+            }
+            if (!(container instanceof BlockEntity blockEntity)) {
+                continue;
+            }
+            BlockPos pos = blockEntity.getBlockPos().immutable();
+            double distance = pos.distSqr(hauler.feet());
+            if (distance < nearestDistance) {
+                nearestDistance = distance;
+                nearest = new SupplySource(container, pos);
+            }
+            if (distance < exposedDistance && containerExposed(hauler, pos)) {
+                exposedDistance = distance;
+                exposed = new SupplySource(container, pos);
+            }
+        }
+        return exposed != null ? exposed : nearest;
+    }
+
+    private static boolean containerExposed(LiveBody hauler, BlockPos work) {
+        for (int dy = -2; dy <= 2; dy++) {
+            for (int dx = -2; dx <= 2; dx++) {
+                for (int dz = -2; dz <= 2; dz++) {
+                    if (Math.max(Math.abs(dx), Math.max(Math.abs(dy), Math.abs(dz))) > 2) {
+                        continue;
+                    }
+                    BlockPos stand = work.offset(dx, dy, dz);
+                    if (stand.equals(work) || !McNavPassage.canStand(hauler.level, stand)
+                            || !CitizenBlocks.couldReach(stand, work, 0.6D)
+                            || !CitizenBlocks.clearSight(hauler.level, stand, work, hauler.citizen)) {
+                        continue;
+                    }
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private static void cleanupCompletedAccess(ServerLevel level, Map<UUID, LiveBody> bodies) {

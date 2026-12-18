@@ -38,6 +38,7 @@ public final class NewTownRegression {
         sprintTurnsOffBesideTheWork();
         batchesCraftAndHandOff();
         crewBoardExclusivityDependenciesAndRequests();
+        multiSiteLogisticsBoardIsFairAndRecoverable();
         depotPerformsFetchAndHaul();
         playerLockExpires();
         McBuildLedger orders = new McBuildLedger();
@@ -343,6 +344,53 @@ public final class NewTownRegression {
         assert board.events().stream().anyMatch(event -> event.action().equals("requested"));
         assert board.events().stream().anyMatch(event -> event.action().equals("released"));
         assert board.events().stream().anyMatch(event -> event.action().equals("placed"));
+    }
+
+    private static void multiSiteLogisticsBoardIsFairAndRecoverable() {
+        String item = "minecraft:spruce_log";
+        List<NewTownLogistics.Need> needs = List.of(
+                new NewTownLogistics.Need("site-a", item, 1),
+                new NewTownLogistics.Need("site-b", item, 1));
+        Map<String, Integer> stock = new LinkedHashMap<>();
+        stock.put(item, 1);
+
+        NewTownLogistics.Board board = new NewTownLogistics.Board("town-1");
+        NewTownLogistics.Need first = board.choose(needs, stock, 1);
+        assert first != null && first.siteId().equals("site-a")
+                : "deterministic round-robin must start with the first site";
+        board.pickedUp("hauler", first.siteId(), first.itemId(), 1, 10L, 1, 64, 1, "test-pickup");
+        stock.put(item, 0);
+        assert board.choose(needs, stock, 1) == null
+                : "an empty warehouse must not select or reserve a second delivery";
+        assert board.route("hauler").siteId().equals("site-a")
+                : "the in-transit route must stay attached to the pickup site";
+        board.delivered("hauler", "site-a", item, 1, 20L, 2, 64, 2, "test-delivery");
+        assert board.route("hauler") == null && board.activeRoutes().isEmpty();
+
+        stock.put(item, 1);
+        NewTownLogistics.Need second = board.choose(needs, stock, 1);
+        assert second != null && second.siteId().equals("site-b")
+                : "after site A is served, the same scarce item must rotate to site B";
+        board.pickedUp("hauler", second.siteId(), item, 1, 21L, 1, 64, 1, "test-pickup");
+        board.delivered("hauler", "site-b", item, 1, 22L, 3, 64, 3, "test-delivery");
+        stock.put(item, 1);
+        NewTownLogistics.Need cycled = board.choose(needs, stock, 1);
+        assert cycled != null && cycled.siteId().equals("site-a")
+                : "round-robin must return to site A after site B";
+
+        NewTownLogistics.Board restarted = new NewTownLogistics.Board("town-1");
+        NewTownLogistics.Route recovered = restarted.recoverRoute("hauler", item, needs);
+        assert recovered != null && recovered.siteId().equals("site-a")
+                : "a real carried item must reattach to a matching site after restart";
+        restarted.delivered("hauler", recovered.siteId(), item, 1, 30L, 0, 0, 0, "recovered");
+        stock.put(item, 1);
+        NewTownLogistics.Need afterRecovery = restarted.choose(needs, stock, 1);
+        assert afterRecovery != null && afterRecovery.siteId().equals("site-b")
+                : "a recovered delivery must advance fairness without duplicating the site A route";
+        assert restarted.recoverRoute("hauler", "minecraft:oak_log", needs) == null
+                : "an unrelated or no-longer-needed carried item must not be assigned";
+        assert board.events().stream().anyMatch(e -> e.action().equals("picked-up"));
+        assert board.events().stream().anyMatch(e -> e.action().equals("delivered"));
     }
 
     private static void playerLockExpires() {

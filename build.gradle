@@ -216,6 +216,12 @@ tasks.register('runClient', JavaExec) {
         if (project.hasProperty('crewLeave') && project.property('crewLeave').toString() == 'true') {
             systemProperty 'civitas.crewLeave', 'true'
         }
+        if (project.hasProperty('multiMidStop') && project.property('multiMidStop').toString() == 'true') {
+            systemProperty 'civitas.multiMidStop', 'true'
+        }
+        if (project.hasProperty('multiCarryStop') && project.property('multiCarryStop').toString() == 'true') {
+            systemProperty 'civitas.multiCarryStop', 'true'
+        }
         if (project.hasProperty('smokeResume')) {
             def previous = UUID.fromString(project.property('smokeResume').toString()).toString()
             def previousReport = new File(gameDir, "result-${previous}.txt")
@@ -224,7 +230,7 @@ tasks.register('runClient', JavaExec) {
                 throw new GradleException('Resume requires a successful construction fixture')
             }
             systemProperty 'civitas.resume', previous
-            def prefix = smokeScenario == 'new-town' ? 'NewAi-' : smokeScenario == 'supplied-new' ? 'SupplyAi-' : smokeScenario == 'builder-crew' ? 'CrewAi-' : smokeScenario == 'supplied-legacy-house' ? 'LegacySupplyAi-' : smokeScenario == 'legacy-downgrade' ? 'ModeAi-' : 'Construction-'
+            def prefix = smokeScenario == 'new-town' ? 'NewAi-' : smokeScenario == 'supplied-new' ? 'SupplyAi-' : smokeScenario == 'builder-crew' ? 'CrewAi-' : smokeScenario == 'multi-site' ? 'MultiAi-' : smokeScenario == 'supplied-legacy-house' ? 'LegacySupplyAi-' : smokeScenario == 'legacy-downgrade' ? 'ModeAi-' : 'Construction-'
             args('--quickPlaySingleplayer', prefix + previous)
         } else if (project.hasProperty('smokeQuickPlay')) {
             args('--quickPlaySingleplayer', project.property('smokeQuickPlay').toString())

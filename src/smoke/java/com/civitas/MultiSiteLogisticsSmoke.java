@@ -1,0 +1,1173 @@
+package com.civitas;
+
+import com.civitas.ai.core.ControlMode;
+import com.civitas.ai.mc.CivitasAiRuntime;
+import com.civitas.ai.mc.CivitasAiSavedData;
+import com.civitas.ai.mc.NewTownLive;
+import com.civitas.ai.mc.NewTownLogistics;
+import com.civitas.data.BuildingType;
+import com.civitas.data.CivitasData;
+import com.civitas.entity.CitizenEntity;
+import com.civitas.town.BuildingInstance;
+import com.civitas.town.BuildingStatus;
+import com.civitas.town.SitePlots;
+import com.civitas.town.Town;
+import com.civitas.town.TownManager;
+import com.civitas.town.TownSavedData;
+import com.civitas.town.TownStorage;
+import com.civitas.town.TownStructures;
+import java.io.Reader;
+import java.io.Writer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Properties;
+import java.util.Set;
+import java.util.UUID;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.Container;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.LevelSettings;
+import net.minecraft.world.level.WorldDataConfiguration;
+import net.minecraft.world.level.block.BedBlock;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BedPart;
+import net.minecraft.world.level.levelgen.WorldOptions;
+import net.minecraft.world.level.levelgen.presets.WorldPresets;
+import net.minecraft.world.phys.AABB;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
+
+/**
+ * Stage-4A real-client fixture: one town, two simultaneous house sites, one
+ * completed shared warehouse, two builders and one dedicated hauler.
+ *
+ * The isolated fixture prebuilds each house blueprint except two consecutive
+ * low wall steps. Test input only places real target items into real warehouse
+ * containers after both sites request them; NEW actors perform every active
+ * placement, warehouse pickup and site-chest delivery.
+ */
+@Mod(value = Civitas.MODID, dist = Dist.CLIENT)
+public final class MultiSiteLogisticsSmoke {
+    private static final int TICK_RATE = 80;
+    private static final int STALL_TICKS = 1600;
+    private static final int TOTAL_ACTIVE_STEPS = 4;
+
+    private final String run = System.getProperty("civitas.smoke");
+    private final String resume = System.getProperty("civitas.resume");
+    private final String scenario = System.getProperty("civitas.smokeScenario", "");
+    private final boolean midStop = Boolean.getBoolean("civitas.multiMidStop");
+    private final boolean carryStop = Boolean.getBoolean("civitas.multiCarryStop");
+    private final String world = "MultiAi-" + (resume == null ? run : resume);
+    private final StringBuilder trace = new StringBuilder();
+    private final Set<String> builderIds = new LinkedHashSet<>();
+    private final List<NewTownLogistics.Event> events = new ArrayList<>();
+    private final Map<String, Set<String>> placeActors = new LinkedHashMap<>();
+
+    private boolean started;
+    private volatile boolean finished;
+    private long deadline;
+    private int ticks;
+    private int seenEvents;
+    private long lastProgressTick;
+    private String lastSignature = "";
+    private int completeTick = -1;
+    private int resumeCompleteTick = -1;
+    private boolean initialSupplied;
+    private boolean finalSupplied;
+    private boolean resumeSupplied;
+    private boolean carryMarkerSaved;
+
+    private Town town;
+    private BuildingInstance siteA;
+    private BuildingInstance siteB;
+    private BuildingInstance warehouse;
+    private BlockPos siteAChest;
+    private BlockPos siteBChest;
+    private BlockPos targetA1;
+    private BlockPos targetA2;
+    private BlockPos targetB1;
+    private BlockPos targetB2;
+    private int firstIndexA = -1;
+    private int secondIndexA = -1;
+    private int firstIndexB = -1;
+    private int secondIndexB = -1;
+    private String targetItem = "";
+    private Item targetItemObj;
+    private String haulerId = "";
+    private long externalSupplied;
+    private String markerMode = "";
+    private long containerCacheTick = -1L;
+    private List<Container> warehouseCache = List.of();
+
+    public MultiSiteLogisticsSmoke() {
+        if (run == null || !"multi-site".equals(scenario)) {
+            return;
+        }
+        if (!UUID.fromString(run).toString().equals(run)) {
+            return;
+        }
+        NeoForge.EVENT_BUS.addListener(this::client);
+        NeoForge.EVENT_BUS.addListener(this::server);
+        deadline = System.nanoTime() + 360_000_000_000L;
+    }
+
+    private void client(ClientTickEvent.Post event) {
+        Minecraft mc = Minecraft.getInstance();
+        mc.options.pauseOnLostFocus = false;
+        if (mc.screen instanceof net.minecraft.client.gui.screens.PauseScreen) {
+            mc.setScreen(null);
+        }
+        if (finished || System.nanoTime() > deadline) {
+            mc.stop();
+            return;
+        }
+        if (mc.getOverlay() != null) {
+            return;
+        }
+        if (!started && mc.screen instanceof TitleScreen title) {
+            started = true;
+            var settings = new LevelSettings(world, GameType.CREATIVE, false, Difficulty.PEACEFUL,
+                    true, new GameRules(), WorldDataConfiguration.DEFAULT);
+            mc.createWorldOpenFlows().createFreshLevel(world, settings,
+                    new WorldOptions(42L, false, false), access ->
+                            access.registryOrThrow(Registries.WORLD_PRESET).getOrThrow(WorldPresets.FLAT)
+                                    .createWorldDimensions(), title);
+        }
+    }
+
+    private void server(ServerTickEvent.Post event) {
+        MinecraftServer server = event.getServer();
+        if (finished || !world.equals(server.getWorldData().getLevelName())
+                || server.getPlayerList().getPlayers().isEmpty()) {
+            return;
+        }
+        ServerLevel level = server.overworld();
+        ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+        try {
+            ticks++;
+            if (resume != null) {
+                if (ticks == 1) {
+                    restoreFromMarker(level);
+                    verifyResumeStart(level);
+                    server.tickRateManager().setTickRate(TICK_RATE);
+                    lastProgressTick = ticks;
+                    lastSignature = stateSignature(level);
+                    return;
+                }
+                monitorResume(level, server);
+                return;
+            }
+            if (ticks < 20) {
+                return;
+            }
+            if (ticks == 20) {
+                setup(level, server, player);
+                return;
+            }
+            monitorFresh(level, server);
+        } catch (Throwable failure) {
+            Civitas.LOGGER.error("Multi-site fixture failed", failure);
+            finish("FAIL " + failure);
+        }
+    }
+
+    private void setup(ServerLevel level, MinecraftServer server, ServerPlayer player) {
+        BlockPos center = foundingCenter(level, player.blockPosition());
+        check(center != null, "no flat founding center");
+        Direction facing = player.getDirection();
+        BlockPos click = center.relative(facing.getOpposite(), 8);
+        player.teleportTo(click.getX() + 0.5D,
+                TownStructures.terrainTop(level, click.getX(), click.getZ()) + 1.0D,
+                click.getZ() + 0.5D);
+        check(TownManager.foundTown(player, player.blockPosition(), "MultiSiteSmoke", "medieval_oak"),
+                "could not found isolated town");
+        town = TownSavedData.get(server).findTownOfPlayer(player.getUUID());
+        check(town != null, "founded town missing");
+        BuildingInstance hall = town.buildingList().stream()
+                .filter(b -> b.typeId != null && BuildingType.isKind(b.typeId, "town_hall"))
+                .findFirst().orElse(null);
+        check(hall != null, "founded hall site missing");
+        SitePlots.removeSiteFence(level, hall);
+        town.buildings.clear();
+        town.proposals.clear();
+        town.stock.clear();
+        town.stockMigrated = true;
+
+        BuildingType warehouseType = CivitasData.resolveBuilding(town, "warehouse");
+        check(warehouseType != null, "warehouse blueprint missing");
+        int[] wsize = warehouseType.rotateSize(0);
+        int wx = town.center.getX() - wsize[0] / 2;
+        int wz = town.center.getZ() + 24;
+        int wy = TownStructures.medianTerrain(level, wx, wz, wx + wsize[0] - 1, wz + wsize[1] - 1);
+        warehouse = new BuildingInstance(UUID.randomUUID(), warehouseType.id(), wx, wy, wz, 0,
+                BuildingStatus.COMPLETE);
+        warehouse.level = 1;
+        warehouse.totalSteps = warehouseType.buildSteps(1).size();
+        warehouse.placedSteps = warehouse.totalSteps;
+        warehouse.createdTick = level.getGameTime();
+        warehouse.landPaid = true;
+        town.buildings.put(warehouse.id, warehouse);
+        TownStructures.placeInstant(level, warehouse);
+        check(warehouse.status == BuildingStatus.COMPLETE, "warehouse fixture did not complete");
+        check(!TownStorage.warehouseContainers(level, town).isEmpty(), "real shared warehouse has no containers");
+
+        BuildingType houseType = CivitasData.resolveBuilding(town, "house");
+        check(houseType != null, "house blueprint missing");
+        List<BuildingType.BuildStep> houseSteps = houseType.buildSteps(1);
+        int[] pair = chooseTargetPair(houseType, houseSteps);
+        check(pair != null && pair[1] == pair[0] + 1, "house target pair is not consecutive");
+        int az = Math.floorDiv(town.center.getZ() - 20, 16) * 16 + 3;
+        int ax = Math.floorDiv(town.center.getX() - 32, 16) * 16 + 3;
+        int bx = Math.floorDiv(town.center.getX() + 20, 16) * 16 + 3;
+        int bz = az;
+        siteA = createActiveSite(level, houseType, houseSteps, pair, ax, az, level.getGameTime() + 1);
+        siteB = createActiveSite(level, houseType, houseSteps, pair, bx, bz, level.getGameTime() + 2);
+        siteAChest = placeSiteChest(level, siteA);
+        siteBChest = placeSiteChest(level, siteB);
+        firstIndexA = firstIndexB = pair[0];
+        secondIndexA = secondIndexB = pair[1];
+        targetA1 = targetAt(siteA, houseSteps, firstIndexA).pos().immutable();
+        targetA2 = targetAt(siteA, houseSteps, secondIndexA).pos().immutable();
+        targetB1 = targetAt(siteB, houseSteps, firstIndexB).pos().immutable();
+        targetB2 = targetAt(siteB, houseSteps, secondIndexB).pos().immutable();
+        targetItem = targetAt(siteA, houseSteps, firstIndexA).itemId();
+        targetItemObj = itemOrNull(targetItem);
+        check(targetItemObj != null && targetItemObj != net.minecraft.world.item.Items.AIR,
+                "invalid target item: " + targetItem);
+        check(targetItem.equals(targetAt(siteA, houseSteps, secondIndexA).itemId())
+                        && targetItem.equals(targetAt(siteB, houseSteps, firstIndexB).itemId())
+                        && targetItem.equals(targetAt(siteB, houseSteps, secondIndexB).itemId()),
+                "two active site pairs do not share the same material");
+        check(level.getBlockState(targetA1).isAir() && level.getBlockState(targetA2).isAir()
+                        && level.getBlockState(targetB1).isAir() && level.getBlockState(targetB2).isAir(),
+                "active target cells were not left for NEW builders");
+        check(missingBlueprintSteps(level, siteA) == 2 && missingBlueprintSteps(level, siteB) == 2,
+                "fixture must leave exactly two active steps per site");
+        check(TownStorage.countSite(level, siteA, targetItem) == 0
+                        && TownStorage.countSite(level, siteB, targetItem) == 0,
+                "site chests started with target material");
+        check(warehouseTargetCount(level) == 0 && citizenTargetTotal(level) == 0,
+                "target material leaked before player supply");
+
+        List<CitizenEntity> people = citizens(level);
+        check(people.size() == 3, "expected 2 builders + 1 hauler, got " + people.size());
+        for (CitizenEntity citizen : people) {
+            String job = citizen.jobId() == null ? "" : citizen.jobId();
+            if (job.contains("builder")) {
+                builderIds.add(citizen.getStringUUID());
+            } else if (job.contains("hauler")) {
+                check(haulerId.isBlank(), "multiple dedicated haulers in fixture");
+                haulerId = citizen.getStringUUID();
+            }
+            check(citizen.countItem(targetItem) == 0, "citizen spawned with target material: " + citizen.citizenName());
+        }
+        check(builderIds.size() == 2 && !haulerId.isBlank(), "missing two builders or one hauler");
+        CivitasAiSavedData ai = CivitasAiSavedData.getIfPresent(server);
+        check(ai != null && ai.defaultMode() == ControlMode.NEW && ai.townMode(town.id) == ControlMode.NEW,
+                "isolated world did not use default NEW");
+        check(CivitasAiRuntime.get(level).drivesThisLevel(), "NEW runtime not driving isolated world");
+        for (CitizenEntity citizen : people) {
+            check(!citizen.civitasLegacyGoalScheduled(), "legacy goal scheduled for " + citizen.citizenName());
+        }
+        note("MULTISITE setup world=" + world + " town=" + town.name + " townId=" + town.id
+                + " siteA=" + siteA.id + " siteB=" + siteB.id + " warehouse=" + warehouse.id
+                + " warehouseContainers=" + TownStorage.warehouseContainers(level, town).size()
+                + " totalStepsA=" + siteA.totalSteps + " totalStepsB=" + siteB.totalSteps
+                + " firstIndex=" + firstIndexA + " secondIndex=" + secondIndexA
+                + " targetItem=" + targetItem
+                + " targetA=" + shortPos(targetA1) + "/" + shortPos(targetA2)
+                + " targetB=" + shortPos(targetB1) + "/" + shortPos(targetB2)
+                + " chestA=" + shortPos(siteAChest) + " chestB=" + shortPos(siteBChest)
+                + " builders=" + builderNames(level) + " hauler=" + citizenLabel(level, haulerId)
+                + " externalSupplied=0 mode=" + (carryStop ? "carry-stop" : midStop ? "mid-stop" : "complete"));
+        server.tickRateManager().setTickRate(TICK_RATE);
+        lastProgressTick = ticks;
+        lastSignature = stateSignature(level);
+    }
+
+    private BuildingInstance createActiveSite(ServerLevel level, BuildingType type,
+                                              List<BuildingType.BuildStep> steps, int[] pair,
+                                              int originX, int originZ, long createdTick) {
+        int[] size = type.rotateSize(0);
+        int originY = TownStructures.medianTerrain(level, originX, originZ,
+                originX + size[0] - 1, originZ + size[1] - 1);
+        BuildingInstance site = new BuildingInstance(UUID.randomUUID(), type.id(), originX, originY, originZ,
+                0, BuildingStatus.CONSTRUCTION);
+        site.level = 1;
+        site.placedSteps = pair[0];
+        site.totalSteps = steps.size();
+        site.createdTick = createdTick;
+        site.landPaid = true;
+        site.blueprintVersion = type.blueprintVersion();
+        town.buildings.put(site.id, site);
+        for (int i = 0; i < steps.size(); i++) {
+            if (i == pair[0] || i == pair[1]) {
+                continue;
+            }
+            TownStructures.BuildTarget target = TownStructures.targetFor(site, steps.get(i));
+            if (target != null) {
+                TownStructures.applyPlacedTarget(level, target);
+            }
+        }
+        for (int i = 0; i < steps.size(); i++) {
+            if (i == pair[0] || i == pair[1]) {
+                continue;
+            }
+            TownStructures.BuildTarget target = TownStructures.targetFor(site, steps.get(i));
+            if (target != null && (target.doorLower()
+                    || (target.state().getBlock() instanceof BedBlock
+                    && target.state().getValue(BedBlock.PART) == BedPart.FOOT))) {
+                TownStructures.applyPlacedTarget(level, target);
+            }
+        }
+        return site;
+    }
+
+    private static int[] chooseTargetPair(BuildingType type, List<BuildingType.BuildStep> steps) {
+        int preferredZ = Math.max(0, type.sizeZ() - 2);
+        for (int pass = 0; pass < 2; pass++) {
+            for (int i = 0; i + 1 < steps.size(); i++) {
+                BuildingType.BuildStep a = steps.get(i);
+                BuildingType.BuildStep b = steps.get(i + 1);
+                if (a.y() != 1 || b.y() != 1 || a.door() || b.door()) {
+                    continue;
+                }
+                if (a.requiredItem() == null || a.requiredItem().isBlank()
+                        || !a.requiredItem().equals(b.requiredItem())) {
+                    continue;
+                }
+                if (a.x() == b.x() && a.z() == b.z()) {
+                    continue;
+                }
+                if (a.state().getBlock() instanceof BedBlock || b.state().getBlock() instanceof BedBlock) {
+                    continue;
+                }
+                if (pass == 0 && (a.z() != preferredZ || b.z() != preferredZ)) {
+                    continue;
+                }
+                return new int[]{i, i + 1};
+            }
+        }
+        return null;
+    }
+
+    private BlockPos placeSiteChest(ServerLevel level, BuildingInstance site) {
+        Direction out = TownStructures.doorFacing(site.facing);
+        Direction side = out.getClockWise();
+        BlockPos base = SitePlots.outsideEntrance(site);
+        List<BlockPos> candidates = new ArrayList<>();
+        candidates.add(base.relative(side));
+        candidates.add(base.relative(side.getOpposite()));
+        candidates.add(base.relative(out).relative(side));
+        candidates.add(base.relative(out).relative(side.getOpposite()));
+        candidates.add(base.relative(out));
+        candidates.add(base.relative(side, 2));
+        candidates.add(base.relative(side.getOpposite(), 2));
+        BlockPos chosen = null;
+        for (BlockPos candidate : candidates) {
+            if (!level.hasChunkAt(candidate) || site.contains(candidate) || site.contains(candidate.below())) {
+                continue;
+            }
+            int ground = TownStructures.terrainTop(level, candidate.getX(), candidate.getZ());
+            BlockPos at = new BlockPos(candidate.getX(), ground + 1, candidate.getZ());
+            if (!level.isLoaded(at) || site.contains(at) || site.contains(at.below())) {
+                continue;
+            }
+            BlockState floor = level.getBlockState(at.below());
+            BlockState state = level.getBlockState(at);
+            if (floor.getFluidState().isEmpty() && !floor.isAir() && (state.isAir() || state.canBeReplaced())) {
+                chosen = at;
+                break;
+            }
+        }
+        check(chosen != null, "no site chest position for " + site.id);
+        SitePlots.placeChestBlock(level, chosen, out);
+        SitePlots.rememberChest(site, chosen);
+        TownStorage.containerAt(level, chosen).setChanged();
+        TownSavedData.get(level.getServer()).setDirty();
+        return chosen.immutable();
+    }
+
+    private void monitorFresh(ServerLevel level, MinecraftServer server) {
+        pollEvents(level);
+        updateProgress(level);
+        if (!initialSupplied) {
+            if (hasRequest(siteA) && hasRequest(siteB)) {
+                initialSupplied = true;
+                supplyWarehouse(level, midStop || carryStop ? 2 : 3, "both-site request");
+            }
+            checkStall(level, "waiting-initial-request");
+            return;
+        }
+        if (carryStop) {
+            if (!carryMarkerSaved && !pickupEvents().isEmpty() && citizenTargetCount(level, haulerId) > 0) {
+                check(externalSupplied == 2, "carry stop external supply mismatch: " + externalSupplied);
+                check(warehouseTargetCount(level) == 1, "carry stop warehouse should retain one item");
+                check(citizenTargetCount(level, haulerId) == 1, "carry stop hauler should carry one item");
+                check(siteAChestCount(level) == 0 && siteBChestCount(level) == 0,
+                        "carry stop site chests should still be empty");
+                check(siteA.placedSteps == firstIndexA && siteB.placedSteps == firstIndexB,
+                        "carry stop must happen before any active placement");
+                checkConserved(level, 2, 0, 1, 1, 0);
+                carryMarkerSaved = true;
+                saveMarker(level, "carry");
+                note("MULTISITE carry-stop saved mode=carry warehouse=1 hauler=1 placed=0/4");
+                freezeAndFinish(server, "PASS CARRYSTOP tick=" + ticks + " restart fixture ready " + run);
+            }
+            checkStall(level, "waiting-carry-pickup");
+            return;
+        }
+        if (midStop) {
+            if (siteA.status == BuildingStatus.CONSTRUCTION && siteB.status == BuildingStatus.CONSTRUCTION
+                    && siteA.placedSteps == firstIndexA + 1 && siteB.placedSteps == firstIndexB + 1
+                    && warehouseTargetCount(level) == 0 && haulerTargetCount(level) == 0
+                    && siteAChestCount(level) == 0 && siteBChestCount(level) == 0) {
+                checkConserved(level, 2, 2, 0, 0, 0);
+                saveMarker(level, "mid");
+                note("MULTISITE mid-stop saved mode=mid placed=2/4 warehouse=0 hauler=0");
+                freezeAndFinish(server, "PASS MIDSTOP tick=" + ticks + " restart fixture ready " + run);
+            }
+            checkStall(level, "waiting-mid-progress");
+            return;
+        }
+        if (!finalSupplied) {
+            boolean completeA = siteA.status == BuildingStatus.COMPLETE;
+            boolean completeB = siteB.status == BuildingStatus.COMPLETE;
+            if (completeA ^ completeB) {
+                BuildingInstance partial = completeA ? siteB : siteA;
+                int partialFirst = completeA ? firstIndexB : firstIndexA;
+                if (partial.status == BuildingStatus.CONSTRUCTION
+                        && partial.placedSteps == partialFirst + 1
+                        && warehouseTargetCount(level) == 0 && haulerTargetCount(level) == 0
+                        && siteAChestCount(level) == 0 && siteBChestCount(level) == 0
+                        && citizenTargetTotal(level) == 0) {
+                    checkConserved(level, 3, 3, 0, 0, 0);
+                    finalSupplied = true;
+                    note("MULTISITE partial-stock proof oneComplete=" + (completeA ? "siteA" : "siteB")
+                            + " otherPlaced=1/2 warehouse=0 supplied=3");
+                    supplyWarehouse(level, 1, "remaining-site request");
+                }
+            }
+            checkStall(level, "waiting-partial-proof");
+            return;
+        }
+        if (siteA.status == BuildingStatus.COMPLETE && siteB.status == BuildingStatus.COMPLETE) {
+            if (completeTick < 0) {
+                completeTick = ticks;
+                note("MULTISITE both sites complete; waiting 20 ticks for duplicate settlement check");
+            } else if (ticks >= completeTick + 20) {
+                verifyFinalState(level, 4, 2, false);
+                saveMarker(level, "complete");
+                note("MULTISITE complete evidence external=4 placed=4 warehouse=0 chests=0 hauler=0 drops=0");
+                freezeAndFinish(server, "PASS COMPLETE tick=" + ticks + " restart fixture ready " + run);
+            }
+        }
+        checkStall(level, "waiting-final-completion");
+    }
+
+    private void restoreFromMarker(ServerLevel level) {
+        Properties marker = loadMarker();
+        markerMode = marker.getProperty("mode", "");
+        town = TownSavedData.get(level.getServer()).byId(UUID.fromString(marker.getProperty("town")));
+        check(town != null, "town missing after restart");
+        siteA = town.buildings.get(UUID.fromString(marker.getProperty("siteA")));
+        siteB = town.buildings.get(UUID.fromString(marker.getProperty("siteB")));
+        warehouse = town.buildings.get(UUID.fromString(marker.getProperty("warehouse")));
+        check(siteA != null && siteB != null && warehouse != null, "fixture buildings missing after restart");
+        siteAChest = BlockPos.of(Long.parseLong(marker.getProperty("chestA")));
+        siteBChest = BlockPos.of(Long.parseLong(marker.getProperty("chestB")));
+        targetA1 = BlockPos.of(Long.parseLong(marker.getProperty("targetA1")));
+        targetA2 = BlockPos.of(Long.parseLong(marker.getProperty("targetA2")));
+        targetB1 = BlockPos.of(Long.parseLong(marker.getProperty("targetB1")));
+        targetB2 = BlockPos.of(Long.parseLong(marker.getProperty("targetB2")));
+        firstIndexA = Integer.parseInt(marker.getProperty("firstIndexA"));
+        secondIndexA = Integer.parseInt(marker.getProperty("secondIndexA"));
+        firstIndexB = Integer.parseInt(marker.getProperty("firstIndexB"));
+        secondIndexB = Integer.parseInt(marker.getProperty("secondIndexB"));
+        targetItem = marker.getProperty("targetItem", "");
+        targetItemObj = itemOrNull(targetItem);
+        check(targetItemObj != null && targetItemObj != net.minecraft.world.item.Items.AIR,
+                "target item missing after restart: " + targetItem);
+        haulerId = marker.getProperty("hauler", "");
+        builderIds.clear();
+        String savedBuilders = marker.getProperty("builders", "");
+        if (!savedBuilders.isBlank()) {
+            for (String id : savedBuilders.split(",")) {
+                if (!id.isBlank()) {
+                    builderIds.add(id);
+                }
+            }
+        }
+        externalSupplied = Long.parseLong(marker.getProperty("external", "0"));
+        note("MULTISITE restart loaded marker mode=" + markerMode + " external=" + externalSupplied
+                + " siteA=" + siteA.placedSteps + "/" + siteA.totalSteps + " " + siteA.status
+                + " siteB=" + siteB.placedSteps + "/" + siteB.totalSteps + " " + siteB.status
+                + " warehouse=" + warehouseTargetCount(level)
+                + " chestA=" + siteAChestCount(level) + " chestB=" + siteBChestCount(level)
+                + " hauler=" + citizenTargetCount(level, haulerId));
+    }
+
+    private void verifyResumeStart(ServerLevel level) {
+        check(builderIds.size() == 2 && !haulerId.isBlank(), "restored actors missing");
+        check(citizens(level).size() >= 3, "restored world lost citizens");
+        CivitasAiSavedData ai = CivitasAiSavedData.getIfPresent(level.getServer());
+        check(ai != null && ai.defaultMode() == ControlMode.NEW && ai.townMode(town.id) == ControlMode.NEW,
+                "restart lost default NEW");
+        check(CivitasAiRuntime.get(level).drivesThisLevel(), "restart lost NEW runtime");
+        for (CitizenEntity citizen : citizens(level)) {
+            check(!citizen.civitasLegacyGoalScheduled(), "restart scheduled legacy goal");
+        }
+        if ("complete".equals(markerMode)) {
+            check(siteA.status == BuildingStatus.COMPLETE && siteB.status == BuildingStatus.COMPLETE,
+                    "complete restart lost status");
+            check(completions(siteA) == 1 && completions(siteB) == 1,
+                    "complete restart completion count changed");
+            checkConserved(level, 4, 4, 0, 0, 0);
+            resumeCompleteTick = ticks;
+            note("MULTISITE restart-complete verified historyA=1 historyB=1 warehouse=0 chests=0 drops=0");
+        } else if ("mid".equals(markerMode)) {
+            check(siteA.status == BuildingStatus.CONSTRUCTION && siteB.status == BuildingStatus.CONSTRUCTION,
+                    "mid restart sites are not unfinished");
+            check(siteA.placedSteps == firstIndexA + 1 && siteB.placedSteps == firstIndexB + 1,
+                    "mid restart lost one placed step per site: " + siteA.placedSteps + "," + siteB.placedSteps);
+            check(completions(siteA) == 0 && completions(siteB) == 0, "mid restart settled early");
+            check(warehouseTargetCount(level) == 0 && haulerTargetCount(level) == 0
+                            && siteAChestCount(level) == 0 && siteBChestCount(level) == 0
+                            && citizenTargetTotal(level) == 0 && targetDropCount(level) == 0,
+                    "mid restart item was duplicated or lost");
+            checkConserved(level, 2, 2, 0, 0, 0);
+            note("MULTISITE restart-mid verified placed=1+1 external=2 noSupplement");
+        } else if ("carry".equals(markerMode)) {
+            check(siteA.status == BuildingStatus.CONSTRUCTION && siteB.status == BuildingStatus.CONSTRUCTION,
+                    "carry restart sites are not unfinished");
+            check(siteA.placedSteps == firstIndexA && siteB.placedSteps == firstIndexB,
+                    "carry restart unexpectedly placed a target");
+            check(haulerTargetCount(level) == 1, "carry restart lost hauler's real carried item: "
+                    + haulerTargetCount(level));
+            check(warehouseTargetCount(level) == 1, "carry restart warehouse count changed: "
+                    + warehouseTargetCount(level));
+            check(siteAChestCount(level) == 0 && siteBChestCount(level) == 0
+                            && citizenTargetTotal(level) == 1 && targetDropCount(level) == 0,
+                    "carry restart item not conserved in hauler inventory");
+            checkConserved(level, 2, 0, 1, 1, 0);
+            note("MULTISITE restart-carry verified warehouse=1 hauler=1 placed=0 conserved");
+        } else {
+            throw new AssertionError("unknown restart marker mode: " + markerMode);
+        }
+    }
+
+    private void monitorResume(ServerLevel level, MinecraftServer server) {
+        pollEvents(level);
+        updateProgress(level);
+        if ("complete".equals(markerMode)) {
+            if (ticks < resumeCompleteTick + 40) {
+                return;
+            }
+            verifyFinalState(level, 4, 0, false);
+            note("MULTISITE restart duplicate check PASS after 40 ticks historyA=" + completions(siteA)
+                    + " historyB=" + completions(siteB));
+            freezeAndFinish(server, "PASS RESTART-COMPLETE tick=" + ticks);
+            return;
+        }
+        if ("mid".equals(markerMode)) {
+            if (!resumeSupplied) {
+                if (siteA.placedSteps == firstIndexA + 1 && siteB.placedSteps == firstIndexB + 1
+                        && hasRequest(siteA) && hasRequest(siteB)) {
+                    resumeSupplied = true;
+                    supplyWarehouse(level, 2, "restart both-site second request");
+                }
+                checkStall(level, "restart-mid-waiting-request");
+                return;
+            }
+            if (siteA.status == BuildingStatus.COMPLETE && siteB.status == BuildingStatus.COMPLETE) {
+                if (completeTick < 0) {
+                    completeTick = ticks;
+                    note("MULTISITE restart-mid both complete; stability window started");
+                } else if (ticks >= completeTick + 20) {
+                    verifyFinalState(level, 4, 1, false);
+                    freezeAndFinish(server, "PASS RESTART-MID tick=" + ticks + " historyA=1 historyB=1");
+                }
+            }
+            checkStall(level, "restart-mid-waiting-complete");
+            return;
+        }
+        if ("carry".equals(markerMode)) {
+            if (!resumeSupplied) {
+                if (siteA.placedSteps == firstIndexA + 1 && siteB.placedSteps == firstIndexB + 1
+                        && warehouseTargetCount(level) == 0 && haulerTargetCount(level) == 0
+                        && hasRequest(siteA) && hasRequest(siteB)) {
+                    resumeSupplied = true;
+                    supplyWarehouse(level, 2, "restart after carried delivery");
+                }
+                checkStall(level, "restart-carry-waiting-recovery");
+                return;
+            }
+            if (siteA.status == BuildingStatus.COMPLETE && siteB.status == BuildingStatus.COMPLETE) {
+                if (completeTick < 0) {
+                    completeTick = ticks;
+                    note("MULTISITE restart-carry both complete; stability window started");
+                } else if (ticks >= completeTick + 20) {
+                    verifyFinalState(level, 4, 2, true);
+                    freezeAndFinish(server, "PASS RESTART-CARRY tick=" + ticks + " historyA=1 historyB=1");
+                }
+            }
+            checkStall(level, "restart-carry-waiting-complete");
+        }
+    }
+
+    private void pollEvents(ServerLevel level) {
+        List<NewTownLogistics.Event> all = NewTownLive.logisticsEvents(level, town.id);
+        while (seenEvents < all.size()) {
+            NewTownLogistics.Event event = all.get(seenEvents++);
+            events.add(event);
+            note("MULTISITE EVENT tick=" + event.tick() + " action=" + event.action()
+                    + " site=" + siteLabel(event.siteId()) + " actor=" + citizenLabel(level, event.actorId())
+                    + " item=" + event.itemId() + " count=" + event.count()
+                    + " pos=" + shortPos(event.x(), event.y(), event.z())
+                    + " detail=" + event.detail() + " | " + stateSummary(level));
+        }
+    }
+
+    private List<Container> warehouseContainers(ServerLevel level) {
+        if (containerCacheTick != ticks) {
+            containerCacheTick = ticks;
+            warehouseCache = List.copyOf(TownStorage.warehouseContainers(level, town));
+        }
+        return warehouseCache;
+    }
+
+    private void supplyWarehouse(ServerLevel level, int count, String reason) {
+        List<Container> containers = warehouseContainers(level);
+        Container chosen = null;
+        BlockPos chosenPos = null;
+        List<Container> ordered = new ArrayList<>(containers);
+        ordered.sort(Comparator.comparingInt((Container c) -> c instanceof BlockEntity be
+                ? -be.getBlockPos().getZ() : Integer.MAX_VALUE));
+        for (Container container : ordered) {
+            if (!(container instanceof BlockEntity be)) {
+                continue;
+            }
+            BlockPos pos = be.getBlockPos();
+            for (Direction dir : Direction.Plane.HORIZONTAL) {
+                if (com.civitas.ai.mc.nav.McNavPassage.canStand(level, pos.relative(dir))) {
+                    chosen = container;
+                    chosenPos = pos.immutable();
+                    break;
+                }
+            }
+            if (chosen != null) {
+                break;
+            }
+        }
+        check(chosen != null, "no accessible real warehouse container for player supply");
+        int leftover = TownStorage.insert(List.of(chosen), new ItemStack(targetItemObj, count));
+        check(leftover == 0, "real warehouse rejected player supply: leftover=" + leftover);
+        externalSupplied += count;
+        note("MULTISITE PLAYER-SUPPLY reason=" + reason + " item=" + targetItem
+                + " count=" + count + " total=" + externalSupplied
+                + " warehouse=" + warehouseTargetCount(level) + " containers=" + containers.size()
+                + " container=" + shortPos(chosenPos));
+    }
+
+    private boolean hasRequest(BuildingInstance site) {
+        String id = site.id.toString();
+        return events.stream().anyMatch(e -> "requested".equals(e.action())
+                && id.equals(e.siteId()) && targetItem.equals(e.itemId()));
+    }
+
+    private List<NewTownLogistics.Event> pickupEvents() {
+        return events.stream().filter(e -> "picked-up".equals(e.action())).toList();
+    }
+
+    private void checkStall(ServerLevel level, String stage) {
+        if (ticks - lastProgressTick > STALL_TICKS) {
+            finish("FAIL STALL stage=" + stage + " ticks=" + ticks + " state=" + stateSummary(level));
+        }
+    }
+
+    private void updateProgress(ServerLevel level) {
+        if (ticks % 5 != 0) {
+            return;
+        }
+        String signature = stateSignature(level);
+        if (!signature.equals(lastSignature)) {
+            lastSignature = signature;
+            lastProgressTick = ticks;
+        }
+    }
+
+    private String stateSignature(ServerLevel level) {
+        if (town == null || siteA == null || siteB == null) {
+            return "";
+        }
+        return siteA.status + ":" + siteA.placedSteps + ":" + completions(siteA)
+                + "|" + siteB.status + ":" + siteB.placedSteps + ":" + completions(siteB)
+                + "|w" + warehouseTargetCount(level) + "|ca" + siteAChestCount(level)
+                + "|cb" + siteBChestCount(level) + "|h" + haulerTargetCount(level)
+                + "|c" + citizenTargetTotal(level);
+    }
+
+    private String stateSummary(ServerLevel level) {
+        CitizenEntity haulerCitizen = findCitizen(level, haulerId);
+        String haulerState = haulerCitizen == null ? "missing"
+                : shortPos(haulerCitizen.blockPosition()) + "/" + haulerCitizen.activity()
+                + "/navDone=" + haulerCitizen.getNavigation().isDone();
+        return "placedA=" + siteA.placedSteps + "/" + siteA.totalSteps
+                + " statusA=" + siteA.status + " historyA=" + completions(siteA)
+                + " placedB=" + siteB.placedSteps + "/" + siteB.totalSteps
+                + " statusB=" + siteB.status + " historyB=" + completions(siteB)
+                + " warehouse=" + warehouseTargetCount(level)
+                + " chestA=" + siteAChestCount(level) + " chestB=" + siteBChestCount(level)
+                + " hauler=" + haulerTargetCount(level) + " haulerState=" + haulerState
+                + " citizens=" + citizenTargetTotal(level) + " drops=" + targetDropCount(level)
+                + " inventories=" + inventorySummary(level);
+    }
+
+    private void verifyFinalState(ServerLevel level, long expectedExternal, int minPlacesPerSite,
+                                  boolean requireRecovered) {
+        check(siteA.status == BuildingStatus.COMPLETE && siteB.status == BuildingStatus.COMPLETE,
+                "both sites are not complete");
+        check(siteA.placedSteps == siteA.totalSteps && siteB.placedSteps == siteB.totalSteps,
+                "completion numerator mismatch");
+        check(siteA.buildTasks.isEmpty() && siteB.buildTasks.isEmpty(), "legacy buildTasks appeared");
+        check(completions(siteA) == 1 && completions(siteB) == 1,
+                "completion history mismatch: A=" + completions(siteA) + " B=" + completions(siteB));
+        check(activePlaced(level) == TOTAL_ACTIVE_STEPS,
+                "active target blocks remain missing after completion: " + activePlaced(level) + "/4");
+        checkConserved(level, expectedExternal, 4, 0, 0, 0);
+        if (minPlacesPerSite > 0) {
+            verifyEventEvidence(level, minPlacesPerSite, requireRecovered);
+        }
+        note("MULTISITE verified final state " + stateSummary(level) + " external=" + externalSupplied);
+    }
+
+    private void checkConserved(ServerLevel level, long expectedExternal, int expectedPlaced,
+                                int expectedWarehouse, int expectedCarried, int expectedDrops) {
+        int placed = activePlaced(level);
+        int warehouse = warehouseTargetCount(level);
+        int chestA = siteAChestCount(level);
+        int chestB = siteBChestCount(level);
+        int carried = citizenTargetTotal(level);
+        int drops = targetDropCount(level);
+        long accounted = placed + warehouse + chestA + chestB + carried + drops;
+        check(placed == expectedPlaced, "active placed mismatch: expected=" + expectedPlaced + " actual=" + placed
+                + " A=" + missingSteps(level, siteA) + " B=" + missingSteps(level, siteB));
+        check(warehouse == expectedWarehouse, "warehouse count mismatch: " + warehouse);
+        check(carried == expectedCarried, "citizen/carry count mismatch: " + carried);
+        check(drops == expectedDrops, "loose target drops mismatch: " + drops);
+        check(accounted == expectedExternal && externalSupplied == expectedExternal,
+                "target-item conservation failed: supplied=" + externalSupplied + " accounted=" + accounted
+                        + " placed=" + placed + " warehouse=" + warehouse + " chestA=" + chestA
+                        + " chestB=" + chestB + " carried=" + carried + " drops=" + drops);
+    }
+
+    private void verifyEventEvidence(ServerLevel level, int minPlacesPerSite, boolean requireRecovered) {
+        Set<Long> warehousePositions = new HashSet<>();
+        for (Container container : warehouseContainers(level)) {
+            if (container instanceof BlockEntity blockEntity) {
+                warehousePositions.add(blockEntity.getBlockPos().asLong());
+            }
+        }
+        check(!warehousePositions.isEmpty(), "warehouse positions missing from evidence");
+        String idA = siteA.id.toString();
+        String idB = siteB.id.toString();
+        int pickups = 0;
+        int deliveredA = 0;
+        int deliveredB = 0;
+        int fetchedA = 0;
+        int fetchedB = 0;
+        int placedA = 0;
+        int placedB = 0;
+        boolean recovered = false;
+        placeActors.clear();
+        for (NewTownLogistics.Event event : events) {
+            long pos = new BlockPos(event.x(), event.y(), event.z()).asLong();
+            switch (event.action()) {
+                case "requested" -> check((idA.equals(event.siteId()) || idB.equals(event.siteId()))
+                        && targetItem.equals(event.itemId()), "requested event has wrong site/item: " + event);
+                case "picked-up" -> {
+                    pickups++;
+                    check(haulerId.equals(event.actorId()), "non-hauler picked up material: " + event);
+                    check(warehousePositions.contains(pos),
+                            "pickup was not from a real warehouse container: " + event);
+                }
+                case "delivered" -> {
+                    if (idA.equals(event.siteId())) {
+                        deliveredA++;
+                        check(siteAChest.asLong() == pos, "site A delivery reached wrong chest: " + event);
+                    } else if (idB.equals(event.siteId())) {
+                        deliveredB++;
+                        check(siteBChest.asLong() == pos, "site B delivery reached wrong chest: " + event);
+                    } else {
+                        throw new AssertionError("delivery named unknown site: " + event);
+                    }
+                    check(haulerId.equals(event.actorId()), "non-hauler delivered material: " + event);
+                }
+                case "fetched" -> {
+                    if (idA.equals(event.siteId())) {
+                        fetchedA++;
+                        check(siteAChest.asLong() == pos, "site A builder fetched from wrong chest: " + event);
+                    } else if (idB.equals(event.siteId())) {
+                        fetchedB++;
+                        check(siteBChest.asLong() == pos, "site B builder fetched from wrong chest: " + event);
+                    }
+                }
+                case "placed" -> {
+                    if (idA.equals(event.siteId())) {
+                        placedA++;
+                        check(pos == targetA1.asLong() || pos == targetA2.asLong(),
+                                "site A placed outside its active targets: " + event);
+                    } else if (idB.equals(event.siteId())) {
+                        placedB++;
+                        check(pos == targetB1.asLong() || pos == targetB2.asLong(),
+                                "site B placed outside its active targets: " + event);
+                    }
+                    check(builderIds.contains(event.actorId()), "non-builder placed a target: " + event);
+                    placeActors.computeIfAbsent(event.siteId(), ignored -> new LinkedHashSet<>())
+                            .add(event.actorId());
+                }
+                case "carry-recovered" -> {
+                    recovered = true;
+                    check(haulerId.equals(event.actorId()), "non-hauler recovered route");
+                }
+                default -> {
+                }
+            }
+        }
+        check(pickups >= (requireRecovered ? 1 : minPlacesPerSite),
+                "not enough real warehouse pickups: " + pickups);
+        check(deliveredA >= minPlacesPerSite && deliveredB >= minPlacesPerSite,
+                "deliveries missing: A=" + deliveredA + " B=" + deliveredB);
+        check(fetchedA >= minPlacesPerSite && fetchedB >= minPlacesPerSite,
+                "site fetches missing: A=" + fetchedA + " B=" + fetchedB);
+        check(placedA >= minPlacesPerSite && placedB >= minPlacesPerSite,
+                "placements missing: A=" + placedA + " B=" + placedB);
+        Set<String> actorsA = placeActors.getOrDefault(idA, Set.of());
+        Set<String> actorsB = placeActors.getOrDefault(idB, Set.of());
+        check(actorsA.size() == 1 && actorsB.size() == 1,
+                "each site should be built by one stable real builder: A=" + actorsA + " B=" + actorsB);
+        check(!actorsA.equals(actorsB), "both sites were not built by distinct builders");
+        if (requireRecovered) {
+            check(recovered, "carried-mid-delivery restart did not recover a route from real inventory");
+        }
+        note("MULTISITE evidence pickups=" + pickups + " delivered=" + deliveredA + "/" + deliveredB
+                + " fetched=" + fetchedA + "/" + fetchedB + " placed=" + placedA + "/" + placedB
+                + " actorsA=" + citizenLabel(level, actorsA.iterator().next())
+                + " actorsB=" + citizenLabel(level, actorsB.iterator().next())
+                + " recovered=" + recovered);
+    }
+
+    private int missingBlueprintSteps(ServerLevel level, BuildingInstance site) {
+        if (site == null || site.type() == null) {
+            return Integer.MAX_VALUE;
+        }
+        int missing = 0;
+        for (BuildingType.BuildStep step : site.type().buildSteps(site.level)) {
+            TownStructures.BuildTarget target = TownStructures.targetFor(site, step);
+            if (target != null && !TownStructures.equivalent(level.getBlockState(target.pos()), target.state())) {
+                missing++;
+            }
+        }
+        return missing;
+    }
+
+    private int activePlaced(ServerLevel level) {
+        return (targetBuilt(level, siteA, firstIndexA) ? 1 : 0)
+                + (targetBuilt(level, siteA, secondIndexA) ? 1 : 0)
+                + (targetBuilt(level, siteB, firstIndexB) ? 1 : 0)
+                + (targetBuilt(level, siteB, secondIndexB) ? 1 : 0);
+    }
+
+    private boolean targetBuilt(ServerLevel level, BuildingInstance site, int stepIndex) {
+        if (site == null || site.type() == null) {
+            return false;
+        }
+        List<BuildingType.BuildStep> steps = site.type().buildSteps(site.level);
+        if (stepIndex < 0 || stepIndex >= steps.size()) {
+            return false;
+        }
+        TownStructures.BuildTarget target = TownStructures.targetFor(site, steps.get(stepIndex));
+        return target != null && TownStructures.equivalent(level.getBlockState(target.pos()), target.state());
+    }
+
+    private List<String> missingSteps(ServerLevel level, BuildingInstance site) {
+        List<String> out = new ArrayList<>();
+        if (site == null || site.type() == null) {
+            return out;
+        }
+        List<BuildingType.BuildStep> steps = site.type().buildSteps(site.level);
+        for (int i = 0; i < steps.size(); i++) {
+            TownStructures.BuildTarget target = TownStructures.targetFor(site, steps.get(i));
+            if (target != null && !TownStructures.equivalent(level.getBlockState(target.pos()), target.state())) {
+                if (out.size() < 6) {
+                    out.add(i + ":" + target.itemId() + "@" + shortPos(target.pos())
+                            + "=" + BuiltInRegistries.BLOCK.getKey(level.getBlockState(target.pos()).getBlock()));
+                }
+            }
+        }
+        return out;
+    }
+
+    private int completions(BuildingInstance site) {
+        return site == null ? 0 : (int) site.history.stream().filter(h -> "completed".equals(h.event)).count();
+    }
+
+    private int warehouseTargetCount(ServerLevel level) {
+        return TownStorage.count(warehouseContainers(level), targetItem);
+    }
+
+    private int siteAChestCount(ServerLevel level) {
+        return TownStorage.countSite(level, siteA, targetItem);
+    }
+
+    private int siteBChestCount(ServerLevel level) {
+        return TownStorage.countSite(level, siteB, targetItem);
+    }
+
+    private int haulerTargetCount(ServerLevel level) {
+        return citizenTargetCount(level, haulerId);
+    }
+
+    private int citizenTargetCount(ServerLevel level, String id) {
+        CitizenEntity citizen = findCitizen(level, id);
+        return citizen == null ? 0 : citizen.countItem(targetItem);
+    }
+
+    private int citizenTargetTotal(ServerLevel level) {
+        int total = 0;
+        for (CitizenEntity citizen : citizens(level)) {
+            total += citizen.countItem(targetItem);
+        }
+        return total;
+    }
+
+    private int targetDropCount(ServerLevel level) {
+        if (town == null || targetItemObj == null) {
+            return 0;
+        }
+        int minX = Math.min(siteA.originX, siteB.originX) - 16;
+        int minZ = Math.min(siteA.originZ, siteB.originZ) - 16;
+        int maxX = Math.max(siteA.originX + 16, town.center.getX() + 24);
+        int maxZ = Math.max(siteA.originZ + 16, town.center.getZ() + 48);
+        int minY = level.getMinBuildHeight();
+        int maxY = Math.max(siteA.originY, warehouse.originY) + 24;
+        AABB box = new AABB(minX, minY, minZ, maxX, maxY, maxZ);
+        int total = 0;
+        for (ItemEntity drop : level.getEntitiesOfClass(ItemEntity.class, box)) {
+            if (drop.getItem().is(targetItemObj)) {
+                total += drop.getItem().getCount();
+            }
+        }
+        return total;
+    }
+
+    private List<CitizenEntity> citizens(ServerLevel level) {
+        List<CitizenEntity> out = new ArrayList<>();
+        for (CitizenEntity citizen : level.getEntities(
+                net.minecraft.world.level.entity.EntityTypeTest.forClass(CitizenEntity.class), ignored -> true)) {
+            if (citizen.townId() != null && town != null && citizen.townId().equals(town.id)) {
+                out.add(citizen);
+            }
+        }
+        out.sort(Comparator.comparing(CitizenEntity::citizenName));
+        return out;
+    }
+
+    private CitizenEntity findCitizen(ServerLevel level, String id) {
+        if (id == null || id.isBlank()) {
+            return null;
+        }
+        for (CitizenEntity citizen : citizens(level)) {
+            if (id.equals(citizen.getStringUUID())) {
+                return citizen;
+            }
+        }
+        return null;
+    }
+
+    private String builderNames(ServerLevel level) {
+        List<String> names = new ArrayList<>();
+        for (CitizenEntity citizen : citizens(level)) {
+            if (builderIds.contains(citizen.getStringUUID())) {
+                names.add(citizen.citizenName() + "/" + citizen.getStringUUID());
+            }
+        }
+        return String.join(",", names);
+    }
+
+    private String citizenLabel(ServerLevel level, String id) {
+        CitizenEntity citizen = findCitizen(level, id);
+        return citizen == null ? id : citizen.citizenName() + "/" + (citizen.jobId() == null ? "?" : citizen.jobId())
+                + "#" + id.substring(0, Math.min(8, id.length()));
+    }
+
+    private String siteLabel(String id) {
+        if (siteA != null && siteA.id.toString().equals(id)) {
+            return "A:" + id.substring(0, Math.min(8, id.length()));
+        }
+        if (siteB != null && siteB.id.toString().equals(id)) {
+            return "B:" + id.substring(0, Math.min(8, id.length()));
+        }
+        return id;
+    }
+
+    private String inventorySummary(ServerLevel level) {
+        List<String> values = new ArrayList<>();
+        for (CitizenEntity citizen : citizens(level)) {
+            List<String> items = new ArrayList<>();
+            for (int i = 0; i < citizen.inventory().getContainerSize(); i++) {
+                ItemStack stack = citizen.inventory().getItem(i);
+                if (!stack.isEmpty()) {
+                    items.add(BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath() + ":" + stack.getCount());
+                }
+            }
+            values.add(citizen.citizenName() + "[" + (citizen.jobId() == null ? "" : citizen.jobId())
+                    + "]{" + (items.isEmpty() ? "empty" : String.join(",", items)) + "}");
+        }
+        return String.join("|", values);
+    }
+
+    private static TownStructures.BuildTarget targetAt(BuildingInstance site, List<BuildingType.BuildStep> steps,
+                                                       int index) {
+        TownStructures.BuildTarget target = TownStructures.targetFor(site, steps.get(index));
+        check(target != null, "missing blueprint target " + index);
+        return target;
+    }
+
+    private static BlockPos foundingCenter(ServerLevel level, BlockPos around) {
+        BuildingType hall = CivitasData.resolveBuilding("medieval_oak", "town_hall");
+        if (hall == null) {
+            return null;
+        }
+        int[] size = hall.rotateSize(0);
+        int[] occ = TownStructures.occupiedLocal(hall, 1);
+        for (int radius = 0; radius <= 256; radius += 8) {
+            for (int dx = -radius; dx <= radius; dx += 8) {
+                for (int dz = -radius; dz <= radius; dz += 8) {
+                    if (radius > 0 && Math.max(Math.abs(dx), Math.abs(dz)) != radius) {
+                        continue;
+                    }
+                    int cx = around.getX() + dx;
+                    int cz = around.getZ() + dz;
+                    int hallX = cx - size[0] / 2;
+                    int hallZ = cz - size[1] / 2;
+                    int x0 = hallX + occ[0];
+                    int z0 = hallZ + occ[1];
+                    int x1 = hallX + occ[2];
+                    int z1 = hallZ + occ[3];
+                    if (TownStructures.terrainSpan(level, x0, z0, x1, z1) > 4
+                            || TownStructures.footprintWet(level, x0, z0, x1, z1)) {
+                        continue;
+                    }
+                    return new BlockPos(cx, TownStructures.terrainTop(level, cx, cz) + 1, cz);
+                }
+            }
+        }
+        return null;
+    }
+
+    private static Item itemOrNull(String id) {
+        ResourceLocation key = ResourceLocation.tryParse(id);
+        return key == null ? null : BuiltInRegistries.ITEM.get(key);
+    }
+
+    private static String shortPos(int x, int y, int z) {
+        return "(" + x + "," + y + "," + z + ")";
+    }
+
+    private static String shortPos(BlockPos pos) {
+        return shortPos(pos.getX(), pos.getY(), pos.getZ());
+    }
+
+    private void saveMarker(ServerLevel level, String mode) {
+        Properties marker = new Properties();
+        marker.setProperty("mode", mode);
+        marker.setProperty("town", town.id.toString());
+        marker.setProperty("siteA", siteA.id.toString());
+        marker.setProperty("siteB", siteB.id.toString());
+        marker.setProperty("warehouse", warehouse.id.toString());
+        marker.setProperty("chestA", Long.toString(siteAChest.asLong()));
+        marker.setProperty("chestB", Long.toString(siteBChest.asLong()));
+        marker.setProperty("targetA1", Long.toString(targetA1.asLong()));
+        marker.setProperty("targetA2", Long.toString(targetA2.asLong()));
+        marker.setProperty("targetB1", Long.toString(targetB1.asLong()));
+        marker.setProperty("targetB2", Long.toString(targetB2.asLong()));
+        marker.setProperty("firstIndexA", Integer.toString(firstIndexA));
+        marker.setProperty("secondIndexA", Integer.toString(secondIndexA));
+        marker.setProperty("firstIndexB", Integer.toString(firstIndexB));
+        marker.setProperty("secondIndexB", Integer.toString(secondIndexB));
+        marker.setProperty("targetItem", targetItem);
+        marker.setProperty("external", Long.toString(externalSupplied));
+        marker.setProperty("hauler", haulerId);
+        marker.setProperty("builders", String.join(",", builderIds.stream().sorted().toList()));
+        try (Writer writer = Files.newBufferedWriter(Path.of("multisite-" + run + ".txt"), StandardCharsets.UTF_8)) {
+            marker.store(writer, "stage-4 multi-site acceptance fixture");
+        } catch (Exception failure) {
+            throw new AssertionError("could not write multi-site marker", failure);
+        }
+        TownSavedData.get(level.getServer()).setDirty();
+    }
+
+    private Properties loadMarker() {
+        Properties marker = new Properties();
+        Path path = Path.of("multisite-" + resume + ".txt");
+        check(Files.isRegularFile(path), "multi-site marker missing: " + path);
+        try (Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
+            marker.load(reader);
+        } catch (Exception failure) {
+            throw new AssertionError("could not read multi-site marker", failure);
+        }
+        return marker;
+    }
+
+    private void freezeAndFinish(MinecraftServer server, String outcome) {
+        server.tickRateManager().setFrozen(true);
+        finish(outcome);
+    }
+
+    private void note(String message) {
+        trace.append(ticks).append(' ').append(message).append('\n');
+        Civitas.LOGGER.info("MULTISITE {}", message);
+    }
+
+    private void finish(String outcome) {
+        try {
+            Files.writeString(Path.of("result-" + run + ".txt"), outcome + "\n" + trace);
+        } catch (Exception failure) {
+            Civitas.LOGGER.error("Could not write multi-site fixture report", failure);
+        }
+        finished = true;
+    }
+
+    private static void check(boolean condition, String message) {
+        if (!condition) {
+            throw new AssertionError(message);
+        }
+    }
+}
