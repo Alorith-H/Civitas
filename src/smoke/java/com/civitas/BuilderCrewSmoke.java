@@ -76,6 +76,7 @@ public final class BuilderCrewSmoke {
     private final String resume = System.getProperty("civitas.resume");
     private final String scenario = System.getProperty("civitas.smokeScenario", "");
     private final boolean midStop = Boolean.getBoolean("civitas.crewMidStop");
+    private final boolean leaveTest = Boolean.getBoolean("civitas.crewLeave");
     private final String world = "CrewAi-" + (resume == null ? run : resume);
     private final StringBuilder trace = new StringBuilder();
     private final Set<BlockPos> fixtureCells = new HashSet<>();
@@ -83,6 +84,7 @@ public final class BuilderCrewSmoke {
     private final List<NewTownCrew.Event> placedEvents = new ArrayList<>();
     private final List<NewTownCrew.Event> pickupEvents = new ArrayList<>();
     private final List<NewTownCrew.Event> supplyEvents = new ArrayList<>();
+    private final List<NewTownCrew.Event> releaseEvents = new ArrayList<>();
     private boolean started;
     private volatile boolean finished;
     private long deadline;
@@ -112,6 +114,9 @@ public final class BuilderCrewSmoke {
     private boolean midStartComplete;
     private int midStartHistory = -1;
     private int midStartBuildTasks = -1;
+    private boolean leftBuilder;
+    private String leftBuilderId;
+    private int leftStep = -1;
 
     public BuilderCrewSmoke() {
         if (run == null || !"builder-crew".equals(scenario)) return;
@@ -281,6 +286,11 @@ public final class BuilderCrewSmoke {
             check(!citizen.civitasLegacyGoalScheduled(), "legacy goal scheduled for " + citizen.citizenName());
         }
         verifyFixtureIntact(level, steps);
+        if (leaveTest) {
+            int leftover = TownStorage.insert(TownStorage.siteContainers(level, site), new ItemStack(Items.OAK_PLANKS, 2));
+            check(leftover == 0, "could not pre-stock leave fallback site chest: leftover=" + leftover);
+            note("CREW LEAVE pre-stocked real site chest with 2 planks for the remaining builder");
+        }
         baselinePlanks = plankTotal(level);
         baselineScaffold = scaffoldTotal(level);
         check(baselineScaffold == 0L, "fixture baseline scaffold is not zero: " + baselineScaffold);
@@ -318,6 +328,23 @@ public final class BuilderCrewSmoke {
 
     private void monitor(ServerLevel level) {
         pollEvents(level);
+        if (leaveTest && !leftBuilder && claimEvents.size() >= 2 && site.status != BuildingStatus.COMPLETE) {
+            NewTownCrew.Event firstClaim = claimEvents.get(0);
+            NewTownCrew.Event secondClaim = claimEvents.get(1);
+            check(!firstClaim.actorId().equals(secondClaim.actorId()),
+                    "leave fixture needs two different builders with claims");
+            leftBuilder = true;
+            leftBuilderId = firstClaim.actorId();
+            leftStep = firstClaim.stepIndex();
+            CitizenEntity leaving = citizens(level).stream()
+                    .filter(citizen -> citizen.getStringUUID().equals(leftBuilderId))
+                    .findFirst().orElse(null);
+            check(leaving != null, "builder to leave missing: " + leftBuilderId);
+            leaving.discard();
+            note("CREW LEAVE removed actor=" + citizenLabel(level, leftBuilderId) + " uuid=" + leftBuilderId
+                    + " claimStep=" + leftStep + " tick=" + ticks
+                    + " people=" + inventorySummary(level));
+        }
         if (midStop && !midStopped && placedEvents.size() == 1 && site.status != BuildingStatus.COMPLETE) {
             midStopped = true;
             verifyMidStop(level);
@@ -391,9 +418,12 @@ public final class BuilderCrewSmoke {
                             + " allPeople=" + inventorySummary(level)
                             + " source=" + chestSummary(level, sourceChest) + " siteChest=" + chestSummary(level, siteChest));
                 }
-                case "released" -> note("CREW EVENT released actor=" + actor + " uuid=" + event.actorId()
-                        + " tick=" + event.tick() + " step=" + event.stepIndex()
-                        + " item=" + event.itemId() + " reason=" + event.detail());
+                case "released" -> {
+                    releaseEvents.add(event);
+                    note("CREW EVENT released actor=" + actor + " uuid=" + event.actorId()
+                            + " tick=" + event.tick() + " step=" + event.stepIndex()
+                            + " item=" + event.itemId() + " reason=" + event.detail());
+                }
                 default -> note("CREW EVENT " + event.action() + " actor=" + actor + " tick=" + event.tick()
                         + " step=" + event.stepIndex() + " item=" + event.itemId() + " count=" + event.count());
             }
@@ -407,36 +437,55 @@ public final class BuilderCrewSmoke {
         check(citizenItemTotal(level, "minecraft:oak_door") == 0L, "crew completion left oak_door in inventory");
         check(TownStructures.equivalent(level.getBlockState(firstPos), firstState), "first crew target missing");
         check(TownStructures.equivalent(level.getBlockState(secondPos), secondState), "second crew target missing");
-        check(placedEvents.size() == 2, "expected two real placement events, got " + placedEvents.size());
+        long placeDelta = -1L;
         Set<String> placedWorkers = new HashSet<>();
-        Set<BlockPos> placedPositions = new HashSet<>();
-        for (NewTownCrew.Event event : placedEvents) {
-            check(builderIds.contains(event.actorId()), "non-builder placed a block: " + event.actorId());
-            check(placedWorkers.add(event.actorId()), "same builder placed both steps");
-            placedPositions.add(new BlockPos(event.x(), event.y(), event.z()));
-        }
-        check(placedWorkers.equals(builderIds), "two different builders did not place: " + placedWorkers);
-        check(placedPositions.equals(Set.of(firstPos, secondPos)), "placed positions mismatch: " + placedPositions);
-        long firstPlaceTick = placedEvents.stream().mapToLong(NewTownCrew.Event::tick).min().orElseThrow();
-        Set<String> claimedBeforePlace = new HashSet<>();
-        for (NewTownCrew.Event event : claimEvents) {
-            if (event.tick() <= firstPlaceTick) claimedBeforePlace.add(event.actorId());
-        }
-        check(claimedBeforePlace.containsAll(builderIds),
-                "both builders must hold claims before first placement: " + claimedBeforePlace);
-        long placeDelta = Math.abs(placedEvents.get(0).tick() - placedEvents.get(1).tick());
-        check(placeDelta <= NewTownCrew.CLAIM_LEASE_TICKS,
-                "placements not in overlapping claim window: delta=" + placeDelta);
-        check(!pickupEvents.isEmpty() && !supplyEvents.isEmpty(), "supplier did not use real source chest");
-        for (NewTownCrew.Event event : pickupEvents) {
-            check(supplierId.equals(event.actorId()), "non-supplier picked from source: " + event.actorId());
-        }
-        for (NewTownCrew.Event event : supplyEvents) {
-            check(supplierId.equals(event.actorId()), "non-supplier deposited to site: " + event.actorId());
+        if (leaveTest) {
+            check(leftBuilder && leftBuilderId != null && leftStep >= 0, "leave fixture never removed a builder");
+            check(releaseEvents.stream().anyMatch(event -> event.actorId().equals(leftBuilderId)
+                            && event.stepIndex() == leftStep),
+                    "departed builder claim was not released: " + releaseEvents);
+            check(placedEvents.stream().noneMatch(event -> event.actorId().equals(leftBuilderId)),
+                    "departed builder emitted a crew placement after leaving: " + placedEvents);
+            check(citizens(level).stream().noneMatch(citizen -> citizen.getStringUUID().equals(leftBuilderId)),
+                    "departed builder still exists in the world");
+            long remainingBuilders = citizens(level).stream()
+                    .filter(citizen -> builderIds.contains(citizen.getStringUUID())).count();
+            check(remainingBuilders == 1, "leave fixture expected one remaining builder, got " + remainingBuilders);
+            check(pickupEvents.isEmpty() && supplyEvents.isEmpty(),
+                    "leave fixture unexpectedly used crew supplier events: pickups=" + pickupEvents.size()
+                            + " supplies=" + supplyEvents.size());
+        } else {
+            check(placedEvents.size() == 2, "expected two real placement events, got " + placedEvents.size());
+            Set<BlockPos> placedPositions = new HashSet<>();
+            for (NewTownCrew.Event event : placedEvents) {
+                check(builderIds.contains(event.actorId()), "non-builder placed a block: " + event.actorId());
+                check(placedWorkers.add(event.actorId()), "same builder placed both steps");
+                placedPositions.add(new BlockPos(event.x(), event.y(), event.z()));
+            }
+            check(placedWorkers.equals(builderIds), "two different builders did not place: " + placedWorkers);
+            check(placedPositions.equals(Set.of(firstPos, secondPos)), "placed positions mismatch: " + placedPositions);
+            long firstPlaceTick = placedEvents.stream().mapToLong(NewTownCrew.Event::tick).min().orElseThrow();
+            Set<String> claimedBeforePlace = new HashSet<>();
+            for (NewTownCrew.Event event : claimEvents) {
+                if (event.tick() <= firstPlaceTick) claimedBeforePlace.add(event.actorId());
+            }
+            check(claimedBeforePlace.containsAll(builderIds),
+                    "both builders must hold claims before first placement: " + claimedBeforePlace);
+            placeDelta = Math.abs(placedEvents.get(0).tick() - placedEvents.get(1).tick());
+            check(placeDelta <= NewTownCrew.CLAIM_LEASE_TICKS,
+                    "placements not in overlapping claim window: delta=" + placeDelta);
+            check(!pickupEvents.isEmpty() && !supplyEvents.isEmpty(), "supplier did not use real source chest");
+            for (NewTownCrew.Event event : pickupEvents) {
+                check(supplierId.equals(event.actorId()), "non-supplier picked from source: " + event.actorId());
+            }
+            for (NewTownCrew.Event event : supplyEvents) {
+                check(supplierId.equals(event.actorId()), "non-supplier deposited to site: " + event.actorId());
+            }
         }
         int sourceLeft = containerCount(level, sourceChest, PLANKS);
         int siteLeft = containerCount(level, siteChest, PLANKS);
-        check(sourceLeft == SOURCE_STOCK - 2, "source chest stock after two supplies is " + sourceLeft);
+        int expectedSource = leaveTest ? SOURCE_STOCK : SOURCE_STOCK - 2;
+        check(sourceLeft == expectedSource, "source chest stock after completion is " + sourceLeft);
         check(siteLeft == 0, "site chest should be empty after exact builder fetch: " + siteLeft);
         long carried = citizenItemTotal(level, PLANKS);
         check(carried == 0L, "citizens retained planks after completion: " + carried);
@@ -446,12 +495,14 @@ public final class BuilderCrewSmoke {
         check(finalScaffold == baselineScaffold && scaffoldBlocks(level) == 0,
                 "scaffolding duplicated or left: " + baselineScaffold + " -> " + finalScaffold
                         + " blocks=" + scaffoldBlocks(level));
-        note("CREW COMPLETE placed=1115/1115 history=1 placedEvents=" + placedEvents.size()
+        note("CREW COMPLETE placed=1115/1115 history=1 leave=" + leaveTest
+                + " placedEvents=" + placedEvents.size() + " released=" + releaseEvents.size()
                 + " claimOverlapDelta=" + placeDelta + " sourceChest=" + chestSummary(level, sourceChest)
                 + " siteChest=" + chestSummary(level, siteChest) + " carried=" + carried
                 + " planks=" + baselinePlanks + "->" + finalPlanks
                 + " scaffold=" + baselineScaffold + "->" + finalScaffold
-                + " builders=" + placedWorkers + " supplier=" + supplierId);
+                + " builders=" + placedWorkers + " supplier=" + supplierId
+                + (leaveTest ? " left=" + leftBuilderId + " leftStep=" + leftStep : ""));
         note("CREW restart fixture ready " + run);
     }
 

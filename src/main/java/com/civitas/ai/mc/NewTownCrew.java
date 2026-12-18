@@ -296,6 +296,16 @@ public final class NewTownCrew {
             return List.copyOf(events);
         }
 
+        /** Returns and clears the diagnostic event queue for high-volume fixtures. */
+        public synchronized List<Event> drainEvents() {
+            if (events.isEmpty()) {
+                return List.of();
+            }
+            List<Event> drained = List.copyOf(events);
+            events.clear();
+            return drained;
+        }
+
         public synchronized String summary() {
             StringBuilder text = new StringBuilder("claims=").append(byWorker.size());
             text.append(" demand=").append(demand());

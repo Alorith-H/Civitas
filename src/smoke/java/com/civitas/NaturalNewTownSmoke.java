@@ -3,6 +3,8 @@ package com.civitas;
 import com.civitas.ai.core.ControlMode;
 import com.civitas.ai.mc.CivitasAiRuntime;
 import com.civitas.ai.mc.CivitasAiSavedData;
+import com.civitas.ai.mc.NewTownCrew;
+import com.civitas.ai.mc.NewTownLive;
 import com.civitas.ai.mc.nav.McNavPassage;
 import com.civitas.data.BuildingType;
 import com.civitas.data.CivitasData;
@@ -76,12 +78,16 @@ public final class NaturalNewTownSmoke {
     private final String run = System.getProperty("civitas.smoke");
     private final String resume = System.getProperty("civitas.resume");
     private final String scenario = System.getProperty("civitas.smokeScenario", "");
+    private final int hallMidStopAt = Integer.getInteger("civitas.hallMidStopAt", 0);
     private final String world = "SupplyAi-" + (resume == null ? run : resume);
     private final StringBuilder trace = new StringBuilder();
     private boolean started;
     private volatile boolean finished;
     private long deadline;
     private int ticks;
+    private boolean midStopped;
+    private boolean resumeInitialized;
+    private boolean midResume;
     private int lastProgress = -1;
     private int lastProgressTick;
     private int lastStatusHash;
@@ -94,6 +100,37 @@ public final class NaturalNewTownSmoke {
     private int requestCount;
     private int supplyEvents;
     private BlockPos siteChest;
+    private final List<String> builderIds = new ArrayList<>();
+    private String haulerId;
+    private int crewClaimEvents;
+    private int crewPlaceEvents;
+    private int crewRequestEvents;
+    private int crewSupplierPickups;
+    private int crewSupplierDeliveries;
+    private int coopPairProofs;
+    private String coopProof = "";
+    private final Map<String, NewTownCrew.Event> activeCrewClaims = new LinkedHashMap<>();
+    private final List<CrewPair> pendingCrewPairs = new ArrayList<>();
+
+    private static final class CrewPair {
+        final NewTownCrew.Event first;
+        final NewTownCrew.Event second;
+        boolean firstPlaced;
+        boolean secondPlaced;
+        boolean counted;
+
+        CrewPair(NewTownCrew.Event first, NewTownCrew.Event second) {
+            this.first = first;
+            this.second = second;
+        }
+
+        boolean matches(NewTownCrew.Event a, NewTownCrew.Event b) {
+            return (first.actorId().equals(a.actorId()) && first.stepIndex() == a.stepIndex()
+                    && second.actorId().equals(b.actorId()) && second.stepIndex() == b.stepIndex())
+                    || (first.actorId().equals(b.actorId()) && first.stepIndex() == b.stepIndex()
+                    && second.actorId().equals(a.actorId()) && second.stepIndex() == a.stepIndex());
+        }
+    }
 
     public NaturalNewTownSmoke() {
         if (run == null || !"supplied-new".equals(scenario)) return;
@@ -105,12 +142,21 @@ public final class NaturalNewTownSmoke {
     }
 
     private void beforeTick(ServerTickEvent.Pre event) {
-        if (finished || resume != null || ticks < 20 || town == null || site == null) return;
+        if (finished || (resume != null && !midResume) || ticks < 20 || town == null || site == null) return;
         MinecraftServer server = event.getServer();
         if (!world.equals(server.getWorldData().getLevelName())
                 || server.getPlayerList().getPlayers().isEmpty()) return;
         try {
-            supplyRequests(server.overworld());
+            ServerLevel level = server.overworld();
+            pollCrewEvents(level);
+            if (coopSupplyPhase()) {
+                fulfillCrewDemand(level);
+                if (activeCrewClaims.isEmpty() && ticks - lastProgressTick > 400) {
+                    supplyRequests(level);
+                }
+            } else {
+                supplyRequests(level);
+            }
         } catch (Throwable failure) {
             Civitas.LOGGER.error("Natural NEW supply fixture failed", failure);
             finish("FAIL " + failure);
@@ -119,14 +165,17 @@ public final class NaturalNewTownSmoke {
 
     private void client(ClientTickEvent.Post event) {
         Minecraft mc = Minecraft.getInstance();
+        mc.options.pauseOnLostFocus = false;
+        if (mc.screen instanceof net.minecraft.client.gui.screens.PauseScreen) {
+            mc.setScreen(null);
+        }
         if (finished || System.nanoTime() > deadline) {
             mc.stop();
             return;
         }
-        if (resume != null || mc.getOverlay() != null) return;
+        if (mc.getOverlay() != null) return;
         if (!started && mc.screen instanceof TitleScreen title) {
             started = true;
-            mc.options.pauseOnLostFocus = false;
             var settings = new LevelSettings(world, GameType.CREATIVE, false, Difficulty.PEACEFUL,
                     true, new GameRules(), WorldDataConfiguration.DEFAULT);
             mc.createWorldOpenFlows().createFreshLevel(world, settings, new WorldOptions(42L, false, false),
@@ -145,7 +194,19 @@ public final class NaturalNewTownSmoke {
             ticks++;
             if (resume != null) {
                 if (ticks < 30) return;
-                verifyRestart(level);
+                if (!resumeInitialized) {
+                    resumeInitialized = true;
+                    verifyResumeStart(level);
+                    if (!midResume) {
+                        verifyRestart(level);
+                        return;
+                    }
+                }
+                if (midResume) {
+                    monitor(level, server);
+                } else {
+                    verifyRestart(level);
+                }
                 return;
             }
             if (ticks < 20) return;
@@ -212,9 +273,11 @@ public final class NaturalNewTownSmoke {
                 + " chest=" + site.hasSiteChest + " tickRate=" + TICK_RATE);
         note("NATURAL blueprint-need total=" + blueprintTotal() + " items=" + blueprintNeed);
         note("NATURAL citizen snapshots " + people(level));
+        captureTeam(level);
     }
 
     private void monitor(ServerLevel level, MinecraftServer server) {
+        pollCrewEvents(level);
         int placed = site.placedSteps;
         if (placed != lastProgress) {
             lastProgress = placed;
@@ -231,6 +294,20 @@ public final class NaturalNewTownSmoke {
             note("NATURAL state tick=" + ticks + " status=" + site.status + " placed=" + placed + "/" + site.totalSteps
                     + " target=" + target() + " chest=" + chest(level) + " people=" + people(level));
         }
+        if (resume == null && hallMidStopAt > 0 && !midStopped
+                && site.status == BuildingStatus.CONSTRUCTION
+                && placed >= hallMidStopAt && coopPairProofs > 0) {
+            midStopped = true;
+            writeRunMarker(true);
+            note("NATURAL MIDSTOP saved placed=" + placed + "/" + site.totalSteps
+                    + " history=" + completions() + " buildTasks=" + site.buildTasks.size()
+                    + " coopPairs=" + coopPairProofs + " calls=" + crewClaimEvents + "/" + crewPlaceEvents
+                    + " chest=" + chest(level) + " people=" + people(level));
+            note("NATURAL midway saved; restart fixture ready " + run);
+            server.tickRateManager().setFrozen(true);
+            finish("PASS MIDSTOP placed=" + placed + "/" + site.totalSteps);
+            return;
+        }
         if (site.status == BuildingStatus.COMPLETE) {
             int remainingScaffold = scaffoldBlocks(level);
             if (remainingScaffold > 0) {
@@ -245,22 +322,9 @@ public final class NaturalNewTownSmoke {
                     "completed numerator/denominator mismatch " + placed + "/" + site.totalSteps);
             check(completions() == 1, "completion history expected once, got " + completions());
             check(CivitasAiRuntime.get(level).isNewAiEnabled(town.id), "mode changed before completion");
+            verifyCoopProof();
             verifyConservation(level, "completion");
-            Properties marker = new Properties();
-            marker.setProperty("town", town.id.toString());
-            marker.setProperty("site", site.id.toString());
-            marker.setProperty("blueprintTotal", Integer.toString(blueprintTotal()));
-            marker.setProperty("suppliedTotal", Integer.toString(suppliedTotal()));
-            marker.setProperty("scaffolding", Integer.toString(scaffoldingSupplied));
-            marker.setProperty("requests", Integer.toString(requestCount));
-            marker.setProperty("supplyEvents", Integer.toString(supplyEvents));
-            for (Map.Entry<String, Integer> entry : blueprintNeed.entrySet()) {
-                marker.setProperty("need." + entry.getKey(), entry.getValue().toString());
-            }
-            for (Map.Entry<String, Integer> entry : supplied.entrySet()) {
-                marker.setProperty("supplied." + entry.getKey(), entry.getValue().toString());
-            }
-            storeMarker(marker);
+            writeRunMarker(false);
             note("NATURAL COMPLETE " + placed + "/" + site.totalSteps + " history=" + completions()
                     + " chest=" + chest(level) + " people=" + people(level));
             note("NATURAL restart fixture ready " + run);
@@ -273,6 +337,41 @@ public final class NaturalNewTownSmoke {
                     + " people=" + people(level) + " world=" + world);
             finish("FAIL STALL placed=" + placed + "/" + site.totalSteps + " target=" + target());
         }
+    }
+
+    private void verifyResumeStart(ServerLevel level) {
+        Properties marker = loadMarker();
+        midResume = Boolean.parseBoolean(marker.getProperty("mid", "false"));
+        if (!midResume) return;
+        loadSupplyTotals(marker);
+        town = TownSavedData.get(level.getServer()).byId(UUID.fromString(marker.getProperty("town")));
+        check(town != null, "mid-resume town missing");
+        site = town.buildings.get(UUID.fromString(marker.getProperty("site")));
+        check(site != null && site.type() != null, "mid-resume hall missing");
+        CivitasAiRuntime runtime = CivitasAiRuntime.get(level);
+        CivitasAiSavedData ai = CivitasAiSavedData.getIfPresent(level.getServer());
+        check(ai != null && ai.defaultMode() == ControlMode.NEW && ai.townMode(town.id) == ControlMode.NEW
+                && runtime.drivesThisLevel(), "mid-resume lost default NEW");
+        check(site.status == BuildingStatus.CONSTRUCTION,
+                "mid-resume site is not under construction: " + site.status);
+        check(site.placedSteps > 0 && site.placedSteps < site.totalSteps,
+                "mid-resume progress is not partial: " + site.placedSteps + "/" + site.totalSteps);
+        check(site.buildTasks.isEmpty(), "mid-resume loaded legacy buildTasks=" + site.buildTasks.size());
+        check(completions() == 0, "mid-resume had completion history=" + completions());
+        for (CitizenEntity citizen : citizens(level)) {
+            check(citizen.civitasNavSuppressing(), "mid-resume NEW citizen reattached legacy goal " + citizen.citizenName());
+        }
+        siteChest = placePlayerSiteChest(level);
+        captureTeam(level);
+        level.getServer().tickRateManager().setTickRate(TICK_RATE);
+        lastProgress = site.placedSteps;
+        lastProgressTick = ticks;
+        lastWorkSignature = workSignature(level);
+        note("NATURAL mid restart START placed=" + site.placedSteps + "/" + site.totalSteps
+                + " history=" + completions() + " buildTasks=" + site.buildTasks.size()
+                + " mode=NEW chest=" + chest(level) + " people=" + people(level));
+        note("NATURAL mid restart coop pairs=" + coopPairProofs + " claims=" + crewClaimEvents
+                + " places=" + crewPlaceEvents + " requests=" + crewRequestEvents + " proof=" + coopProof);
     }
 
     private void verifyRestart(ServerLevel level) {
@@ -300,6 +399,175 @@ public final class NaturalNewTownSmoke {
         check(completions() == 1 && site.placedSteps == 1115, "duplicate settlement during restart window");
         note("NATURAL restart duplicate check PASS after 40 ticks");
         finish("PASS");
+    }
+
+    private void captureTeam(ServerLevel level) {
+        builderIds.clear();
+        haulerId = null;
+        List<String> jobs = new ArrayList<>();
+        for (CitizenEntity citizen : citizens(level)) {
+            String job = citizen.jobId() == null ? "" : citizen.jobId();
+            jobs.add(citizen.citizenName() + "=" + job);
+            if (job.contains("builder")) {
+                builderIds.add(citizen.getStringUUID());
+            } else if (haulerId == null) {
+                haulerId = citizen.getStringUUID();
+            }
+        }
+        check(builderIds.size() == 2, "cooperative hall requires two builders, got " + builderIds);
+        check(haulerId != null, "cooperative hall requires a dedicated supplier/hauler: " + jobs);
+        note("NATURAL team builders=" + builderIds + " supplier=" + haulerId + " jobs=" + jobs);
+    }
+
+    private void pollCrewEvents(ServerLevel level) {
+        for (NewTownCrew.Event event : NewTownLive.drainCrewEvents(level, site.id)) {
+            handleCrewEvent(level, event);
+        }
+    }
+
+    private void handleCrewEvent(ServerLevel level, NewTownCrew.Event event) {
+        switch (event.action()) {
+            case "claimed" -> {
+                crewClaimEvents++;
+                check(builderIds.contains(event.actorId()), "non-builder claimed crew step: " + event.actorId());
+                check(!activeCrewClaims.containsKey(event.actorId()),
+                        "duplicate active crew claim for " + event.actorId());
+                verifyCrewDependencies(level, event);
+                for (NewTownCrew.Event other : activeCrewClaims.values()) {
+                    if (other.actorId().equals(event.actorId()) || other.stepIndex() == event.stepIndex()
+                            || (other.x() == event.x() && other.y() == event.y() && other.z() == event.z())) {
+                        continue;
+                    }
+                    boolean exists = pendingCrewPairs.stream().anyMatch(pair -> pair.matches(event, other));
+                    if (!exists) pendingCrewPairs.add(new CrewPair(event, other));
+                }
+                activeCrewClaims.put(event.actorId(), event);
+            }
+            case "placed" -> {
+                crewPlaceEvents++;
+                check(builderIds.contains(event.actorId()), "non-builder placed crew step: " + event.actorId());
+                NewTownCrew.Event active = activeCrewClaims.get(event.actorId());
+                if (active != null && active.stepIndex() == event.stepIndex()) {
+                    activeCrewClaims.remove(event.actorId());
+                }
+                for (CrewPair pair : pendingCrewPairs) {
+                    if (pair.first.actorId().equals(event.actorId())
+                            && pair.first.stepIndex() == event.stepIndex()) {
+                        pair.firstPlaced = true;
+                    }
+                    if (pair.second.actorId().equals(event.actorId())
+                            && pair.second.stepIndex() == event.stepIndex()) {
+                        pair.secondPlaced = true;
+                    }
+                    if (pair.firstPlaced && pair.secondPlaced && !pair.counted) {
+                        pair.counted = true;
+                        coopPairProofs++;
+                        if (coopProof.isEmpty()) {
+                            coopProof = "actors=" + pair.first.actorId() + "," + pair.second.actorId()
+                                    + " steps=" + pair.first.stepIndex() + "@" + pair.first.x() + "," + pair.first.y() + "," + pair.first.z()
+                                    + "/" + pair.second.stepIndex() + "@" + pair.second.x() + "," + pair.second.y() + "," + pair.second.z()
+                                    + " claimTicks=" + pair.first.tick() + "," + pair.second.tick()
+                                    + " placeTick=" + event.tick();
+                            note("NATURAL COOP PAIR " + coopProof);
+                        }
+                    }
+                }
+            }
+            case "released" -> {
+                NewTownCrew.Event active = activeCrewClaims.get(event.actorId());
+                if (active != null && active.stepIndex() == event.stepIndex()) {
+                    activeCrewClaims.remove(event.actorId());
+                }
+            }
+            case "requested" -> {
+                crewRequestEvents++;
+                if (crewRequestEvents <= 12 || crewRequestEvents % 50 == 0) {
+                    note("NATURAL CREW REQUEST actor=" + event.actorId() + " step=" + event.stepIndex()
+                            + " item=" + event.itemId() + " count=" + event.count()
+                            + " detail=" + event.detail());
+                }
+            }
+            case "source-picked" -> {
+                crewSupplierPickups++;
+                check(!builderIds.contains(event.actorId()), "builder picked supplier stock: " + event.actorId());
+            }
+            case "supplied" -> {
+                crewSupplierDeliveries++;
+                check(!builderIds.contains(event.actorId()), "builder supplied site chest: " + event.actorId());
+            }
+            default -> {
+            }
+        }
+    }
+
+    private boolean coopSupplyPhase() {
+        if (site == null || site.status == BuildingStatus.COMPLETE || site.status == BuildingStatus.ACTIVE) {
+            return false;
+        }
+        TownStructures.BuildTarget current = TownStructures.currentBuildTarget(site);
+        return current != null && current.pos().getY() <= site.originY + NewTownCrew.MAX_DIRECT_STEP_Y;
+    }
+
+    private void fulfillCrewDemand(ServerLevel level) {
+        Map<String, Integer> demand = NewTownLive.crewDemand(level, site.id);
+        if (demand.isEmpty()) return;
+        List<Container> containers = TownStorage.siteContainers(level, site);
+        if (containers.isEmpty()) return;
+        for (Map.Entry<String, Integer> entry : demand.entrySet()) {
+            String itemId = entry.getKey();
+            int already = TownStorage.count(containers, itemId);
+            int count = entry.getValue() - already;
+            if (count <= 0) continue;
+            ResourceLocation id = ResourceLocation.tryParse(itemId);
+            Item item = id == null ? null : BuiltInRegistries.ITEM.get(id);
+            check(item != null && item != Items.AIR, "crew demanded unknown item " + itemId);
+            int added = 0;
+            int remaining = count;
+            while (remaining > 0) {
+                int batch = Math.min(remaining, Math.max(1, new ItemStack(item).getMaxStackSize()));
+                int leftover = TownStorage.insert(containers, new ItemStack(item, batch));
+                int moved = batch - leftover;
+                if (moved <= 0) break;
+                added += moved;
+                remaining -= moved;
+            }
+            if (added > 0) {
+                supplied.merge(itemId, added, Integer::sum);
+                supplyEvents++;
+                note("NATURAL CREW SUPPLY item=" + itemId + " demand=" + entry.getValue() + " inserted=" + added
+                        + " depotAfter=" + TownStorage.count(containers, itemId)
+                        + " allSupplied=" + suppliedTotal());
+            }
+        }
+    }
+
+    private void verifyCrewDependencies(ServerLevel level, NewTownCrew.Event event) {
+        List<BuildingType.BuildStep> steps = site.type().buildSteps(site.level);
+        check(event.stepIndex() >= 0 && event.stepIndex() < steps.size(),
+                "crew claim step out of range: " + event.stepIndex());
+        TownStructures.BuildTarget target = TownStructures.targetFor(site, steps.get(event.stepIndex()));
+        check(target != null && target.pos().getX() == event.x() && target.pos().getY() == event.y()
+                        && target.pos().getZ() == event.z(),
+                "crew claim position mismatch: " + event);
+        for (int i = 0; i < steps.size(); i++) {
+            if (i == event.stepIndex()) continue;
+            TownStructures.BuildTarget lower = TownStructures.targetFor(site, steps.get(i));
+            if (lower == null || lower.pos().getX() != event.x() || lower.pos().getZ() != event.z()
+                    || lower.pos().getY() >= event.y()) continue;
+            check(TownStructures.equivalent(level.getBlockState(lower.pos()), lower.state()),
+                    "crew claim dependency unsatisfied step=" + event.stepIndex()
+                            + " lower=" + i + "@" + lower.pos().toShortString());
+        }
+    }
+
+    private void verifyCoopProof() {
+        check(builderIds.size() == 2, "cooperative hall builder count changed: " + builderIds);
+        check(coopPairProofs > 0, "no overlapping two-builder placement was recorded: claims="
+                + crewClaimEvents + " placements=" + crewPlaceEvents + " requests=" + crewRequestEvents);
+        note("NATURAL COOP SUMMARY providers=" + builderIds.size() + " supplier=" + haulerId
+                + " pairProofs=" + coopPairProofs + " claims=" + crewClaimEvents + " places=" + crewPlaceEvents
+                + " requests=" + crewRequestEvents + " supplierPickups=" + crewSupplierPickups
+                + " supplierDeliveries=" + crewSupplierDeliveries + " proof=" + coopProof);
     }
 
     private BlockPos placePlayerSiteChest(ServerLevel level) {
@@ -583,6 +851,14 @@ public final class NaturalNewTownSmoke {
         scaffoldingSupplied = Integer.parseInt(marker.getProperty("scaffolding", "0"));
         requestCount = Integer.parseInt(marker.getProperty("requests", "0"));
         supplyEvents = Integer.parseInt(marker.getProperty("supplyEvents", "0"));
+        coopPairProofs = Integer.parseInt(marker.getProperty("coopPairs", "0"));
+        coopProof = marker.getProperty("coopProof", "");
+        crewClaimEvents = Integer.parseInt(marker.getProperty("crewClaims", "0"));
+        crewPlaceEvents = Integer.parseInt(marker.getProperty("crewPlaces", "0"));
+        crewRequestEvents = Integer.parseInt(marker.getProperty("crewRequests", "0"));
+        crewSupplierPickups = Integer.parseInt(marker.getProperty("crewSupplierPickups", "0"));
+        crewSupplierDeliveries = Integer.parseInt(marker.getProperty("crewSupplierDeliveries", "0"));
+        check(coopPairProofs > 0 && !coopProof.isBlank(), "restart lost cooperative placement proof");
         check(Integer.parseInt(marker.getProperty("blueprintTotal", "-1")) == blueprintTotal(),
                 "restart blueprint total changed");
         check(Integer.parseInt(marker.getProperty("suppliedTotal", "-1")) == suppliedTotal(),
@@ -698,8 +974,36 @@ public final class NaturalNewTownSmoke {
         return String.join(" | ", out);
     }
 
+    private void writeRunMarker(boolean mid) {
+        Properties marker = new Properties();
+        marker.setProperty("mid", Boolean.toString(mid));
+        marker.setProperty("placed", Integer.toString(site.placedSteps));
+        marker.setProperty("town", town.id.toString());
+        marker.setProperty("site", site.id.toString());
+        marker.setProperty("blueprintTotal", Integer.toString(blueprintTotal()));
+        marker.setProperty("suppliedTotal", Integer.toString(suppliedTotal()));
+        marker.setProperty("scaffolding", Integer.toString(scaffoldingSupplied));
+        marker.setProperty("requests", Integer.toString(requestCount));
+        marker.setProperty("supplyEvents", Integer.toString(supplyEvents));
+        marker.setProperty("coopPairs", Integer.toString(coopPairProofs));
+        marker.setProperty("coopProof", coopProof);
+        marker.setProperty("crewClaims", Integer.toString(crewClaimEvents));
+        marker.setProperty("crewPlaces", Integer.toString(crewPlaceEvents));
+        marker.setProperty("crewRequests", Integer.toString(crewRequestEvents));
+        marker.setProperty("crewSupplierPickups", Integer.toString(crewSupplierPickups));
+        marker.setProperty("crewSupplierDeliveries", Integer.toString(crewSupplierDeliveries));
+        for (Map.Entry<String, Integer> entry : blueprintNeed.entrySet()) {
+            marker.setProperty("need." + entry.getKey(), entry.getValue().toString());
+        }
+        for (Map.Entry<String, Integer> entry : supplied.entrySet()) {
+            marker.setProperty("supplied." + entry.getKey(), entry.getValue().toString());
+        }
+        storeMarker(marker);
+    }
+
     private void storeMarker(Properties marker) {
-        try (Writer writer = Files.newBufferedWriter(Path.of("naturalai-" + run + ".txt"), StandardCharsets.UTF_8)) {
+        String markerKey = resume == null ? run : resume;
+        try (Writer writer = Files.newBufferedWriter(Path.of("naturalai-" + markerKey + ".txt"), StandardCharsets.UTF_8)) {
             marker.store(writer, "natural NEW town acceptance fixture");
         } catch (Exception failure) {
             throw new AssertionError("could not write natural marker", failure);

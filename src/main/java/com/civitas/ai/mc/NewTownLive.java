@@ -89,6 +89,32 @@ public final class NewTownLive {
         return board == null ? List.of() : board.events();
     }
 
+    /** Drains the bounded crew diagnostic queue; only high-volume fixtures call this. */
+    public static List<NewTownCrew.Event> drainCrewEvents(ServerLevel level, UUID buildingId) {
+        if (level == null || buildingId == null) {
+            return List.of();
+        }
+        Map<UUID, NewTownCrew.Board> boards = CREW_BOARDS.get(level);
+        if (boards == null) {
+            return List.of();
+        }
+        NewTownCrew.Board board = boards.get(buildingId);
+        return board == null ? List.of() : board.drainEvents();
+    }
+
+    /** Read-only aggregate material requests currently held by the live crew board. */
+    public static Map<String, Integer> crewDemand(ServerLevel level, UUID buildingId) {
+        if (level == null || buildingId == null) {
+            return Map.of();
+        }
+        Map<UUID, NewTownCrew.Board> boards = CREW_BOARDS.get(level);
+        if (boards == null) {
+            return Map.of();
+        }
+        NewTownCrew.Board board = boards.get(buildingId);
+        return board == null ? Map.of() : board.demand();
+    }
+
     public static void tick(ServerLevel level, CivitasAiRuntime runtime) {
         if (level == null || runtime == null || !runtime.drivesThisLevel()) {
             return;
@@ -1435,6 +1461,14 @@ public final class NewTownLive {
         }
 
         private void descend(LiveBody live) {
+            // Do not pull the first (and highest) cell out from under an
+            // off-centre worker: an adjacent newly placed block can still
+            // support the hitbox, leaving the worker standing at topY+1 while
+            // the next cell waits for feet on topY.
+            if (pendingRemoveY == topY && !settleOnTop(live)) {
+                if (phaseTicks > 600) phase = Phase.FAILED;
+                return;
+            }
             if (pendingRemoveY >= baseY) {
                 BlockPos cell = new BlockPos(column.getX(), pendingRemoveY, column.getZ());
                 if (ownedPlaced.contains(cell)) {

@@ -210,6 +210,12 @@ tasks.register('runClient', JavaExec) {
         if (project.hasProperty('crewMidStop') && project.property('crewMidStop').toString() == 'true') {
             systemProperty 'civitas.crewMidStop', 'true'
         }
+        if (project.hasProperty('hallMidStopAt')) {
+            systemProperty 'civitas.hallMidStopAt', project.property('hallMidStopAt').toString()
+        }
+        if (project.hasProperty('crewLeave') && project.property('crewLeave').toString() == 'true') {
+            systemProperty 'civitas.crewLeave', 'true'
+        }
         if (project.hasProperty('smokeResume')) {
             def previous = UUID.fromString(project.property('smokeResume').toString()).toString()
             def previousReport = new File(gameDir, "result-${previous}.txt")
