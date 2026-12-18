@@ -66,7 +66,10 @@ public final class NewTownLive {
     private static final Map<ServerLevel, Map<UUID, NewTownCrew.Board>> CREW_BOARDS = new IdentityHashMap<>();
     private static final Map<ServerLevel, Map<String, BlockPos>> CREW_SOURCES = new IdentityHashMap<>();
     private static final Map<ServerLevel, Map<UUID, NewTownLogistics.Board>> LOGISTICS_BOARDS = new IdentityHashMap<>();
+    private static final Map<ServerLevel, Map<UUID, NewTownLogistics.Board>> GATHER_NOTICE_BOARDS = new IdentityHashMap<>();
+    private static final Map<ServerLevel, Map<String, Long>> FALLBACK_GATHER_WAIT = new IdentityHashMap<>();
     private static final long ROUTE_BLOCKED_GRACE_TICKS = 80L;
+    private static final long FALLBACK_GATHER_GRACE_TICKS = 25L;
     private static final long ROUTE_PROGRESS_STALL_TICKS = 80L;
     private static final long REACH_CACHE_TICKS = 40L;
     private static final int REACH_CACHE_ENTRIES = 64;
@@ -130,6 +133,12 @@ public final class NewTownLive {
     /** Read-only multi-site logistics events for the stage-4 real-client fixture. */
     public static List<NewTownLogistics.Event> logisticsEvents(ServerLevel level, UUID townId) {
         NewTownLogistics.Board board = logisticsBoard(level, townId, false);
+        return board == null ? List.of() : board.events();
+    }
+
+    /** Read-only gather-fallback shortage events for the Round-42 real-client fixture. */
+    public static List<NewTownLogistics.Event> gatherNoticeEvents(ServerLevel level, UUID buildingId) {
+        NewTownLogistics.Board board = gatherNoticeBoard(level, buildingId, false);
         return board == null ? List.of() : board.events();
     }
 
@@ -262,6 +271,7 @@ public final class NewTownLive {
             boolean multiBoardActive = logisticsBoard(level, town.id, false) != null;
             if (sites.isEmpty()) {
                 removeLogisticsBoard(level, town.id);
+                removeGatherNoticeBoards(level);
             } else if (sites.size() == 1 && !multiBoardActive && sites.getFirst() instanceof LiveSite liveSite) {
                 crewHandled = tickCrew(level, runtime.owners(), townKey, town, liveSite, people, ledger, session, depot);
             } else {
@@ -269,8 +279,10 @@ public final class NewTownLive {
                         multiBoardActive);
             }
             if (!crewHandled) {
-                NewTownBrain.tick(true, people, sites, new LiveGrove(level, town, memory, origin, level.getGameTime()),
+                LiveGrove grove = new LiveGrove(level, town, memory, origin, level.getGameTime());
+                NewTownBrain.tick(true, people, sites, grove,
                         runtime.owners(), ledger, session, townKey, depot);
+                notifyFallbackLogShortage(level, town, sites, people, grove, depot);
             }
             cleanupCompletedAccess(level, bodies);
             if (!people.isEmpty()) {
@@ -307,6 +319,171 @@ public final class NewTownLive {
         if (boards != null) {
             boards.remove(townId);
         }
+    }
+
+    private static NewTownLogistics.Board gatherNoticeBoard(ServerLevel level, UUID buildingId, boolean create) {
+        if (level == null || buildingId == null) {
+            return null;
+        }
+        Map<UUID, NewTownLogistics.Board> boards = GATHER_NOTICE_BOARDS.get(level);
+        if (boards == null) {
+            if (!create) {
+                return null;
+            }
+            boards = new HashMap<>();
+            GATHER_NOTICE_BOARDS.put(level, boards);
+        }
+        NewTownLogistics.Board board = boards.get(buildingId);
+        if (board == null && create) {
+            board = new NewTownLogistics.Board(buildingId.toString());
+            boards.put(buildingId, board);
+        }
+        return board;
+    }
+
+    private static void removeGatherNoticeBoards(ServerLevel level) {
+        if (level == null) {
+            return;
+        }
+        GATHER_NOTICE_BOARDS.remove(level);
+        FALLBACK_GATHER_WAIT.remove(level);
+    }
+
+    private static void clearGatherWait(ServerLevel level, UUID buildingId) {
+        if (level == null || buildingId == null) {
+            return;
+        }
+        Map<String, Long> waits = FALLBACK_GATHER_WAIT.get(level);
+        if (waits != null) {
+            String needle = "|" + buildingId + "|";
+            waits.keySet().removeIf(key -> key.contains(needle));
+            if (waits.isEmpty()) {
+                FALLBACK_GATHER_WAIT.remove(level);
+            }
+        }
+    }
+
+    /**
+     * A held-back shortage prompt for the existing NEW fallback gather path.
+     * Reachable real logs keep the workers gathering; only a genuinely
+     * unreachable/absent source (or an explicit gather failure) after the scan
+     * grace period becomes one mayor-visible request.
+     */
+    private static void notifyFallbackLogShortage(ServerLevel level, Town town, List<NewTownBrain.Site> rawSites,
+                                                  List<NewTownBrain.Body> people, LiveGrove grove,
+                                                  NewTownBrain.Depot depot) {
+        if (level == null || town == null || rawSites == null || people == null || grove == null) {
+            return;
+        }
+        LiveSite live = null;
+        for (NewTownBrain.Site raw : rawSites) {
+            if (raw instanceof LiveSite candidate && candidate.building != null) {
+                live = candidate;
+                break;
+            }
+        }
+        if (live == null) {
+            removeGatherNoticeBoards(level);
+            return;
+        }
+        BuildingInstance building = live.building;
+        TownStructures.BuildTarget target = TownStructures.currentBuildTarget(building);
+        if (building.status != BuildingStatus.CONSTRUCTION || target == null
+                || target.itemId() == null || target.itemId().isBlank()) {
+            clearGatherWait(level, building.id);
+            return;
+        }
+        String itemId = target.itemId();
+        if (!itemId.endsWith("_log") && !itemId.endsWith("_stem")) {
+            clearGatherWait(level, building.id);
+            return;
+        }
+        String siteId = building.id.toString();
+        NewTownLogistics.Board existingBoard = gatherNoticeBoard(level, building.id, false);
+        boolean stocked = depot != null && depot.count(itemId) > 0;
+        if (!stocked) {
+            for (NewTownBrain.Body raw : people) {
+                if (raw != null && raw.count(itemId) > 0) {
+                    stocked = true;
+                    break;
+                }
+            }
+        }
+        if (stocked || TownStorage.count(TownStorage.warehouseContainers(level, town), itemId) > 0) {
+            clearGatherWait(level, building.id);
+            if (existingBoard != null) {
+                existingBoard.clearRequest(siteId, itemId);
+            }
+            return;
+        }
+        boolean reachable = !grove.chopFailedThisTick() && hasReachableLog(level, people, grove, itemId);
+        if (reachable) {
+            clearGatherWait(level, building.id);
+            if (existingBoard != null) {
+                existingBoard.clearRequest(siteId, itemId);
+            }
+            return;
+        }
+        String waitKey = town.id + "|" + building.id + "|" + itemId;
+        Map<String, Long> waits = FALLBACK_GATHER_WAIT.computeIfAbsent(level, ignored -> new HashMap<>());
+        long now = Math.max(0L, level.getGameTime());
+        Long since = waits.get(waitKey);
+        if (since == null) {
+            waits.put(waitKey, now);
+            return;
+        }
+        if (now - since < FALLBACK_GATHER_GRACE_TICKS) {
+            return;
+        }
+        NewTownLogistics.Board board = gatherNoticeBoard(level, building.id, true);
+        if (board == null) {
+            return;
+        }
+        for (NewTownBrain.Body raw : people) {
+            if (raw instanceof LiveBody body) {
+                board.request(body.id(), siteId, itemId, 1, now,
+                        live.target.pos().getX(), live.target.pos().getY(), live.target.pos().getZ(),
+                        "gather-fallback");
+                if (!board.shortageNoticePending(siteId, itemId)) {
+                    return;
+                }
+                String notice = TownManager.notifyMayorMaterialShortage(level, town, building, itemId, 1);
+                if (!notice.isBlank()) {
+                    board.recordShortageNotice(siteId, body.id(), itemId, 1, now,
+                            live.target.pos().getX(), live.target.pos().getY(), live.target.pos().getZ(),
+                            "recipient=" + town.founder + " " + notice);
+                } else {
+                    board.clearRequest(siteId, itemId);
+                }
+                return;
+            }
+        }
+    }
+
+    private static boolean hasReachableLog(ServerLevel level, List<NewTownBrain.Body> people, LiveGrove grove,
+                                           String itemId) {
+        for (NewTownBrain.Body raw : people) {
+            if (!(raw instanceof LiveBody body) || body.roomFor(itemId) <= 0) {
+                continue;
+            }
+            NewTownBrain.Pos node = grove.nearestWood(body.x(), body.y(), body.z());
+            if (node == null) {
+                continue;
+            }
+            BlockPos pos = new BlockPos(node.x(), node.y(), node.z());
+            BlockState state = level.getBlockState(pos);
+            if (state.isAir() || !state.is(BlockTags.LOGS)) {
+                continue;
+            }
+            var blockId = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock());
+            if (!itemId.equals(blockId.toString())) {
+                continue;
+            }
+            if (body.hasReachableApproach(pos)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private record SiteContext(LiveSite site, LiveDepot depot, LiveBody builder) {
@@ -2710,6 +2887,7 @@ public final class NewTownLive {
         private final NewTownScan.Memory memory;
         private final BlockPos origin;
         private final long now;
+        private boolean chopFailed;
 
         private LiveGrove(ServerLevel level, Town town, NewTownScan.Memory memory, BlockPos origin, long now) {
             this.level = level;
@@ -2726,7 +2904,15 @@ public final class NewTownLive {
 
         @Override
         public boolean chopWood(NewTownBrain.Pos pos) {
-            return clear(pos);
+            boolean ok = clear(pos);
+            if (!ok) {
+                chopFailed = true;
+            }
+            return ok;
+        }
+
+        private boolean chopFailedThisTick() {
+            return chopFailed;
         }
 
         @Override

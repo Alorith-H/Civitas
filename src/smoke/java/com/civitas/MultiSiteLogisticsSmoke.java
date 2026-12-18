@@ -5,6 +5,7 @@ import com.civitas.ai.mc.CivitasAiRuntime;
 import com.civitas.ai.mc.CivitasAiSavedData;
 import com.civitas.ai.mc.NewTownLive;
 import com.civitas.ai.mc.NewTownLogistics;
+import com.civitas.city.BuildTask;
 import com.civitas.data.BuildingType;
 import com.civitas.data.CivitasData;
 import com.civitas.entity.CitizenEntity;
@@ -32,6 +33,7 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.core.BlockPos;
@@ -64,6 +66,7 @@ import net.minecraft.world.level.levelgen.presets.WorldPresets;
 import net.minecraft.world.phys.AABB;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.client.event.ClientChatReceivedEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
@@ -91,6 +94,7 @@ public final class MultiSiteLogisticsSmoke {
     private final String fourBMode = System.getProperty("civitas.fourBMode", "");
     private final boolean triple = Boolean.getBoolean("civitas.multiTriple");
     private final String noticeMode = System.getProperty("civitas.multiNotice", "");
+    private final String gatherMode = System.getProperty("civitas.multiGather", "");
     private final String world = "MultiAi-" + (resume == null ? run : resume);
     private final StringBuilder trace = new StringBuilder();
     private final Set<String> builderIds = new LinkedHashSet<>();
@@ -131,6 +135,17 @@ public final class MultiSiteLogisticsSmoke {
     private boolean noticeCaptured;
     private int noticeHoldStartTick = -1;
     private boolean noticeSupplied;
+    private final List<String> clientNotices = new CopyOnWriteArrayList<>();
+    private final List<BlockPos> gatherSources = new ArrayList<>();
+    private final List<NewTownLogistics.Event> gatherEvents = new ArrayList<>();
+    private int seenGatherEvents;
+    private boolean gatherHarvested;
+    private boolean gatherSeenWorkerStock;
+    private boolean gatherSeenChestStock;
+    private int gatherNoticeTick = -1;
+    private boolean gatherPlayerSupplied;
+    private BlockState gatherTargetState1;
+    private BlockState gatherTargetState2;
 
     private Town town;
     private BuildingInstance siteA;
@@ -174,6 +189,7 @@ public final class MultiSiteLogisticsSmoke {
             return;
         }
         NeoForge.EVENT_BUS.addListener(this::client);
+        NeoForge.EVENT_BUS.addListener(this::clientChat);
         NeoForge.EVENT_BUS.addListener(this::server);
         deadline = System.nanoTime() + 360_000_000_000L;
     }
@@ -210,6 +226,14 @@ public final class MultiSiteLogisticsSmoke {
         }
     }
 
+    private void clientChat(ClientChatReceivedEvent event) {
+        String text = event.getMessage().getString();
+        if (text.contains("镇长补给请求")) {
+            clientNotices.add(text);
+            note("CLIENT CHAT " + text);
+        }
+    }
+
     private void server(ServerTickEvent.Post event) {
         MinecraftServer server = event.getServer();
         if (finished || !world.equals(server.getWorldData().getLevelName())
@@ -239,7 +263,9 @@ public final class MultiSiteLogisticsSmoke {
                 setup(level, server, player);
                 return;
             }
-            if (triple) {
+            if (!gatherMode.isBlank()) {
+                monitorGather(level, server);
+            } else if (triple) {
                 monitorTriple(level, server);
             } else if (!noticeMode.isBlank()) {
                 monitorNotice(level, server);
@@ -275,6 +301,10 @@ public final class MultiSiteLogisticsSmoke {
         town.proposals.clear();
         town.stock.clear();
         town.stockMigrated = true;
+        if (!gatherMode.isBlank()) {
+            setupGatherFixture(level, server, player);
+            return;
+        }
 
         BuildingType warehouseType = CivitasData.resolveBuilding(town, "warehouse");
         check(warehouseType != null, "warehouse blueprint missing");
@@ -458,6 +488,100 @@ public final class MultiSiteLogisticsSmoke {
         server.tickRateManager().setTickRate(TICK_RATE);
         lastProgressTick = ticks;
         lastSignature = stateSignature(level);
+    }
+
+    private void setupGatherFixture(ServerLevel level, MinecraftServer server, ServerPlayer player) {
+        check("reachable".equals(gatherMode) || "blocked".equals(gatherMode),
+                "unknown gather mode: " + gatherMode);
+        BuildingType houseType = CivitasData.resolveBuilding(town, "house");
+        check(houseType != null, "house blueprint missing");
+        List<BuildingType.BuildStep> steps = houseType.buildSteps(1);
+        int[] pair = chooseTargetPair(houseType, steps, null);
+        check(pair != null && pair[1] == pair[0] + 1, "gather target pair is not consecutive");
+        targetItem = steps.get(pair[0]).requiredItem();
+        check(targetItem != null && (targetItem.endsWith("_log") || targetItem.endsWith("_stem")),
+                "gather fixture requires a raw log target, got " + targetItem);
+        targetItemObj = itemOrNull(targetItem);
+        check(targetItemObj != null && targetItemObj != net.minecraft.world.item.Items.AIR,
+                "invalid gather target item: " + targetItem);
+        targetItemB = targetItem;
+        targetItemBObj = targetItemObj;
+        int az = Math.floorDiv(town.center.getZ() - 20, 16) * 16 + 3;
+        int ax = Math.floorDiv(town.center.getX() - 32, 16) * 16 + 3;
+        siteA = createActiveSite(level, houseType, steps, pair, ax, az, level.getGameTime() + 1);
+        firstIndexA = pair[0];
+        secondIndexA = pair[1];
+        siteA.placedSteps = 0;
+        siteA.totalSteps = 1;
+        TownStructures.BuildTarget first = targetAt(siteA, steps, firstIndexA);
+        TownStructures.BuildTarget second = targetAt(siteA, steps, secondIndexA);
+        targetA1 = first.pos().immutable();
+        targetA2 = second.pos().immutable();
+        gatherTargetState1 = first.state();
+        gatherTargetState2 = second.state();
+        TownStructures.applyPlacedTarget(level, second);
+        check(level.getBlockState(targetA1).isAir()
+                        && TownStructures.equivalent(level.getBlockState(targetA2), gatherTargetState2),
+                "gather fixture did not leave exactly one active cell");
+        check(missingBlueprintSteps(level, siteA) == 1,
+                "gather fixture must leave exactly one active step, got " + missingBlueprintSteps(level, siteA));
+        BuildTask task = new BuildTask();
+        task.phase = "walls";
+        task.steps.add(firstIndexA);
+        siteA.buildTasks.add(task);
+        siteAChest = placeSiteChest(level, siteA);
+        check(TownStorage.countSite(level, siteA, targetItem) == 0, "gather site chest started stocked");
+        check(TownStorage.count(TownStorage.warehouseContainers(level, town), targetItem) == 0,
+                "gather fixture unexpectedly has warehouse stock");
+
+        var logBlock = BuiltInRegistries.BLOCK.get(ResourceLocation.tryParse(targetItem));
+        check(logBlock != Blocks.AIR, "raw log block missing: " + targetItem);
+        int rawX = siteA.originX - 6;
+        int rawZ = siteA.originZ + 3;
+        int ground = TownStructures.terrainTop(level, rawX, rawZ);
+        BlockPos logA = new BlockPos(rawX, ground + 1, rawZ);
+        check(!siteA.contains(logA), "gather log fixture overlaps the site");
+        level.setBlock(logA.below(), Blocks.GRASS_BLOCK.defaultBlockState(), 2);
+        level.setBlock(logA, logBlock.defaultBlockState(), 3);
+        gatherSources.add(logA.immutable());
+        if ("reachable".equals(gatherMode)) {
+            note("GATHER setup reachable log=" + shortPos(logA) + " block=" + targetItem + " stock=0");
+        } else {
+            for (Direction dir : Direction.Plane.HORIZONTAL) {
+                level.setBlock(logA.relative(dir), Blocks.STONE.defaultBlockState(), 3);
+            }
+            level.setBlock(logA.above(), Blocks.STONE.defaultBlockState(), 3);
+            note("GATHER setup blocked log=" + shortPos(logA) + " block=" + targetItem
+                    + " barrier=5 stock=0");
+        }
+
+        List<CitizenEntity> people = citizens(level);
+        check(people.size() == 3, "expected 2 builders + 1 hauler, got " + people.size());
+        for (CitizenEntity citizen : people) {
+            String job = citizen.jobId() == null ? "" : citizen.jobId();
+            if (job.contains("builder")) {
+                builderIds.add(citizen.getStringUUID());
+            } else if (job.contains("hauler")) {
+                check(haulerId.isBlank(), "multiple dedicated haulers in gather fixture");
+                haulerId = citizen.getStringUUID();
+            }
+            check(citizen.countItem(targetItem) == 0, "citizen spawned with target material");
+        }
+        check(builderIds.size() == 2 && !haulerId.isBlank(), "gather fixture actors missing");
+        CivitasAiSavedData ai = CivitasAiSavedData.getIfPresent(server);
+        check(ai != null && ai.defaultMode() == ControlMode.NEW && ai.townMode(town.id) == ControlMode.NEW,
+                "gather fixture world did not use default NEW");
+        check(CivitasAiRuntime.get(level).drivesThisLevel(), "NEW runtime not driving gather fixture");
+        for (CitizenEntity citizen : people) {
+            check(!citizen.civitasLegacyGoalScheduled(), "legacy goal scheduled for " + citizen.citizenName());
+        }
+        note("GATHER setup world=" + world + " town=" + town.name + " siteA=" + siteA.id
+                + " totalSteps=1 targets=" + shortPos(targetA1) + "/prebuilt" + shortPos(targetA2)
+                + " chest=" + shortPos(siteAChest) + " item=" + targetItem
+                + " mode=NEW fallback=NewTownBrain.gather builders=" + builderNames(level)
+                + " hauler=" + citizenLabel(level, haulerId));
+        server.tickRateManager().setTickRate(TICK_RATE);
+        lastProgressTick = ticks;
     }
 
     private BuildingInstance createActiveSite(ServerLevel level, BuildingType type,
@@ -1185,6 +1309,204 @@ public final class MultiSiteLogisticsSmoke {
                         + " placed=" + placedA + "/" + placedB);
         note("MULTISITE NOTICE available evidence pickups=" + pickups + " fetched=" + fetchedA + "/" + fetchedB
                 + " placed=" + placedA + "/" + placedB + " notices=0");
+    }
+
+    private void monitorGather(ServerLevel level, MinecraftServer server) {
+        pollGatherEvents(level);
+        if (siteA == null) {
+            return;
+        }
+        int chest = siteAChestCount(level);
+        int carried = citizenTargetTotal(level);
+        if (chest > 0) {
+            gatherSeenChestStock = true;
+        }
+        if (carried > 0) {
+            gatherSeenWorkerStock = true;
+        }
+        boolean sourcePresent = gatherSourcePresent(level);
+        if (!sourcePresent) {
+            gatherHarvested = true;
+        }
+        String signature = siteA.status + ":" + siteA.placedSteps + ":" + chest + ":" + carried + ":" + sourcePresent;
+        if (!signature.equals(lastSignature)) {
+            lastSignature = signature;
+            lastProgressTick = ticks;
+        }
+        if ("reachable".equals(gatherMode)) {
+            monitorGatherReachable(level, server);
+        } else {
+            monitorGatherBlocked(level, server);
+        }
+    }
+
+    private void monitorGatherReachable(ServerLevel level, MinecraftServer server) {
+        check(clientNotices.isEmpty(), "mayor shortage notice fired while reachable logs existed: " + clientNotices);
+        check(gatherNoticeEventCount() == 0, "gather fallback emitted a shortage event despite reachable log");
+        if (siteA.status == BuildingStatus.COMPLETE) {
+            if (completeTick < 0) {
+                completeTick = ticks;
+                verifyGatherFinal(level, false);
+                note("GATHER reachable site completed; stability window started");
+            } else if (ticks >= completeTick + 20) {
+                verifyGatherFinal(level, false);
+                note("GATHER reachable PASS notices=0 harvested=" + gatherHarvested
+                        + " workerStock=" + gatherSeenWorkerStock + " chestStock=" + gatherSeenChestStock
+                        + " placed=1/1 history=1");
+                freezeAndFinish(server, "PASS GATHER-REACHABLE tick=" + ticks
+                        + " notices=0 harvested=1 placed=1/1 history=1");
+            }
+        }
+        checkGatherTimeout(level, "reachable");
+    }
+
+    private void monitorGatherBlocked(ServerLevel level, MinecraftServer server) {
+        if (!gatherPlayerSupplied) {
+            int notices = gatherNoticeEventCount();
+            if (notices == 1 && clientNotices.size() == 1) {
+                NewTownLogistics.Event event = gatherEvents.stream()
+                        .filter(e -> "shortage-notice".equals(e.action())).findFirst().orElseThrow();
+                verifyGatherNotice(event);
+                check(siteA.status == BuildingStatus.CONSTRUCTION && siteA.placedSteps == 0
+                                && !targetBuilt(level, siteA, firstIndexA)
+                                && gatherSourcePresent(level) && siteAChestCount(level) == 0
+                                && citizenTargetTotal(level) == 0,
+                        "blocked gather state changed before player supply: source=" + gatherSourcePresent(level)
+                                + " placed=" + siteA.placedSteps + " chest=" + siteAChestCount(level));
+                if (gatherNoticeTick < 0) {
+                    gatherNoticeTick = ticks;
+                    note("GATHER blocked notice visible notices=1 clientChat=" + clientNotices.get(0));
+                }
+                if (ticks < gatherNoticeTick + 40) {
+                    return;
+                }
+                Container chest = TownStorage.containerAt(level, siteAChest);
+                check(chest != null, "blocked gather site chest missing");
+                int left = TownStorage.insert(List.of(chest), new ItemStack(targetItemObj, 1));
+                check(left == 0, "blocked gather player supply rejected: leftover=" + left);
+                chest.setChanged();
+                gatherPlayerSupplied = true;
+                note("GATHER blocked player supplied 1 real " + targetItem
+                        + " into site chest after notice hold=" + (ticks - gatherNoticeTick));
+                return;
+            }
+            check(notices <= 1 && clientNotices.size() <= 1,
+                    "blocked gather emitted duplicate notices: server=" + notices + " client=" + clientNotices);
+            checkGatherTimeout(level, "blocked-waiting-notice");
+            return;
+        }
+        check(gatherNoticeEventCount() == 1 && clientNotices.size() == 1,
+                "blocked gather notice changed after supply: server=" + gatherNoticeEventCount()
+                        + " client=" + clientNotices);
+        if (siteA.status == BuildingStatus.COMPLETE) {
+            if (completeTick < 0) {
+                completeTick = ticks;
+                verifyGatherFinal(level, true);
+                note("GATHER blocked site completed after real player supply; stability window started");
+            } else if (ticks >= completeTick + 20) {
+                verifyGatherFinal(level, true);
+                note("GATHER blocked PASS notices=1 playerSupplied=1 placed=1/1 history=1"
+                        + " sealedSourceRemaining=true");
+                freezeAndFinish(server, "PASS GATHER-BLOCKED tick=" + ticks
+                        + " notices=1 playerSupplied=1 placed=1/1 history=1");
+            }
+        }
+        checkGatherTimeout(level, "blocked-after-supply");
+    }
+
+    private void checkGatherTimeout(ServerLevel level, String stage) {
+        if (ticks > 20 + STALL_TICKS) {
+            finish("FAIL STALL gather-" + stage + " ticks=" + ticks + " placed=" + siteA.placedSteps
+                    + "/" + siteA.totalSteps + " status=" + siteA.status + " source=" + gatherSourcePresent(level)
+                    + " chest=" + siteAChestCount(level) + " carried=" + citizenTargetTotal(level)
+                    + " serverNotices=" + gatherNoticeEventCount() + " clientNotices=" + clientNotices);
+        }
+    }
+
+    private void pollGatherEvents(ServerLevel level) {
+        List<NewTownLogistics.Event> all = NewTownLive.gatherNoticeEvents(level, siteA.id);
+        while (seenGatherEvents < all.size()) {
+            NewTownLogistics.Event event = all.get(seenGatherEvents++);
+            gatherEvents.add(event);
+            note("GATHER EVENT action=" + event.action() + " site=" + event.siteId()
+                    + " item=" + event.itemId() + " count=" + event.count()
+                    + " detail=" + event.detail());
+        }
+    }
+
+    private int gatherNoticeEventCount() {
+        return (int) gatherEvents.stream().filter(e -> "shortage-notice".equals(e.action())).count();
+    }
+
+    private void verifyGatherNotice(NewTownLogistics.Event event) {
+        check(siteA.id.toString().equals(event.siteId()), "gather notice named wrong site: " + event);
+        check(targetItem.equals(event.itemId()), "gather notice named wrong item: " + event);
+        check(event.count() == 1, "gather notice count must be one: " + event);
+        String material = TownManager.formatMaterials(new LinkedHashMap<>(Map.of(targetItem, 1)));
+        String coords = "(" + siteA.originX + ", " + siteA.originY + ", " + siteA.originZ + ")";
+        check(event.detail().contains("recipient=" + town.founder), "gather notice not bound to mayor: "
+                + event.detail());
+        check(event.detail().contains(siteA.typeName()) && event.detail().contains(coords)
+                        && event.detail().contains(material),
+                "gather notice missing site/item/count: " + event.detail());
+        check(clientNotices.getFirst().contains("镇长补给请求")
+                        && clientNotices.getFirst().contains(material),
+                "client-visible gather notice missing detail: " + clientNotices);
+    }
+
+    private boolean gatherSourcePresent(ServerLevel level) {
+        if (gatherSources.isEmpty()) {
+            return false;
+        }
+        var block = BuiltInRegistries.BLOCK.get(ResourceLocation.tryParse(targetItem));
+        return block != Blocks.AIR && level.getBlockState(gatherSources.getFirst()).is(block);
+    }
+
+    private int gatherDropCount(ServerLevel level) {
+        if (town == null || siteA == null || targetItemObj == null) {
+            return 0;
+        }
+        int minX = Math.min(siteA.originX, town.center.getX()) - 32;
+        int minZ = Math.min(siteA.originZ, town.center.getZ()) - 32;
+        int maxX = Math.max(siteA.originX + 32, town.center.getX() + 32);
+        int maxZ = Math.max(siteA.originZ + 32, town.center.getZ() + 32);
+        int maxY = Math.max(siteA.originY, town.center.getY()) + 24;
+        AABB box = new AABB(minX, level.getMinBuildHeight(), minZ, maxX, maxY, maxZ);
+        int total = 0;
+        for (ItemEntity drop : level.getEntitiesOfClass(ItemEntity.class, box)) {
+            if (drop.getItem().is(targetItemObj)) {
+                total += drop.getItem().getCount();
+            }
+        }
+        return total;
+    }
+
+    private void verifyGatherFinal(ServerLevel level, boolean blocked) {
+        check(siteA.status == BuildingStatus.COMPLETE, "gather site is not complete: " + siteA.status);
+        check(siteA.placedSteps == 1 && siteA.totalSteps == 1,
+                "gather completion numerator mismatch: " + siteA.placedSteps + "/" + siteA.totalSteps);
+        check(completions(siteA) == 1, "gather completion history count=" + completions(siteA));
+        check(siteA.buildTasks.stream().allMatch(t -> t.done && t.steps.isEmpty()),
+                "gather buildTasks not exhausted");
+        check(targetBuilt(level, siteA, firstIndexA), "gather target was not built");
+        check(TownStructures.equivalent(level.getBlockState(targetA2), gatherTargetState2),
+                "gather prebuilt second fixture cell changed");
+        check(siteAChestCount(level) == 0 && citizenTargetTotal(level) == 0 && gatherDropCount(level) == 0,
+                "gather final stock not conserved: chest=" + siteAChestCount(level)
+                        + " carried=" + citizenTargetTotal(level) + " drops=" + gatherDropCount(level));
+        if (blocked) {
+            check(gatherSourcePresent(level), "blocked log was unexpectedly removed by runtime");
+            check(gatherPlayerSupplied && gatherNoticeEventCount() == 1 && clientNotices.size() == 1,
+                    "blocked gather notice/supply evidence missing");
+        } else {
+            check(!gatherSourcePresent(level) && gatherHarvested,
+                    "reachable log was not harvested by runtime");
+            check(gatherSeenWorkerStock && gatherSeenChestStock,
+                    "real log->worker->site-chest production was not observed: worker=" + gatherSeenWorkerStock
+                            + " chest=" + gatherSeenChestStock);
+            check(clientNotices.isEmpty() && gatherNoticeEventCount() == 0,
+                    "reachable gather unexpectedly prompted mayor");
+        }
     }
 
     private void monitorFresh(ServerLevel level, MinecraftServer server) {
