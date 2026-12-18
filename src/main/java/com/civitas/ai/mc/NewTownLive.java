@@ -1344,12 +1344,7 @@ public final class NewTownLive {
             boolean climbing = citizen.onClimbable();
             double speed = McNavPace.speed(horizontal, climbing, liquid, citizen.hunger(), citizen.energy());
             citizen.setSprinting(McNavPace.sprint(horizontal, climbing, liquid, citizen.hunger(), citizen.energy()));
-            if (horizontal > 32) {
-                var follow = citizen.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.FOLLOW_RANGE);
-                if (follow != null) {
-                    follow.setBaseValue(Math.min(128.0D, horizontal + 16.0D));
-                }
-            }
+            ensurePathRange(standPos);
             boolean sameGoal = goalX == x && goalY == y && goalZ == z;
             if (sameGoal && !citizen.getNavigation().isDone()) {
                 // Let PathNavigation steer around door edges and corners;
@@ -1504,7 +1499,7 @@ public final class NewTownLive {
             if (horizontal > 32) {
                 var follow = citizen.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.FOLLOW_RANGE);
                 if (follow != null) {
-                    double needed = Math.min(128.0D, horizontal + 16.0D);
+                    double needed = Math.min(128.0D, horizontal + 48.0D);
                     if (follow.getBaseValue() < needed) {
                         follow.setBaseValue(needed);
                     }

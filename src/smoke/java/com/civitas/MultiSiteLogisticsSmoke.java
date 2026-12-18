@@ -22,6 +22,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -37,6 +38,9 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtUtils;
+import net.minecraft.nbt.TagParser;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -116,6 +120,7 @@ public final class MultiSiteLogisticsSmoke {
     private boolean fourBPathRestored;
     private int fourBPathHoldStartTick = -1;
     private int fourBPathHoldPickups = -1;
+    private boolean resumePathProbeVerified;
 
     private Town town;
     private BuildingInstance siteA;
@@ -707,6 +712,10 @@ public final class MultiSiteLogisticsSmoke {
             monitorFourBPathAfterPickup(level, server);
             return;
         }
+        if ("path-after-pickup-restart".equals(fourBMode)) {
+            monitorFourBPathAfterPickupRestart(level, server);
+            return;
+        }
         if (!"starvation".equals(fourBMode) && !"unreachable".equals(fourBMode)
                 && !"carry-blocked".equals(fourBMode)) {
             throw new AssertionError("unknown 4B mode: " + fourBMode);
@@ -979,6 +988,67 @@ public final class MultiSiteLogisticsSmoke {
         checkStall(level, "4b-path-after-wait-final");
     }
 
+    private void monitorFourBPathAfterPickupRestart(ServerLevel level, MinecraftServer server) {
+        if (!fourBInitialSupplied) {
+            if (hasRequest(siteA) && hasRequest(siteB)
+                    && NewTownLive.logisticsBodyPresent(level, haulerId)) {
+                fourBInitialSupplied = true;
+                supplyItem(level, targetItemObj, targetItem, 2, false, "4b path-restart A initial");
+            }
+            checkStall(level, "4b-path-restart-wait-request");
+            return;
+        }
+        if (!fourBPathCutPlaced) {
+            boolean pickedA = events.stream().anyMatch(e -> "picked-up".equals(e.action())
+                    && targetItem.equals(e.itemId()) && haulerId.equals(e.actorId()));
+            if (pickedA && haulerItemCount(level, targetItem) == 1) {
+                placePathCut(level, siteAChest);
+                verifyPathCutProbe(level, "restart-before-save");
+                fourBPathCutPlaced = true;
+                note("MULTISITE 4B path-restart cut placed after real pickup chest=" + shortPos(siteAChest)
+                        + " barrierCells=" + pathBarrierOriginals.size() + " carriedA=1");
+                supplyItem(level, targetItemBObj, targetItemB, 2, true, "4b path-restart B stocked");
+            }
+            checkStall(level, "4b-path-restart-wait-pickup");
+            return;
+        }
+        if (countItemEvents("delivery-blocked", targetItem) >= 1) {
+            verifyBlockedCarryCheckpoint(level);
+            saveMarker(level, "path-after-blocked");
+            note("MULTISITE 4B blocked-carry checkpoint saved barrierCells=" + pathBarrierOriginals.size()
+                    + " carriedA=1 warehouseA=1 warehouseB=2 pathA=false");
+            freezeAndFinish(server, "PASS 4B-PATH-BLOCKED-CHECKPOINT tick=" + ticks
+                    + " restart fixture ready " + run);
+            return;
+        }
+        checkStall(level, "4b-path-restart-wait-blocked");
+    }
+
+    private void verifyBlockedCarryCheckpoint(ServerLevel level) {
+        check(siteA.status == BuildingStatus.CONSTRUCTION && siteB.status == BuildingStatus.CONSTRUCTION,
+                "path-restart checkpoint sites are not unfinished");
+        check(siteA.placedSteps == firstIndexA && siteB.placedSteps == firstIndexB
+                        && activePlacedA(level) == 0 && activePlacedB(level) == 0,
+                "path-restart checkpoint unexpectedly placed a target");
+        check(completions(siteA) == 0 && completions(siteB) == 0,
+                "path-restart checkpoint settled a site early");
+        check(externalSupplied == 2 && externalSuppliedB == 2,
+                "path-restart checkpoint external supply mismatch: A=" + externalSupplied
+                        + " B=" + externalSuppliedB);
+        check(haulerItemCount(level, targetItem) == 1 && haulerItemCount(level, targetItemB) == 0,
+                "path-restart checkpoint hauler carry mismatch: " + stateSummary(level));
+        check(citizenItemTotal(level, targetItem) == 1 && citizenItemTotal(level, targetItemB) == 0,
+                "path-restart checkpoint citizen stock mismatch: " + stateSummary(level));
+        check(warehouseItemCount(level, targetItem) == 1 && warehouseItemCount(level, targetItemB) == 2,
+                "path-restart checkpoint warehouse mismatch: " + stateSummary(level));
+        check(siteAChestCount(level) == 0 && siteBChestCount(level) == 0
+                        && targetDropCount(level, targetItemObj) == 0
+                        && targetDropCount(level, targetItemBObj) == 0,
+                "path-restart checkpoint chest/drop mismatch: " + stateSummary(level));
+        check(!pathBarrierOriginals.isEmpty(), "path-restart checkpoint lost barrier originals");
+        verifyPathCutProbe(level, "blocked-checkpoint");
+    }
+
     private void verifyPathBlockedProof(ServerLevel level, String phase, int expectedAPickups) {
         check(siteB.status == BuildingStatus.COMPLETE && completions(siteB) == 1
                         && siteB.placedSteps == siteB.totalSteps && activePlacedB(level) == 2,
@@ -1016,6 +1086,40 @@ public final class MultiSiteLogisticsSmoke {
         verifyPathCutProbe(level, phase);
         note("MULTISITE 4B path-blocked proof phase=" + phase + " siteB=2/2 historyB=1 siteA=0/2 waiting"
                 + " exposedA=true pathA=false warehouseA=2 warehouseB=0 aPickups=" + pickupsA);
+    }
+
+    private void verifyResumedBlockedProof(ServerLevel level, String phase) {
+        check(siteB.status == BuildingStatus.COMPLETE && completions(siteB) == 1
+                        && siteB.placedSteps == siteB.totalSteps && activePlacedB(level) == 2,
+                "resumed blocked proof control site B did not complete");
+        check(siteA.status == BuildingStatus.CONSTRUCTION && completions(siteA) == 0
+                        && siteA.placedSteps == firstIndexA && activePlacedA(level) == 0,
+                "resumed blocked proof site A progressed before path restore");
+        check(externalSupplied == 2 && externalSuppliedB == 2,
+                "resumed blocked proof external supply mismatch: " + externalSupplied + "/" + externalSuppliedB);
+        check(warehouseItemCount(level, targetItem) == 2 && warehouseItemCount(level, targetItemB) == 0
+                        && siteAChestCount(level) == 0 && siteBChestCount(level) == 0
+                        && citizenItemTotal(level, targetItem) == 0
+                        && citizenItemTotal(level, targetItemB) == 0
+                        && targetDropCount(level, targetItemObj) == 0
+                        && targetDropCount(level, targetItemBObj) == 0,
+                "resumed blocked proof inventory mismatch: " + stateSummary(level));
+        check(countItemEvents("picked-up", targetItem) == 0,
+                "resumed blocked route picked A before path restore: "
+                        + countItemEvents("picked-up", targetItem));
+        check(countItemEvents("delivery-blocked", targetItem) >= 1,
+                "resumed blocked route did not record delivery-blocked after restart");
+        check(countItemEvents("returned", targetItem) == 1,
+                "resumed carried A item was not returned exactly once: "
+                        + countItemEvents("returned", targetItem));
+        verifyReturnedToWarehouseEvidence(level);
+        check(events.stream().noneMatch(e -> ("delivered".equals(e.action())
+                        || "fetched".equals(e.action()) || "placed".equals(e.action()))
+                        && targetItem.equals(e.itemId())),
+                "resumed carried A item crossed into A chest/placement before path restore");
+        verifyPathCutProbe(level, phase);
+        note("MULTISITE 4B resumed path-blocked proof phase=" + phase
+                + " returnedA=1 siteB=2/2 historyB=1 siteA=0/2 waiting warehouseA=2 warehouseB=0");
     }
 
     private void verifyPathHoldNoTheft(ServerLevel level, int expectedAPickups) {
@@ -1097,12 +1201,17 @@ public final class MultiSiteLogisticsSmoke {
         secondIndexA = Integer.parseInt(marker.getProperty("secondIndexA"));
         firstIndexB = Integer.parseInt(marker.getProperty("firstIndexB"));
         secondIndexB = Integer.parseInt(marker.getProperty("secondIndexB"));
-        targetItem = marker.getProperty("targetItem", "");
+        String savedTargetA = marker.getProperty("targetItemA",
+                marker.getProperty("targetItem", ""));
+        String savedTargetB = marker.getProperty("targetItemB", savedTargetA);
+        targetItem = savedTargetA;
         targetItemObj = itemOrNull(targetItem);
-        targetItemB = targetItem;
-        targetItemBObj = targetItemObj;
+        targetItemB = savedTargetB;
+        targetItemBObj = itemOrNull(targetItemB);
         check(targetItemObj != null && targetItemObj != net.minecraft.world.item.Items.AIR,
                 "target item missing after restart: " + targetItem);
+        check(targetItemBObj != null && targetItemBObj != net.minecraft.world.item.Items.AIR,
+                "second target item missing after restart: " + targetItemB);
         haulerId = marker.getProperty("hauler", "");
         builderIds.clear();
         String savedBuilders = marker.getProperty("builders", "");
@@ -1113,13 +1222,51 @@ public final class MultiSiteLogisticsSmoke {
                 }
             }
         }
-        externalSupplied = Long.parseLong(marker.getProperty("external", "0"));
-        note("MULTISITE restart loaded marker mode=" + markerMode + " external=" + externalSupplied
+        externalSupplied = Long.parseLong(marker.getProperty("externalA",
+                marker.getProperty("external", "0")));
+        externalSuppliedB = Long.parseLong(marker.getProperty("externalB", "0"));
+        restorePathBarrierMarker(level, marker);
+        note("MULTISITE restart loaded marker mode=" + markerMode + " externalA=" + externalSupplied
+                + " externalB=" + externalSuppliedB
                 + " siteA=" + siteA.placedSteps + "/" + siteA.totalSteps + " " + siteA.status
                 + " siteB=" + siteB.placedSteps + "/" + siteB.totalSteps + " " + siteB.status
-                + " warehouse=" + warehouseTargetCount(level)
+                + " warehouseA=" + warehouseItemCount(level, targetItem)
+                + " warehouseB=" + warehouseItemCount(level, targetItemB)
                 + " chestA=" + siteAChestCount(level) + " chestB=" + siteBChestCount(level)
-                + " hauler=" + citizenTargetCount(level, haulerId));
+                + " haulerA=" + citizenItemCount(level, haulerId, targetItem)
+                + " barrierCells=" + pathBarrierOriginals.size());
+    }
+
+    private void restorePathBarrierMarker(ServerLevel level, Properties marker) {
+        pathBarrierOriginals.clear();
+        int count = Integer.parseInt(marker.getProperty("barrier.count", "0"));
+        for (int i = 0; i < count; i++) {
+            String posText = marker.getProperty("barrier." + i + ".pos");
+            String stateText = marker.getProperty("barrier." + i + ".state");
+            check(posText != null && stateText != null, "incomplete barrier marker entry " + i);
+            BlockPos pos = BlockPos.of(Long.parseLong(posText)).immutable();
+            BlockState original = decodeBlockState(level, stateText);
+            BlockState current = level.getBlockState(pos);
+            check(current.is(Blocks.STONE) || current.isAir(),
+                    "persisted path barrier cell changed unexpectedly at " + shortPos(pos)
+                            + " state=" + current);
+            pathBarrierOriginals.put(pos, original);
+        }
+    }
+
+    private static String encodeBlockState(BlockState state) {
+        CompoundTag tag = NbtUtils.writeBlockState(state);
+        return Base64.getEncoder().encodeToString(tag.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static BlockState decodeBlockState(ServerLevel level, String encoded) {
+        try {
+            byte[] decoded = Base64.getDecoder().decode(encoded);
+            CompoundTag tag = TagParser.parseTag(new String(decoded, StandardCharsets.UTF_8));
+            return NbtUtils.readBlockState(level.holderLookup(Registries.BLOCK), tag);
+        } catch (Exception failure) {
+            throw new AssertionError("could not decode saved block state", failure);
+        }
     }
 
     private void verifyResumeStart(ServerLevel level) {
@@ -1166,6 +1313,31 @@ public final class MultiSiteLogisticsSmoke {
                     "carry restart item not conserved in hauler inventory");
             checkConserved(level, 2, 0, 1, 1, 0);
             note("MULTISITE restart-carry verified warehouse=1 hauler=1 placed=0 conserved");
+        } else if ("path-after-blocked".equals(markerMode)) {
+            check(siteA.status == BuildingStatus.CONSTRUCTION && siteB.status == BuildingStatus.CONSTRUCTION,
+                    "path-blocked restart sites are not unfinished");
+            check(siteA.placedSteps == firstIndexA && siteB.placedSteps == firstIndexB
+                            && activePlacedA(level) == 0 && activePlacedB(level) == 0,
+                    "path-blocked restart unexpectedly placed an active target");
+            check(completions(siteA) == 0 && completions(siteB) == 0,
+                    "path-blocked restart settled a site early");
+            check(externalSupplied == 2 && externalSuppliedB == 2,
+                    "path-blocked restart external supply changed: A=" + externalSupplied
+                            + " B=" + externalSuppliedB);
+            check(haulerItemCount(level, targetItem) == 1 && haulerItemCount(level, targetItemB) == 0,
+                    "path-blocked restart lost the carried A item: " + stateSummary(level));
+            check(warehouseItemCount(level, targetItem) == 1 && warehouseItemCount(level, targetItemB) == 2,
+                    "path-blocked restart warehouse stock changed: " + stateSummary(level));
+            check(siteAChestCount(level) == 0 && siteBChestCount(level) == 0
+                            && citizenItemTotal(level, targetItem) == 1
+                            && citizenItemTotal(level, targetItemB) == 0
+                            && targetDropCount(level, targetItemObj) == 0
+                            && targetDropCount(level, targetItemBObj) == 0,
+                    "path-blocked restart item not conserved across checkpoint: " + stateSummary(level));
+            check(!pathBarrierOriginals.isEmpty(), "path-blocked restart lost barrier originals");
+            checkConserved(level, 2, 0, 1, 1, 0);
+            note("MULTISITE restart-path-blocked verified barrierCells=" + pathBarrierOriginals.size()
+                    + " carriedA=1 warehouseA=1 warehouseB=2 placed=0/4 conserved");
         } else {
             throw new AssertionError("unknown restart marker mode: " + markerMode);
         }
@@ -1182,6 +1354,10 @@ public final class MultiSiteLogisticsSmoke {
             note("MULTISITE restart duplicate check PASS after 40 ticks historyA=" + completions(siteA)
                     + " historyB=" + completions(siteB));
             freezeAndFinish(server, "PASS RESTART-COMPLETE tick=" + ticks);
+            return;
+        }
+        if ("path-after-blocked".equals(markerMode)) {
+            monitorResumePathBlocked(level, server);
             return;
         }
         if ("mid".equals(markerMode)) {
@@ -1228,6 +1404,58 @@ public final class MultiSiteLogisticsSmoke {
             }
             checkStall(level, "restart-carry-waiting-complete");
         }
+    }
+
+    private void monitorResumePathBlocked(ServerLevel level, MinecraftServer server) {
+        if (!resumePathProbeVerified) {
+            if (!NewTownLive.logisticsBodyReady(level, haulerId)) {
+                checkStall(level, "restart-path-blocked-wait-body");
+                return;
+            }
+            verifyPathCutProbe(level, "restart-start");
+            check(haulerItemCount(level, targetItem) == 1
+                            && warehouseItemCount(level, targetItem) == 1
+                            && warehouseItemCount(level, targetItemB) == 2,
+                    "path-blocked restart changed before route recovery: " + stateSummary(level));
+            resumePathProbeVerified = true;
+            note("MULTISITE 4B restart blocked-carry probe " + stateSummary(level)
+                    + " barrierCells=" + pathBarrierOriginals.size()
+                    + " carriedAcrossRestart=true exposedA=true pathA=false");
+        }
+        if (!fourBPathHoldStarted) {
+            if (siteB.status == BuildingStatus.COMPLETE && completions(siteB) == 1) {
+                verifyResumedBlockedProof(level, "restart-B-complete");
+                fourBPathHoldStarted = true;
+                fourBPathHoldStartTick = ticks;
+                fourBPathHoldPickups = 0;
+                note("MULTISITE 4B restart-blocked proof returnedA=1 siteB=2/2 historyB=1"
+                        + " siteA=0/2 waiting exposedA=true pathA=false holdStart=30");
+            }
+            checkStall(level, "restart-path-blocked-wait-B");
+            return;
+        }
+        if (!fourBPathRestored) {
+            if (ticks < fourBPathHoldStartTick + 30) {
+                return;
+            }
+            verifyPathHoldNoTheft(level, 0);
+            restorePathCut(level);
+            fourBPathRestored = true;
+            return;
+        }
+        if (siteA.status == BuildingStatus.COMPLETE && siteB.status == BuildingStatus.COMPLETE) {
+            if (completeTick < 0) {
+                completeTick = ticks;
+                note("MULTISITE 4B restart-blocked both complete after real path restore; stability window started");
+            } else if (ticks >= completeTick + 20) {
+                check(pathBarrierOriginals.isEmpty(), "restart-blocked barrier map not empty at finish");
+                verifyReturnedToWarehouseEvidence(level);
+                verifyFourBFinal(level, 2);
+                freezeAndFinish(server, "PASS 4B-RESTART-PATH-BLOCKED tick=" + ticks
+                        + " historyA=1 historyB=1");
+            }
+        }
+        checkStall(level, "restart-path-blocked-wait-final");
     }
 
     private void pollEvents(ServerLevel level) {
@@ -1819,9 +2047,20 @@ public final class MultiSiteLogisticsSmoke {
         marker.setProperty("firstIndexB", Integer.toString(firstIndexB));
         marker.setProperty("secondIndexB", Integer.toString(secondIndexB));
         marker.setProperty("targetItem", targetItem);
+        marker.setProperty("targetItemA", targetItem);
+        marker.setProperty("targetItemB", targetItemB);
         marker.setProperty("external", Long.toString(externalSupplied));
+        marker.setProperty("externalA", Long.toString(externalSupplied));
+        marker.setProperty("externalB", Long.toString(externalSuppliedB));
         marker.setProperty("hauler", haulerId);
         marker.setProperty("builders", String.join(",", builderIds.stream().sorted().toList()));
+        int barrierIndex = 0;
+        for (Map.Entry<BlockPos, BlockState> entry : pathBarrierOriginals.entrySet()) {
+            marker.setProperty("barrier." + barrierIndex + ".pos", Long.toString(entry.getKey().asLong()));
+            marker.setProperty("barrier." + barrierIndex + ".state", encodeBlockState(entry.getValue()));
+            barrierIndex++;
+        }
+        marker.setProperty("barrier.count", Integer.toString(barrierIndex));
         try (Writer writer = Files.newBufferedWriter(Path.of("multisite-" + run + ".txt"), StandardCharsets.UTF_8)) {
             marker.store(writer, "stage-4 multi-site acceptance fixture");
         } catch (Exception failure) {
