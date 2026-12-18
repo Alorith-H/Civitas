@@ -574,7 +574,7 @@ public final class NewTownBrain {
         settleGive(session, body, item, 1, source + "-" + body.id());
     }
 
-    private static boolean settleTake(McSettleSession session, Body body, String item, int count, String source) {
+    static boolean settleTake(McSettleSession session, Body body, String item, int count, String source) {
         if (session == null || body == null || item == null || count <= 0 || body.count(item) < count) {
             return false;
         }

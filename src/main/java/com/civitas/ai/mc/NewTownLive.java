@@ -66,6 +66,7 @@ public final class NewTownLive {
     private static final Map<ServerLevel, Map<UUID, NewTownCrew.Board>> CREW_BOARDS = new IdentityHashMap<>();
     private static final Map<ServerLevel, Map<String, BlockPos>> CREW_SOURCES = new IdentityHashMap<>();
     private static final Map<ServerLevel, Map<UUID, NewTownLogistics.Board>> LOGISTICS_BOARDS = new IdentityHashMap<>();
+    private static final long ROUTE_BLOCKED_GRACE_TICKS = 80L;
 
     private static final class ApproachWait {
         BlockPos target;
@@ -425,11 +426,24 @@ public final class NewTownLive {
         }
         if (route != null && carrying != null) {
             SiteContext destination = bySite.get(route.siteId());
-            if (destination == null || destination.site.building.status != BuildingStatus.CONSTRUCTION
-                    || destination.depot == null) {
-                board.clearRoute(hauler.id());
-                hauler.activity("等待工地箱");
+            boolean destinationReady = destination != null
+                    && destination.site.building.status == BuildingStatus.CONSTRUCTION
+                    && destination.depot != null;
+            if (!destinationReady || !deliveryAccessible(hauler, destination.depot)) {
+                boolean graceElapsed = board.routeBlocked(hauler.id(), route.siteId(), route.itemId(), now,
+                        hauler.x(), hauler.y(), hauler.z(), ROUTE_BLOCKED_GRACE_TICKS);
+                if (graceElapsed) {
+                    if (returnCarriedToWarehouse(level, warehouse, hauler, session, route.itemId(),
+                            route.siteId(), board, now)) {
+                        hauler.activity("补给退回共享仓库");
+                    } else {
+                        hauler.activity("退回共享仓库中");
+                    }
+                } else {
+                    hauler.activity("目标工地不可达");
+                }
             } else {
+                board.clearBlocked(hauler.id());
                 LiveDepot depot = destination.depot;
                 BlockPos chestPos = new BlockPos(depot.x(), depot.y(), depot.z());
                 if (!CitizenBlocks.inReach(hauler.citizen, chestPos)) {
@@ -450,11 +464,23 @@ public final class NewTownLive {
                 }
             }
         } else if (carrying != null) {
-            hauler.activity("携带补给等待合适工地");
+            if (returnCarriedToWarehouse(level, warehouse, hauler, session, carrying, "", board, now)) {
+                hauler.activity("补给退回共享仓库");
+            } else {
+                hauler.activity("退回共享仓库中");
+            }
         } else {
-            NewTownLogistics.Need need = board.choose(needs, stock, 1);
+            List<NewTownLogistics.Need> reachable = new ArrayList<>();
+            for (NewTownLogistics.Need candidate : needs) {
+                SiteContext context = bySite.get(candidate.siteId());
+                if (context != null && deliveryAccessible(hauler, context.depot)) {
+                    reachable.add(candidate);
+                }
+            }
+            NewTownLogistics.Need need = board.choose(reachable, stock, 1);
             if (need == null) {
-                hauler.activity(needs.isEmpty() ? "待命搬运" : "等待共享仓库补料");
+                hauler.activity(needs.isEmpty() ? "待命搬运"
+                        : reachable.isEmpty() ? "等待可达工地" : "等待共享仓库补料");
             } else {
                 SupplySource source = findWarehouseSource(hauler, warehouse, need.itemId());
                 if (source == null) {
@@ -476,6 +502,78 @@ public final class NewTownLive {
         }
         ledger.noteWorker(hauler.id());
         return true;
+    }
+
+    private static boolean returnCarriedToWarehouse(ServerLevel level, List<Container> warehouse, LiveBody hauler,
+                                                   McSettleSession session, String itemId, String siteId,
+                                                   NewTownLogistics.Board board, long now) {
+        if (hauler == null || itemId == null || itemId.isBlank()) {
+            return false;
+        }
+        if (hauler.count(itemId) <= 0) {
+            board.clearRoute(hauler.id());
+            return true;
+        }
+        SupplySource target = findWarehouseReturnTarget(hauler, warehouse, itemId);
+        if (target == null) {
+            return false;
+        }
+        if (!CitizenBlocks.inReach(hauler.citizen, target.pos)) {
+            hauler.moveTo(target.pos.getX(), target.pos.getY(), target.pos.getZ());
+            hauler.activity("退回共享仓库");
+            return false;
+        }
+        int amount = Math.min(1, hauler.count(itemId));
+        if (!NewTownBrain.settleTake(session, hauler, itemId, amount, "route-return-" + hauler.id())) {
+            return false;
+        }
+        ItemStack removed = hauler.citizen.removeItem(itemId, amount);
+        int actual = removed.getCount();
+        if (actual < amount) {
+            NewTownBrain.settleGive(session, hauler, itemId, amount - actual, "route-return-refund-" + hauler.id());
+            return false;
+        }
+        int leftover = TownStorage.insert(List.of(target.container), removed);
+        if (leftover > 0) {
+            hauler.give(itemId, leftover);
+            NewTownBrain.settleGive(session, hauler, itemId, leftover, "route-return-refund-" + hauler.id());
+        }
+        int moved = actual - leftover;
+        if (moved <= 0) {
+            return false;
+        }
+        board.returned(hauler.id(), siteId == null ? "" : siteId, itemId, moved, now,
+                target.pos.getX(), target.pos.getY(), target.pos.getZ(), "carry->warehouse");
+        return true;
+    }
+
+    private static SupplySource findWarehouseReturnTarget(LiveBody hauler, List<Container> warehouse, String itemId) {
+        var id = net.minecraft.resources.ResourceLocation.tryParse(itemId);
+        var item = id == null ? null : net.minecraft.core.registries.BuiltInRegistries.ITEM.get(id);
+        if (item == null || item == Items.AIR) {
+            return null;
+        }
+        ItemStack probe = new ItemStack(item, 1);
+        SupplySource best = null;
+        double bestDistance = Double.MAX_VALUE;
+        for (Container container : warehouse) {
+            if (!(container instanceof BlockEntity blockEntity)) {
+                continue;
+            }
+            BlockPos pos = blockEntity.getBlockPos().immutable();
+            if (!CitizenBlocks.inReach(hauler.citizen, pos) && !containerExposed(hauler, pos)) {
+                continue;
+            }
+            if (!TownStorage.fitsStack(container, probe)) {
+                continue;
+            }
+            double distance = pos.distSqr(hauler.feet());
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                best = new SupplySource(container, pos);
+            }
+        }
+        return best;
     }
 
     private static String carriedDemandItem(LiveBody hauler, List<NewTownLogistics.Need> needs,
@@ -521,6 +619,14 @@ public final class NewTownLive {
             }
         }
         return exposed != null ? exposed : nearest;
+    }
+
+    private static boolean deliveryAccessible(LiveBody hauler, LiveDepot depot) {
+        if (hauler == null || depot == null) {
+            return false;
+        }
+        BlockPos chest = new BlockPos(depot.x(), depot.y(), depot.z());
+        return CitizenBlocks.inReach(hauler.citizen, chest) || containerExposed(hauler, chest);
     }
 
     private static boolean containerExposed(LiveBody hauler, BlockPos work) {

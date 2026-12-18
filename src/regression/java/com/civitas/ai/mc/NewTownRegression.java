@@ -389,6 +389,28 @@ public final class NewTownRegression {
                 : "a recovered delivery must advance fairness without duplicating the site A route";
         assert restarted.recoverRoute("hauler", "minecraft:oak_log", needs) == null
                 : "an unrelated or no-longer-needed carried item must not be assigned";
+        NewTownLogistics.Board starvation = new NewTownLogistics.Board("town-2");
+        List<NewTownLogistics.Need> different = List.of(
+                new NewTownLogistics.Need("site-a", "minecraft:oak_log", 1),
+                new NewTownLogistics.Need("site-b", "minecraft:spruce_log", 1));
+        NewTownLogistics.Need onlyStocked = starvation.choose(different,
+                Map.of("minecraft:spruce_log", 1), 1);
+        assert onlyStocked != null && onlyStocked.siteId().equals("site-b")
+                : "a starved site with no matching stock must not block the other site";
+        assert starvation.choose(different, Map.of(), 1) == null
+                : "no stocked site means no haul selection";
+        NewTownLogistics.Board blocked = new NewTownLogistics.Board("town-3");
+        blocked.pickedUp("hauler", "site-a", "minecraft:spruce_log", 1, 100L, 0, 64, 0, "blocked-route");
+        assert !blocked.routeBlocked("hauler", "site-a", "minecraft:spruce_log", 100L, 1, 64, 1, 5L)
+                : "blocked route must allow a short grace before returning stock";
+        assert blocked.routeBlocked("hauler", "site-a", "minecraft:spruce_log", 105L, 1, 64, 1, 5L)
+                : "blocked route must expire after its grace and permit return to warehouse";
+        assert blocked.route("hauler") != null;
+        blocked.returned("hauler", "site-a", "minecraft:spruce_log", 1, 106L, 0, 64, 0, "warehouse");
+        assert blocked.route("hauler") == null
+                : "returning the real carried item must clear the blocked route";
+        assert blocked.events().stream().anyMatch(e -> e.action().equals("delivery-blocked"));
+        assert blocked.events().stream().anyMatch(e -> e.action().equals("returned"));
         assert board.events().stream().anyMatch(e -> e.action().equals("picked-up"));
         assert board.events().stream().anyMatch(e -> e.action().equals("delivered"));
     }

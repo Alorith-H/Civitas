@@ -64,6 +64,7 @@ public final class NewTownLogistics {
         private final String townId;
         private String lastSiteId = "";
         private final Map<String, Route> routes = new LinkedHashMap<>();
+        private final Map<String, Long> routeBlockedSince = new LinkedHashMap<>();
         private final Map<String, String> siteBuilders = new LinkedHashMap<>();
         private final Set<String> openRequests = new LinkedHashSet<>();
         private final Deque<Event> events = new ArrayDeque<>();
@@ -157,6 +158,7 @@ public final class NewTownLogistics {
             }
             Route route = new Route(chosen.siteId(), itemId, 1);
             routes.put(actorId, route);
+            routeBlockedSince.remove(actorId);
             lastSiteId = route.siteId();
             addEvent(new Event(0L, "carry-recovered", chosen.siteId(), actorId, itemId, 1,
                     0, 0, 0, "restored-from-real-inventory"));
@@ -170,6 +172,7 @@ public final class NewTownLogistics {
                 return;
             }
             routes.put(actorId, route);
+            routeBlockedSince.remove(actorId);
             lastSiteId = route.siteId();
             addEvent(new Event(tick, "picked-up", route.siteId(), actorId, route.itemId(), route.count(),
                     x, y, z, detail));
@@ -179,6 +182,7 @@ public final class NewTownLogistics {
                                            long tick, int x, int y, int z, String detail) {
             if (actorId != null) {
                 routes.remove(actorId);
+                routeBlockedSince.remove(actorId);
             }
             addEvent(new Event(tick, "delivered", siteId, actorId, itemId, count, x, y, z, detail));
         }
@@ -186,7 +190,40 @@ public final class NewTownLogistics {
         public synchronized void clearRoute(String actorId) {
             if (actorId != null) {
                 routes.remove(actorId);
+                routeBlockedSince.remove(actorId);
             }
+        }
+
+        /** Tracks a real route whose destination became inaccessible; returns true after the grace lease. */
+        public synchronized boolean routeBlocked(String actorId, String siteId, String itemId, long tick,
+                                                 int x, int y, int z, long graceTicks) {
+            if (actorId == null || actorId.isBlank()) {
+                return false;
+            }
+            Long since = routeBlockedSince.get(actorId);
+            if (since == null) {
+                routeBlockedSince.put(actorId, tick);
+                addEvent(new Event(tick, "delivery-blocked", siteId, actorId, itemId, 1,
+                        x, y, z, "grace=" + Math.max(1L, graceTicks)));
+                return false;
+            }
+            return tick - since >= Math.max(1L, graceTicks);
+        }
+
+        public synchronized void clearBlocked(String actorId) {
+            if (actorId != null) {
+                routeBlockedSince.remove(actorId);
+            }
+        }
+
+        /** Clears a route after its real carried item was returned to a real warehouse container. */
+        public synchronized void returned(String actorId, String siteId, String itemId, int count,
+                                          long tick, int x, int y, int z, String detail) {
+            if (actorId != null) {
+                routes.remove(actorId);
+                routeBlockedSince.remove(actorId);
+            }
+            addEvent(new Event(tick, "returned", siteId, actorId, itemId, count, x, y, z, detail));
         }
 
         public synchronized void request(String actorId, String siteId, String itemId, int count,
