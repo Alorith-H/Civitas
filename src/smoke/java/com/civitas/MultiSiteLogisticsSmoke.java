@@ -89,6 +89,7 @@ public final class MultiSiteLogisticsSmoke {
     private final boolean midStop = Boolean.getBoolean("civitas.multiMidStop");
     private final boolean carryStop = Boolean.getBoolean("civitas.multiCarryStop");
     private final String fourBMode = System.getProperty("civitas.fourBMode", "");
+    private final boolean triple = Boolean.getBoolean("civitas.multiTriple");
     private final String world = "MultiAi-" + (resume == null ? run : resume);
     private final StringBuilder trace = new StringBuilder();
     private final Set<String> builderIds = new LinkedHashSet<>();
@@ -121,21 +122,32 @@ public final class MultiSiteLogisticsSmoke {
     private int fourBPathHoldStartTick = -1;
     private int fourBPathHoldPickups = -1;
     private boolean resumePathProbeVerified;
+    private boolean tripleInitialSupplied;
+    private boolean tripleCarrySaved;
+    private boolean triplePartialReady;
+    private int triplePartialTick = -1;
+    private boolean tripleSecondSupplied;
 
     private Town town;
     private BuildingInstance siteA;
     private BuildingInstance siteB;
+    private BuildingInstance siteC;
     private BuildingInstance warehouse;
     private BlockPos siteAChest;
     private BlockPos siteBChest;
+    private BlockPos siteCChest;
     private BlockPos targetA1;
     private BlockPos targetA2;
     private BlockPos targetB1;
     private BlockPos targetB2;
+    private BlockPos targetC1;
+    private BlockPos targetC2;
     private int firstIndexA = -1;
     private int secondIndexA = -1;
     private int firstIndexB = -1;
     private int secondIndexB = -1;
+    private int firstIndexC = -1;
+    private int secondIndexC = -1;
     private String targetItem = "";
     private Item targetItemObj;
     private String targetItemB = "";
@@ -164,6 +176,10 @@ public final class MultiSiteLogisticsSmoke {
 
     private boolean fourB() {
         return "multi-site-4b".equals(scenario);
+    }
+
+    private boolean tripleMode() {
+        return triple || siteC != null;
     }
 
     private void client(ClientTickEvent.Post event) {
@@ -219,7 +235,9 @@ public final class MultiSiteLogisticsSmoke {
                 setup(level, server, player);
                 return;
             }
-            if (fourB()) {
+            if (triple) {
+                monitorTriple(level, server);
+            } else if (fourB()) {
                 monitorFourB(level, server);
             } else {
                 monitorFresh(level, server);
@@ -270,6 +288,31 @@ public final class MultiSiteLogisticsSmoke {
         check(warehouse.status == BuildingStatus.COMPLETE, "warehouse fixture did not complete");
         check(!TownStorage.warehouseContainers(level, town).isEmpty(), "real shared warehouse has no containers");
 
+        if (triple) {
+            BuildingType roleHutType = CivitasData.resolveBuilding(town, "builder_hut");
+            check(roleHutType != null, "builder_hut blueprint missing for triple role-slot fixture");
+            int[] hutSize = roleHutType.rotateSize(0);
+            int hutX = town.center.getX() - hutSize[0] / 2;
+            int hutZ = town.center.getZ() - 64;
+            int hutY = TownStructures.medianTerrain(level, hutX, hutZ,
+                    hutX + hutSize[0] - 1, hutZ + hutSize[1] - 1);
+            BuildingInstance roleHut = new BuildingInstance(UUID.randomUUID(), roleHutType.id(),
+                    hutX, hutY, hutZ, 0, BuildingStatus.COMPLETE);
+            roleHut.level = 4;
+            roleHut.totalSteps = roleHutType.buildSteps(roleHut.level).size();
+            roleHut.placedSteps = roleHut.totalSteps;
+            roleHut.createdTick = level.getGameTime();
+            roleHut.landPaid = true;
+            town.buildings.put(roleHut.id, roleHut);
+            TownStructures.placeInstant(level, roleHut);
+            check(roleHut.status == BuildingStatus.COMPLETE, "triple role-slot builder hut did not complete");
+            check(town.jobSlots("civitas:builder") > town.workers("civitas:builder"),
+                    "triple builder role-slot fixture has no free legitimate builder slot");
+            note("MULTISITE TRIPLE role-slot fixture builderHut=" + roleHut.id + " level=" + roleHut.level
+                    + " jobSlots=" + town.jobSlots("civitas:builder")
+                    + " workers=" + town.workers("civitas:builder"));
+        }
+
         BuildingType houseType = CivitasData.resolveBuilding(town, "house");
         check(houseType != null, "house blueprint missing");
         List<BuildingType.BuildStep> houseSteps = houseType.buildSteps(1);
@@ -284,16 +327,23 @@ public final class MultiSiteLogisticsSmoke {
         int bz = az;
         siteA = createActiveSite(level, houseType, houseSteps, pairA, ax, az, level.getGameTime() + 1);
         siteB = createActiveSite(level, houseType, houseSteps, pairB, bx, bz, level.getGameTime() + 2);
+        int cx = (ax + bx) / 2;
+        siteC = triple ? createActiveSite(level, houseType, houseSteps, pairA, cx, az, level.getGameTime() + 3) : null;
         siteAChest = placeSiteChest(level, siteA);
         siteBChest = placeSiteChest(level, siteB);
+        siteCChest = triple ? placeSiteChest(level, siteC) : null;
         firstIndexA = pairA[0];
         secondIndexA = pairA[1];
         firstIndexB = pairB[0];
         secondIndexB = pairB[1];
+        firstIndexC = pairA[0];
+        secondIndexC = pairA[1];
         targetA1 = targetAt(siteA, houseSteps, firstIndexA).pos().immutable();
         targetA2 = targetAt(siteA, houseSteps, secondIndexA).pos().immutable();
         targetB1 = targetAt(siteB, houseSteps, firstIndexB).pos().immutable();
         targetB2 = targetAt(siteB, houseSteps, secondIndexB).pos().immutable();
+        targetC1 = triple ? targetAt(siteC, houseSteps, firstIndexC).pos().immutable() : null;
+        targetC2 = triple ? targetAt(siteC, houseSteps, secondIndexC).pos().immutable() : null;
         targetItem = targetAt(siteA, houseSteps, firstIndexA).itemId();
         targetItemObj = itemOrNull(targetItem);
         targetItemB = targetAt(siteB, houseSteps, firstIndexB).itemId();
@@ -307,20 +357,32 @@ public final class MultiSiteLogisticsSmoke {
                 "within-site active pairs do not share one material");
         check(fourB() ? !targetItem.equals(targetItemB) : targetItem.equals(targetItemB),
                 "unexpected material relation between the two sites: " + targetItem + " / " + targetItemB);
+        check(triple ? targetItem.equals(targetAt(siteC, houseSteps, firstIndexC).itemId())
+                        && targetItem.equals(targetAt(siteC, houseSteps, secondIndexC).itemId()) : true,
+                "triple site C does not use the same active material as A/B");
         check(level.getBlockState(targetA1).isAir() && level.getBlockState(targetA2).isAir()
-                        && level.getBlockState(targetB1).isAir() && level.getBlockState(targetB2).isAir(),
+                        && level.getBlockState(targetB1).isAir() && level.getBlockState(targetB2).isAir()
+                        && (!triple || (level.getBlockState(targetC1).isAir() && level.getBlockState(targetC2).isAir())),
                 "active target cells were not left for NEW builders");
-        check(missingBlueprintSteps(level, siteA) == 2 && missingBlueprintSteps(level, siteB) == 2,
+        check(missingBlueprintSteps(level, siteA) == 2 && missingBlueprintSteps(level, siteB) == 2
+                        && (!triple || missingBlueprintSteps(level, siteC) == 2),
                 "fixture must leave exactly two active steps per site");
         check(TownStorage.countSite(level, siteA, targetItem) == 0
-                        && TownStorage.countSite(level, siteB, targetItemB) == 0,
+                        && TownStorage.countSite(level, siteB, targetItemB) == 0
+                        && (!triple || TownStorage.countSite(level, siteC, targetItem) == 0),
                 "site chests started with target material");
         check(warehouseItemCount(level, targetItem) == 0 && warehouseItemCount(level, targetItemB) == 0
                         && citizenItemTotal(level, targetItem) == 0 && citizenItemTotal(level, targetItemB) == 0,
                 "target material leaked before player supply");
 
+        if (triple) {
+            check(TownManager.debugSpawnCitizen(player, town, "civitas:builder"),
+                    "could not spawn third real builder for triple fixture");
+        }
         List<CitizenEntity> people = citizens(level);
-        check(people.size() == 3, "expected 2 builders + 1 hauler, got " + people.size());
+        int expectedPeople = triple ? 4 : 3;
+        check(people.size() == expectedPeople, "expected " + (triple ? "3 builders + 1 hauler" : "2 builders + 1 hauler")
+                + ", got " + people.size());
         for (CitizenEntity citizen : people) {
             String job = citizen.jobId() == null ? "" : citizen.jobId();
             if (job.contains("builder")) {
@@ -332,7 +394,8 @@ public final class MultiSiteLogisticsSmoke {
             check(citizen.countItem(targetItem) == 0 && citizen.countItem(targetItemB) == 0,
                     "citizen spawned with target material: " + citizen.citizenName());
         }
-        check(builderIds.size() == 2 && !haulerId.isBlank(), "missing two builders or one hauler");
+        check(builderIds.size() == (triple ? 3 : 2) && !haulerId.isBlank(),
+                "missing builders or one hauler: builders=" + builderIds.size());
         CivitasAiSavedData ai = CivitasAiSavedData.getIfPresent(server);
         check(ai != null && ai.defaultMode() == ControlMode.NEW && ai.townMode(town.id) == ControlMode.NEW,
                 "isolated world did not use default NEW");
@@ -344,7 +407,8 @@ public final class MultiSiteLogisticsSmoke {
             placePathCut(level, siteAChest);
         }
         note("MULTISITE setup world=" + world + " town=" + town.name + " townId=" + town.id
-                + " siteA=" + siteA.id + " siteB=" + siteB.id + " warehouse=" + warehouse.id
+                + " siteA=" + siteA.id + " siteB=" + siteB.id
+                + (triple ? " siteC=" + siteC.id : "") + " warehouse=" + warehouse.id
                 + " warehouseContainers=" + TownStorage.warehouseContainers(level, town).size()
                 + " totalStepsA=" + siteA.totalSteps + " totalStepsB=" + siteB.totalSteps
                 + " firstIndexA=" + firstIndexA + " secondIndexA=" + secondIndexA
@@ -354,8 +418,16 @@ public final class MultiSiteLogisticsSmoke {
                 + " targetB=" + shortPos(targetB1) + "/" + shortPos(targetB2)
                 + " chestA=" + shortPos(siteAChest) + " chestB=" + shortPos(siteBChest)
                 + " builders=" + builderNames(level) + " hauler=" + citizenLabel(level, haulerId)
-                + " externalSupplied=0 mode=" + (fourB() ? "4b-" + fourBMode
+                + " externalSupplied=0 mode=" + (triple ? "triple"
+                        : fourB() ? "4b-" + fourBMode
                         : carryStop ? "carry-stop" : midStop ? "mid-stop" : "complete"));
+        if (triple) {
+            note("MULTISITE TRIPLE setup totalSteps=" + siteA.totalSteps + "/" + siteB.totalSteps + "/" + siteC.totalSteps
+                    + " prebuiltPerSite=" + (siteA.totalSteps - 2)
+                    + " activePerSite=2 firstIndex=" + firstIndexA + "/" + firstIndexB + "/" + firstIndexC
+                    + " targetItem=" + targetItem + " targetC=" + shortPos(targetC1) + "/" + shortPos(targetC2)
+                    + " chestC=" + shortPos(siteCChest) + " builders=3 spawnedThirdVia=TownManager.debugSpawnCitizen");
+        }
         if (fourB() && "unreachable".equals(fourBMode)) {
             sealSiteChest(level, siteAChest);
             note("MULTISITE 4B sealed siteA chest=" + shortPos(siteAChest)
@@ -622,6 +694,305 @@ public final class MultiSiteLogisticsSmoke {
         check(exposedA, "site A chest is not locally exposed because of sealed box: phase=" + phase);
         check(!pathA, "site A real path is still reachable through path cut: phase=" + phase);
         check(pathB, "control site B real path unexpectedly unreachable: phase=" + phase);
+    }
+
+    private void monitorTriple(ServerLevel level, MinecraftServer server) {
+        pollEvents(level);
+        updateProgress(level);
+        if (!tripleInitialSupplied) {
+            if (hasRequest(siteA) && hasRequest(siteB) && hasRequest(siteC)) {
+                tripleInitialSupplied = true;
+                supplyWarehouse(level, 3, "triple initial shared stock");
+                note("MULTISITE TRIPLE initial requests=3 supply=3 warehouse=3 sharedItem=" + targetItem);
+            }
+            checkStall(level, "triple-wait-three-requests");
+            return;
+        }
+        if (!tripleCarrySaved) {
+            if (pickupEvents().size() == 1 && haulerTargetCount(level) == 1
+                    && warehouseTargetCount(level) == 2) {
+                verifyTripleCheckpoint(level);
+                tripleCarrySaved = true;
+                saveMarker(level, "triple-mid");
+                note("MULTISITE TRIPLE carry checkpoint saved pendingWarehouse=2 carried=1 external=3");
+                freezeAndFinish(server, "PASS TRIPLE-MIDSTOP tick=" + ticks
+                        + " pendingWarehouse=2 carried=1 restart fixture ready " + run);
+                return;
+            }
+            checkStall(level, "triple-wait-first-pickup");
+            return;
+        }
+        checkStall(level, "triple-after-checkpoint");
+    }
+
+    private void verifyTripleCheckpoint(ServerLevel level) {
+        check(hasRequest(siteA) && hasRequest(siteB) && hasRequest(siteC),
+                "triple checkpoint did not have all three NPC requests");
+        check(siteA.status == BuildingStatus.CONSTRUCTION && siteB.status == BuildingStatus.CONSTRUCTION
+                        && siteC.status == BuildingStatus.CONSTRUCTION,
+                "triple checkpoint sites are not unfinished");
+        check(siteA.placedSteps == firstIndexA && siteB.placedSteps == firstIndexB
+                        && siteC.placedSteps == firstIndexC && activePlacedTriple(level) == 0
+                        && completions(siteA) == 0 && completions(siteB) == 0 && completions(siteC) == 0,
+                "triple checkpoint placed or settled early: " + stateSummary(level));
+        check(externalSupplied == 3 && externalSuppliedB == 0,
+                "triple checkpoint external supply mismatch: " + externalSupplied + "/" + externalSuppliedB);
+        check(warehouseTargetCount(level) == 2 && haulerTargetCount(level) == 1
+                        && siteAChestCount(level) == 0 && siteBChestCount(level) == 0
+                        && siteCChestCount(level) == 0 && citizenTargetTotal(level) == 1
+                        && targetDropCount(level) == 0,
+                "triple checkpoint pending/carried stock mismatch: " + stateSummary(level));
+        check(pickupEvents().size() == 1, "triple checkpoint expected one real pickup, got " + pickupEvents().size());
+        note("MULTISITE TRIPLE checkpoint verified requests=3 pendingWarehouse=2 carried=1 placed=0/6"
+                + " external=3 builders=" + builderIds.size());
+    }
+
+    private void monitorResumeTriple(ServerLevel level, MinecraftServer server) {
+        pollEvents(level);
+        updateProgress(level);
+        if (!triplePartialReady) {
+            if (siteA.placedSteps == firstIndexA + 1 && siteB.placedSteps == firstIndexB + 1
+                    && siteC.placedSteps == firstIndexC + 1) {
+                verifyTriplePartial(level);
+                triplePartialReady = true;
+                triplePartialTick = ticks;
+                note("MULTISITE TRIPLE partial proof sites=1/1/1 active=3/6 warehouse=0"
+                        + " carryRecovered=true waitingForMoreStock=true");
+            }
+            checkStall(level, "triple-resume-wait-partial");
+            return;
+        }
+        if (!tripleSecondSupplied) {
+            if (ticks < triplePartialTick + 40) {
+                verifyTripleWaitStable(level, false);
+                return;
+            }
+            verifyTripleWaitStable(level, true);
+            tripleSecondSupplied = true;
+            supplyWarehouse(level, 3, "triple second shared stock");
+            note("MULTISITE TRIPLE second supply=3 external=6 warehouse=3 after observable wait="
+                    + (ticks - triplePartialTick));
+            return;
+        }
+        if (siteA.status == BuildingStatus.COMPLETE && siteB.status == BuildingStatus.COMPLETE
+                && siteC.status == BuildingStatus.COMPLETE) {
+            if (completeTick < 0) {
+                completeTick = ticks;
+                note("MULTISITE TRIPLE all three complete; stability window started");
+            } else if (ticks >= completeTick + 20) {
+                verifyTripleFinal(level);
+                freezeAndFinish(server, "PASS TRIPLE tick=" + ticks + " history=1/1/1 external=6");
+            }
+        }
+        checkStall(level, "triple-wait-final");
+    }
+
+    private void verifyTriplePartial(ServerLevel level) {
+        check(siteA.status == BuildingStatus.CONSTRUCTION && siteB.status == BuildingStatus.CONSTRUCTION
+                        && siteC.status == BuildingStatus.CONSTRUCTION
+                        && siteA.placedSteps == firstIndexA + 1 && siteB.placedSteps == firstIndexB + 1
+                        && siteC.placedSteps == firstIndexC + 1 && activePlacedTriple(level) == 3,
+                "triple partial placement mismatch: " + stateSummary(level));
+        check(completions(siteA) == 0 && completions(siteB) == 0 && completions(siteC) == 0,
+                "triple partial settled a site early");
+        check(externalSupplied == 3 && haulerTargetCount(level) == 0
+                        && warehouseTargetCount(level) == 0 && siteAChestCount(level) == 0
+                        && siteBChestCount(level) == 0 && siteCChestCount(level) == 0
+                        && citizenTargetTotal(level) == 0 && targetDropCount(level) == 0,
+                "triple partial stock not conserved: " + stateSummary(level));
+        check(countItemEvents("carry-recovered", targetItem) == 1,
+                "triple resume did not recover one carried real item");
+        verifyTripleEventEvidence(level, 1, 2, true);
+    }
+
+    private void verifyTripleWaitStable(ServerLevel level, boolean logWait) {
+        check(siteA.status == BuildingStatus.CONSTRUCTION && siteB.status == BuildingStatus.CONSTRUCTION
+                        && siteC.status == BuildingStatus.CONSTRUCTION
+                        && siteA.placedSteps == firstIndexA + 1 && siteB.placedSteps == firstIndexB + 1
+                        && siteC.placedSteps == firstIndexC + 1 && activePlacedTriple(level) == 3
+                        && completions(siteA) == 0 && completions(siteB) == 0 && completions(siteC) == 0,
+                "triple wait state changed under shortage: " + stateSummary(level));
+        check(externalSupplied == 3 && warehouseTargetCount(level) == 0
+                        && siteAChestCount(level) == 0 && siteBChestCount(level) == 0
+                        && siteCChestCount(level) == 0 && haulerTargetCount(level) == 0
+                        && citizenTargetTotal(level) == 0 && targetDropCount(level) == 0,
+                "triple shortage leaked or duplicated stock: " + stateSummary(level));
+        if (logWait) {
+            CitizenEntity hauler = findCitizen(level, haulerId);
+            check(hauler != null, "triple wait lost hauler");
+            String activity = hauler.activity() == null ? "" : hauler.activity();
+            check(activity.contains("等待共享仓库补料"),
+                    "triple shortage was not observable as waiting: " + activity);
+            note("MULTISITE TRIPLE partial-wait PASS heldTicks=" + (ticks - triplePartialTick)
+                    + " placed=3/6 sites=1/1/1 warehouse=0 external=3 activity=" + activity);
+        }
+    }
+
+    private void verifyTripleFinal(ServerLevel level) {
+        check(siteA.status == BuildingStatus.COMPLETE && siteB.status == BuildingStatus.COMPLETE
+                        && siteC.status == BuildingStatus.COMPLETE,
+                "triple sites are not all complete: " + stateSummary(level));
+        check(siteA.placedSteps == siteA.totalSteps && siteB.placedSteps == siteB.totalSteps
+                        && siteC.placedSteps == siteC.totalSteps
+                        && siteA.buildTasks.isEmpty() && siteB.buildTasks.isEmpty() && siteC.buildTasks.isEmpty(),
+                "triple completion numerator/legacy queue mismatch");
+        check(completions(siteA) == 1 && completions(siteB) == 1 && completions(siteC) == 1,
+                "triple completion history mismatch: " + completions(siteA) + "/" + completions(siteB)
+                        + "/" + completions(siteC));
+        check(activePlacedA(level) == 2 && activePlacedB(level) == 2 && activePlacedC(level) == 2
+                        && activePlacedTriple(level) == 6,
+                "triple active targets not all placed: " + activePlacedTriple(level) + "/6");
+        check(externalSupplied == 6 && externalSuppliedB == 0,
+                "triple external supply mismatch: " + externalSupplied + "/" + externalSuppliedB);
+        int accounted = activePlacedTriple(level) + warehouseTargetCount(level)
+                + siteAChestCount(level) + siteBChestCount(level) + siteCChestCount(level)
+                + citizenTargetTotal(level) + targetDropCount(level);
+        check(warehouseTargetCount(level) == 0 && siteAChestCount(level) == 0
+                        && siteBChestCount(level) == 0 && siteCChestCount(level) == 0
+                        && citizenTargetTotal(level) == 0 && targetDropCount(level) == 0
+                        && accounted == 6,
+                "triple final stock not conserved: accounted=" + accounted + " " + stateSummary(level));
+        verifyTripleEventEvidence(level, 2, 5, true);
+        note("MULTISITE TRIPLE verified final placedA=" + siteA.placedSteps + "/" + siteA.totalSteps
+                + " placedB=" + siteB.placedSteps + "/" + siteB.totalSteps
+                + " placedC=" + siteC.placedSteps + "/" + siteC.totalSteps
+                + " history=1/1/1 active=6/6 prebuilt=273x3 external=6 warehouse=0 chests=0 drops=0");
+    }
+
+    private void verifyTripleEventEvidence(ServerLevel level, int perSite, int expectedPickups,
+                                           boolean requireRecovered) {
+        Set<Long> warehousePositions = new HashSet<>();
+        for (Container container : warehouseContainers(level)) {
+            if (container instanceof BlockEntity blockEntity) {
+                warehousePositions.add(blockEntity.getBlockPos().asLong());
+            }
+        }
+        check(!warehousePositions.isEmpty(), "triple warehouse positions missing from evidence");
+        String idA = siteA.id.toString();
+        String idB = siteB.id.toString();
+        String idC = siteC.id.toString();
+        int pickups = 0;
+        int deliveredA = 0;
+        int deliveredB = 0;
+        int deliveredC = 0;
+        int fetchedA = 0;
+        int fetchedB = 0;
+        int fetchedC = 0;
+        int placedA = 0;
+        int placedB = 0;
+        int placedC = 0;
+        boolean recovered = false;
+        placeActors.clear();
+        for (NewTownLogistics.Event event : events) {
+            long pos = new BlockPos(event.x(), event.y(), event.z()).asLong();
+            switch (event.action()) {
+                case "requested" -> {
+                    check((idA.equals(event.siteId()) || idB.equals(event.siteId()) || idC.equals(event.siteId()))
+                                    && expectedSiteItem(event.siteId()).equals(event.itemId()),
+                            "triple requested event has wrong site/item: " + event);
+                }
+                case "picked-up" -> {
+                    pickups++;
+                    check(haulerId.equals(event.actorId()), "triple non-hauler pickup: " + event);
+                    check(targetItem.equals(event.itemId()) && warehousePositions.contains(pos),
+                            "triple pickup was not from a real warehouse container: " + event);
+                }
+                case "delivered" -> {
+                    check(targetItem.equals(event.itemId()) && haulerId.equals(event.actorId()),
+                            "triple delivery wrong item/actor: " + event);
+                    if (idA.equals(event.siteId())) {
+                        deliveredA++;
+                        check(siteAChest.asLong() == pos, "triple A delivery wrong chest: " + event);
+                    } else if (idB.equals(event.siteId())) {
+                        deliveredB++;
+                        check(siteBChest.asLong() == pos, "triple B delivery wrong chest: " + event);
+                    } else if (idC.equals(event.siteId())) {
+                        deliveredC++;
+                        check(siteCChest.asLong() == pos, "triple C delivery wrong chest: " + event);
+                    } else {
+                        throw new AssertionError("triple delivery named unknown site: " + event);
+                    }
+                }
+                case "fetched" -> {
+                    check(targetItem.equals(event.itemId()) && builderIds.contains(event.actorId()),
+                            "triple fetch wrong item/actor: " + event);
+                    if (idA.equals(event.siteId())) {
+                        fetchedA++;
+                        check(siteAChest.asLong() == pos, "triple A fetch wrong chest: " + event);
+                    } else if (idB.equals(event.siteId())) {
+                        fetchedB++;
+                        check(siteBChest.asLong() == pos, "triple B fetch wrong chest: " + event);
+                    } else if (idC.equals(event.siteId())) {
+                        fetchedC++;
+                        check(siteCChest.asLong() == pos, "triple C fetch wrong chest: " + event);
+                    } else {
+                        throw new AssertionError("triple fetch named unknown site: " + event);
+                    }
+                }
+                case "placed" -> {
+                    check(targetItem.equals(event.itemId()) && builderIds.contains(event.actorId()),
+                            "triple place wrong item/actor: " + event);
+                    if (idA.equals(event.siteId())) {
+                        placedA++;
+                        check(pos == targetA1.asLong() || pos == targetA2.asLong(),
+                                "triple A placed outside active target: " + event);
+                    } else if (idB.equals(event.siteId())) {
+                        placedB++;
+                        check(pos == targetB1.asLong() || pos == targetB2.asLong(),
+                                "triple B placed outside active target: " + event);
+                    } else if (idC.equals(event.siteId())) {
+                        placedC++;
+                        check(pos == targetC1.asLong() || pos == targetC2.asLong(),
+                                "triple C placed outside active target: " + event);
+                    } else {
+                        throw new AssertionError("triple placement named unknown site: " + event);
+                    }
+                    placeActors.computeIfAbsent(event.siteId(), ignored -> new LinkedHashSet<>())
+                            .add(event.actorId());
+                }
+                case "carry-recovered" -> {
+                    recovered = true;
+                    check(haulerId.equals(event.actorId()) && targetItem.equals(event.itemId()),
+                            "triple recovery wrong actor/item: " + event);
+                    check(idA.equals(event.siteId()) || idB.equals(event.siteId()) || idC.equals(event.siteId()),
+                            "triple recovery unknown site: " + event);
+                }
+                default -> {
+                }
+            }
+        }
+        check(pickups == expectedPickups, "triple pickup event count expected=" + expectedPickups
+                + " actual=" + pickups);
+        check(deliveredA == perSite && deliveredB == perSite && deliveredC == perSite,
+                "triple delivery counts expected=" + perSite + " actual="
+                        + deliveredA + "/" + deliveredB + "/" + deliveredC);
+        check(fetchedA == perSite && fetchedB == perSite && fetchedC == perSite,
+                "triple fetch counts expected=" + perSite + " actual="
+                        + fetchedA + "/" + fetchedB + "/" + fetchedC);
+        check(placedA == perSite && placedB == perSite && placedC == perSite,
+                "triple place counts expected=" + perSite + " actual="
+                        + placedA + "/" + placedB + "/" + placedC);
+        Set<String> actorsA = placeActors.getOrDefault(idA, Set.of());
+        Set<String> actorsB = placeActors.getOrDefault(idB, Set.of());
+        Set<String> actorsC = placeActors.getOrDefault(idC, Set.of());
+        check(actorsA.size() == 1 && actorsB.size() == 1 && actorsC.size() == 1,
+                "each triple site must have one stable real builder: A=" + actorsA + " B=" + actorsB
+                        + " C=" + actorsC);
+        Set<String> allActors = new LinkedHashSet<>();
+        allActors.addAll(actorsA);
+        allActors.addAll(actorsB);
+        allActors.addAll(actorsC);
+        check(allActors.size() == 3, "three triple sites did not use three distinct builders: " + allActors);
+        if (requireRecovered) {
+            check(recovered, "triple restart did not recover a carried real item route");
+        }
+        note("MULTISITE TRIPLE evidence pickups=" + pickups + " delivered=" + deliveredA + "/" + deliveredB
+                + "/" + deliveredC + " fetched=" + fetchedA + "/" + fetchedB + "/" + fetchedC
+                + " placed=" + placedA + "/" + placedB + "/" + placedC
+                + " actorsA=" + citizenLabel(level, actorsA.iterator().next())
+                + " actorsB=" + citizenLabel(level, actorsB.iterator().next())
+                + " actorsC=" + citizenLabel(level, actorsC.iterator().next())
+                + " recovered=" + recovered);
     }
 
     private void monitorFresh(ServerLevel level, MinecraftServer server) {
@@ -1189,6 +1560,8 @@ public final class MultiSiteLogisticsSmoke {
         check(town != null, "town missing after restart");
         siteA = town.buildings.get(UUID.fromString(marker.getProperty("siteA")));
         siteB = town.buildings.get(UUID.fromString(marker.getProperty("siteB")));
+        String savedSiteC = marker.getProperty("siteC");
+        siteC = savedSiteC == null ? null : town.buildings.get(UUID.fromString(savedSiteC));
         warehouse = town.buildings.get(UUID.fromString(marker.getProperty("warehouse")));
         check(siteA != null && siteB != null && warehouse != null, "fixture buildings missing after restart");
         siteAChest = BlockPos.of(Long.parseLong(marker.getProperty("chestA")));
@@ -1201,6 +1574,14 @@ public final class MultiSiteLogisticsSmoke {
         secondIndexA = Integer.parseInt(marker.getProperty("secondIndexA"));
         firstIndexB = Integer.parseInt(marker.getProperty("firstIndexB"));
         secondIndexB = Integer.parseInt(marker.getProperty("secondIndexB"));
+        if (savedSiteC != null) {
+            check(siteC != null, "third fixture site missing after restart");
+            siteCChest = BlockPos.of(Long.parseLong(marker.getProperty("chestC")));
+            targetC1 = BlockPos.of(Long.parseLong(marker.getProperty("targetC1")));
+            targetC2 = BlockPos.of(Long.parseLong(marker.getProperty("targetC2")));
+            firstIndexC = Integer.parseInt(marker.getProperty("firstIndexC"));
+            secondIndexC = Integer.parseInt(marker.getProperty("secondIndexC"));
+        }
         String savedTargetA = marker.getProperty("targetItemA",
                 marker.getProperty("targetItem", ""));
         String savedTargetB = marker.getProperty("targetItemB", savedTargetA);
@@ -1230,9 +1611,11 @@ public final class MultiSiteLogisticsSmoke {
                 + " externalB=" + externalSuppliedB
                 + " siteA=" + siteA.placedSteps + "/" + siteA.totalSteps + " " + siteA.status
                 + " siteB=" + siteB.placedSteps + "/" + siteB.totalSteps + " " + siteB.status
+                + (siteC != null ? " siteC=" + siteC.placedSteps + "/" + siteC.totalSteps + " " + siteC.status : "")
                 + " warehouseA=" + warehouseItemCount(level, targetItem)
                 + " warehouseB=" + warehouseItemCount(level, targetItemB)
                 + " chestA=" + siteAChestCount(level) + " chestB=" + siteBChestCount(level)
+                + (siteC != null ? " chestC=" + siteCChestCount(level) : "")
                 + " haulerA=" + citizenItemCount(level, haulerId, targetItem)
                 + " barrierCells=" + pathBarrierOriginals.size());
     }
@@ -1270,8 +1653,11 @@ public final class MultiSiteLogisticsSmoke {
     }
 
     private void verifyResumeStart(ServerLevel level) {
-        check(builderIds.size() == 2 && !haulerId.isBlank(), "restored actors missing");
-        check(citizens(level).size() >= 3, "restored world lost citizens");
+        int expectedBuilders = tripleMode() ? 3 : 2;
+        int expectedCitizens = tripleMode() ? 4 : 3;
+        check(builderIds.size() == expectedBuilders && !haulerId.isBlank(), "restored actors missing: builders="
+                + builderIds.size());
+        check(citizens(level).size() >= expectedCitizens, "restored world lost citizens");
         CivitasAiSavedData ai = CivitasAiSavedData.getIfPresent(level.getServer());
         check(ai != null && ai.defaultMode() == ControlMode.NEW && ai.townMode(town.id) == ControlMode.NEW,
                 "restart lost default NEW");
@@ -1313,6 +1699,25 @@ public final class MultiSiteLogisticsSmoke {
                     "carry restart item not conserved in hauler inventory");
             checkConserved(level, 2, 0, 1, 1, 0);
             note("MULTISITE restart-carry verified warehouse=1 hauler=1 placed=0 conserved");
+        } else if ("triple-mid".equals(markerMode)) {
+            check(siteC != null, "triple restart marker lost site C");
+            check(siteA.status == BuildingStatus.CONSTRUCTION && siteB.status == BuildingStatus.CONSTRUCTION
+                            && siteC.status == BuildingStatus.CONSTRUCTION,
+                    "triple restart sites are not unfinished");
+            check(siteA.placedSteps == firstIndexA && siteB.placedSteps == firstIndexB
+                            && siteC.placedSteps == firstIndexC && activePlacedTriple(level) == 0
+                            && completions(siteA) == 0 && completions(siteB) == 0 && completions(siteC) == 0,
+                    "triple restart placed or settled early: " + stateSummary(level));
+            check(externalSupplied == 3 && externalSuppliedB == 0,
+                    "triple restart external supply changed: " + externalSupplied + "/" + externalSuppliedB);
+            check(warehouseTargetCount(level) == 2 && haulerTargetCount(level) == 1
+                            && siteAChestCount(level) == 0 && siteBChestCount(level) == 0
+                            && siteCChestCount(level) == 0 && citizenTargetTotal(level) == 1
+                            && targetDropCount(level) == 0,
+                    "triple restart pending/carried stock changed: " + stateSummary(level));
+            check(builderIds.size() == 3, "triple restart lost third real builder");
+            note("MULTISITE TRIPLE restart verified pendingWarehouse=2 carried=1 external=3 sites=0/6"
+                    + " builders=3 conserved");
         } else if ("path-after-blocked".equals(markerMode)) {
             check(siteA.status == BuildingStatus.CONSTRUCTION && siteB.status == BuildingStatus.CONSTRUCTION,
                     "path-blocked restart sites are not unfinished");
@@ -1354,6 +1759,10 @@ public final class MultiSiteLogisticsSmoke {
             note("MULTISITE restart duplicate check PASS after 40 ticks historyA=" + completions(siteA)
                     + " historyB=" + completions(siteB));
             freezeAndFinish(server, "PASS RESTART-COMPLETE tick=" + ticks);
+            return;
+        }
+        if ("triple-mid".equals(markerMode)) {
+            monitorResumeTriple(level, server);
             return;
         }
         if ("path-after-blocked".equals(markerMode)) {
@@ -1538,6 +1947,9 @@ public final class MultiSiteLogisticsSmoke {
         if (siteB != null && siteB.id.toString().equals(siteId)) {
             return targetItemB;
         }
+        if (siteC != null && siteC.id.toString().equals(siteId)) {
+            return targetItem;
+        }
         return "";
     }
 
@@ -1566,11 +1978,16 @@ public final class MultiSiteLogisticsSmoke {
         if (town == null || siteA == null || siteB == null) {
             return "";
         }
-        return siteA.status + ":" + siteA.placedSteps + ":" + completions(siteA)
+        String base = siteA.status + ":" + siteA.placedSteps + ":" + completions(siteA)
                 + "|" + siteB.status + ":" + siteB.placedSteps + ":" + completions(siteB)
                 + "|w" + warehouseCombinedCount(level) + "|ca" + siteAChestCount(level)
                 + "|cb" + siteBChestCount(level) + "|h" + haulerCombinedCount(level)
                 + "|c" + citizenCombinedTotal(level);
+        if (siteC != null) {
+            base += "|" + siteC.status + ":" + siteC.placedSteps + ":" + completions(siteC)
+                    + "|cc" + siteCChestCount(level) + "|p" + activePlacedTriple(level);
+        }
+        return base;
     }
 
     private String stateSummary(ServerLevel level) {
@@ -1578,12 +1995,18 @@ public final class MultiSiteLogisticsSmoke {
         String haulerState = haulerCitizen == null ? "missing"
                 : shortPos(haulerCitizen.blockPosition()) + "/" + haulerCitizen.activity()
                 + "/navDone=" + haulerCitizen.getNavigation().isDone();
-        return "placedA=" + siteA.placedSteps + "/" + siteA.totalSteps
+        String base = "placedA=" + siteA.placedSteps + "/" + siteA.totalSteps
                 + " statusA=" + siteA.status + " historyA=" + completions(siteA)
                 + " placedB=" + siteB.placedSteps + "/" + siteB.totalSteps
-                + " statusB=" + siteB.status + " historyB=" + completions(siteB)
-                + " warehouse=" + warehouseCombinedCount(level)
+                + " statusB=" + siteB.status + " historyB=" + completions(siteB);
+        if (siteC != null) {
+            base += " placedC=" + siteC.placedSteps + "/" + siteC.totalSteps
+                    + " statusC=" + siteC.status + " historyC=" + completions(siteC)
+                    + " activePlaced=" + activePlacedTriple(level) + "/6";
+        }
+        return base + " warehouse=" + warehouseCombinedCount(level)
                 + " chestA=" + siteAChestCount(level) + " chestB=" + siteBChestCount(level)
+                + (siteC != null ? " chestC=" + siteCChestCount(level) : "")
                 + " hauler=" + haulerCombinedCount(level) + " haulerState=" + haulerState
                 + " citizens=" + citizenCombinedTotal(level) + " drops=" + targetDropCombinedCount(level)
                 + " inventories=" + inventorySummary(level);
@@ -1762,6 +2185,15 @@ public final class MultiSiteLogisticsSmoke {
                 + (targetBuilt(level, siteB, secondIndexB) ? 1 : 0);
     }
 
+    private int activePlacedC(ServerLevel level) {
+        return (targetBuilt(level, siteC, firstIndexC) ? 1 : 0)
+                + (targetBuilt(level, siteC, secondIndexC) ? 1 : 0);
+    }
+
+    private int activePlacedTriple(ServerLevel level) {
+        return activePlacedA(level) + activePlacedB(level) + activePlacedC(level);
+    }
+
     private boolean targetBuilt(ServerLevel level, BuildingInstance site, int stepIndex) {
         if (site == null || site.type() == null) {
             return false;
@@ -1818,6 +2250,10 @@ public final class MultiSiteLogisticsSmoke {
 
     private int siteBChestCount(ServerLevel level) {
         return TownStorage.countSite(level, siteB, targetItemB);
+    }
+
+    private int siteCChestCount(ServerLevel level) {
+        return siteC == null ? 0 : TownStorage.countSite(level, siteC, targetItem);
     }
 
     private int haulerTargetCount(ServerLevel level) {
@@ -1885,6 +2321,12 @@ public final class MultiSiteLogisticsSmoke {
         int minZ = Math.min(siteA.originZ, siteB.originZ) - 16;
         int maxX = Math.max(siteA.originX + 16, town.center.getX() + 24);
         int maxZ = Math.max(siteA.originZ + 16, town.center.getZ() + 48);
+        if (siteC != null) {
+            minX = Math.min(minX, siteC.originX - 16);
+            minZ = Math.min(minZ, siteC.originZ - 16);
+            maxX = Math.max(maxX, siteC.originX + 16);
+            maxZ = Math.max(maxZ, siteC.originZ + 16);
+        }
         int minY = level.getMinBuildHeight();
         int maxY = Math.max(siteA.originY, warehouse.originY) + 24;
         AABB box = new AABB(minX, minY, minZ, maxX, maxY, maxZ);
@@ -1957,6 +2399,9 @@ public final class MultiSiteLogisticsSmoke {
         }
         if (siteB != null && siteB.id.toString().equals(id)) {
             return "B:" + id.substring(0, Math.min(8, id.length()));
+        }
+        if (siteC != null && siteC.id.toString().equals(id)) {
+            return "C:" + id.substring(0, Math.min(8, id.length()));
         }
         return id;
     }
@@ -2035,6 +2480,9 @@ public final class MultiSiteLogisticsSmoke {
         marker.setProperty("town", town.id.toString());
         marker.setProperty("siteA", siteA.id.toString());
         marker.setProperty("siteB", siteB.id.toString());
+        if (siteC != null) {
+            marker.setProperty("siteC", siteC.id.toString());
+        }
         marker.setProperty("warehouse", warehouse.id.toString());
         marker.setProperty("chestA", Long.toString(siteAChest.asLong()));
         marker.setProperty("chestB", Long.toString(siteBChest.asLong()));
@@ -2046,6 +2494,13 @@ public final class MultiSiteLogisticsSmoke {
         marker.setProperty("secondIndexA", Integer.toString(secondIndexA));
         marker.setProperty("firstIndexB", Integer.toString(firstIndexB));
         marker.setProperty("secondIndexB", Integer.toString(secondIndexB));
+        if (siteC != null) {
+            marker.setProperty("chestC", Long.toString(siteCChest.asLong()));
+            marker.setProperty("targetC1", Long.toString(targetC1.asLong()));
+            marker.setProperty("targetC2", Long.toString(targetC2.asLong()));
+            marker.setProperty("firstIndexC", Integer.toString(firstIndexC));
+            marker.setProperty("secondIndexC", Integer.toString(secondIndexC));
+        }
         marker.setProperty("targetItem", targetItem);
         marker.setProperty("targetItemA", targetItem);
         marker.setProperty("targetItemB", targetItemB);
