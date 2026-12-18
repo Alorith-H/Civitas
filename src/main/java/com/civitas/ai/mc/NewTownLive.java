@@ -69,6 +69,7 @@ public final class NewTownLive {
     private static final Map<ServerLevel, Map<UUID, NewTownLogistics.Board>> GATHER_NOTICE_BOARDS = new IdentityHashMap<>();
     private static final Map<ServerLevel, Map<String, Long>> FALLBACK_GATHER_WAIT = new IdentityHashMap<>();
     private static final long ROUTE_BLOCKED_GRACE_TICKS = 80L;
+    private static final String LUMBERJACK_JOB = "civitas:lumberjack";
     private static final long FALLBACK_GATHER_GRACE_TICKS = 25L;
     private static final long ROUTE_PROGRESS_STALL_TICKS = 80L;
     private static final long REACH_CACHE_TICKS = 40L;
@@ -267,22 +268,29 @@ public final class NewTownLive {
                     && TownStorage.siteContainer(level, liveSite.building) != null) {
                 depot = new LiveDepot(level, liveSite.building);
             }
+            boolean lumberProduction = hasDedicatedLumberWorkplace(level, town);
+            List<NewTownBrain.Body> sitePeople = lumberProduction
+                    ? withoutDedicatedLumberjacks(people) : people;
             boolean crewHandled = false;
             boolean multiBoardActive = logisticsBoard(level, town.id, false) != null;
             if (sites.isEmpty()) {
                 removeLogisticsBoard(level, town.id);
                 removeGatherNoticeBoards(level);
             } else if (sites.size() == 1 && !multiBoardActive && sites.getFirst() instanceof LiveSite liveSite) {
-                crewHandled = tickCrew(level, runtime.owners(), townKey, town, liveSite, people, ledger, session, depot);
+                crewHandled = tickCrew(level, runtime.owners(), townKey, town, liveSite, sitePeople, ledger, session,
+                        depot);
             } else {
-                crewHandled = tickMultiSite(level, runtime.owners(), townKey, town, sites, people, ledger, session,
+                crewHandled = tickMultiSite(level, runtime.owners(), townKey, town, sites, sitePeople, ledger, session,
                         multiBoardActive);
             }
+            LiveGrove grove = new LiveGrove(level, town, memory, origin, level.getGameTime());
             if (!crewHandled) {
-                LiveGrove grove = new LiveGrove(level, town, memory, origin, level.getGameTime());
-                NewTownBrain.tick(true, people, sites, grove,
+                NewTownBrain.tick(true, sitePeople, sites, grove,
                         runtime.owners(), ledger, session, townKey, depot);
-                notifyFallbackLogShortage(level, town, sites, people, grove, depot);
+                notifyFallbackLogShortage(level, town, sites, sitePeople, grove, depot);
+            }
+            if (lumberProduction) {
+                tickDedicatedLumberjacks(level, town, people, grove, session, ledger, runtime.owners(), townKey);
             }
             cleanupCompletedAccess(level, bodies);
             if (!people.isEmpty()) {
@@ -458,6 +466,191 @@ public final class NewTownLive {
                 return;
             }
         }
+    }
+
+    /**
+     * Minimal dedicated-lumberjack production slice. One real citizen employed
+     * as a lumberjack by an operational lumber camp harvests one real reachable
+     * vanilla log and moves it into a real shared warehouse container.
+     * Dedicated lumberjacks are excluded from the site fallback crew while this
+     * production role is active; existing warehouse-to-site dispatch is unchanged.
+     */
+    private static void tickDedicatedLumberjacks(ServerLevel level, Town town, List<NewTownBrain.Body> people,
+                                                 LiveGrove grove, McSettleSession session, McNeedLedger ledger,
+                                                 com.civitas.ai.supply.OwnerRegistry owners, String townKey) {
+        if (level == null || town == null || people == null || grove == null) {
+            return;
+        }
+        BuildingInstance camp = town.lumberCamp();
+        boolean campReady = camp != null && camp.isOperational();
+        int jobSlots = town.jobSlots(LUMBERJACK_JOB);
+        List<Container> warehouse = TownStorage.warehouseContainers(level, town);
+        boolean warehouseReady = !warehouse.isEmpty();
+        if (!campReady || jobSlots <= 0 || !warehouseReady) {
+            return;
+        }
+        long now = Math.max(0L, level.getGameTime());
+        for (NewTownBrain.Body raw : people) {
+            if (!(raw instanceof LiveBody worker)
+                    || !dedicatedLumberjackEligible(worker.job(), campReady, jobSlots, warehouseReady)) {
+                continue;
+            }
+            NewTownBrain.claim(owners, worker.id(), townKey);
+            ledger.noteWorker(worker.id());
+            String carried = carriedVanillaLog(worker.citizen);
+            if (carried != null) {
+                depositLumberjackLog(worker, warehouse, carried, session, now);
+                continue;
+            }
+            BlockPos source = nearestReachableProductionLog(level, worker, grove, now);
+            if (source == null) {
+                worker.activity("附近没有可用原木");
+                continue;
+            }
+            String itemId = vanillaLogItemId(level.getBlockState(source));
+            if (itemId == null || worker.roomFor(itemId) <= 0) {
+                worker.activity(itemId == null ? "附近没有可用原木" : "背包已满");
+                continue;
+            }
+            if (!CitizenBlocks.inReach(worker.citizen, source)) {
+                worker.moveTo(source.getX(), source.getY(), source.getZ());
+                worker.activity("去砍树");
+                continue;
+            }
+            if (!grove.chopWood(new NewTownBrain.Pos(source.getX(), source.getY(), source.getZ()))) {
+                worker.activity("原木暂时无法砍取");
+                continue;
+            }
+            worker.give(itemId, 1);
+            worker.activity("砍到原木");
+        }
+    }
+
+    private static boolean hasDedicatedLumberWorkplace(ServerLevel level, Town town) {
+        if (level == null || town == null) {
+            return false;
+        }
+        BuildingInstance camp = town.lumberCamp();
+        return camp != null && camp.isOperational() && town.jobSlots(LUMBERJACK_JOB) > 0
+                && !TownStorage.warehouseContainers(level, town).isEmpty();
+    }
+
+    /** Dedicated lumberjacks keep their production role instead of joining site fallback crews. */
+    private static List<NewTownBrain.Body> withoutDedicatedLumberjacks(List<NewTownBrain.Body> people) {
+        if (people == null || people.isEmpty()) {
+            return List.of();
+        }
+        List<NewTownBrain.Body> sitePeople = new ArrayList<>(people.size());
+        for (NewTownBrain.Body raw : people) {
+            if (raw instanceof LiveBody live && LUMBERJACK_JOB.equals(live.job())) {
+                continue;
+            }
+            sitePeople.add(raw);
+        }
+        return sitePeople;
+    }
+
+    /** Exact job plus an operational camp slot and a real warehouse form the production gate. */
+    static boolean dedicatedLumberjackEligible(String jobId, boolean campOperational,
+                                               int lumberjackJobSlots, boolean warehousePresent) {
+        return LUMBERJACK_JOB.equals(jobId) && campOperational && lumberjackJobSlots > 0 && warehousePresent;
+    }
+
+    private static void depositLumberjackLog(LiveBody worker, List<Container> warehouse, String itemId,
+                                             McSettleSession session, long now) {
+        SupplySource target = findWarehouseReturnTarget(worker, warehouse, itemId, now);
+        if (target == null) {
+            worker.activity("等待可用共享仓库");
+            return;
+        }
+        if (!CitizenBlocks.inReach(worker.citizen, target.pos())) {
+            worker.moveTo(target.pos().getX(), target.pos().getY(), target.pos().getZ());
+            worker.activity("把原木运回共享仓库");
+            return;
+        }
+        if (!NewTownBrain.settleTake(session, worker, itemId, 1, "lumber-deposit-" + worker.id())) {
+            worker.activity("结算未扣料");
+            return;
+        }
+        ItemStack removed = worker.citizen.removeItem(itemId, 1);
+        int taken = removed.getCount();
+        if (taken <= 0) {
+            NewTownBrain.settleGive(session, worker, itemId, 1, "lumber-deposit-refund-" + worker.id());
+            worker.activity("背包没有原木");
+            return;
+        }
+        int leftover = TownStorage.insert(List.of(target.container()), removed);
+        int moved = taken - leftover;
+        if (leftover > 0) {
+            worker.give(itemId, leftover);
+        }
+        if (moved < 1) {
+            NewTownBrain.settleGive(session, worker, itemId, 1, "lumber-deposit-refund-" + worker.id());
+            worker.activity("共享仓库已满");
+            return;
+        }
+        worker.lastWarehouseSource = target.pos().immutable();
+        worker.activity("原木存入共享仓库");
+    }
+
+    private static BlockPos nearestReachableProductionLog(ServerLevel level, LiveBody worker,
+                                                           LiveGrove grove, long now) {
+        NewTownBrain.Pos node = grove.nearestWood(worker.x(), worker.y(), worker.z());
+        if (node == null) {
+            return null;
+        }
+        BlockPos pos = new BlockPos(node.x(), node.y(), node.z());
+        if (!level.hasChunkAt(pos) || vanillaLogItemId(level.getBlockState(pos)) == null) {
+            return null;
+        }
+        if (CitizenBlocks.inReach(worker.citizen, pos)) {
+            return pos;
+        }
+        return worker.canReachWorkCached(pos, now, REACH_CACHE_TICKS) ? pos : null;
+    }
+
+    private static String carriedVanillaLog(CitizenEntity citizen) {
+        if (citizen == null) {
+            return null;
+        }
+        for (int i = 0; i < citizen.inventory().getContainerSize(); i++) {
+            ItemStack stack = citizen.inventory().getItem(i);
+            if (stack.isEmpty() || TownStorage.isReserved(stack)) {
+                continue;
+            }
+            String itemId = vanillaLogItemId(stack.getItem());
+            if (itemId != null) {
+                return itemId;
+            }
+        }
+        return null;
+    }
+
+    private static String vanillaLogItemId(BlockState state) {
+        if (state == null || state.isAir() || !state.is(BlockTags.LOGS)) {
+            return null;
+        }
+        var blockId = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock());
+        if (blockId == null || !"minecraft".equals(blockId.getNamespace())) {
+            return null;
+        }
+        String path = blockId.getPath();
+        if (!path.endsWith("_log") && !path.endsWith("_stem")) {
+            return null;
+        }
+        return vanillaLogItemId(state.getBlock().asItem());
+    }
+
+    private static String vanillaLogItemId(Item item) {
+        if (item == null || item == Items.AIR) {
+            return null;
+        }
+        var itemId = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(item);
+        if (itemId == null || !"minecraft".equals(itemId.getNamespace())) {
+            return null;
+        }
+        String path = itemId.getPath();
+        return path.endsWith("_log") || path.endsWith("_stem") ? itemId.toString() : null;
     }
 
     private static boolean hasReachableLog(ServerLevel level, List<NewTownBrain.Body> people, LiveGrove grove,

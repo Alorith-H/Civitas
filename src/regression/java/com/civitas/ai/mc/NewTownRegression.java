@@ -31,6 +31,7 @@ public final class NewTownRegression {
     public static void run() {
         scaffoldColumnAvoidsBlueprintHeadConflict();
         legacyTickLeavesTheTownAlone();
+        dedicatedLumberjackGate();
         newTickBuildsFromABareSite();
         farTreesAreFoundPastTheOldRadius();
         groundIsClearedAndFilledBeforePlacement();
@@ -67,6 +68,14 @@ public final class NewTownRegression {
         assert NewTownLive.ScaffoldAccess.scaffoldColumnCollides(
                 Set.of(new BlockPos(1, -59, -18)), 1, -18, -61, -56, altBase, altTop)
                 : "a future blueprint block inside the column must reject it";
+    }
+    private static void dedicatedLumberjackGate() {
+        assert NewTownLive.dedicatedLumberjackEligible("civitas:lumberjack", true, 2, true);
+        assert !NewTownLive.dedicatedLumberjackEligible("civitas:builder", true, 2, true);
+        assert !NewTownLive.dedicatedLumberjackEligible(null, true, 2, true);
+        assert !NewTownLive.dedicatedLumberjackEligible("civitas:lumberjack", false, 2, true);
+        assert !NewTownLive.dedicatedLumberjackEligible("civitas:lumberjack", true, 0, true);
+        assert !NewTownLive.dedicatedLumberjackEligible("civitas:lumberjack", true, 2, false);
     }
     private static void legacyTickLeavesTheTownAlone() {
         Fixture world = Fixture.founded();
