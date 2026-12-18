@@ -576,8 +576,49 @@ public final class NewTownLive {
                 }
             }
         }
+        notifyUnmetMultiSiteNeeds(level, town, warehouse, hauler, board, bySite, needs, now);
         ledger.noteWorker(hauler.id());
         return true;
+    }
+
+    /**
+     * Connects an already-open NEW site request to the mayor's visible prompt only
+     * when neither the site chest, shared warehouse nor an in-flight real item can
+     * cover that request. The board clears this marker with the request itself.
+     */
+    private static void notifyUnmetMultiSiteNeeds(ServerLevel level, Town town, List<Container> warehouse,
+                                                  LiveBody hauler, NewTownLogistics.Board board,
+                                                  Map<String, SiteContext> bySite,
+                                                  List<NewTownLogistics.Need> needs, long now) {
+        if (needs == null || needs.isEmpty()) {
+            return;
+        }
+        NewTownLogistics.Route route = board.route(hauler.id());
+        for (NewTownLogistics.Need need : needs) {
+            SiteContext context = bySite.get(need.siteId());
+            if (context == null || context.site.building.status != BuildingStatus.CONSTRUCTION) {
+                continue;
+            }
+            int requested = Math.max(1, need.count());
+            if (context.builder.count(need.itemId()) >= requested
+                    || (context.depot != null && context.depot.count(need.itemId()) >= requested)
+                    || TownStorage.count(warehouse, need.itemId()) >= requested) {
+                continue;
+            }
+            boolean incoming = route != null && need.siteId().equals(route.siteId())
+                    && need.itemId().equals(route.itemId()) && hauler.count(need.itemId()) >= requested;
+            if (incoming || !board.shortageNoticePending(need.siteId(), need.itemId())) {
+                continue;
+            }
+            String notice = TownManager.notifyMayorMaterialShortage(level, town,
+                    context.site.building, need.itemId(), requested);
+            if (notice.isBlank()) {
+                continue;
+            }
+            board.recordShortageNotice(need.siteId(), context.builder.id(), need.itemId(), requested, now,
+                    context.site.target.pos().getX(), context.site.target.pos().getY(),
+                    context.site.target.pos().getZ(), "recipient=" + town.founder + " " + notice);
+        }
     }
 
     private static boolean returnCarriedToWarehouse(ServerLevel level, List<Container> warehouse, LiveBody hauler,
@@ -1003,6 +1044,15 @@ public final class NewTownLive {
                 SupplySource source = findSupplySource(level, building, itemId, supplier);
                 if (source == null) {
                     supplier.activity("等待补给源");
+                    if (board.shortageNoticePending(itemId)) {
+                        int missing = Math.max(1, needed);
+                        String notice = TownManager.notifyMayorMaterialShortage(level, town, building,
+                                itemId, missing);
+                        if (!notice.isBlank()) {
+                            board.recordShortageNotice(supplier.id(), itemId, missing, now,
+                                    "recipient=" + town.founder + " " + notice);
+                        }
+                    }
                     break;
                 }
                 if (!CitizenBlocks.inReach(supplier.citizen, source.pos)) {

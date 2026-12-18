@@ -113,6 +113,7 @@ public final class NewTownCrew {
         private final Map<Integer, Claim> byStep = new LinkedHashMap<>();
         private final Map<String, Map<String, Integer>> requests = new LinkedHashMap<>();
         private final Set<String> knownItems = new LinkedHashSet<>();
+        private final Set<String> shortageNotified = new LinkedHashSet<>();
         private final Deque<Event> events = new ArrayDeque<>();
         private long now;
 
@@ -263,7 +264,26 @@ public final class NewTownCrew {
             byItem.remove(workerId);
             if (byItem.isEmpty()) {
                 requests.remove(itemId);
+                shortageNotified.remove(itemId);
             }
+        }
+
+        /** True while the aggregate request for this item has not produced a mayor-facing notice. */
+        public synchronized boolean shortageNoticePending(String itemId) {
+            return itemId != null && !itemId.isBlank() && requests.containsKey(itemId)
+                    && !shortageNotified.contains(itemId);
+        }
+
+        /** Records one deduplicated mayor-facing notice for the current aggregate item demand. */
+        public synchronized boolean recordShortageNotice(String actorId, String itemId, int count, long atTick,
+                                                          String detail) {
+            if (itemId == null || itemId.isBlank() || !requests.containsKey(itemId)
+                    || !shortageNotified.add(itemId)) {
+                return false;
+            }
+            addEvent(new Event(atTick, "shortage-notice", actorId, -1, 0, 0, 0,
+                    itemId, count, detail));
+            return true;
         }
 
         public synchronized int demand(String itemId) {
@@ -351,6 +371,7 @@ public final class NewTownCrew {
             }
             for (String itemId : empty) {
                 requests.remove(itemId);
+                shortageNotified.remove(itemId);
             }
         }
 

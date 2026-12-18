@@ -228,6 +228,9 @@ tasks.register('runClient', JavaExec) {
         if (project.hasProperty('multiTriple') && project.property('multiTriple').toString() == 'true') {
             systemProperty 'civitas.multiTriple', 'true'
         }
+        if (project.hasProperty('multiNotice')) {
+            systemProperty 'civitas.multiNotice', project.property('multiNotice').toString()
+        }
         if (project.hasProperty('smokeResume')) {
             def previous = UUID.fromString(project.property('smokeResume').toString()).toString()
             def previousReport = new File(gameDir, "result-${previous}.txt")

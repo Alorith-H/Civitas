@@ -2306,6 +2306,33 @@ public final class TownManager {
         return missing;
     }
 
+    /**
+     * Sends one missing-material request only to the elected mayor (the town founder).
+     * Never broadcasts the request to every member: if the founder is offline or the
+     * founder record is missing, callers receive an empty string and no message is sent.
+     */
+    public static String notifyMayorMaterialShortage(ServerLevel level, Town town, BuildingInstance site,
+                                                     String itemId, int missing) {
+        if (level == null || town == null || town.founder == null || site == null || site.type() == null
+                || itemId == null || itemId.isBlank() || missing <= 0) {
+            return "";
+        }
+        Member mayor = town.members.get(town.founder);
+        if (mayor == null || mayor.role != Member.Role.FOUNDER) {
+            return "";
+        }
+        ServerPlayer player = level.getServer().getPlayerList().getPlayer(town.founder);
+        if (player == null) {
+            return "";
+        }
+        String materials = formatMaterials(new LinkedHashMap<>(Map.of(itemId, missing)));
+        String text = "§e[Civitas] 镇长补给请求：" + site.typeName()
+                + " §7(" + site.originX + ", " + site.originY + ", " + site.originZ + ") §e缺 §f"
+                + materials + "§e；请补入其工地箱或共享仓库，补入后会自动续工。";
+        msg(player, text);
+        return text;
+    }
+
     public static void hintSiteAt(ServerPlayer player, BlockPos pos) {
         if (player == null || pos == null) {
             return;

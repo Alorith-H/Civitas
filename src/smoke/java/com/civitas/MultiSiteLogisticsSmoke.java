@@ -90,6 +90,7 @@ public final class MultiSiteLogisticsSmoke {
     private final boolean carryStop = Boolean.getBoolean("civitas.multiCarryStop");
     private final String fourBMode = System.getProperty("civitas.fourBMode", "");
     private final boolean triple = Boolean.getBoolean("civitas.multiTriple");
+    private final String noticeMode = System.getProperty("civitas.multiNotice", "");
     private final String world = "MultiAi-" + (resume == null ? run : resume);
     private final StringBuilder trace = new StringBuilder();
     private final Set<String> builderIds = new LinkedHashSet<>();
@@ -127,6 +128,9 @@ public final class MultiSiteLogisticsSmoke {
     private boolean triplePartialReady;
     private int triplePartialTick = -1;
     private boolean tripleSecondSupplied;
+    private boolean noticeCaptured;
+    private int noticeHoldStartTick = -1;
+    private boolean noticeSupplied;
 
     private Town town;
     private BuildingInstance siteA;
@@ -237,6 +241,8 @@ public final class MultiSiteLogisticsSmoke {
             }
             if (triple) {
                 monitorTriple(level, server);
+            } else if (!noticeMode.isBlank()) {
+                monitorNotice(level, server);
             } else if (fourB()) {
                 monitorFourB(level, server);
             } else {
@@ -374,6 +380,21 @@ public final class MultiSiteLogisticsSmoke {
         check(warehouseItemCount(level, targetItem) == 0 && warehouseItemCount(level, targetItemB) == 0
                         && citizenItemTotal(level, targetItem) == 0 && citizenItemTotal(level, targetItemB) == 0,
                 "target material leaked before player supply");
+        if (!noticeMode.isBlank() && !"available".equals(noticeMode) && !"missing".equals(noticeMode)) {
+            throw new AssertionError("unknown notice mode: " + noticeMode);
+        }
+        if ("available".equals(noticeMode)) {
+            Container siteChest = TownStorage.containerAt(level, siteAChest);
+            check(siteChest != null, "notice available fixture site A chest missing");
+            int left = TownStorage.insert(List.of(siteChest), new ItemStack(targetItemObj, 2));
+            check(left == 0, "notice available fixture could not stage site chest: " + left);
+            siteChest.setChanged();
+            externalSupplied += 2;
+            note("MULTISITE NOTICE fixture-stock source=siteA chest count=2 totalA=" + externalSupplied);
+            supplyWarehouse(level, 2, "notice available shared stock");
+            note("MULTISITE NOTICE available fixture prefilled siteAChest=2 warehouse=2 total=4"
+                    + " before first NEW request");
+        }
 
         if (triple) {
             check(TownManager.debugSpawnCitizen(player, town, "civitas:builder"),
@@ -419,6 +440,7 @@ public final class MultiSiteLogisticsSmoke {
                 + " chestA=" + shortPos(siteAChest) + " chestB=" + shortPos(siteBChest)
                 + " builders=" + builderNames(level) + " hauler=" + citizenLabel(level, haulerId)
                 + " externalSupplied=0 mode=" + (triple ? "triple"
+                        : !noticeMode.isBlank() ? "notice-" + noticeMode
                         : fourB() ? "4b-" + fourBMode
                         : carryStop ? "carry-stop" : midStop ? "mid-stop" : "complete"));
         if (triple) {
@@ -993,6 +1015,176 @@ public final class MultiSiteLogisticsSmoke {
                 + " actorsB=" + citizenLabel(level, actorsB.iterator().next())
                 + " actorsC=" + citizenLabel(level, actorsC.iterator().next())
                 + " recovered=" + recovered);
+    }
+
+    private void monitorNotice(ServerLevel level, MinecraftServer server) {
+        pollEvents(level);
+        updateProgress(level);
+        if ("available".equals(noticeMode)) {
+            check(shortageNoticeEvents().isEmpty(),
+                    "mayor notice fired while real site/warehouse stock was available: "
+                            + shortageNoticeEvents());
+            monitorNoticeAvailable(level, server);
+            return;
+        }
+        monitorNoticeMissing(level, server);
+    }
+
+    private void monitorNoticeAvailable(ServerLevel level, MinecraftServer server) {
+        if (siteA.status == BuildingStatus.COMPLETE && siteB.status == BuildingStatus.COMPLETE) {
+            if (completeTick < 0) {
+                completeTick = ticks;
+                note("MULTISITE NOTICE available both sites complete; stability window started");
+            } else if (ticks >= completeTick + 20) {
+                check(shortageNoticeEvents().isEmpty(),
+                        "available-stock fixture emitted mayor shortage notice: " + shortageNoticeEvents());
+                verifyFinalState(level, 4, 0, false);
+                verifyNoticeAvailableEvents();
+                note("MULTISITE NOTICE available PASS notices=0 placed=4/4 history=1/1 external=4"
+                        + " siteChestA=0 warehouse=0 drops=0");
+                freezeAndFinish(server, "PASS NOTICE-AVAILABLE tick=" + ticks
+                        + " notices=0 external=4 history=1/1");
+            }
+        }
+        checkStall(level, "notice-available-completion");
+    }
+
+    private void monitorNoticeMissing(ServerLevel level, MinecraftServer server) {
+        if (!noticeCaptured) {
+            List<NewTownLogistics.Event> notices = shortageNoticeEvents();
+            if (hasRequest(siteA) && hasRequest(siteB) && notices.size() >= 2) {
+                check(notices.size() == 2, "unexpected shortage notices before hold: " + notices.size());
+                NewTownLogistics.Event first = notices.get(0);
+                NewTownLogistics.Event second = notices.get(1);
+                verifyNoticeEvent(level, first, siteA);
+                verifyNoticeEvent(level, second, siteB);
+                check(warehouseTargetCount(level) == 0 && siteAChestCount(level) == 0
+                                && siteBChestCount(level) == 0 && haulerTargetCount(level) == 0
+                                && citizenTargetTotal(level) == 0 && activePlaced(level) == 0
+                                && completions(siteA) == 0 && completions(siteB) == 0,
+                        "shortage notice fired although real stock existed: " + stateSummary(level));
+                verifyNoticeUi(level, server);
+                noticeCaptured = true;
+                noticeHoldStartTick = ticks;
+                lastProgressTick = ticks;
+                note("MULTISITE NOTICE missing captured notices=2 sites=2 requestCount=1 item="
+                        + targetItem + " warehouse=0 active=0/4 external=0");
+            }
+            checkStall(level, "notice-waiting-shortage");
+            return;
+        }
+        if (!noticeSupplied) {
+            if (ticks < noticeHoldStartTick + 40) {
+                verifyNoticeHold(level);
+                return;
+            }
+            verifyNoticeHold(level);
+            note("MULTISITE NOTICE shortage hold PASS ticks=" + (ticks - noticeHoldStartTick)
+                    + " notices=" + shortageNoticeEvents().size() + " warehouse=0 active=0/4");
+            supplyWarehouse(level, 4, "notice requested restock");
+            noticeSupplied = true;
+            return;
+        }
+        if (siteA.status == BuildingStatus.COMPLETE && siteB.status == BuildingStatus.COMPLETE) {
+            if (completeTick < 0) {
+                completeTick = ticks;
+                note("MULTISITE NOTICE missing both sites complete; stability window started");
+            } else if (ticks >= completeTick + 20) {
+                check(shortageNoticeEvents().size() == 2,
+                        "shortage notices changed after restock: " + shortageNoticeEvents().size());
+                verifyFinalState(level, 4, 2, false);
+                note("MULTISITE NOTICE missing final notices=2 placed=4/4 history=1/1 external=4"
+                        + " warehouse=0 chests=0 hauler=0 drops=0");
+                freezeAndFinish(server, "PASS NOTICE-MISSING tick=" + ticks
+                        + " notices=2 external=4 history=1/1");
+            }
+        }
+        checkStall(level, "notice-waiting-completion");
+    }
+
+    private List<NewTownLogistics.Event> shortageNoticeEvents() {
+        return events.stream().filter(e -> "shortage-notice".equals(e.action())).toList();
+    }
+
+    private void verifyNoticeEvent(ServerLevel level, NewTownLogistics.Event event, BuildingInstance site) {
+        check(site.id.toString().equals(event.siteId()), "notice named wrong site: " + event);
+        check(expectedSiteItem(event.siteId()).equals(event.itemId()), "notice named wrong item: " + event);
+        check(event.count() == 1, "notice count should be the one-item NPC request: " + event);
+        check(builderIds.contains(event.actorId()), "notice actor is not a real builder: " + event);
+        String coords = "(" + site.originX + ", " + site.originY + ", " + site.originZ + ")";
+        String material = TownManager.formatMaterials(new LinkedHashMap<>(Map.of(targetItem, 1)));
+        check(event.detail().contains("recipient=" + town.founder), "notice was not bound to mayor/founder: "
+                + event.detail());
+        check(event.detail().contains(site.typeName()) && event.detail().contains(coords)
+                        && event.detail().contains(material),
+                "notice did not identify site/item/count: " + event.detail());
+        note("MULTISITE NOTICE event site=" + siteLabel(event.siteId()) + " item=" + event.itemId()
+                + " count=" + event.count() + " actor=" + citizenLabel(level, event.actorId())
+                + " detail=" + event.detail());
+    }
+
+    private void verifyNoticeUi(ServerLevel level, MinecraftServer server) {
+        ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+        CompoundTag snapshot = TownManager.createSnapshot(player, town);
+        net.minecraft.nbt.ListTag sites = snapshot.getList("sites", 10);
+        int shown = 0;
+        for (int i = 0; i < sites.size(); i++) {
+            CompoundTag siteTag = sites.getCompound(i);
+            net.minecraft.nbt.ListTag mats = siteTag.getList("materials", 10);
+            for (int j = 0; j < mats.size(); j++) {
+                CompoundTag mat = mats.getCompound(j);
+                if (targetItem.equals(mat.getString("item")) && mat.getInt("lack") > 0
+                        && mat.getInt("need") > 0) {
+                    shown++;
+                    break;
+                }
+            }
+        }
+        check(shown >= 2, "existing town site UI did not expose both material gaps: shown=" + shown);
+        note("MULTISITE NOTICE UI snapshot tab=5 sites=" + sites.size() + " targetGapSites=" + shown
+                + " item=" + targetItem);
+    }
+
+    private void verifyNoticeHold(ServerLevel level) {
+        check(shortageNoticeEvents().size() == 2,
+                "same shortage spammed mayor while waiting: " + shortageNoticeEvents().size());
+        check(warehouseTargetCount(level) == 0 && siteAChestCount(level) == 0
+                        && siteBChestCount(level) == 0 && haulerTargetCount(level) == 0
+                        && citizenTargetTotal(level) == 0 && targetDropCount(level) == 0
+                        && activePlaced(level) == 0 && completions(siteA) == 0 && completions(siteB) == 0,
+                "shortage wait state changed before restock: " + stateSummary(level));
+    }
+
+    private void verifyNoticeAvailableEvents() {
+        int pickups = 0;
+        int fetchedA = 0;
+        int fetchedB = 0;
+        int placedA = 0;
+        int placedB = 0;
+        String idA = siteA.id.toString();
+        String idB = siteB.id.toString();
+        for (NewTownLogistics.Event event : events) {
+            switch (event.action()) {
+                case "picked-up" -> pickups++;
+                case "fetched" -> {
+                    if (idA.equals(event.siteId())) fetchedA++;
+                    if (idB.equals(event.siteId())) fetchedB++;
+                }
+                case "placed" -> {
+                    if (idA.equals(event.siteId())) placedA++;
+                    if (idB.equals(event.siteId())) placedB++;
+                }
+                default -> {
+                }
+            }
+        }
+        check(pickups >= 2, "warehouse source did not perform real pickups for the non-prefilled site: "
+                + pickups);
+        check(fetchedA == 2 && fetchedB == 2 && placedA == 2 && placedB == 2,
+                "available fixture did not complete both active steps: fetched=" + fetchedA + "/" + fetchedB
+                        + " placed=" + placedA + "/" + placedB);
+        note("MULTISITE NOTICE available evidence pickups=" + pickups + " fetched=" + fetchedA + "/" + fetchedB
+                + " placed=" + placedA + "/" + placedB + " notices=0");
     }
 
     private void monitorFresh(ServerLevel level, MinecraftServer server) {

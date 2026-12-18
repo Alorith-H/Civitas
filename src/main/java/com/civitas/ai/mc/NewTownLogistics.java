@@ -68,6 +68,7 @@ public final class NewTownLogistics {
         private final Map<String, RouteProgress> routeProgress = new LinkedHashMap<>();
         private final Map<String, String> siteBuilders = new LinkedHashMap<>();
         private final Set<String> openRequests = new LinkedHashSet<>();
+        private final Set<String> shortageNotified = new LinkedHashSet<>();
         private final Deque<Event> events = new ArrayDeque<>();
 
         private static final class RouteProgress {
@@ -277,7 +278,33 @@ public final class NewTownLogistics {
         }
 
         public synchronized void clearRequest(String siteId, String itemId) {
-            openRequests.remove((siteId == null ? "" : siteId) + "|" + (itemId == null ? "" : itemId));
+            String key = (siteId == null ? "" : siteId) + "|" + (itemId == null ? "" : itemId);
+            openRequests.remove(key);
+            shortageNotified.remove(key);
+        }
+
+        /** True while this exact site item request has not yet produced a mayor-facing notice. */
+        public synchronized boolean shortageNoticePending(String siteId, String itemId) {
+            if (siteId == null || siteId.isBlank() || itemId == null || itemId.isBlank()) {
+                return false;
+            }
+            String key = siteId + "|" + itemId;
+            return openRequests.contains(key) && !shortageNotified.contains(key);
+        }
+
+        /** Records one deduplicated mayor-facing notice for an already open site request. */
+        public synchronized boolean recordShortageNotice(String siteId, String actorId, String itemId,
+                                                          int count, long tick, int x, int y, int z,
+                                                          String detail) {
+            if (siteId == null || siteId.isBlank() || itemId == null || itemId.isBlank()) {
+                return false;
+            }
+            String key = siteId + "|" + itemId;
+            if (!openRequests.contains(key) || !shortageNotified.add(key)) {
+                return false;
+            }
+            addEvent(new Event(tick, "shortage-notice", siteId, actorId, itemId, count, x, y, z, detail));
+            return true;
         }
 
         public synchronized void note(String action, String siteId, String actorId, String itemId,
