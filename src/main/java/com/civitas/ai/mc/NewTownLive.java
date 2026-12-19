@@ -271,6 +271,9 @@ public final class NewTownLive {
             boolean lumberProduction = hasDedicatedLumberWorkplace(level, town);
             List<NewTownBrain.Body> sitePeople = lumberProduction
                     ? withoutDedicatedLumberjacks(people) : people;
+            LiveGrove grove = new LiveGrove(level, town, memory, origin, level.getGameTime());
+            Set<String> lumberInProgress = lumberProduction
+                    ? dedicatedLumberInProgressItems(level, town, people, grove) : Set.of();
             boolean crewHandled = false;
             boolean multiBoardActive = logisticsBoard(level, town.id, false) != null;
             if (sites.isEmpty()) {
@@ -278,16 +281,15 @@ public final class NewTownLive {
                 removeGatherNoticeBoards(level);
             } else if (sites.size() == 1 && !multiBoardActive && sites.getFirst() instanceof LiveSite liveSite) {
                 crewHandled = tickCrew(level, runtime.owners(), townKey, town, liveSite, sitePeople, ledger, session,
-                        depot);
+                        depot, lumberInProgress);
             } else {
                 crewHandled = tickMultiSite(level, runtime.owners(), townKey, town, sites, sitePeople, ledger, session,
-                        multiBoardActive);
+                        multiBoardActive, lumberInProgress);
             }
-            LiveGrove grove = new LiveGrove(level, town, memory, origin, level.getGameTime());
             if (!crewHandled) {
                 NewTownBrain.tick(true, sitePeople, sites, grove,
                         runtime.owners(), ledger, session, townKey, depot);
-                notifyFallbackLogShortage(level, town, sites, sitePeople, grove, depot);
+                notifyFallbackLogShortage(level, town, sites, people, grove, depot);
             }
             if (lumberProduction) {
                 tickDedicatedLumberjacks(level, town, people, grove, session, ledger, runtime.owners(), townKey);
@@ -469,6 +471,55 @@ public final class NewTownLive {
     }
 
     /**
+     * Real vanilla logs that an eligible dedicated lumberjack can currently
+     * produce: either already in their backpack or backed by a reachable real
+     * source log. Multi-site/site supply notices stay quiet for those items
+     * only while production is actually moving, so genuinely absent or
+     * unreachable sources still reach the mayor.
+     */
+    private static Set<String> dedicatedLumberInProgressItems(ServerLevel level, Town town,
+                                                               List<NewTownBrain.Body> people,
+                                                               LiveGrove grove) {
+        if (!hasDedicatedLumberWorkplace(level, town) || people == null) {
+            return Set.of();
+        }
+        BuildingInstance camp = town.lumberCamp();
+        boolean campReady = camp != null && camp.isOperational();
+        int jobSlots = town.jobSlots(LUMBERJACK_JOB);
+        boolean warehouseReady = !TownStorage.warehouseContainers(level, town).isEmpty();
+        if (!campReady || jobSlots <= 0 || !warehouseReady) {
+            return Set.of();
+        }
+        Set<String> inProgress = new LinkedHashSet<>();
+        for (NewTownBrain.Body raw : people) {
+            if (!(raw instanceof LiveBody worker)
+                    || !dedicatedLumberjackEligible(worker.job(), campReady, jobSlots, warehouseReady)) {
+                continue;
+            }
+            String carried = carriedVanillaLog(worker.citizen);
+            if (carried != null) {
+                inProgress.add(carried);
+                continue;
+            }
+            BlockPos source = nearestProductionLog(level, worker, grove);
+            if (source == null) {
+                continue;
+            }
+            boolean approving = CitizenBlocks.inReach(worker.citizen, source)
+                    || !worker.citizen.getNavigation().isDone()
+                    || !(worker.citizen.onGround() || worker.citizen.isInWater() || worker.citizen.isInLava())
+                    || worker.hasReachableApproach(source);
+            if (!approving) {
+                continue;
+            }
+            String sourceItem = vanillaLogItemId(level.getBlockState(source));
+            if (sourceItem != null) {
+                inProgress.add(sourceItem);
+            }
+        }
+        return inProgress;
+    }
+    /**
      * Minimal dedicated-lumberjack production slice. One real citizen employed
      * as a lumberjack by an operational lumber camp harvests one real reachable
      * vanilla log and moves it into a real shared warehouse container.
@@ -502,7 +553,7 @@ public final class NewTownLive {
                 depositLumberjackLog(worker, warehouse, carried, session, now);
                 continue;
             }
-            BlockPos source = nearestReachableProductionLog(level, worker, grove, now);
+            BlockPos source = nearestProductionLog(level, worker, grove);
             if (source == null) {
                 worker.activity("附近没有可用原木");
                 continue;
@@ -564,6 +615,7 @@ public final class NewTownLive {
             return;
         }
         if (!CitizenBlocks.inReach(worker.citizen, target.pos())) {
+            worker.lastWarehouseSource = target.pos().immutable();
             worker.moveTo(target.pos().getX(), target.pos().getY(), target.pos().getZ());
             worker.activity("把原木运回共享仓库");
             return;
@@ -593,8 +645,7 @@ public final class NewTownLive {
         worker.activity("原木存入共享仓库");
     }
 
-    private static BlockPos nearestReachableProductionLog(ServerLevel level, LiveBody worker,
-                                                           LiveGrove grove, long now) {
+    private static BlockPos nearestProductionLog(ServerLevel level, LiveBody worker, LiveGrove grove) {
         NewTownBrain.Pos node = grove.nearestWood(worker.x(), worker.y(), worker.z());
         if (node == null) {
             return null;
@@ -603,10 +654,7 @@ public final class NewTownLive {
         if (!level.hasChunkAt(pos) || vanillaLogItemId(level.getBlockState(pos)) == null) {
             return null;
         }
-        if (CitizenBlocks.inReach(worker.citizen, pos)) {
-            return pos;
-        }
-        return worker.canReachWorkCached(pos, now, REACH_CACHE_TICKS) ? pos : null;
+        return pos;
     }
 
     private static String carriedVanillaLog(CitizenEntity citizen) {
@@ -692,7 +740,8 @@ public final class NewTownLive {
     private static boolean tickMultiSite(ServerLevel level, com.civitas.ai.supply.OwnerRegistry owners,
                                          String townKey, Town town, List<NewTownBrain.Site> rawSites,
                                          List<NewTownBrain.Body> people, McNeedLedger ledger,
-                                         McSettleSession session, boolean continuingBoard) {
+                                         McSettleSession session, boolean continuingBoard,
+                                         Set<String> lumberInProgress) {
         List<LiveSite> sites = new ArrayList<>();
         for (NewTownBrain.Site raw : rawSites) {
             if (raw instanceof LiveSite live && live.building != null && live.target != null
@@ -946,7 +995,7 @@ public final class NewTownLive {
                 }
             }
         }
-        notifyUnmetMultiSiteNeeds(level, town, warehouse, hauler, board, bySite, needs, now);
+        notifyUnmetMultiSiteNeeds(level, town, warehouse, hauler, board, bySite, needs, now, lumberInProgress);
         ledger.noteWorker(hauler.id());
         return true;
     }
@@ -959,7 +1008,8 @@ public final class NewTownLive {
     private static void notifyUnmetMultiSiteNeeds(ServerLevel level, Town town, List<Container> warehouse,
                                                   LiveBody hauler, NewTownLogistics.Board board,
                                                   Map<String, SiteContext> bySite,
-                                                  List<NewTownLogistics.Need> needs, long now) {
+                                                  List<NewTownLogistics.Need> needs, long now,
+                                                  Set<String> lumberInProgress) {
         if (needs == null || needs.isEmpty()) {
             return;
         }
@@ -967,6 +1017,9 @@ public final class NewTownLive {
         for (NewTownLogistics.Need need : needs) {
             SiteContext context = bySite.get(need.siteId());
             if (context == null || context.site.building.status != BuildingStatus.CONSTRUCTION) {
+                continue;
+            }
+            if (lumberInProgress != null && lumberInProgress.contains(need.itemId())) {
                 continue;
             }
             int requested = Math.max(1, need.count());
@@ -1075,11 +1128,10 @@ public final class NewTownLive {
             return immediate;
         }
         candidates.sort(Comparator.comparingDouble(candidate -> candidate.pos().distSqr(hauler.feet())));
-        int checked = 0;
+        // A warehouse can expose more than the nearest 24 containers; the
+        // reachable loading side may be farther from the worker than sealed
+        // inner chests. Keep checking until a real path is found.
         for (SupplySource candidate : candidates) {
-            if (checked++ >= 24) {
-                break;
-            }
             if (hauler.canReachWorkCached(candidate.pos(), now, REACH_CACHE_TICKS)) {
                 return candidate;
             }
@@ -1194,7 +1246,8 @@ public final class NewTownLive {
     private static boolean tickCrew(ServerLevel level, com.civitas.ai.supply.OwnerRegistry owners,
                                     String townKey, Town town, LiveSite liveSite,
                                     List<NewTownBrain.Body> people, McNeedLedger ledger,
-                                    McSettleSession session, NewTownBrain.Depot depot) {
+                                    McSettleSession session, NewTownBrain.Depot depot,
+                                    Set<String> lumberInProgress) {
         BuildingInstance building = liveSite.building;
         if (building == null || building.type() == null || building.status != BuildingStatus.CONSTRUCTION
                 || !building.buildTasks.isEmpty()) {
@@ -1414,7 +1467,8 @@ public final class NewTownLive {
                 SupplySource source = findSupplySource(level, building, itemId, supplier);
                 if (source == null) {
                     supplier.activity("等待补给源");
-                    if (board.shortageNoticePending(itemId)) {
+                    if (board.shortageNoticePending(itemId)
+                            && (lumberInProgress == null || !lumberInProgress.contains(itemId))) {
                         int missing = Math.max(1, needed);
                         String notice = TownManager.notifyMayorMaterialShortage(level, town, building,
                                 itemId, missing);

@@ -57,6 +57,7 @@ import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.LevelSettings;
 import net.minecraft.world.level.WorldDataConfiguration;
 import net.minecraft.world.level.block.BedBlock;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -95,6 +96,7 @@ public final class MultiSiteLogisticsSmoke {
     private final boolean triple = Boolean.getBoolean("civitas.multiTriple");
     private final String noticeMode = System.getProperty("civitas.multiNotice", "");
     private final String gatherMode = System.getProperty("civitas.multiGather", "");
+    private final String lumberFlowMode = System.getProperty("civitas.multiLumber", "");
     private final String world = "MultiAi-" + (resume == null ? run : resume);
     private final StringBuilder trace = new StringBuilder();
     private final Set<String> builderIds = new LinkedHashSet<>();
@@ -146,6 +148,25 @@ public final class MultiSiteLogisticsSmoke {
     private boolean gatherPlayerSupplied;
     private BlockState gatherTargetState1;
     private BlockState gatherTargetState2;
+    private String lumberjackId = "";
+    private BuildingInstance lumberCamp;
+    private Block lumberSourceBlock;
+    private BlockPos lumberjackStart;
+    private final List<BlockPos> lumberSources = new ArrayList<>();
+    private boolean lumberjackMoved;
+    private boolean lumberHoldingSeen;
+    private boolean warehouseStockSeen;
+    private boolean haulerCarrySeen;
+    private boolean siteAChestStockSeen;
+    private boolean siteBChestStockSeen;
+    private boolean builderHandSeen;
+    private long firstHarvestGameTick = -1L;
+    private long firstWarehouseGameTick = -1L;
+    private long firstHaulerGameTick = -1L;
+    private long firstChestAGameTick = -1L;
+    private long firstChestBGameTick = -1L;
+    private long firstBuilderGameTick = -1L;
+    private boolean lumberChainLogged;
 
     private Town town;
     private BuildingInstance siteA;
@@ -196,6 +217,10 @@ public final class MultiSiteLogisticsSmoke {
 
     private boolean fourB() {
         return "multi-site-4b".equals(scenario);
+    }
+
+    private boolean lumberFlow() {
+        return "flow".equals(lumberFlowMode);
     }
 
     private boolean tripleMode() {
@@ -263,7 +288,9 @@ public final class MultiSiteLogisticsSmoke {
                 setup(level, server, player);
                 return;
             }
-            if (!gatherMode.isBlank()) {
+            if (!lumberFlowMode.isBlank()) {
+                monitorLumberFlow(level, server);
+            } else if (!gatherMode.isBlank()) {
                 monitorGather(level, server);
             } else if (triple) {
                 monitorTriple(level, server);
@@ -301,6 +328,12 @@ public final class MultiSiteLogisticsSmoke {
         town.proposals.clear();
         town.stock.clear();
         town.stockMigrated = true;
+        if (!lumberFlowMode.isBlank() && !lumberFlow()) {
+            throw new AssertionError("unknown multiLumber mode: " + lumberFlowMode);
+        }
+        check(!(lumberFlow() && !gatherMode.isBlank()), "lumber flow cannot combine with gather mode");
+        check(!lumberFlow() || (noticeMode.isBlank() && !triple && !midStop && !carryStop),
+                "lumber flow must not combine with notice/triple/restart stop modes");
         if (!gatherMode.isBlank()) {
             setupGatherFixture(level, server, player);
             return;
@@ -323,6 +356,31 @@ public final class MultiSiteLogisticsSmoke {
         TownStructures.placeInstant(level, warehouse);
         check(warehouse.status == BuildingStatus.COMPLETE, "warehouse fixture did not complete");
         check(!TownStorage.warehouseContainers(level, town).isEmpty(), "real shared warehouse has no containers");
+
+        if (lumberFlow()) {
+            BuildingType campType = CivitasData.resolveBuilding(town, "lumber_camp");
+            check(campType != null, "lumber_camp blueprint missing");
+            int[] csize = campType.rotateSize(0);
+            int lx = town.center.getX() - csize[0] / 2;
+            int lz = town.center.getZ() + 56;
+            int ly = TownStructures.medianTerrain(level, lx, lz, lx + csize[0] - 1, lz + csize[1] - 1);
+            level.getChunkAt(new BlockPos(lx, ly, lz));
+            level.getChunkAt(new BlockPos(lx + csize[0] - 1, ly, lz + csize[1] - 1));
+            lumberCamp = new BuildingInstance(UUID.randomUUID(), campType.id(), lx, ly, lz, 0,
+                    BuildingStatus.COMPLETE);
+            lumberCamp.level = 1;
+            lumberCamp.totalSteps = campType.buildSteps(1).size();
+            lumberCamp.placedSteps = lumberCamp.totalSteps;
+            lumberCamp.createdTick = level.getGameTime();
+            lumberCamp.landPaid = true;
+            town.buildings.put(lumberCamp.id, lumberCamp);
+            TownStructures.placeInstant(level, lumberCamp);
+            check(lumberCamp.status == BuildingStatus.COMPLETE, "lumber camp fixture did not complete");
+            check(town.lumberCamp() != null && town.lumberCamp().id.equals(lumberCamp.id),
+                    "completed lumber camp was not indexed as the town lumber camp");
+            check(lumberCamp.isOperational() && town.jobSlots("civitas:lumberjack") > 0,
+                    "lumber camp fixture has no legitimate lumberjack slot");
+        }
 
         if (triple) {
             BuildingType roleHutType = CivitasData.resolveBuilding(town, "builder_hut");
@@ -430,10 +488,14 @@ public final class MultiSiteLogisticsSmoke {
             check(TownManager.debugSpawnCitizen(player, town, "civitas:builder"),
                     "could not spawn third real builder for triple fixture");
         }
+        if (lumberFlow()) {
+            check(TownManager.debugSpawnCitizen(player, town, "civitas:lumberjack"),
+                    "could not spawn legitimate lumberjack");
+        }
         List<CitizenEntity> people = citizens(level);
-        int expectedPeople = triple ? 4 : 3;
-        check(people.size() == expectedPeople, "expected " + (triple ? "3 builders + 1 hauler" : "2 builders + 1 hauler")
-                + ", got " + people.size());
+        int expectedPeople = (triple || lumberFlow()) ? 4 : 3;
+        check(people.size() == expectedPeople, "expected " + (lumberFlow() ? "2 builders + 1 hauler + 1 lumberjack"
+                        : triple ? "3 builders + 1 hauler" : "2 builders + 1 hauler") + ", got " + people.size());
         for (CitizenEntity citizen : people) {
             String job = citizen.jobId() == null ? "" : citizen.jobId();
             if (job.contains("builder")) {
@@ -441,18 +503,34 @@ public final class MultiSiteLogisticsSmoke {
             } else if (job.contains("hauler")) {
                 check(haulerId.isBlank(), "multiple dedicated haulers in fixture");
                 haulerId = citizen.getStringUUID();
+            } else if (job.contains("lumberjack")) {
+                check(lumberFlow(), "unexpected lumberjack in non-lumber fixture");
+                check(lumberjackId.isBlank(), "multiple dedicated lumberjacks in fixture");
+                lumberjackId = citizen.getStringUUID();
             }
             check(citizen.countItem(targetItem) == 0 && citizen.countItem(targetItemB) == 0,
                     "citizen spawned with target material: " + citizen.citizenName());
         }
         check(builderIds.size() == (triple ? 3 : 2) && !haulerId.isBlank(),
                 "missing builders or one hauler: builders=" + builderIds.size());
+        if (lumberFlow()) {
+            check(!lumberjackId.isBlank(), "legitimate lumberjack missing");
+            check(town.workers("civitas:lumberjack") == 1, "expected exactly one town lumberjack, got "
+                    + town.workers("civitas:lumberjack"));
+            CitizenEntity lumberjack = findCitizen(level, lumberjackId);
+            check(lumberjack != null && "civitas:lumberjack".equals(lumberjack.jobId()),
+                    "spawned lumberjack has wrong identity/job");
+            lumberjackStart = lumberjack.blockPosition().immutable();
+        }
         CivitasAiSavedData ai = CivitasAiSavedData.getIfPresent(server);
         check(ai != null && ai.defaultMode() == ControlMode.NEW && ai.townMode(town.id) == ControlMode.NEW,
                 "isolated world did not use default NEW");
         check(CivitasAiRuntime.get(level).drivesThisLevel(), "NEW runtime not driving isolated world");
         for (CitizenEntity citizen : people) {
             check(!citizen.civitasLegacyGoalScheduled(), "legacy goal scheduled for " + citizen.citizenName());
+        }
+        if (lumberFlow()) {
+            placeLumberFlowSources(level);
         }
         if (fourB() && "path-before".equals(fourBMode)) {
             placePathCut(level, siteAChest);
@@ -469,10 +547,23 @@ public final class MultiSiteLogisticsSmoke {
                 + " targetB=" + shortPos(targetB1) + "/" + shortPos(targetB2)
                 + " chestA=" + shortPos(siteAChest) + " chestB=" + shortPos(siteBChest)
                 + " builders=" + builderNames(level) + " hauler=" + citizenLabel(level, haulerId)
-                + " externalSupplied=0 mode=" + (triple ? "triple"
+                + " externalSupplied=0 mode=" + (lumberFlow() ? "lumber-" + lumberFlowMode
+                        : triple ? "triple"
                         : !noticeMode.isBlank() ? "notice-" + noticeMode
                         : fourB() ? "4b-" + fourBMode
                         : carryStop ? "carry-stop" : midStop ? "mid-stop" : "complete"));
+        if (lumberFlow()) {
+            note("MULTISITE LUMBER setup camp=" + lumberCamp.id + " campLevel=" + lumberCamp.level
+                    + " jobSlots=" + town.jobSlots("civitas:lumberjack")
+                    + " lumberjack=" + citizenLabel(level, lumberjackId)
+                    + " lumberjackStart=" + shortPos(lumberjackStart)
+                    + " sourceBlock=" + targetItem + " sources=" + lumberSources
+                    + " initialWarehouse=" + warehouseTargetCount(level)
+                    + " initialChestA=" + siteAChestCount(level)
+                    + " initialChestB=" + siteBChestCount(level)
+                    + " initialCitizens=" + citizenTargetTotal(level)
+                    + " externalSupplyAllowed=false");
+        }
         if (triple) {
             note("MULTISITE TRIPLE setup totalSteps=" + siteA.totalSteps + "/" + siteB.totalSteps + "/" + siteC.totalSteps
                     + " prebuiltPerSite=" + (siteA.totalSteps - 2)
@@ -490,6 +581,298 @@ public final class MultiSiteLogisticsSmoke {
         lastSignature = stateSignature(level);
     }
 
+    private void placeLumberFlowSources(ServerLevel level) {
+        check(targetItem.equals(targetItemB), "lumber flow requires one shared target log; got "
+                + targetItem + " / " + targetItemB);
+        check(targetItem.endsWith("_log") || targetItem.endsWith("_stem"),
+                "lumber flow target is not a raw log/stem: " + targetItem);
+        ResourceLocation id = ResourceLocation.tryParse(targetItem);
+        Block block = id == null ? Blocks.AIR : BuiltInRegistries.BLOCK.get(id);
+        check(block != Blocks.AIR && block.defaultBlockState().is(net.minecraft.tags.BlockTags.LOGS),
+                "lumber flow target block is not a real log block: " + targetItem);
+        check(warehouseTargetCount(level) == 0 && siteAChestCount(level) == 0 && siteBChestCount(level) == 0
+                        && citizenTargetTotal(level) == 0,
+                "lumber flow target material started nonzero: warehouse=" + warehouseTargetCount(level)
+                        + " chestA=" + siteAChestCount(level) + " chestB=" + siteBChestCount(level)
+                        + " carried=" + citizenTargetTotal(level));
+        lumberSourceBlock = block;
+        // Compact 2x2 real source stand east-south of the town center, clear of
+        // the warehouse/site travel corridor and far enough from the standard
+        // 4..9 block spawn ring that the worker must really walk.
+        int baseX = town.center.getX() + 12;
+        int baseZ = town.center.getZ() + 12;
+        int[][] offsets = {{0, 0}, {1, 0}, {0, 1}, {1, 1}};
+        for (int i = 0; i < TOTAL_ACTIVE_STEPS; i++) {
+            int x = baseX + offsets[i][0];
+            int z = baseZ + offsets[i][1];
+            int ground = TownStructures.terrainTop(level, x, z);
+            BlockPos pos = new BlockPos(x, ground + 1, z);
+            check(!insideAnyBuilding(pos) && !insideAnyBuilding(pos.below()),
+                    "lumber flow source overlaps a town building: " + shortPos(pos));
+            level.setBlock(pos.below(), Blocks.GRASS_BLOCK.defaultBlockState(), 2);
+            level.setBlock(pos, block.defaultBlockState(), 3);
+            check(level.getBlockState(pos).is(block),
+                    "could not place real lumber source at " + shortPos(pos));
+            lumberSources.add(pos.immutable());
+        }
+        check(lumberSourceRemaining(level) == lumberSources.size(),
+                "lumber sources did not all place: " + lumberSourceRemaining(level) + "/" + lumberSources.size());
+        note("MULTISITE LUMBER real sources=" + lumberSources + " item=" + targetItem
+                + " count=" + lumberSources.size() + " initialWarehouse=0 initialChests=0 initialCarried=0");
+    }
+
+    private boolean insideAnyBuilding(BlockPos pos) {
+        if (town == null || pos == null) {
+            return false;
+        }
+        for (BuildingInstance building : town.buildings.values()) {
+            if (building != null && building.contains(pos)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private int lumberSourceRemaining(ServerLevel level) {
+        if (level == null || lumberSourceBlock == null) {
+            return lumberSources.size();
+        }
+        int remaining = 0;
+        for (BlockPos pos : lumberSources) {
+            if (level.getBlockState(pos).is(lumberSourceBlock)) {
+                remaining++;
+            }
+        }
+        return remaining;
+    }
+
+    private int lumberDropCount(ServerLevel level) {
+        if (town == null || targetItemObj == null) {
+            return 0;
+        }
+        AABB box = new AABB(town.center).inflate(96.0D, 48.0D, 96.0D);
+        int total = 0;
+        for (ItemEntity drop : level.getEntitiesOfClass(ItemEntity.class, box)) {
+            if (drop.getItem().is(targetItemObj)) {
+                total += drop.getItem().getCount();
+            }
+        }
+        return total;
+    }
+
+    private void monitorLumberFlow(ServerLevel level, MinecraftServer server) {
+        pollEvents(level);
+        updateProgress(level);
+        CitizenEntity lumberjack = findCitizen(level, lumberjackId);
+        check(lumberjack != null && "civitas:lumberjack".equals(lumberjack.jobId()),
+                "legitimate lumberjack missing or job changed");
+        check(lumberCamp != null && town.lumberCamp() != null && town.lumberCamp().isOperational(),
+                "lumber camp stopped operating during production");
+        check(town.jobSlots("civitas:lumberjack") > 0, "lumberjack job slot disappeared");
+        if (!lumberjack.blockPosition().equals(lumberjackStart)) {
+            lumberjackMoved = true;
+        }
+        int remaining = lumberSourceRemaining(level);
+        if (remaining < lumberSources.size() && firstHarvestGameTick < 0) {
+            firstHarvestGameTick = level.getGameTime();
+            note("LUMBER-FLOW source harvested gameTick=" + firstHarvestGameTick + " remaining=" + remaining
+                    + "/" + lumberSources.size() + " worker=" + shortPos(lumberjack.blockPosition())
+                    + " moved=" + lumberjackMoved);
+        }
+        int workerLogs = lumberjack.countItem(targetItem);
+        if (workerLogs > 0) {
+            if (!lumberHoldingSeen) {
+                note("LUMBER-FLOW lumberjack holding item=" + targetItem + " count=" + workerLogs
+                        + " gameTick=" + level.getGameTime() + " worker=" + shortPos(lumberjack.blockPosition()));
+            }
+            lumberHoldingSeen = true;
+        }
+        int warehouse = warehouseTargetCount(level);
+        if (ticks % 100 == 0) {
+            note("LUMBER-FLOW progress ticks=" + ticks + " worker=" + shortPos(lumberjack.blockPosition())
+                    + " activity=" + lumberjack.activity() + " holding=" + workerLogs
+                    + " sourcesLeft=" + remaining + " warehouse=" + warehouse);
+        }
+        if (warehouse > 0) {
+            if (!warehouseStockSeen) {
+                firstWarehouseGameTick = level.getGameTime();
+                note("LUMBER-FLOW real warehouse stock item=" + targetItem + " count=" + warehouse
+                        + " gameTick=" + firstWarehouseGameTick + " containers=" + warehouseContainers(level).size());
+            }
+            warehouseStockSeen = true;
+        }
+        int haulerCarry = haulerTargetCount(level);
+        if (haulerCarry > 0) {
+            if (!haulerCarrySeen) {
+                firstHaulerGameTick = level.getGameTime();
+                note("LUMBER-FLOW real hauler carrying item=" + targetItem + " count=" + haulerCarry
+                        + " actor=" + citizenLabel(level, haulerId) + " gameTick=" + firstHaulerGameTick);
+            }
+            haulerCarrySeen = true;
+        }
+        int chestA = siteAChestCount(level);
+        if (chestA > 0) {
+            if (!siteAChestStockSeen) {
+                firstChestAGameTick = level.getGameTime();
+                note("LUMBER-FLOW siteA real chest stock item=" + targetItem + " count=" + chestA
+                        + " gameTick=" + firstChestAGameTick);
+            }
+            siteAChestStockSeen = true;
+        }
+        int chestB = siteBChestCount(level);
+        if (chestB > 0) {
+            if (!siteBChestStockSeen) {
+                firstChestBGameTick = level.getGameTime();
+                note("LUMBER-FLOW siteB real chest stock item=" + targetItemB + " count=" + chestB
+                        + " gameTick=" + firstChestBGameTick);
+            }
+            siteBChestStockSeen = true;
+        }
+        if (!builderHandSeen) {
+            for (String builder : builderIds) {
+                int held = citizenTargetCount(level, builder);
+                if (held > 0) {
+                    builderHandSeen = true;
+                    firstBuilderGameTick = level.getGameTime();
+                    note("LUMBER-FLOW real builder holding item=" + targetItem + " count=" + held
+                            + " actor=" + citizenLabel(level, builder) + " gameTick=" + firstBuilderGameTick);
+                    break;
+                }
+            }
+        }
+        if (!lumberChainLogged) {
+            List<NewTownLogistics.Event> chain = findLumberFlowChain();
+            if (!chain.isEmpty()) {
+                lumberChainLogged = true;
+                note("LUMBER-FLOW ordered chain harvestGameTick=" + firstHarvestGameTick
+                        + " warehouseGameTick=" + firstWarehouseGameTick
+                        + " pickupTick=" + chain.get(0).tick() + " deliveredTick=" + chain.get(1).tick()
+                        + " fetchedTick=" + chain.get(2).tick() + " placedTick=" + chain.get(3).tick()
+                        + " site=" + siteLabel(chain.get(0).siteId()) + " item=" + targetItem
+                        + " actors=" + citizenLabel(level, chain.get(0).actorId()) + "/"
+                        + citizenLabel(level, chain.get(2).actorId()));
+            }
+        }
+        if (siteA.status == BuildingStatus.COMPLETE && siteB.status == BuildingStatus.COMPLETE) {
+            if (completeTick < 0) {
+                completeTick = ticks;
+                note("LUMBER-FLOW both sites complete; stability window started");
+            } else if (ticks >= completeTick + 20) {
+                verifyLumberFinal(level);
+                freezeAndFinish(server, "PASS LUMBER-FLOW tick=" + ticks + " item=" + targetItem
+                        + " sourceBlocks=" + lumberSources.size() + " produced=4 placed=4 history=1/1 external=0");
+                return;
+            }
+        }
+        checkStall(level, "lumber-flow");
+    }
+
+    private List<NewTownLogistics.Event> findLumberFlowChain() {
+        if (haulerId.isBlank()) {
+            return List.of();
+        }
+        for (int i = 0; i < events.size(); i++) {
+            NewTownLogistics.Event pickup = events.get(i);
+            if (!"picked-up".equals(pickup.action()) || !haulerId.equals(pickup.actorId())
+                    || !targetItem.equals(pickup.itemId()) || pickup.count() != 1
+                    || !pickup.detail().contains("warehouse->carry") || pickup.siteId().isBlank()) {
+                continue;
+            }
+            String siteId = pickup.siteId();
+            for (int j = i + 1; j < events.size(); j++) {
+                NewTownLogistics.Event delivered = events.get(j);
+                if (!"delivered".equals(delivered.action()) || !haulerId.equals(delivered.actorId())
+                        || !siteId.equals(delivered.siteId()) || !targetItem.equals(delivered.itemId())
+                        || delivered.count() != 1 || !delivered.detail().contains("carry->siteChest")) {
+                    continue;
+                }
+                for (int k = j + 1; k < events.size(); k++) {
+                    NewTownLogistics.Event fetched = events.get(k);
+                    if (!"fetched".equals(fetched.action()) || !siteId.equals(fetched.siteId())
+                            || !targetItem.equals(fetched.itemId()) || fetched.count() != 1
+                            || !builderIds.contains(fetched.actorId())
+                            || !fetched.detail().contains("siteChest->builder")) {
+                        continue;
+                    }
+                    for (int l = k + 1; l < events.size(); l++) {
+                        NewTownLogistics.Event placed = events.get(l);
+                        if ("placed".equals(placed.action()) && siteId.equals(placed.siteId())
+                                && targetItem.equals(placed.itemId()) && placed.count() == 1
+                                && fetched.actorId().equals(placed.actorId())
+                                && placed.detail().contains("placed=")) {
+                            return List.of(pickup, delivered, fetched, placed);
+                        }
+                    }
+                }
+            }
+        }
+        return List.of();
+    }
+
+    private void verifyLumberFinal(ServerLevel level) {
+        check(siteA.status == BuildingStatus.COMPLETE && siteB.status == BuildingStatus.COMPLETE,
+                "lumber flow sites are not complete");
+        check(siteA.placedSteps == siteA.totalSteps && siteB.placedSteps == siteB.totalSteps,
+                "lumber flow completion numerator mismatch");
+        check(siteA.buildTasks.isEmpty() && siteB.buildTasks.isEmpty(), "legacy buildTasks appeared");
+        check(completions(siteA) == 1 && completions(siteB) == 1,
+                "lumber flow completion history mismatch: " + completions(siteA) + "/" + completions(siteB));
+        int placed = activePlaced(level);
+        check(placed == TOTAL_ACTIVE_STEPS, "lumber flow active placements=" + placed + "/" + TOTAL_ACTIVE_STEPS);
+        int remaining = lumberSourceRemaining(level);
+        check(remaining == 0, "real source logs remain: " + remaining + "/" + lumberSources.size());
+        check(externalSupplied == 0 && externalSuppliedB == 0,
+                "test/new player supply was used in lumber flow: " + externalSupplied + "/" + externalSuppliedB);
+        int warehouse = warehouseTargetCount(level);
+        int chestA = siteAChestCount(level);
+        int chestB = siteBChestCount(level);
+        int carried = citizenTargetTotal(level);
+        int drops = lumberDropCount(level);
+        check(warehouse == 0 && chestA == 0 && chestB == 0 && carried == 0 && drops == 0,
+                "lumber flow residual stock: warehouse=" + warehouse + " chestA=" + chestA
+                        + " chestB=" + chestB + " carried=" + carried + " drops=" + drops);
+        check(town.stock.getOrDefault(targetItem, 0) == 0
+                        && town.stock.getOrDefault(targetItemB, 0) == 0,
+                "lumber flow leaked into legacy numeric stock");
+        long accounted = placed + warehouse + chestA + chestB + carried + drops;
+        check(accounted == lumberSources.size(),
+                "lumber flow conservation failed: sources=" + lumberSources.size() + " accounted=" + accounted
+                        + " placed=" + placed + " warehouse=" + warehouse + " carried=" + carried + " drops=" + drops);
+        check(lumberjackMoved && lumberHoldingSeen && warehouseStockSeen && haulerCarrySeen
+                        && siteAChestStockSeen && siteBChestStockSeen && builderHandSeen,
+                "lumber flow real state chain incomplete: moved=" + lumberjackMoved
+                        + " lumberjackHeld=" + lumberHoldingSeen + " warehouse=" + warehouseStockSeen
+                        + " hauler=" + haulerCarrySeen + " chestA=" + siteAChestStockSeen
+                        + " chestB=" + siteBChestStockSeen + " builder=" + builderHandSeen);
+        List<NewTownLogistics.Event> chain = findLumberFlowChain();
+        check(!chain.isEmpty(), "no ordered pickup->delivered->fetched->placed chain for one site/item");
+        check(firstHarvestGameTick >= 0 && firstWarehouseGameTick >= firstHarvestGameTick
+                        && firstHaulerGameTick >= firstWarehouseGameTick
+                        && firstBuilderGameTick >= 0
+                        && chain.get(0).tick() >= firstWarehouseGameTick
+                        && chain.get(1).tick() >= chain.get(0).tick()
+                        && chain.get(2).tick() >= chain.get(1).tick()
+                        && chain.get(3).tick() >= chain.get(2).tick(),
+                "lumber flow temporal order mismatch: harvest=" + firstHarvestGameTick
+                        + " warehouse=" + firstWarehouseGameTick + " hauler=" + firstHaulerGameTick
+                        + " chain=" + chain.stream().map(NewTownLogistics.Event::tick).toList());
+        verifyEventEvidence(level, 2, false);
+        check(clientNotices.isEmpty(),
+                "mayor shortage notice fired during completed lumber flow: " + clientNotices);
+        check(events.stream().noneMatch(e -> "shortage-notice".equals(e.action())),
+                "server shortage-notice event fired during completed lumber flow");
+        CitizenEntity lumberjack = findCitizen(level, lumberjackId);
+        check(lumberjack != null && "civitas:lumberjack".equals(lumberjack.jobId()),
+                "legitimate lumberjack missing at completion");
+        check(lumberCamp != null && town.lumberCamp() != null && town.lumberCamp().isOperational()
+                        && town.jobSlots("civitas:lumberjack") > 0,
+                "lumber camp/job slot missing at completion");
+        note("LUMBER-FLOW verified sources=" + lumberSources.size() + " harvested="
+                + (lumberSources.size() - remaining) + " external=0 warehouse=" + warehouse
+                + " chestA=" + chestA + " chestB=" + chestB + " carried=" + carried + " drops=" + drops
+                + " activePlaced=" + placed + " history=" + completions(siteA) + "/" + completions(siteB)
+                + " sourcePositionsGone=true worker=" + citizenLabel(level, lumberjackId));
+    }
     private void setupGatherFixture(ServerLevel level, MinecraftServer server, ServerPlayer player) {
         check("reachable".equals(gatherMode) || "blocked".equals(gatherMode),
                 "unknown gather mode: " + gatherMode);
