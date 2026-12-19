@@ -26,6 +26,9 @@ import net.minecraft.world.level.block.state.BlockState;
  */
 public final class LumberCampReplant {
     public static final String OAK_SAPLING_ITEM = "minecraft:oak_sapling";
+    // Existing ground-oriented LiveBody approach search spans feet y -2..+2.
+    // Nursery soil is at plot level, so only offsets 0..2 are exposed for harvest.
+    private static final int MAX_SEQUENTIAL_HARVEST_OFFSET = 2;
 
     public record Plot(BlockPos pos, BlockState state) {
     }
@@ -75,7 +78,7 @@ public final class LumberCampReplant {
         }
         List<Plot> result = new ArrayList<>();
         for (Plot plot : plots(town, camp)) {
-            if (isPlantableMissing(level, plot)) {
+            if (isPlantableMissing(level, camp, plot)) {
                 result.add(plot);
             }
         }
@@ -89,7 +92,7 @@ public final class LumberCampReplant {
         }
         for (Plot plot : plots(town, camp)) {
             if (plot.pos().equals(pos)) {
-                return isPlantableMissing(level, plot);
+                return isPlantableMissing(level, camp, plot);
             }
         }
         return false;
@@ -109,8 +112,8 @@ public final class LumberCampReplant {
             return false;
         }
         for (Plot plot : plots(town, camp)) {
-            BlockPos anchor = matureOakTrunkAnchor(level, plot.pos());
-            if (anchor != null && connectedOakLog(level, anchor, pos)) {
+            OwnedTrunk trunk = matureOakTrunk(level, camp, plot.pos());
+            if (trunk != null && connectedOakLog(level, trunk.anchor(), pos)) {
                 return true;
             }
         }
@@ -118,55 +121,69 @@ public final class LumberCampReplant {
     }
 
     /**
-     * Only the original owned plot coordinate may be harvested, and only while that
-     * coordinate itself is the root of a vertical, leaf-bearing mature oak trunk.
-     * Generated branches and upper trunk logs are never independently harvestable.
+     * Only the lowest remaining vertical log directly above an owned nursery plot
+     * may be harvested. The worker must take these logs bottom-up; horizontal
+     * branches and all higher trunk logs remain protected. At least one vertical
+     * trunk log is always retained as the in-world anchor for the planted tree.
      */
-    public static boolean isHarvestableOwnedMatureOakRoot(ServerLevel level, Town town, BuildingInstance camp,
-                                                          BlockPos pos) {
-        if (level == null || pos == null) {
+    public static boolean isHarvestableOwnedMatureOakTrunk(ServerLevel level, Town town, BuildingInstance camp,
+                                                           BlockPos pos) {
+        if (level == null || pos == null || !isVerticalOakLog(level.getBlockState(pos))) {
             return false;
         }
         for (Plot plot : plots(town, camp)) {
-            if (plot.pos().equals(pos)) {
-                return isVerticalOakLog(level.getBlockState(pos))
-                        && pos.equals(matureOakTrunkAnchor(level, pos));
+            OwnedTrunk trunk = matureOakTrunk(level, camp, plot.pos());
+            int offset = trunk == null ? Integer.MAX_VALUE : trunk.anchor().getY() - plot.pos().getY();
+            if (trunk != null && trunk.remainingLogs() >= 2
+                    && offset <= MAX_SEQUENTIAL_HARVEST_OFFSET && pos.equals(trunk.anchor())) {
+                return true;
             }
         }
         return false;
     }
 
     /**
-     * Finds the lowest remaining vertical trunk log above an owned plot and verifies
-     * a real multi-log oak trunk plus oak canopy. Before harvest this is the root;
-     * after harvesting the root it is the first remaining trunk log, which keeps the
-     * rest of that planted tree reserved for its owner plot rather than wild wood.
+     * Finds the lowest remaining vertical trunk log above an owned plot. Before
+     * harvest the assay starts at the plot itself; after bottom-up harvesting it
+     * permits only the air prefix left by those removals, followed by the remaining
+     * vertical oak-log column and its real oak canopy. The prefix is never allowed
+     * to skip a non-air block, leave the owned column, or exceed the bounded scan.
      */
-    private static BlockPos matureOakTrunkAnchor(ServerLevel level, BlockPos plotPos) {
+    private static OwnedTrunk matureOakTrunk(ServerLevel level, BuildingInstance camp, BlockPos plotPos) {
         if (!level.hasChunkAt(plotPos)) {
             return null;
         }
         BlockState atPlot = level.getBlockState(plotPos);
-        int firstOffset;
-        if (isVerticalOakLog(atPlot)) {
-            firstOffset = 0;
-        } else if (atPlot.isAir()) {
-            firstOffset = 1;
-        } else {
+        if (!isVerticalOakLog(atPlot) && !atPlot.isAir()) {
             return null;
         }
-        BlockPos anchor = plotPos.above(firstOffset);
-        if (!isVerticalOakLog(level.getBlockState(anchor))) {
+        if (columnHasAuthoredLog(camp, plotPos)) {
+            return null;
+        }
+        int firstOffset = -1;
+        for (int offset = 0; offset <= 12; offset++) {
+            BlockState state = level.getBlockState(plotPos.above(offset));
+            if (isVerticalOakLog(state)) {
+                firstOffset = offset;
+                break;
+            }
+            if (!state.isAir()) {
+                return null;
+            }
+        }
+        if (firstOffset < 0) {
             return null;
         }
         int trunk = 0;
-        for (int offset = firstOffset; offset <= firstOffset + 12; offset++) {
+        for (int offset = firstOffset; offset <= 12; offset++) {
             if (!isVerticalOakLog(level.getBlockState(plotPos.above(offset)))) {
                 break;
             }
             trunk++;
         }
-        if (trunk < 3) {
+        // An untouched tree must prove a real multi-log trunk. After lower logs were
+        // removed, even the final remaining vertical log still anchors ownership.
+        if ((firstOffset == 0 && trunk < 3) || trunk < 1) {
             return null;
         }
         int topY = plotPos.getY() + firstOffset + trunk - 1;
@@ -175,12 +192,36 @@ public final class LumberCampReplant {
                 for (int dy = -3; dy <= 1; dy++) {
                     BlockPos leaf = new BlockPos(plotPos.getX() + dx, topY + dy, plotPos.getZ() + dz);
                     if (level.getBlockState(leaf).is(Blocks.OAK_LEAVES)) {
-                        return anchor;
+                        return new OwnedTrunk(plotPos.above(firstOffset).immutable(), trunk);
                     }
                 }
             }
         }
         return null;
+    }
+
+    private record OwnedTrunk(BlockPos anchor, int remainingLogs) {
+    }
+
+    /**
+     * The shipped lumber camp has open nursery columns. Refuse ownership if a
+     * building blueprint step puts a real log in the exact same column above a plot.
+     */
+    private static boolean columnHasAuthoredLog(BuildingInstance camp, BlockPos plotPos) {
+        if (camp == null || camp.type() == null) {
+            return false;
+        }
+        for (BuildingType.BuildStep step : camp.type().buildSteps(camp.level)) {
+            if (!step.state().is(net.minecraft.tags.BlockTags.LOGS)) {
+                continue;
+            }
+            BlockPos authored = TownStructures.worldPos(camp, step.x(), step.y(), step.z());
+            if (authored.getX() == plotPos.getX() && authored.getZ() == plotPos.getZ()
+                    && authored.getY() >= plotPos.getY()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean connectedOakLog(ServerLevel level, BlockPos anchor, BlockPos candidate) {
@@ -218,10 +259,11 @@ public final class LumberCampReplant {
                 && state.getValue(RotatedPillarBlock.AXIS) == Direction.Axis.Y;
     }
 
-    private static boolean isPlantableMissing(ServerLevel level, Plot plot) {
+    private static boolean isPlantableMissing(ServerLevel level, BuildingInstance camp, Plot plot) {
         BlockPos pos = plot.pos();
         return level.isLoaded(pos)
                 && level.getBlockState(pos).isAir()
+                && matureOakTrunk(level, camp, pos) == null
                 && plot.state().canSurvive(level, pos);
     }
 

@@ -14,6 +14,8 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.shapes.VoxelShape;
 
 import java.util.List;
 
@@ -131,7 +133,12 @@ public final class CitizenBlocks {
 
     private static boolean clearRay(ServerLevel level, Vec3 eye, BlockPos pos, Vec3 aim, net.minecraft.world.entity.Entity viewer) {
         Vec3 from = eye;
-        for (int hop = 0; hop < 6; hop++) {
+        Vec3 direction = aim.subtract(eye);
+        if (direction.lengthSqr() < 1.0E-6) {
+            return false;
+        }
+        direction = direction.normalize();
+        for (int hop = 0; hop < 12; hop++) {
             BlockHitResult hit = level.clip(new ClipContext(from, aim, ClipContext.Block.COLLIDER,
                     ClipContext.Fluid.NONE, viewer));
             if (hit.getType() == HitResult.Type.MISS || pos.equals(hit.getBlockPos())) {
@@ -144,16 +151,36 @@ public final class CitizenBlocks {
             if (!soft) {
                 return false;
             }
-            Vec3 dir = aim.subtract(from);
-            if (dir.lengthSqr() < 1.0E-6) {
-                return false;
-            }
-            from = hit.getLocation().add(dir.normalize().scale(0.08D));
+            // Step past the whole soft block. Nudging a few centimetres can leave
+            // the next clip starting inside the same leaf cube and exhaust the
+            // hop budget before the ray ever reaches a trunk inside its canopy.
+            from = hit.getLocation().add(direction.scale(softExitDistance(level, blocking,
+                    hit.getBlockPos(), hit.getLocation(), direction) + 0.08D));
             if (from.distanceToSqr(aim) < 0.01D) {
                 return true;
             }
         }
         return false;
+    }
+
+    private static double softExitDistance(ServerLevel level, BlockState state, BlockPos pos,
+                                           Vec3 from, Vec3 direction) {
+        VoxelShape shape = state.getCollisionShape(level, pos);
+        if (shape.isEmpty()) {
+            return 0.0D;
+        }
+        AABB box = shape.bounds().move(pos);
+        double exit = Double.POSITIVE_INFINITY;
+        if (Math.abs(direction.x) > 1.0E-9D) {
+            exit = Math.min(exit, ((direction.x > 0.0D ? box.maxX : box.minX) - from.x) / direction.x);
+        }
+        if (Math.abs(direction.y) > 1.0E-9D) {
+            exit = Math.min(exit, ((direction.y > 0.0D ? box.maxY : box.minY) - from.y) / direction.y);
+        }
+        if (Math.abs(direction.z) > 1.0E-9D) {
+            exit = Math.min(exit, ((direction.z > 0.0D ? box.maxZ : box.minZ) - from.z) / direction.z);
+        }
+        return Double.isFinite(exit) ? Math.max(0.0D, exit) : 0.0D;
     }
 
     private static Vec3 closestOnBlock(Vec3 point, BlockPos pos) {

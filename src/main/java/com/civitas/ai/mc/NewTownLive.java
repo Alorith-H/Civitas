@@ -3927,7 +3927,7 @@ public final class NewTownLive {
                     BuildingInstance camp = town == null ? null : town.lumberCamp();
                     if (state.is(Blocks.OAK_LOG)
                             && LumberCampReplant.isOwnedMatureOakLog(level, town, camp, pos)) {
-                        return LumberCampReplant.isHarvestableOwnedMatureOakRoot(level, town, camp, pos);
+                        return LumberCampReplant.isHarvestableOwnedMatureOakTrunk(level, town, camp, pos);
                     }
                     return !insideTownBuilding(pos);
                 }
