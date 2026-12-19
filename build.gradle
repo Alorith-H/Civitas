@@ -251,7 +251,7 @@ tasks.register('runClient', JavaExec) {
                 throw new GradleException('Resume requires a successful construction fixture')
             }
             systemProperty 'civitas.resume', previous
-            def prefix = smokeScenario == 'new-town' ? 'NewAi-' : smokeScenario == 'supplied-new' ? 'SupplyAi-' : smokeScenario == 'builder-crew' ? 'CrewAi-' : (smokeScenario == 'multi-site' || smokeScenario == 'multi-site-4b') ? 'MultiAi-' : smokeScenario == 'lumber-tool' ? 'LumberAi-' : smokeScenario == 'supplied-legacy-house' ? 'LegacySupplyAi-' : smokeScenario == 'legacy-downgrade' ? 'ModeAi-' : 'Construction-'
+            def prefix = smokeScenario == 'new-town' ? 'NewAi-' : smokeScenario == 'supplied-new' ? 'SupplyAi-' : smokeScenario == 'builder-crew' ? 'CrewAi-' : (smokeScenario == 'multi-site' || smokeScenario == 'multi-site-4b') ? 'MultiAi-' : (smokeScenario == 'lumber-tool' || smokeScenario == 'lumber-replant') ? 'LumberAi-' : smokeScenario == 'supplied-legacy-house' ? 'LegacySupplyAi-' : smokeScenario == 'legacy-downgrade' ? 'ModeAi-' : 'Construction-'
             args('--quickPlaySingleplayer', prefix + previous)
         } else if (project.hasProperty('smokeQuickPlay')) {
             args('--quickPlaySingleplayer', project.property('smokeQuickPlay').toString())
