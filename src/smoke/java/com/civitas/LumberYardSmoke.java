@@ -9,13 +9,17 @@ import com.civitas.town.Town;
 import com.civitas.town.TownStructures;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.FenceBlock;
 import net.minecraft.world.level.block.WallBlock;
+import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.ArrayDeque;
+import java.util.LinkedHashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -102,6 +106,32 @@ final class LumberYardSmoke {
                         && level.getBlockState(p.above()).is(Blocks.STRIPPED_OAK_LOG), "log pile " + p);
             }
         }
+        // Keep every authored light of this tier, and no extra light block anywhere in the yard.
+        Map<String, Integer> expectedLights = new LinkedHashMap<>();
+        for (var step : camp.type().buildSteps(camp.level)) {
+            if (isAuthoredLight(step.state())) {
+                String name = BuiltInRegistries.BLOCK.getKey(step.state().getBlock()).toString();
+                expectedLights.merge(name, 1, Integer::sum);
+                BlockPos p = TownStructures.worldPos(camp, step.x(), step.y(), step.z());
+                require(level.getBlockState(p).is(step.state().getBlock()), "missing authored light " + p);
+            }
+        }
+        require(!expectedLights.isEmpty(), "tier has no authored light " + camp.level);
+        Map<String, Integer> actualLights = new LinkedHashMap<>();
+        for (int x = -1; x <= 21; x++) {
+            for (int z = -1; z <= 23; z++) {
+                for (int y = 0; y < camp.type().sizeY(); y++) {
+                    BlockPos p = TownStructures.worldPos(camp, x, y, z);
+                    BlockState state = level.getBlockState(p);
+                    if (isAuthoredLight(state)) {
+                        actualLights.merge(BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString(), 1,
+                                Integer::sum);
+                    }
+                }
+            }
+        }
+        require(actualLights.equals(expectedLights), "light ledger tier=" + camp.level + " expected="
+                + expectedLights + " actual=" + actualLights);
         BlockPos shed = local(camp, 6, 18);
         require(level.getBlockState(shed).is(Blocks.OAK_DOOR)
                 && level.getBlockState(shed.above()).is(Blocks.OAK_DOOR), "shed door " + shed);
@@ -126,6 +156,13 @@ final class LumberYardSmoke {
     private static boolean clear(ServerLevel level, BlockPos p) {
         return level.isEmptyBlock(p) && level.isEmptyBlock(p.above())
                 && level.getBlockState(p.below()).isFaceSturdy(level, p.below(), Direction.UP);
+    }
+
+    private static boolean isAuthoredLight(BlockState state) {
+        return state.is(Blocks.TORCH) || state.is(Blocks.WALL_TORCH) || state.is(Blocks.LANTERN)
+                || state.is(Blocks.SOUL_LANTERN) || state.is(Blocks.REDSTONE_LAMP)
+                || state.is(Blocks.OCHRE_FROGLIGHT) || state.is(Blocks.SEA_LANTERN)
+                || state.is(Blocks.GLOWSTONE) || state.is(Blocks.SHROOMLIGHT);
     }
 
     private static void require(boolean condition, String message) {

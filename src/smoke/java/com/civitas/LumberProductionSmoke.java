@@ -129,9 +129,10 @@ public final class LumberProductionSmoke {
     private final boolean layoutRandomTicksOn = "lumber-replant-layout-on".equals(scenario);
     private final int layoutRandomTickSpeed = layoutRandomTicksOn ? 3 : 0;
     private final int layoutWindowTicks = layoutRandomTicksOn ? 12000 : 6000;
+    private final boolean yardGateProbe = "lumber-replant-gate".equals(scenario);
     private final boolean replantCycle = "lumber-replant-cycle".equals(scenario)
             || "lumber-replant-cycle-missing".equals(scenario)
-            || "lumber-replant-cycle-occupied".equals(scenario);
+            || "lumber-replant-cycle-occupied".equals(scenario) || yardGateProbe;
     private final boolean cycleMissingControl = "lumber-replant-cycle-missing".equals(scenario);
     private final boolean cycleOccupiedControl = "lumber-replant-cycle-occupied".equals(scenario);
     private final boolean matureSurplusSapling = "lumber-replant-trunk".equals(scenario)
@@ -268,6 +269,30 @@ public final class LumberProductionSmoke {
     private long cycleReplantPlacedGameTick = -1L;
     private BlockPos cycleReplantWithdrawWorkerPos;
     private BlockPos cycleReplantPlaceWorkerPos;
+    private BlockPos yardGateGap;
+    private BlockPos yardGateSide;
+    private BlockState yardGateGapInitial;
+    private BlockState yardGateSideInitial;
+    private BlockPos yardGateLastPos;
+    private BlockPos yardGateLastGatePos;
+    private boolean yardGateInside;
+    private boolean yardGateSeenOutside;
+    private boolean yardGateSeenInside;
+    private int yardGateEntries;
+    private int yardGateExits;
+    private int yardGateSaplingEntries;
+    private int yardGateLogCarryExits;
+    private int yardOffGateCrossings;
+    private int yardOffGateSaplingCrossings;
+    private int yardOffGateLogCarryCrossings;
+    private final List<String> yardOffGateSamples = new ArrayList<>();
+    private int yardGateFirstEntryTick = -1;
+    private int yardGateFirstExitTick = -1;
+    private final List<Integer> yardGateEntryTicks = new ArrayList<>();
+    private final List<Integer> yardGateExitTicks = new ArrayList<>();
+    private int fixtureOpenedCampDoors = -1;
+    private final Map<BlockPos, String> yardGateFootprints = new LinkedHashMap<>();
+    private final Map<BlockPos, String> yardGateRoofStates = new LinkedHashMap<>();
     private int initialToolPlanks = -1;
     private int initialToolSticks = -1;
     private boolean ingredientsHeldExact;
@@ -483,6 +508,9 @@ public final class LumberProductionSmoke {
         if (replantScenario) {
             prepareReplantFixture(level);
         }
+        if (yardGateProbe) {
+            prepareYardGateProbe(level);
+        }
         if (layoutProbe) {
             prepareLayoutProbe(level);
         }
@@ -494,7 +522,9 @@ public final class LumberProductionSmoke {
         workbenches.addAll(craftingTablesInBuilding(level, warehouse));
         workbenches.addAll(craftingTablesInBuilding(level, lumberCamp));
         check(!workbenches.isEmpty(), "completed warehouse and lumber camp have no real crafting table");
-        int openedCampDoors = openWoodenDoorsInBuilding(level, lumberCamp);
+        // The gate fixture must not open or modify any door for the NPC.
+        int openedCampDoors = yardGateProbe ? 0 : openWoodenDoorsInBuilding(level, lumberCamp);
+        fixtureOpenedCampDoors = openedCampDoors;
         if (blockedWorkbench) {
             sealCraftingTables(level, workbenches);
             for (BlockPos pos : workbenches) {
@@ -575,6 +605,13 @@ public final class LumberProductionSmoke {
         }
 
         workerStart = worker.blockPosition().immutable();
+        if (yardGateProbe) {
+            yardGateLastPos = workerStart.immutable();
+            yardGateInside = lumberCamp.contains(yardGateLastPos);
+            check(!yardGateInside, "gate fixture worker started inside the lumber camp: "
+                    + shortPos(yardGateLastPos));
+            yardGateSeenOutside = true;
+        }
         if (!replantMature && !layoutProbe) {
             int sx = town.center.getX();
             int sz = town.center.getZ() + 14;
@@ -640,7 +677,15 @@ public final class LumberProductionSmoke {
                     "completed lumber camp is missing its authored sapling at " + shortPos(pos)
                             + ": " + level.getBlockState(pos));
         }
-        replantTarget = replantPlots.getFirst().immutable();
+        // The gate probe uses a nursery plot well inside the v23 footprint so the
+        // lumberjack cannot service it from outside the perimeter. The ordinary
+        // R54 cycle keeps its existing first-plot behavior unchanged.
+        BlockPos wantedTarget = yardGateProbe
+                ? TownStructures.worldPos(lumberCamp, 7, 1, 5).immutable()
+                : replantPlots.getFirst().immutable();
+        check(replantPlots.contains(wantedTarget),
+                "replant fixture target is not one of the owned nursery plots: " + shortPos(wantedTarget));
+        replantTarget = wantedTarget;
         BlockState replacement = replantOccupied
                 ? Blocks.STONE.defaultBlockState() : Blocks.AIR.defaultBlockState();
         level.setBlock(replantTarget, replacement, 3);
@@ -650,6 +695,54 @@ public final class LumberProductionSmoke {
         initialReplantBlocks = replantBlockCount(level);
         check(initialReplantBlocks == 11,
                 "fixture expected eleven remaining authored saplings: " + initialReplantBlocks);
+    }
+
+    /**
+     * The v23 yard keeps one outer ring with two open gate cells on the south lane.
+     * Record those cells before the NPC moves. The fixture never opens, closes,
+     * replaces, or otherwise edits them.
+     */
+    private void prepareYardGateProbe(ServerLevel level) {
+        check(lumberCamp.blueprintVersion >= 23,
+                "yard gate probe requires the v23 single-ring blueprint, got " + lumberCamp.blueprintVersion);
+        yardGateGap = SitePlots.perimeterEntrance(lumberCamp).immutable();
+        Direction outward = TownStructures.doorFacing(lumberCamp.facing);
+        yardGateSide = yardGateGap.relative(outward.getClockWise()).immutable();
+        yardGateGapInitial = level.getBlockState(yardGateGap.above());
+        yardGateSideInitial = level.getBlockState(yardGateSide.above());
+        check(yardGateGapInitial.isAir() && yardGateSideInitial.isAir(),
+                "v23 yard gate standing cells are not open: gap=" + shortPos(yardGateGap.above())
+                        + " state=" + yardGateGapInitial + " side=" + shortPos(yardGateSide.above())
+                        + " state=" + yardGateSideInitial);
+        check(SitePlots.isEntrance(lumberCamp, yardGateGap.getX(), yardGateGap.getZ())
+                        && SitePlots.isEntrance(lumberCamp, yardGateSide.getX(), yardGateSide.getZ()),
+                "v23 yard gate cells are not recognized as the perimeter entrance");
+        check(!lumberCamp.contains(yardGateGap.above()) && !lumberCamp.contains(yardGateSide.above()),
+                "yard gate standing cells unexpectedly lie inside the building footprint");
+        yardGateFootprints.clear();
+        yardGateRoofStates.clear();
+        for (int x = -2; x <= 22; x++) {
+            for (int z = -2; z <= 25; z++) {
+                BlockPos at = TownStructures.worldPos(lumberCamp, x, 0, z);
+                yardGateFootprints.put(at.immutable(), level.getBlockState(at).getBlock().builtInRegistryHolder()
+                        .key().location() + "|" + level.getBlockState(at.above()).getBlock()
+                        .builtInRegistryHolder().key().location());
+            }
+        }
+        for (int y = 4; y <= 7; y++) {
+            for (int x = 0; x <= 20; x++) {
+                for (int z = 0; z <= 22; z++) {
+                    BlockPos at = TownStructures.worldPos(lumberCamp, x, y, z);
+                    yardGateRoofStates.put(at.immutable(), level.getBlockState(at).getBlock()
+                            .builtInRegistryHolder().key().location().toString());
+                }
+            }
+        }
+        note("LUMBER-REPLANT-GATE prepared gapGround=" + shortPos(yardGateGap) + " gapFeet="
+                + shortPos(yardGateGap.above()) + " sideGround=" + shortPos(yardGateSide) + " sideFeet="
+                + shortPos(yardGateSide.above()) + " gapState=" + yardGateGapInitial + " sideState="
+                + yardGateSideInitial + " outward=" + outward + " openedCampDoors=0 target="
+                + shortPos(replantTarget) + " targetInsideCamp=" + lumberCamp.contains(replantTarget));
     }
 
     private void monitorLayout(ServerLevel level, MinecraftServer server, CitizenEntity worker) {
@@ -2047,6 +2140,7 @@ public final class LumberProductionSmoke {
     }
 
     private void monitorMatureTrunk(ServerLevel level, CitizenEntity worker) {
+        observeYardGate(level, worker);
         observeMatureReplant(level, worker);
         if (finished) {
             return;
@@ -2556,6 +2650,66 @@ public final class LumberProductionSmoke {
                             + level.getBlockState(replantTarget) + " carried="
                             + worker.countItem(REPLANT_ITEM));
         }
+        if (yardGateProbe) {
+            StringBuilder footprintChanges = new StringBuilder();
+            int footprintChanged = 0;
+            for (Map.Entry<BlockPos, String> entry : yardGateFootprints.entrySet()) {
+                BlockPos at = entry.getKey();
+                String now = level.getBlockState(at).getBlock().builtInRegistryHolder().key().location() + "|"
+                        + level.getBlockState(at.above()).getBlock().builtInRegistryHolder().key().location();
+                if (!entry.getValue().equals(now)) {
+                    footprintChanged++;
+                    if (footprintChanges.length() < 300) {
+                        footprintChanges.append(shortPos(at)).append(':').append(entry.getValue()).append("->")
+                                .append(now).append(';');
+                    }
+                }
+            }
+            StringBuilder roofChanges = new StringBuilder();
+            int roofChanged = 0;
+            for (Map.Entry<BlockPos, String> entry : yardGateRoofStates.entrySet()) {
+                String now = level.getBlockState(entry.getKey()).getBlock().builtInRegistryHolder().key().location()
+                        .toString();
+                if (!entry.getValue().equals(now)) {
+                    roofChanged++;
+                    if (roofChanges.length() < 300) {
+                        roofChanges.append(shortPos(entry.getKey())).append(':').append(entry.getValue())
+                                .append("->").append(now).append(';');
+                    }
+                }
+            }
+            note("LUMBER-REPLANT-GATE diagnostics footprintChanged=" + footprintChanged + " ["
+                    + footprintChanges + "] roofChanged=" + roofChanged + " [" + roofChanges + "]");
+            check(fixtureOpenedCampDoors == 0,
+                    "gate fixture must not open camp doors itself: opened=" + fixtureOpenedCampDoors);
+            check(yardGateSeenOutside && yardGateSeenInside && yardGateEntries >= 1,
+                    "lumberjack never completed a real outside->v23-gate->inside trip: outside="
+                            + yardGateSeenOutside + " inside=" + yardGateSeenInside + " entries="
+                            + yardGateEntries + " exits=" + yardGateExits + " entryTicks=" + yardGateEntryTicks
+                            + " exitTicks=" + yardGateExitTicks + " last=" + shortPos(yardGateLastPos));
+            check(yardGateSaplingEntries >= 1,
+                    "lumberjack did not enter through the v23 gate carrying the real sapling: saplingEntries="
+                            + yardGateSaplingEntries + " logCarryExits=" + yardGateLogCarryExits);
+            check(yardOffGateCrossings == 0 && yardGateExits >= 1 && yardGateLogCarryExits >= 1,
+                    "lumberjack used an off-gate route instead of leaving through the v23 gate: offGateCrossings="
+                            + yardOffGateCrossings + " exits=" + yardGateExits + " logCarryExits="
+                            + yardGateLogCarryExits + " samples=" + yardOffGateSamples);
+            check(yardGateGapInitial.equals(level.getBlockState(yardGateGap.above()))
+                            && yardGateSideInitial.equals(level.getBlockState(yardGateSide.above())),
+                    "yard gate standing cells changed during NPC traversal: gap="
+                            + level.getBlockState(yardGateGap.above()) + " side="
+                            + level.getBlockState(yardGateSide.above()));
+            note("LUMBER-REPLANT-GATE final openedCampDoors=" + fixtureOpenedCampDoors + " entries="
+                    + yardGateEntries + " exits=" + yardGateExits + " entryTicks=" + yardGateEntryTicks
+                    + " exitTicks=" + yardGateExitTicks + " saplingEntries=" + yardGateSaplingEntries
+                    + " logCarryExits=" + yardGateLogCarryExits + " offGateCrossings=" + yardOffGateCrossings
+                    + " offGateSaplingCrossings=" + yardOffGateSaplingCrossings + " offGateLogCarryCrossings="
+                    + yardOffGateLogCarryCrossings + " offGateSamples=" + yardOffGateSamples
+                    + " gapFeet=" + shortPos(yardGateGap.above())
+                    + " sideFeet=" + shortPos(yardGateSide.above()) + " gapState="
+                    + level.getBlockState(yardGateGap.above()) + " sideState="
+                    + level.getBlockState(yardGateSide.above()) + " target=" + shortPos(replantTarget));
+        }
         int harvested = matureHarvestEvents.size();
         int remaining = matureTreeLogStates.size() - harvested;
         long oakWarehouse = oakCounts.values().stream().mapToLong(Integer::longValue).sum();
@@ -2567,8 +2721,8 @@ public final class LumberProductionSmoke {
                 + replantWarehouseCount(level) + " root=" + level.getBlockState(replantTarget).getBlock()
                 + " harvests=" + matureHarvestSummary() + " deposits=" + matureDepositSummary()
                 + " axeDamage=" + worker.getMainHandItem().getDamageValue());
-        finish("PASS LUMBER-REPLANT-CYCLE" + (cycleMissingControl ? "-MISSING"
-                : cycleOccupiedControl ? "-OCCUPIED" : "")
+        finish("PASS LUMBER-REPLANT-CYCLE" + (yardGateProbe ? "-GATE"
+                : cycleMissingControl ? "-MISSING" : cycleOccupiedControl ? "-OCCUPIED" : "")
                 + " tick=" + ticks + " sapling=minecraft:oak_sapling log=" + MATURE_LOG_ITEM
                 + " plots=12 samePlot=" + shortPos(replantTarget)
                 + " growth=test-side-vanilla-bonemeal calls=" + matureGrowthAttempts
@@ -2586,7 +2740,17 @@ public final class LumberProductionSmoke {
                 + shortPos(cycleReplantWithdrawWorkerPos) + " replantPlaceWorker="
                 + shortPos(cycleReplantPlaceWorkerPos)
                 + " postDepositStableTicks=" + MATURE_POST_DEPOSIT_STABLE_TICKS
-                + " workerActivity=" + worker.activity());
+                + " workerActivity=" + worker.activity()
+                + (yardGateProbe ? " yardGate=pass openedCampDoors=" + fixtureOpenedCampDoors + " entries="
+                + yardGateEntries + " exits=" + yardGateExits + " entryTicks=" + yardGateEntryTicks
+                + " exitTicks=" + yardGateExitTicks + " saplingEntries=" + yardGateSaplingEntries
+                + " logCarryExits=" + yardGateLogCarryExits + " offGateCrossings=" + yardOffGateCrossings
+                + " offGateSaplingCrossings=" + yardOffGateSaplingCrossings + " offGateLogCarryCrossings="
+                + yardOffGateLogCarryCrossings + " offGateSamples=" + yardOffGateSamples
+                + " gapFeet=" + shortPos(yardGateGap.above())
+                + " sideFeet=" + shortPos(yardGateSide.above()) + " gateIntact="
+                + (yardGateGapInitial.equals(level.getBlockState(yardGateGap.above()))
+                && yardGateSideInitial.equals(level.getBlockState(yardGateSide.above()))) : ""));
     }
 
     private static boolean isVerticalOakLog(BlockState state) {
@@ -2723,6 +2887,97 @@ public final class LumberProductionSmoke {
         } else {
             throw new AssertionError("mature-tree plot changed to unexpected post-growth block: " + targetState);
         }
+    }
+
+    /**
+     * Observe actual NEW navigation of the dedicated lumberjack. Every change of
+     * the camp footprint must be through one of the two real v23 gate cells.
+     * This is an observer only: no teleport, door edit, or item grant.
+     */
+    private void observeYardGate(ServerLevel level, CitizenEntity worker) {
+        if (!yardGateProbe) {
+            return;
+        }
+        BlockPos pos = worker.blockPosition().immutable();
+        if (pos.equals(yardGateLastPos)) {
+            return;
+        }
+        boolean inside = lumberCamp.contains(pos);
+        if (inside != yardGateInside) {
+            BlockPos gapFeet = yardGateGap.above();
+            BlockPos sideFeet = yardGateSide.above();
+            boolean viaGap = pos.equals(gapFeet) || yardGateLastPos.equals(gapFeet);
+            boolean viaSide = pos.equals(sideFeet) || yardGateLastPos.equals(sideFeet);
+            int carriedLog = worker.countItem(MATURE_LOG_ITEM);
+            int carriedSapling = worker.countItem(REPLANT_ITEM);
+            long warehouseLogs = oakWarehouseTotal(level);
+            int warehouseSaplings = replantWarehouseCount(level);
+            if (!viaGap && !viaSide) {
+                // Preserve every observed non-gate crossing rather than hiding it
+                // behind the required real gate entry. Acceptance is reported
+                // separately from this raw navigation observation.
+                yardOffGateCrossings++;
+                if (carriedSapling > 0) {
+                    yardOffGateSaplingCrossings++;
+                }
+                if (carriedLog > 0) {
+                    yardOffGateLogCarryCrossings++;
+                }
+                String sample = (inside ? "in:" : "out:") + shortPos(yardGateLastPos) + "->" + shortPos(pos)
+                        + "@" + ticks;
+                if (yardOffGateSamples.size() < 24) {
+                    yardOffGateSamples.add(sample);
+                }
+                note("LUMBER-REPLANT-GATE off-gate-crossing tick=" + ticks + " gameTick=" + level.getGameTime()
+                        + " direction=" + (inside ? "entered" : "left") + " from=" + shortPos(yardGateLastPos)
+                        + " to=" + shortPos(pos) + " workerCarriedLog=" + carriedLog + " workerCarriedSapling="
+                        + carriedSapling + " warehouseOakLogs=" + warehouseLogs + " warehouseSaplings="
+                        + warehouseSaplings + " activity=" + worker.activity() + " gap=" + shortPos(gapFeet)
+                        + " side=" + shortPos(sideFeet) + " localFrom=" + yardLocal(yardGateLastPos)
+                        + " localTo=" + yardLocal(pos));
+            } else if (inside) {
+                BlockPos gateCell = viaGap ? gapFeet : sideFeet;
+                yardGateLastGatePos = gateCell;
+                yardGateEntries++;
+                if (yardGateFirstEntryTick < 0) {
+                    yardGateFirstEntryTick = ticks;
+                }
+                yardGateEntryTicks.add(ticks);
+                yardGateSeenInside = true;
+                if (carriedSapling > 0) {
+                    yardGateSaplingEntries++;
+                }
+                note("LUMBER-REPLANT-GATE entered tick=" + ticks + " gameTick=" + level.getGameTime()
+                        + " from=" + shortPos(yardGateLastPos) + " to=" + shortPos(pos) + " via="
+                        + shortPos(gateCell) + " workerCarriedLog=" + carriedLog + " workerCarriedSapling="
+                        + carriedSapling + " warehouseOakLogs=" + warehouseLogs + " warehouseSaplings="
+                        + warehouseSaplings + " activity=" + worker.activity());
+            } else {
+                BlockPos gateCell = viaGap ? gapFeet : sideFeet;
+                yardGateLastGatePos = gateCell;
+                yardGateExits++;
+                if (yardGateFirstExitTick < 0) {
+                    yardGateFirstExitTick = ticks;
+                }
+                yardGateExitTicks.add(ticks);
+                if (carriedLog > 0) {
+                    yardGateLogCarryExits++;
+                }
+                note("LUMBER-REPLANT-GATE exited tick=" + ticks + " gameTick=" + level.getGameTime()
+                        + " from=" + shortPos(yardGateLastPos) + " to=" + shortPos(pos) + " via="
+                        + shortPos(gateCell) + " workerCarriedLog=" + carriedLog + " workerCarriedSapling="
+                        + carriedSapling + " warehouseOakLogs=" + warehouseLogs + " warehouseSaplings="
+                        + warehouseSaplings + " activity=" + worker.activity());
+            }
+        }
+        yardGateLastPos = pos;
+        yardGateInside = inside;
+    }
+
+    private String yardLocal(BlockPos pos) {
+        int[] local = lumberCamp.type().unrotate(pos.getX() - lumberCamp.originX,
+                pos.getZ() - lumberCamp.originZ, lumberCamp.facing);
+        return local[0] + "," + local[1];
     }
 
     private void observeRootRefill(ServerLevel level, CitizenEntity worker, BlockState root,
