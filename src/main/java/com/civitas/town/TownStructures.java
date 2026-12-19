@@ -1403,9 +1403,15 @@ public final class TownStructures {
         level.setBlock(spot, flower.defaultBlockState(), 2);
     }
 
+    private static BlockPos roadAnchor(BuildingInstance building) {
+        return SitePlots.hasLumberLane(building)
+                ? SitePlots.perimeterEntrance(building).relative(doorFacing(building.facing).getOpposite())
+                : firstDoor(building);
+    }
+
     /** Straight one-block alley from the door to the main street. No gaps, no wander. */
     public static void paveRoadToCenter(ServerLevel level, Town town, BuildingInstance building) {
-        BlockPos door = firstDoor(building);
+        BlockPos door = roadAnchor(building);
         if (door == null || town == null) {
             return;
         }
@@ -1756,7 +1762,7 @@ public final class TownStructures {
         int min = 0;
         int max = 0;
         for (BuildingInstance building : town.buildings.values()) {
-            BlockPos door = firstDoor(building);
+            BlockPos door = roadAnchor(building);
             if (door == null) {
                 continue;
             }

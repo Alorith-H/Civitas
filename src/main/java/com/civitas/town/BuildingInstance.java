@@ -88,6 +88,10 @@ public final class BuildingInstance {
         this.originZ = originZ;
         this.facing = facing;
         this.status = status;
+        // The yard layout is needed before the first construction marker. load() restores the saved version.
+        if (BuildingType.isKind(typeId, "lumber_camp") && type() != null) {
+            blueprintVersion = type().blueprintVersion();
+        }
     }
 
     public BuildingType type() {
