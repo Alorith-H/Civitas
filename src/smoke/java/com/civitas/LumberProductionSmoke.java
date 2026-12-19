@@ -3,6 +3,7 @@ package com.civitas;
 import com.civitas.ai.core.ControlMode;
 import com.civitas.ai.mc.CivitasAiRuntime;
 import com.civitas.ai.mc.CivitasAiSavedData;
+import com.civitas.ai.mc.LumberCampReplant;
 import com.civitas.data.BuildingType;
 import com.civitas.data.CivitasData;
 import com.civitas.entity.CitizenBlocks;
@@ -78,6 +79,7 @@ public final class LumberProductionSmoke {
     private static final String TOOL_PLANKS = "minecraft:oak_planks";
     private static final String TOOL_STICK = "minecraft:stick";
     private static final String WOODEN_AXE = "minecraft:wooden_axe";
+    private static final String REPLANT_ITEM = LumberCampReplant.OAK_SAPLING_ITEM;
     private static final int RECIPE_PLANKS = 3;
     private static final int RECIPE_STICKS = 2;
 
@@ -107,9 +109,13 @@ public final class LumberProductionSmoke {
     private BlockPos depositPos;
     private final Map<BlockPos, Integer> lastWarehouseCounts = new LinkedHashMap<>();
     private final Map<BlockPos, Boolean> reachedWarehousePositions = new LinkedHashMap<>();
+    private final boolean replantPositive = "lumber-replant".equals(scenario);
+    private final boolean replantMissing = "lumber-replant-missing".equals(scenario);
+    private final boolean replantOccupied = "lumber-replant-occupied".equals(scenario);
+    private final boolean replantScenario = replantPositive || replantMissing || replantOccupied;
     private final boolean toolScenario = "lumber-production".equals(scenario)
             || "lumber-tool".equals(scenario) || "lumber-tool-short".equals(scenario)
-            || "lumber-tool-blocked".equals(scenario);
+            || "lumber-tool-blocked".equals(scenario) || replantScenario;
     private final boolean shortMaterial = "lumber-tool-short".equals(scenario);
     private final boolean blockedWorkbench = "lumber-tool-blocked".equals(scenario);
     private final boolean toolFailure = shortMaterial || blockedWorkbench;
@@ -118,6 +124,20 @@ public final class LumberProductionSmoke {
             && (restartedTool || "withdrawn".equals(stopMode));
     private final List<BlockPos> workbenches = new ArrayList<>();
     private BlockPos toolContainerPos;
+    private final List<BlockPos> replantPlots = new ArrayList<>();
+    private BlockPos replantTarget;
+    private int initialReplantBlocks = -1;
+    private int initialReplantWarehouse = -1;
+    private int initialReplantTotal = -1;
+    private boolean replantWithdrawalSeen;
+    private boolean replantHeldSeen;
+    private boolean replantPlacementSeen;
+    private int replantWithdrawTick = -1;
+    private int replantPlacedTick = -1;
+    private BlockPos replantWithdrawWorkerPos;
+    private BlockPos replantPlaceWorkerPos;
+    private double minReplantDistanceSq = Double.MAX_VALUE;
+    private int maxReplantHeld;
     private int initialToolPlanks = -1;
     private int initialToolSticks = -1;
     private boolean ingredientsHeldExact;
@@ -257,6 +277,9 @@ public final class LumberProductionSmoke {
                 "completed lumber camp was not found as the town lumber camp");
         check(lumberCamp.isOperational(), "lumber camp is not operational");
         check(town.jobSlots(JOB) >= 1, "lumber camp created no legitimate lumberjack job slot");
+        if (replantScenario) {
+            prepareReplantFixture(level);
+        }
         check(TownStorage.warehouseContainers(level, town).size() >= 1,
                 "completed warehouse has no real containers");
         workbenches.addAll(craftingTablesInBuilding(level, warehouse));
@@ -302,6 +325,25 @@ public final class LumberProductionSmoke {
         check(woodenAxeTotal(level) == 0, "fixture unexpectedly started with a wooden axe");
         check(worker.countItem(TOOL_PLANKS) == 0 && worker.countItem(TOOL_STICK) == 0,
                 "lumberjack unexpectedly started carrying tool ingredients");
+        if (replantScenario) {
+            int seededSaplings = replantPositive || replantOccupied ? 1 : 0;
+            if (seededSaplings > 0) {
+                check(TownStorage.insert(List.of(toolChest), new ItemStack(Items.OAK_SAPLING, seededSaplings)) == 0,
+                        "could not seed real oak sapling into the tool container");
+            }
+            initialReplantWarehouse = seededSaplings;
+            initialReplantTotal = initialReplantBlocks + initialReplantWarehouse;
+            check(worker.countItem(REPLANT_ITEM) == 0,
+                    "lumberjack unexpectedly started carrying an oak sapling");
+            check(replantBlockCount(level) == initialReplantBlocks
+                            && replantWarehouseCount(level) == initialReplantWarehouse
+                            && replantDropCount(level) == 0
+                            && replantTrackedTotal(level, worker) == initialReplantTotal,
+                    "replant fixture initial state is not conserved: blocks=" + replantBlockCount(level)
+                            + " warehouse=" + replantWarehouseCount(level) + " carried="
+                            + worker.countItem(REPLANT_ITEM) + " drops=" + replantDropCount(level)
+                            + " total=" + replantTrackedTotal(level, worker) + " expected=" + initialReplantTotal);
+        }
 
         int sx = town.center.getX();
         int sz = town.center.getZ() + 14;
@@ -333,7 +375,37 @@ public final class LumberProductionSmoke {
                 + " toolContainer=" + shortPos(toolContainerPos)
                 + " initialPlanks=" + initialToolPlanks + " initialSticks=" + initialToolSticks
                 + " initialAxes=0 surplusToolInputs=" + surplusToolInputs
-                + " stopMode=" + stopMode + " mode=" + scenario);
+                + " stopMode=" + stopMode + " mode=" + scenario
+                + (replantScenario ? " replantPlots=" + replantPlots.size()
+                + " replantTarget=" + shortPos(replantTarget)
+                + " initialReplantBlocks=" + initialReplantBlocks
+                + " initialReplantWarehouse=" + initialReplantWarehouse
+                + " initialReplantTotal=" + initialReplantTotal : ""));
+    }
+
+    private void prepareReplantFixture(ServerLevel level) {
+        replantPlots.addAll(LumberCampReplant.plots(town, lumberCamp).stream()
+                .map(LumberCampReplant.Plot::pos).toList());
+        check(replantPlots.size() == 12,
+                "lumber camp blueprint must declare exactly twelve owned oak sapling plots: " + replantPlots.size());
+        for (BlockPos pos : replantPlots) {
+            check(lumberCamp.contains(pos), "lumber camp plot is outside its own footprint: " + shortPos(pos));
+            check(!insideOtherBuilding(pos, lumberCamp),
+                    "lumber camp plot overlaps another town building: " + shortPos(pos));
+            check(level.getBlockState(pos).is(Blocks.OAK_SAPLING),
+                    "completed lumber camp is missing its authored sapling at " + shortPos(pos)
+                            + ": " + level.getBlockState(pos));
+        }
+        replantTarget = replantPlots.getFirst().immutable();
+        BlockState replacement = replantOccupied
+                ? Blocks.STONE.defaultBlockState() : Blocks.AIR.defaultBlockState();
+        level.setBlock(replantTarget, replacement, 3);
+        check(replantOccupied ? level.getBlockState(replantTarget).is(Blocks.STONE)
+                        : level.getBlockState(replantTarget).isAir(),
+                "fixture could not prepare replant target at " + shortPos(replantTarget));
+        initialReplantBlocks = replantBlockCount(level);
+        check(initialReplantBlocks == 11,
+                "fixture expected eleven remaining authored saplings: " + initialReplantBlocks);
     }
 
     private BuildingInstance placeCompleted(ServerLevel level, Town town, String kind, int originX, int originZ) {
@@ -369,6 +441,7 @@ public final class LumberProductionSmoke {
             monitorToolFailure(level, server, worker);
             return;
         }
+        observeReplant(level, worker);
         observeToolWorkflow(level, worker);
         if (finished) {
             return;
@@ -440,7 +513,12 @@ public final class LumberProductionSmoke {
                 + " crafted=" + WOODEN_AXE + " craftTick=" + firstToolCraftTick
                 + " axeDamage=" + worker.getMainHandItem().getDamageValue()
                 + " axeTotal=" + woodenAxeTotal(level) + " toolIngredientsLeft="
-                + (townItemTotal(level, TOOL_PLANKS) + townItemTotal(level, TOOL_STICK)));
+                + (townItemTotal(level, TOOL_PLANKS) + townItemTotal(level, TOOL_STICK))
+                + (replantScenario ? " replantMode=" + scenario
+                + " replantBlock=" + level.getBlockState(replantTarget).getBlock()
+                + " replantBlocks=" + replantBlockCount(level)
+                + " replantWarehouse=" + replantWarehouseCount(level)
+                + " replantDrops=" + replantDropCount(level) : ""));
         if (restartedTool) {
             finish("PASS LUMBER-TOOL-RESTART tick=" + ticks + " item=" + ITEM + " sourceBlockBroken=1"
                     + " sameWorker=" + lumberjackId + " heldAcrossRestart=oak_planks*3+stick*2"
@@ -448,6 +526,26 @@ public final class LumberProductionSmoke {
                     + " axeDamage=" + worker.getMainHandItem().getDamageValue()
                     + " axes=1 residual=oak_planks*" + expectedResidualPlanks()
                     + "+stick*" + expectedResidualSticks() + " durabilityUsed=1");
+        } else if (replantPositive) {
+            finish("PASS LUMBER-REPLANT tick=" + ticks + " sapling=" + REPLANT_ITEM
+                    + " plots=12 target=" + shortPos(replantTarget)
+                    + " authoredBlocks=11->12 warehouseBefore=1 warehouseAfter=0"
+                    + " withdrawnTick=" + replantWithdrawTick + " placedTick=" + replantPlacedTick
+                    + " withdrawWorker=" + shortPos(replantWithdrawWorkerPos)
+                    + " placeWorker=" + shortPos(replantPlaceWorkerPos)
+                    + " minDistanceSq=" + minReplantDistanceSq + " heldSeen=" + replantHeldSeen
+                    + " inReachAtPlacement=true drops=0 crafted=" + WOODEN_AXE
+                    + " logWarehouse=1 axeDamage=" + worker.getMainHandItem().getDamageValue());
+        } else if (replantMissing) {
+            finish("PASS LUMBER-REPLANT-MISSING tick=" + ticks + " sapling=" + REPLANT_ITEM
+                    + " plots=12 target=" + shortPos(replantTarget) + " targetStillAir=true"
+                    + " authoredBlocks=11 warehouseSaplings=0 withdrawn=0 held=0 drops=0"
+                    + " crafted=" + WOODEN_AXE + " logWarehouse=1");
+        } else if (replantOccupied) {
+            finish("PASS LUMBER-REPLANT-OCCUPIED tick=" + ticks + " sapling=" + REPLANT_ITEM
+                    + " plots=12 target=" + shortPos(replantTarget) + " targetStillStone=true"
+                    + " authoredBlocks=11 warehouseSaplings=1 withdrawn=0 held=0 drops=0"
+                    + " crafted=" + WOODEN_AXE + " logWarehouse=1");
         } else {
             finish("PASS LUMBER-TOOL-DEPOSIT tick=" + ticks + " item=" + ITEM + " sourceBlockBroken=1"
                     + " workerMoved=true holdingSeen=true warehouse=1 drops=0 crafted=" + WOODEN_AXE
@@ -506,6 +604,147 @@ public final class LumberProductionSmoke {
         check(tracked == placedInput, "real item conservation failed: tracked=" + tracked
                 + " input=" + placedInput + " warehouse=" + warehouseTotal(level)
                 + " worker=" + worker.countItem(ITEM) + " drops=" + dropCount(level));
+        verifyReplantFinal(level, worker);
+    }
+
+    private void observeReplant(ServerLevel level, CitizenEntity worker) {
+        if (!replantScenario) {
+            return;
+        }
+        int blocks = replantBlockCount(level);
+        int warehouse = replantWarehouseCount(level);
+        int carried = worker.countItem(REPLANT_ITEM);
+        int drops = replantDropCount(level);
+        long total = replantTrackedTotal(level, worker);
+        check(total == initialReplantTotal, "replant inventory conservation drift: blocks=" + blocks
+                + " warehouse=" + warehouse + " carried=" + carried + " drops=" + drops
+                + " total=" + total + " expected=" + initialReplantTotal);
+        check(carried <= 1 && carried + warehouse <= 1, "replant fixture observed duplicate saplings: carried="
+                + carried + " warehouse=" + warehouse + " blocks=" + blocks);
+        maxReplantHeld = Math.max(maxReplantHeld, carried);
+        if (carried > 0 && !replantWithdrawalSeen) {
+            check(replantPositive, "negative replant control withdrew a sapling: " + scenario);
+            check(CitizenBlocks.inReach(worker, toolContainerPos),
+                    "lumberjack withdrew sapling away from the real warehouse container at "
+                            + shortPos(worker.blockPosition()) + " container=" + shortPos(toolContainerPos));
+            check(warehouse == initialReplantWarehouse - 1 && blocks == 11,
+                    "sapling withdrawal was not a real one-for-one transfer: blocks=" + blocks
+                            + " warehouse=" + warehouse + " carried=" + carried);
+            replantWithdrawalSeen = true;
+            replantWithdrawTick = ticks;
+            replantWithdrawWorkerPos = worker.blockPosition().immutable();
+            note("LUMBER-REPLANT withdrawn tick=" + ticks + " worker=" + shortPos(replantWithdrawWorkerPos)
+                    + " container=" + shortPos(toolContainerPos) + " carried=1 warehouse=0"
+                    + " authoredBlocks=11 total=" + total);
+        }
+        BlockState targetState = level.getBlockState(replantTarget);
+        if (replantPositive) {
+            if (targetState.isAir()) {
+                check(!replantPlacementSeen, "replanted target became air again");
+                if (carried > 0) {
+                    double distance = worker.distanceToSqr(replantTarget.getX() + 0.5D,
+                            replantTarget.getY() + 0.5D, replantTarget.getZ() + 0.5D);
+                    minReplantDistanceSq = Math.min(minReplantDistanceSq, distance);
+                    if (!replantHeldSeen) {
+                        replantHeldSeen = true;
+                        note("LUMBER-REPLANT carrying tick=" + ticks + " worker=" + shortPos(worker.blockPosition())
+                                + " target=" + shortPos(replantTarget) + " distanceSq=" + distance
+                                + " carried=1 warehouse=0 blocks=11");
+                    }
+                }
+            } else {
+                check(targetState.is(Blocks.OAK_SAPLING),
+                        "replant target changed to unexpected occupied block: " + targetState);
+                if (!replantPlacementSeen) {
+                    check(replantWithdrawalSeen && replantWithdrawTick >= 0,
+                            "oak sapling appeared without a real warehouse withdrawal");
+                    check(carried == 0 && blocks == 12 && warehouse == 0 && drops == 0,
+                            "replant placement did not consume exactly one carried sapling: carried=" + carried
+                                    + " blocks=" + blocks + " warehouse=" + warehouse + " drops=" + drops);
+                    check(CitizenBlocks.inReach(worker, replantTarget),
+                            "oak sapling was placed outside the lumberjack's real interaction reach: worker="
+                                    + shortPos(worker.blockPosition()) + " target=" + shortPos(replantTarget));
+                    replantPlacementSeen = true;
+                    replantPlacedTick = ticks;
+                    replantPlaceWorkerPos = worker.blockPosition().immutable();
+                    note("LUMBER-REPLANT placed tick=" + ticks + " worker=" + shortPos(replantPlaceWorkerPos)
+                            + " target=" + shortPos(replantTarget) + " block=oak_sapling"
+                            + " carried=0 warehouse=0 authoredBlocks=12 inReach=true total=" + total);
+                }
+            }
+        } else if (replantMissing) {
+            check(targetState.isAir(), "missing-stock control changed the empty target: " + targetState);
+            check(!replantWithdrawalSeen && carried == 0 && warehouse == 0,
+                    "missing-stock control consumed or withdrew a sapling: carried=" + carried
+                            + " warehouse=" + warehouse);
+        } else if (replantOccupied) {
+            check(targetState.is(Blocks.STONE), "occupied control overwrote the existing block: " + targetState);
+            check(!replantWithdrawalSeen && carried == 0 && warehouse == initialReplantWarehouse,
+                    "occupied control withdrew a sapling despite target occupancy: carried=" + carried
+                            + " warehouse=" + warehouse);
+        }
+    }
+
+    private void verifyReplantFinal(ServerLevel level, CitizenEntity worker) {
+        if (!replantScenario) {
+            return;
+        }
+        int blocks = replantBlockCount(level);
+        int warehouse = replantWarehouseCount(level);
+        int carried = worker.countItem(REPLANT_ITEM);
+        int drops = replantDropCount(level);
+        long total = replantTrackedTotal(level, worker);
+        check(total == initialReplantTotal && drops == 0,
+                "replant final conservation failed: blocks=" + blocks + " warehouse=" + warehouse
+                        + " carried=" + carried + " drops=" + drops + " total=" + total
+                        + " expected=" + initialReplantTotal);
+        check(maxReplantHeld <= 1, "lumberjack carried duplicate saplings: max=" + maxReplantHeld);
+        if (replantPositive) {
+            check(initialReplantTotal == 12, "positive replant input changed: " + initialReplantTotal);
+            check(replantPlacementSeen && level.getBlockState(replantTarget).is(Blocks.OAK_SAPLING),
+                    "target oak sapling was not actually restored");
+            check(blocks == 12 && warehouse == 0 && carried == 0
+                            && replantWithdrawalSeen && replantHeldSeen,
+                    "positive replant chain incomplete: blocks=" + blocks + " warehouse=" + warehouse
+                            + " carried=" + carried + " withdrawn=" + replantWithdrawalSeen
+                            + " held=" + replantHeldSeen);
+            check(replantWithdrawTick >= 0 && replantPlacedTick > replantWithdrawTick,
+                    "replant placement did not follow withdrawal: withdrawTick=" + replantWithdrawTick
+                            + " placedTick=" + replantPlacedTick);
+            check(replantWithdrawWorkerPos != null && replantPlaceWorkerPos != null
+                            && replantWithdrawWorkerPos.distSqr(replantPlaceWorkerPos) > 64.0D,
+                    "lumberjack did not walk from the warehouse to the camp plot: withdrawWorker="
+                            + shortPos(replantWithdrawWorkerPos) + " placeWorker="
+                            + shortPos(replantPlaceWorkerPos));
+            note("LUMBER-REPLANT PASS tick=" + ticks + " sapling=" + REPLANT_ITEM
+                    + " target=" + shortPos(replantTarget) + " plots=12 blocks=11->12"
+                    + " warehouseSaplings=1->0 carried=0 drops=0 withdrawTick=" + replantWithdrawTick
+                    + " placedTick=" + replantPlacedTick + " withdrawWorker="
+                    + shortPos(replantWithdrawWorkerPos) + " placeWorker="
+                    + shortPos(replantPlaceWorkerPos) + " minDistanceSq=" + minReplantDistanceSq
+                    + " realContainerAtWithdraw=true inReachAtPlacement=true");
+        } else if (replantMissing) {
+            check(initialReplantTotal == 11, "missing-stock replant input changed: " + initialReplantTotal);
+            check(level.getBlockState(replantTarget).isAir() && blocks == 11 && warehouse == 0 && carried == 0,
+                    "missing-stock control changed target or sapling stock: target="
+                            + level.getBlockState(replantTarget) + " blocks=" + blocks + " warehouse=" + warehouse
+                            + " carried=" + carried);
+            check(!replantWithdrawalSeen && !replantHeldSeen && replantWithdrawTick < 0 && replantPlacedTick < 0,
+                    "missing-stock control observed a sapling withdrawal or placement");
+            note("LUMBER-REPLANT-MISSING PASS tick=" + ticks + " target=" + shortPos(replantTarget)
+                    + " targetStillAir=true blocks=11 warehouse=0 carried=0 drops=0 withdrawn=0");
+        } else if (replantOccupied) {
+            check(initialReplantTotal == 12, "occupied replant input changed: " + initialReplantTotal);
+            check(level.getBlockState(replantTarget).is(Blocks.STONE) && blocks == 11
+                            && warehouse == 1 && carried == 0,
+                    "occupied control changed target or sapling stock: target="
+                            + level.getBlockState(replantTarget) + " blocks=" + blocks + " warehouse=" + warehouse
+                            + " carried=" + carried);
+            check(!replantWithdrawalSeen && !replantHeldSeen && replantWithdrawTick < 0 && replantPlacedTick < 0,
+                    "occupied control observed a sapling withdrawal or placement");
+            note("LUMBER-REPLANT-OCCUPIED PASS tick=" + ticks + " target=" + shortPos(replantTarget)
+                    + " targetStillStone=true blocks=11 warehouse=1 carried=0 drops=0 withdrawn=0");
+        }
     }
 
     private void observeToolWorkflow(ServerLevel level, CitizenEntity worker) {
@@ -1007,6 +1246,36 @@ public final class LumberProductionSmoke {
         return townItemTotal(level, WOODEN_AXE);
     }
 
+    private int replantBlockCount(ServerLevel level) {
+        int total = 0;
+        for (BlockPos pos : replantPlots) {
+            if (level.getBlockState(pos).is(Blocks.OAK_SAPLING)) {
+                total++;
+            }
+        }
+        return total;
+    }
+
+    private int replantWarehouseCount(ServerLevel level) {
+        return (int) TownStorage.count(TownStorage.warehouseContainers(level, town), REPLANT_ITEM);
+    }
+
+    private int replantDropCount(ServerLevel level) {
+        AABB box = new AABB(town.center).inflate(96.0D, 48.0D, 96.0D);
+        int total = 0;
+        for (ItemEntity drop : level.getEntitiesOfClass(ItemEntity.class, box)) {
+            if (drop.getItem().is(Items.OAK_SAPLING)) {
+                total += drop.getItem().getCount();
+            }
+        }
+        return total;
+    }
+
+    private long replantTrackedTotal(ServerLevel level, CitizenEntity worker) {
+        return replantBlockCount(level) + replantWarehouseCount(level)
+                + worker.countItem(REPLANT_ITEM) + replantDropCount(level);
+    }
+
     private int ingredientDropCount(ServerLevel level) {
         AABB box = new AABB(town.center).inflate(96.0D, 48.0D, 96.0D);
         int total = 0;
@@ -1089,6 +1358,15 @@ public final class LumberProductionSmoke {
     private boolean insideAnyBuilding(BlockPos pos) {
         for (BuildingInstance building : town.buildings.values()) {
             if (building != null && building.contains(pos)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean insideOtherBuilding(BlockPos pos, BuildingInstance owner) {
+        for (BuildingInstance building : town.buildings.values()) {
+            if (building != null && building != owner && building.contains(pos)) {
                 return true;
             }
         }

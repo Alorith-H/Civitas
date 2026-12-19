@@ -567,6 +567,9 @@ public final class NewTownLive {
                 depositLumberjackLog(worker, warehouse, carried, session, now);
                 continue;
             }
+            if (tickLumberCampReplant(level, town, camp, worker, warehouse, session, now)) {
+                continue;
+            }
             BlockPos source = nearestProductionLog(level, worker, grove);
             if (source == null) {
                 worker.activity("附近没有可用原木");
@@ -599,6 +602,200 @@ public final class NewTownLive {
                 axe.hurtAndBreak(1, worker.citizen, EquipmentSlot.MAINHAND);
             }
             worker.activity("砍到原木");
+        }
+    }
+
+    /**
+     * One-at-a-time oak sapling replanting inside the active lumber camp's own
+     * blueprint nursery cells. The worker withdraws one real item from a
+     * reachable real warehouse container, walks to the declared plot, and only
+     * then consumes and places it. Missing stock or an occupied plot leaves the
+     * world and inventory unchanged, and normal lumber work remains available.
+     */
+    private static boolean tickLumberCampReplant(ServerLevel level, Town town, BuildingInstance camp,
+                                                 LiveBody worker, List<Container> warehouse,
+                                                 McSettleSession session, long now) {
+        String sapling = LumberCampReplant.OAK_SAPLING_ITEM;
+        List<LumberCampReplant.Plot> missing = LumberCampReplant.plantableMissingPlots(level, town, camp);
+        if (worker.count(sapling) > 0) {
+            if (missing.isEmpty()) {
+                return returnReplantSaplingToWarehouse(worker, warehouse, session, now);
+            }
+            BlockPos target = missing.getFirst().pos();
+            if (!CitizenBlocks.inReach(worker.citizen, target)) {
+                worker.moveTo(target.getX(), target.getY(), target.getZ());
+                worker.activity("去伐木场补种橡树苗");
+                return true;
+            }
+            if (placeReplantSapling(level, town, camp, worker, target, session)) {
+                worker.activity("在伐木场补种橡树苗");
+            } else {
+                worker.activity("等待可补种的橡树苗位置");
+            }
+            return true;
+        }
+        if (missing.isEmpty() || worker.roomFor(sapling) <= 0) {
+            return false;
+        }
+        SupplySource source = findReachableWarehouseSource(worker, warehouse, sapling, now);
+        if (source == null) {
+            return false;
+        }
+        if (!CitizenBlocks.inReach(worker.citizen, source.pos())) {
+            worker.lastWarehouseSource = source.pos().immutable();
+            worker.moveTo(source.pos().getX(), source.pos().getY(), source.pos().getZ());
+            worker.activity("去仓库取橡树苗");
+            return true;
+        }
+        worker.activity(withdrawReplantSapling(worker, source, session)
+                ? "从仓库取到橡树苗" : "等待可取用的橡树苗");
+        return true;
+    }
+
+    private static SupplySource findReachableWarehouseSource(LiveBody worker, List<Container> warehouse,
+                                                             String itemId, long now) {
+        BlockPos preferredPos = worker.lastWarehouseSource;
+        SupplySource preferred = null;
+        SupplySource immediate = null;
+        List<SupplySource> candidates = new ArrayList<>();
+        for (Container container : warehouse) {
+            if (!(container instanceof BlockEntity blockEntity)
+                    || TownStorage.count(List.of(container), itemId) <= 0) {
+                continue;
+            }
+            BlockPos pos = blockEntity.getBlockPos().immutable();
+            SupplySource candidate = new SupplySource(container, pos);
+            if (pos.equals(preferredPos)) {
+                preferred = candidate;
+            }
+            if (CitizenBlocks.inReach(worker.citizen, pos)) {
+                if (immediate == null || pos.distSqr(worker.feet()) < immediate.pos().distSqr(worker.feet())) {
+                    immediate = candidate;
+                }
+                continue;
+            }
+            candidates.add(candidate);
+        }
+        if (preferred != null && (CitizenBlocks.inReach(worker.citizen, preferred.pos())
+                || worker.canReachWorkCached(preferred.pos(), now, REACH_CACHE_TICKS))) {
+            return preferred;
+        }
+        if (immediate != null) {
+            return immediate;
+        }
+        candidates.sort(Comparator.comparingDouble(candidate -> candidate.pos().distSqr(worker.feet())));
+        for (SupplySource candidate : candidates) {
+            if (worker.canReachWorkCached(candidate.pos(), now, REACH_CACHE_TICKS)) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    private static boolean withdrawReplantSapling(LiveBody worker, SupplySource source, McSettleSession session) {
+        String itemId = LumberCampReplant.OAK_SAPLING_ITEM;
+        if (source == null || source.container() == null || source.pos() == null
+                || !CitizenBlocks.inReach(worker.citizen, source.pos())
+                || worker.roomFor(itemId) <= 0
+                || TownStorage.count(List.of(source.container()), itemId) <= 0) {
+            return false;
+        }
+        ItemStack pulled = TownStorage.extract(List.of(source.container()), itemId, 1);
+        if (pulled.isEmpty() || pulled.getCount() != 1 || !pulled.is(Items.OAK_SAPLING)) {
+            if (!pulled.isEmpty()) {
+                returnStackToContainerOrDrop(worker, source.container(), pulled);
+            }
+            return false;
+        }
+        int leftover = TownStorage.insertIntoInventory(worker.citizen.inventory(), pulled);
+        int moved = pulled.getCount() - leftover;
+        if (leftover > 0) {
+            returnStackToContainerOrDrop(worker, source.container(), pulled.copyWithCount(leftover));
+        }
+        if (moved <= 0) {
+            return false;
+        }
+        if (!NewTownBrain.settleGive(session, worker, itemId, moved, "lumber-replant-withdraw-" + worker.id())) {
+            ItemStack removed = worker.citizen.removeItem(itemId, moved);
+            if (!removed.isEmpty()) {
+                returnStackToContainerOrDrop(worker, source.container(), removed);
+            }
+            return false;
+        }
+        worker.lastWarehouseSource = source.pos().immutable();
+        return true;
+    }
+
+    private static boolean placeReplantSapling(ServerLevel level, Town town, BuildingInstance camp, LiveBody worker,
+                                               BlockPos target, McSettleSession session) {
+        String itemId = LumberCampReplant.OAK_SAPLING_ITEM;
+        if (!LumberCampReplant.isPlantableMissingPlot(level, town, camp, target)
+                || worker.count(itemId) <= 0
+                || !CitizenBlocks.inReach(worker.citizen, target)
+                || !NewTownBrain.settleTake(session, worker, itemId, 1, "lumber-replant-place-" + worker.id())) {
+            return false;
+        }
+        ItemStack removed = worker.citizen.removeItem(itemId, 1);
+        if (removed.getCount() != 1) {
+            if (!removed.isEmpty()) {
+                worker.give(itemId, removed.getCount());
+            }
+            NewTownBrain.settleGive(session, worker, itemId, 1, "lumber-replant-refund-" + worker.id());
+            return false;
+        }
+        if (!CitizenBlocks.place(level, worker.citizen, target, Blocks.OAK_SAPLING.defaultBlockState())
+                || !level.getBlockState(target).is(Blocks.OAK_SAPLING)) {
+            worker.give(itemId, 1);
+            NewTownBrain.settleGive(session, worker, itemId, 1, "lumber-replant-refund-" + worker.id());
+            return false;
+        }
+        return true;
+    }
+
+    private static boolean returnReplantSaplingToWarehouse(LiveBody worker, List<Container> warehouse,
+                                                           McSettleSession session, long now) {
+        String itemId = LumberCampReplant.OAK_SAPLING_ITEM;
+        if (worker.count(itemId) <= 0) {
+            return false;
+        }
+        SupplySource target = findWarehouseReturnTarget(worker, warehouse, itemId, now);
+        if (target == null) {
+            worker.activity("等待仓库空位归还树苗");
+            return false;
+        }
+        if (!CitizenBlocks.inReach(worker.citizen, target.pos())) {
+            worker.lastWarehouseSource = target.pos().immutable();
+            worker.moveTo(target.pos().getX(), target.pos().getY(), target.pos().getZ());
+            worker.activity("把多余树苗退回仓库");
+            return true;
+        }
+        if (!NewTownBrain.settleTake(session, worker, itemId, 1, "lumber-replant-return-" + worker.id())) {
+            return false;
+        }
+        ItemStack removed = worker.citizen.removeItem(itemId, 1);
+        int actual = removed.getCount();
+        if (actual <= 0) {
+            NewTownBrain.settleGive(session, worker, itemId, 1, "lumber-replant-return-refund-" + worker.id());
+            return false;
+        }
+        int leftover = TownStorage.insert(List.of(target.container()), removed);
+        if (leftover > 0) {
+            worker.give(itemId, leftover);
+            NewTownBrain.settleGive(session, worker, itemId, leftover,
+                    "lumber-replant-return-refund-" + worker.id());
+        }
+        if (actual - leftover <= 0) {
+            return false;
+        }
+        worker.lastWarehouseSource = target.pos().immutable();
+        worker.activity("多余橡树苗已退回仓库");
+        return true;
+    }
+
+    private static void returnStackToContainerOrDrop(LiveBody worker, Container container, ItemStack stack) {
+        int leftover = TownStorage.insert(List.of(container), stack);
+        if (leftover > 0) {
+            Block.popResource(worker.level, worker.feet(), stack.copyWithCount(leftover));
         }
     }
 

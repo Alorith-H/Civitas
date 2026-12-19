@@ -2,18 +2,24 @@ package com.civitas.data;
 
 import com.civitas.city.BuildTask;
 import com.civitas.city.ConstructionManager;
+import com.civitas.ai.mc.LumberCampReplant;
 import com.civitas.town.BuildingInstance;
 import com.civitas.town.BuildingStatus;
 import com.civitas.town.FetchPlanner;
+import com.civitas.town.Town;
 import com.civitas.town.TownStorage;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.ItemStack;
 import com.civitas.town.TownStructures;
+import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 public final class ConstructionRegression {
@@ -207,6 +213,89 @@ public final class ConstructionRegression {
             chest.removeItem(0, 3);
             assert !FetchPlanner.stillNeeded(upgrade, first, oak, 9, source);
             assert before.equals(batch.save()) && upgrade.upgradePlaced == 1;
+        } finally {
+            CivitasData.setBuildings(saved);
+        }
+        lumberCampReplantPlotsStayScoped();
+    }
+
+    private static void lumberCampReplantPlotsStayScoped() {
+        ResourceLocation campId = ResourceLocation.parse("civitas:lumber_camp");
+        BuildingType campType;
+        try (var stream = ConstructionRegression.class.getResourceAsStream(
+                "/data/civitas/buildings/lumber_camp.json")) {
+            var json = com.google.gson.JsonParser.parseString(new String(stream.readAllBytes(),
+                    java.nio.charset.StandardCharsets.UTF_8)).getAsJsonObject();
+            campType = BuildingType.decodeLayerSet(campId, json);
+        } catch (java.io.IOException ex) {
+            throw new AssertionError(ex);
+        }
+        var saved = CivitasData.buildingMap();
+        CivitasData.setBuildings(Map.of(campId, campType));
+        try {
+            UUID founder = UUID.randomUUID();
+            var town = new Town(UUID.randomUUID(), "replant-regression", founder, Level.OVERWORLD,
+                    new BlockPos(0, -60, 0));
+            var camp = new BuildingInstance(UUID.randomUUID(), campId, 0, -60, 0, 0, BuildingStatus.COMPLETE);
+            town.buildings.put(camp.id, camp);
+            assert town.lumberCamp() == camp;
+
+            Set<BlockPos> authored = new HashSet<>();
+            for (BuildingType.BuildStep step : campType.buildSteps(1)) {
+                if (step.state().is(Blocks.OAK_SAPLING)) {
+                    authored.add(TownStructures.worldPos(camp, step.x(), step.y(), step.z()));
+                }
+            }
+            List<LumberCampReplant.Plot> plots = LumberCampReplant.plots(town, camp);
+            assert authored.size() == 12 && campType.buildSteps(1).size() > 12;
+            assert campType.buildMaterials().getOrDefault("minecraft:oak_log", 0) > 0
+                    : "camp blueprint should still include real log building material outside replant plots";
+            assert plots.size() == 12 : "lumber camp must expose exactly its authored sapling plots";
+            Set<BlockPos> exposed = new HashSet<>();
+            for (LumberCampReplant.Plot plot : plots) {
+                assert authored.contains(plot.pos()) : "arbitrary or non-sapling cell exposed as replant plot";
+                assert camp.contains(plot.pos()) : "replant plot escaped its lumber camp footprint";
+                assert plot.state().is(Blocks.OAK_SAPLING);
+                assert exposed.add(plot.pos()) : "duplicate replant plot";
+            }
+            assert exposed.equals(authored) : "replant plots must match authored oak sapling cells only";
+            for (int i = 0; i + 1 < plots.size(); i++) {
+                BlockPos left = plots.get(i).pos();
+                BlockPos right = plots.get(i + 1).pos();
+                assert left.getX() < right.getX()
+                        || (left.getX() == right.getX() && left.getY() < right.getY())
+                        || (left.getX() == right.getX() && left.getY() == right.getY()
+                        && left.getZ() < right.getZ()) : "plots must be deterministic";
+            }
+
+            var rotatedTown = new Town(UUID.randomUUID(), "replant-rotated", founder, Level.OVERWORLD,
+                    new BlockPos(0, -60, 0));
+            var rotatedCamp = new BuildingInstance(UUID.randomUUID(), campId, 0, -60, 0, 1,
+                    BuildingStatus.COMPLETE);
+            rotatedTown.buildings.put(rotatedCamp.id, rotatedCamp);
+            List<LumberCampReplant.Plot> rotated = LumberCampReplant.plots(rotatedTown, rotatedCamp);
+            assert rotated.size() == 12;
+            Set<BlockPos> rotatedSeen = new HashSet<>();
+            for (LumberCampReplant.Plot plot : rotated) {
+                assert rotatedCamp.contains(plot.pos()) : "rotated camp plot escaped its footprint";
+                assert rotatedSeen.add(plot.pos()) : "rotated camp plot duplicated";
+            }
+
+            var siteTown = new Town(UUID.randomUUID(), "replant-unfinished", founder, Level.OVERWORLD,
+                    new BlockPos(0, -60, 0));
+            var unfinished = new BuildingInstance(UUID.randomUUID(), campId, 0, -60, 0, 0,
+                    BuildingStatus.CONSTRUCTION);
+            siteTown.buildings.put(unfinished.id, unfinished);
+            assert LumberCampReplant.plots(siteTown, unfinished).isEmpty()
+                    : "unfinished lumber camp exposed replant plots";
+
+            var other = new BuildingInstance(UUID.randomUUID(), campId, 0, -60, 0, 0,
+                    BuildingStatus.PLANNED);
+            town.buildings.put(other.id, other);
+            assert LumberCampReplant.plots(town, camp).isEmpty()
+                    : "a cell claimed by another town building was exposed as a camp replant plot";
+            town.buildings.remove(other.id);
+            assert LumberCampReplant.plots(town, camp).size() == 12;
         } finally {
             CivitasData.setBuildings(saved);
         }
