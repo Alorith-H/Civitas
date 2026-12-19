@@ -138,7 +138,7 @@ public final class LumberProductionSmoke {
     private final boolean restartedTrunk = resume != null && replantTrunk;
     private final boolean toolScenario = "lumber-production".equals(scenario)
             || "lumber-tool".equals(scenario) || "lumber-tool-short".equals(scenario)
-            || "lumber-tool-blocked".equals(scenario) || replantScenario || layoutProbe;
+            || "lumber-tool-blocked".equals(scenario) || replantScenario || layoutProbe || "lumber-yard".equals(scenario);
     private final boolean shortMaterial = "lumber-tool-short".equals(scenario);
     private final boolean blockedWorkbench = "lumber-tool-blocked".equals(scenario);
     private final boolean toolFailure = shortMaterial || blockedWorkbench;
@@ -442,6 +442,14 @@ public final class LumberProductionSmoke {
 
         warehouse = placeCompleted(level, town, "warehouse",
                 town.center.getX() - 42, town.center.getZ() - 8);
+        if ("lumber-yard".equals(scenario)) {
+            CivitasAiSavedData modes = CivitasAiSavedData.getIfPresent(server);
+            check(modes != null && modes.defaultMode() == ControlMode.NEW && modes.townMode(town.id) == ControlMode.NEW
+                    && CivitasAiRuntime.get(level).drivesThisLevel(), "yard fixture requires NEW");
+            LumberYardSmoke.run(level, town, warehouse);
+            finish("PASS LUMBER-YARD NEW levels=4 facings=4 completed=16 repaired=16 warehouse=pass");
+            return;
+        }
         lumberCamp = placeCompleted(level, town, "lumber_camp",
                 town.center.getX() + 22, town.center.getZ() - 11);
         check(town.lumberCamp() != null && town.lumberCamp().id.equals(lumberCamp.id),
@@ -1323,8 +1331,8 @@ public final class LumberProductionSmoke {
      */
     private void prepareLayoutProbe(ServerLevel level) {
         BuildingType type = lumberCamp.type();
-        check(type != null && type.blueprintVersion() == 22,
-                "layout probe expected the shipped v22 lumber camp blueprint: "
+        check(type != null && type.blueprintVersion() == 23,
+                "layout probe expected the shipped v23 lumber camp blueprint: "
                         + (type == null ? "null" : type.blueprintVersion()));
         check(lumberCamp.level == 1 && lumberCamp.facing == 0
                         && "primitive".equals(String.valueOf(type.era()).toLowerCase(java.util.Locale.ROOT)),
@@ -1521,8 +1529,8 @@ public final class LumberProductionSmoke {
                 }
             }
         }
-        return "nurseryRowLocalZ=far:1,middle:5,south:9 rowSpacingZ=4 fenceLocalZRange=" + firstFenceZ
-                + ".." + lastFenceZ + " firstSouthAuthoredStructureLocalZ=" + firstSouthStructureZ
+        return "nurseryRowLocalZ=far:1,middle:5,south:9 rowSpacingZ=4 fenceLocalZRange=" + (firstFenceZ == Integer.MAX_VALUE
+                ? "none" : firstFenceZ + ".." + lastFenceZ) + " firstSouthAuthoredStructureLocalZ=" + firstSouthStructureZ
                 + " firstSouthNonFenceStructureLocalZ=" + firstSouthNonFenceZ
                 + " gapSouthPlotToFirstSouthStructureZ=" + (firstSouthStructureZ - 9)
                 + " gapSouthPlotToFirstSouthNonFenceZ=" + (firstSouthNonFenceZ - 9)

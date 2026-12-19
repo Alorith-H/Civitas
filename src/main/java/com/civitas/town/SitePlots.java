@@ -130,8 +130,18 @@ public final class SitePlots {
         return (gap.getX() == x && gap.getZ() == z) || (side.getX() == x && side.getZ() == z);
     }
 
-    /** Project a recessed doorway onto the actual outer edge of its plot. */
+    // Keep saved pre-v23 rings on their original opening. Their old posts are not safe to remove.
+    static boolean hasLumberLane(BuildingInstance building) {
+        return building != null && building.blueprintVersion >= 23 && BuildingType.isKind(building.typeId, "lumber_camp");
+    }
+
+    /** Project a recessed doorway onto the plot edge unless the yard has a separate freight lane. */
     public static BlockPos perimeterEntrance(BuildingInstance building) {
+        if (hasLumberLane(building)) {
+            // The shed door faces the log pile. The center lane runs through local X=10.
+            BuildingType type = building.type();
+            return TownStructures.worldPos(building, type.sizeX() / 2, 0, type.sizeZ());
+        }
         BlockPos door = gapCell(building);
         int[] size = building.footprint();
         return switch (TownStructures.doorFacing(building.facing)) {
