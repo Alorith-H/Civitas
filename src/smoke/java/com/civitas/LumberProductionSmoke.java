@@ -15,14 +15,19 @@ import com.civitas.town.TownManager;
 import com.civitas.town.TownSavedData;
 import com.civitas.town.TownStorage;
 import com.civitas.town.TownStructures;
+import java.io.Reader;
+import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.UUID;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.TitleScreen;
@@ -73,10 +78,14 @@ public final class LumberProductionSmoke {
     private static final String TOOL_PLANKS = "minecraft:oak_planks";
     private static final String TOOL_STICK = "minecraft:stick";
     private static final String WOODEN_AXE = "minecraft:wooden_axe";
+    private static final int RECIPE_PLANKS = 3;
+    private static final int RECIPE_STICKS = 2;
 
     private final String run = System.getProperty("civitas.smoke");
+    private final String resume = System.getProperty("civitas.resume");
+    private final String stopMode = System.getProperty("civitas.lumberStop", "");
     private final String scenario = System.getProperty("civitas.smokeScenario", "");
-    private final String world = "LumberAi-" + (run == null ? "invalid" : run);
+    private final String world = "LumberAi-" + (run == null ? "invalid" : resume == null ? run : resume);
     private final StringBuilder trace = new StringBuilder();
 
     private boolean started;
@@ -104,6 +113,9 @@ public final class LumberProductionSmoke {
     private final boolean shortMaterial = "lumber-tool-short".equals(scenario);
     private final boolean blockedWorkbench = "lumber-tool-blocked".equals(scenario);
     private final boolean toolFailure = shortMaterial || blockedWorkbench;
+    private final boolean restartedTool = resume != null && "lumber-tool".equals(scenario);
+    private final boolean surplusToolInputs = "lumber-tool".equals(scenario)
+            && (restartedTool || "withdrawn".equals(stopMode));
     private final List<BlockPos> workbenches = new ArrayList<>();
     private BlockPos toolContainerPos;
     private int initialToolPlanks = -1;
@@ -113,6 +125,15 @@ public final class LumberProductionSmoke {
     private int firstToolCraftTick = -1;
     private int maxWoodenAxesSeen;
     private boolean workbenchConfirmed;
+    private boolean resumeRestored;
+    private boolean checkpointSaved;
+    private String lumberjackName = "";
+    private String savedInventorySnapshot = "";
+    private String savedTerrainDigest = "";
+    private BlockPos checkpointWorkerPos;
+    private long withdrawalGameTick = -1L;
+    private long craftGameTick = -1L;
+    private long resumeGameTick = -1L;
 
     public LumberProductionSmoke() {
         if (run == null || !toolScenario) {
@@ -122,6 +143,7 @@ public final class LumberProductionSmoke {
             return;
         }
         NeoForge.EVENT_BUS.addListener(this::client);
+        NeoForge.EVENT_BUS.addListener(this::beforeTick);
         NeoForge.EVENT_BUS.addListener(this::server);
         deadline = System.nanoTime() + 360_000_000_000L;
     }
@@ -139,7 +161,7 @@ public final class LumberProductionSmoke {
         if (mc.getOverlay() != null) {
             return;
         }
-        if (!started && mc.screen instanceof TitleScreen title) {
+        if (!started && resume == null && mc.screen instanceof TitleScreen title) {
             started = true;
             var settings = new LevelSettings(world, GameType.CREATIVE, false, Difficulty.PEACEFUL,
                     true, new GameRules(), WorldDataConfiguration.DEFAULT);
@@ -147,6 +169,27 @@ public final class LumberProductionSmoke {
                     new WorldOptions(42L, false, false), access ->
                             access.registryOrThrow(Registries.WORLD_PRESET).getOrThrow(WorldPresets.FLAT)
                                     .createWorldDimensions(), title);
+        }
+    }
+
+    private void beforeTick(ServerTickEvent.Pre event) {
+        if (finished || !restartedTool || resumeRestored) {
+            return;
+        }
+        MinecraftServer server = event.getServer();
+        if (!world.equals(server.getWorldData().getLevelName())
+                || server.getPlayerList().getPlayers().isEmpty()) {
+            return;
+        }
+        try {
+            ServerLevel level = server.overworld();
+            restoreToolCheckpoint(level, server);
+            verifyRestartStart(level, server);
+            server.tickRateManager().setTickRate(TICK_RATE);
+            resumeRestored = true;
+        } catch (Throwable failure) {
+            Civitas.LOGGER.error("Lumber tool restart fixture failed before tick", failure);
+            finish("FAIL " + failure);
         }
     }
 
@@ -160,6 +203,17 @@ public final class LumberProductionSmoke {
         ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
         try {
             ticks++;
+            if (restartedTool) {
+                if (!resumeRestored) {
+                    restoreToolCheckpoint(level, server);
+                    verifyRestartStart(level, server);
+                    server.tickRateManager().setTickRate(TICK_RATE);
+                    resumeRestored = true;
+                    note("LUMBER-TOOL restart restored after first runtime tick");
+                }
+                monitor(level, server);
+                return;
+            }
             if (ticks < 20) {
                 return;
             }
@@ -175,6 +229,10 @@ public final class LumberProductionSmoke {
     }
 
     private void setup(ServerLevel level, MinecraftServer server, ServerPlayer player) {
+        check(stopMode.isBlank() || "lumber-tool".equals(scenario),
+                "lumberStop only supports the lumber-tool scenario: " + stopMode);
+        check(!"withdrawn".equals(stopMode) || "lumber-tool".equals(scenario),
+                "lumberStop=withdrawn requires scenario=lumber-tool");
         int surface = TownStructures.terrainTop(level, player.blockPosition().getX(), player.blockPosition().getZ());
         player.teleportTo(player.getX(), surface + 1.0D, player.getZ());
         check(TownManager.foundTown(player, player.blockPosition(), "LumberSmoke", "medieval_oak"),
@@ -230,8 +288,8 @@ public final class LumberProductionSmoke {
         Container toolChest = toolDockContainer(level);
         check(toolChest instanceof BlockEntity, "warehouse dock container is missing");
         toolContainerPos = ((BlockEntity) toolChest).getBlockPos().immutable();
-        int seededPlanks = shortMaterial ? 2 : 3;
-        int seededSticks = 2;
+        int seededPlanks = shortMaterial ? 2 : surplusToolInputs ? RECIPE_PLANKS * 2 : RECIPE_PLANKS;
+        int seededSticks = surplusToolInputs ? RECIPE_STICKS * 2 : RECIPE_STICKS;
         check(TownStorage.insert(List.of(toolChest), new ItemStack(Items.OAK_PLANKS, seededPlanks)) == 0,
                 "could not seed real oak planks into the tool container");
         check(TownStorage.insert(List.of(toolChest), new ItemStack(Items.STICK, seededSticks)) == 0,
@@ -274,7 +332,8 @@ public final class LumberProductionSmoke {
                 + " workbenches=" + workbenches + " openedCampDoors=" + openedCampDoors
                 + " toolContainer=" + shortPos(toolContainerPos)
                 + " initialPlanks=" + initialToolPlanks + " initialSticks=" + initialToolSticks
-                + " initialAxes=0 mode=" + scenario);
+                + " initialAxes=0 surplusToolInputs=" + surplusToolInputs
+                + " stopMode=" + stopMode + " mode=" + scenario);
     }
 
     private BuildingInstance placeCompleted(ServerLevel level, Town town, String kind, int originX, int originZ) {
@@ -311,6 +370,9 @@ public final class LumberProductionSmoke {
             return;
         }
         observeToolWorkflow(level, worker);
+        if (finished) {
+            return;
+        }
         Map<BlockPos, Integer> counts = warehouseCounts(level);
         for (BlockPos pos : counts.keySet()) {
             if (CitizenBlocks.inReach(worker, pos)) {
@@ -379,9 +441,18 @@ public final class LumberProductionSmoke {
                 + " axeDamage=" + worker.getMainHandItem().getDamageValue()
                 + " axeTotal=" + woodenAxeTotal(level) + " toolIngredientsLeft="
                 + (townItemTotal(level, TOOL_PLANKS) + townItemTotal(level, TOOL_STICK)));
-        finish("PASS LUMBER-TOOL-DEPOSIT tick=" + ticks + " item=" + ITEM + " sourceBlockBroken=1"
-                + " workerMoved=true holdingSeen=true warehouse=1 drops=0 crafted=" + WOODEN_AXE
-                + " ingredients=oak_planks*3+stick*2 axes=1 durabilityUsed=1");
+        if (restartedTool) {
+            finish("PASS LUMBER-TOOL-RESTART tick=" + ticks + " item=" + ITEM + " sourceBlockBroken=1"
+                    + " sameWorker=" + lumberjackId + " heldAcrossRestart=oak_planks*3+stick*2"
+                    + " secondWithdraw=0 warehouse=1 drops=0 crafted=" + WOODEN_AXE
+                    + " axeDamage=" + worker.getMainHandItem().getDamageValue()
+                    + " axes=1 residual=oak_planks*" + expectedResidualPlanks()
+                    + "+stick*" + expectedResidualSticks() + " durabilityUsed=1");
+        } else {
+            finish("PASS LUMBER-TOOL-DEPOSIT tick=" + ticks + " item=" + ITEM + " sourceBlockBroken=1"
+                    + " workerMoved=true holdingSeen=true warehouse=1 drops=0 crafted=" + WOODEN_AXE
+                    + " ingredients=oak_planks*3+stick*2 axes=1 durabilityUsed=1");
+        }
         lastWarehouseCounts.clear();
         lastWarehouseCounts.putAll(counts);
     }
@@ -405,12 +476,22 @@ public final class LumberProductionSmoke {
         check(toolCraftedSeen && ingredientsHeldExact && workbenchConfirmed,
                 "real wood-axe crafting chain incomplete: crafted=" + toolCraftedSeen
                         + " ingredientsHeld=" + ingredientsHeldExact + " workbench=" + workbenchConfirmed);
-        check(townItemTotal(level, TOOL_PLANKS) == 0 && townItemTotal(level, TOOL_STICK) == 0
+        check(townItemTotal(level, TOOL_PLANKS) == expectedResidualPlanks()
+                        && townItemTotal(level, TOOL_STICK) == expectedResidualSticks()
                         && worker.countItem(TOOL_PLANKS) == 0 && worker.countItem(TOOL_STICK) == 0,
                 "tool recipe ingredients were not consumed exactly: planks="
                         + townItemTotal(level, TOOL_PLANKS) + " sticks=" + townItemTotal(level, TOOL_STICK)
+                        + " expectedPlanks=" + expectedResidualPlanks()
+                        + " expectedSticks=" + expectedResidualSticks()
                         + " workerPlanks=" + worker.countItem(TOOL_PLANKS)
                         + " workerSticks=" + worker.countItem(TOOL_STICK));
+        check(TownStorage.count(TownStorage.warehouseContainers(level, town), TOOL_PLANKS)
+                        == expectedResidualPlanks()
+                        && TownStorage.count(TownStorage.warehouseContainers(level, town), TOOL_STICK)
+                        == expectedResidualSticks(),
+                "residual tool material changed in warehouse: planks="
+                        + TownStorage.count(TownStorage.warehouseContainers(level, town), TOOL_PLANKS)
+                        + " sticks=" + TownStorage.count(TownStorage.warehouseContainers(level, town), TOOL_STICK));
         check(woodenAxeTotal(level) == 1 && maxWoodenAxesSeen <= 1,
                 "wooden axe count mismatch: now=" + woodenAxeTotal(level)
                         + " maxSeen=" + maxWoodenAxesSeen);
@@ -449,21 +530,44 @@ public final class LumberProductionSmoke {
                             + " workerPlanks=" + workerPlanks + " workerSticks=" + workerSticks
                             + " drops=" + ingredientDropCount(level));
             check(ingredientDropCount(level) == 0, "tool ingredients were dropped before crafting");
-            if (workerPlanks == 3 && workerSticks == 2 && !ingredientsHeldExact) {
+            if (restartedTool && !main.is(Items.WOODEN_AXE)) {
+                check(savedInventorySnapshot.equals(inventorySnapshot(worker)),
+                        "ingredients or backpack changed after restart before crafting: saved="
+                                + savedInventorySnapshot + " now=" + inventorySnapshot(worker));
+                check(workerPlanks == RECIPE_PLANKS && workerSticks == RECIPE_STICKS,
+                        "restart changed inherited ingredients: planks=" + workerPlanks
+                                + " sticks=" + workerSticks + " saved=" + savedInventorySnapshot);
+                check(TownStorage.count(TownStorage.warehouseContainers(level, town), TOOL_PLANKS)
+                                == expectedResidualPlanks()
+                                && TownStorage.count(TownStorage.warehouseContainers(level, town), TOOL_STICK)
+                                == expectedResidualSticks(),
+                        "restart withdrew a second recipe from the warehouse: planks="
+                                + TownStorage.count(TownStorage.warehouseContainers(level, town), TOOL_PLANKS)
+                                + " sticks=" + TownStorage.count(TownStorage.warehouseContainers(level, town), TOOL_STICK)
+                                + " expected=" + expectedResidualPlanks() + "/" + expectedResidualSticks());
+            }
+            if (workerPlanks == RECIPE_PLANKS && workerSticks == RECIPE_STICKS && !ingredientsHeldExact) {
                 ingredientsHeldExact = true;
+                withdrawalGameTick = level.getGameTime();
                 note("LUMBER-TOOL worker withdrew exact ingredients planks=" + workerPlanks
                         + " sticks=" + workerSticks + " warehousePlanks="
                         + TownStorage.count(TownStorage.warehouseContainers(level, town), TOOL_PLANKS)
                         + " warehouseSticks="
                         + TownStorage.count(TownStorage.warehouseContainers(level, town), TOOL_STICK)
                         + " worker=" + shortPos(worker.blockPosition()));
+                if ("withdrawn".equals(stopMode) && !restartedTool && !checkpointSaved) {
+                    saveToolWithdrawalCheckpoint(level, worker);
+                    return;
+                }
             }
             if (main.is(Items.WOODEN_AXE)) {
                 check(ingredientsHeldExact, "wooden axe appeared without first carrying exact ingredients");
-                check(planks == 0 && sticks == 0 && workerPlanks == 0 && workerSticks == 0,
+                check(planks == expectedResidualPlanks() && sticks == expectedResidualSticks()
+                                && workerPlanks == 0 && workerSticks == 0,
                         "tool ingredients were not consumed exactly by the craft: planks=" + planks
                                 + " sticks=" + sticks + " workerPlanks=" + workerPlanks
-                                + " workerSticks=" + workerSticks);
+                                + " workerSticks=" + workerSticks + " expectedResidual="
+                                + expectedResidualPlanks() + "/" + expectedResidualSticks());
                 check(axes == 1, "first craft produced wrong wooden axe count: " + axes);
                 check(main.getDamageValue() == 0,
                         "freshly crafted wooden axe did not start undamaged: " + main.getDamageValue());
@@ -479,18 +583,287 @@ public final class LumberProductionSmoke {
                 workbenchConfirmed = true;
                 toolCraftedSeen = true;
                 firstToolCraftTick = ticks;
+                craftGameTick = level.getGameTime();
                 maxWoodenAxesSeen = axes;
                 note("LUMBER-TOOL crafted wooden_axe tick=" + ticks + " worker=" + shortPos(worker.blockPosition())
-                        + " realWorkbench=true ingredientsConsumed=true axes=1 damage=0");
+                        + " realWorkbench=true ingredientsConsumed=true axes=1 damage=0"
+                        + " restarted=" + restartedTool + " craftGameTick=" + craftGameTick);
             }
             return;
         }
         maxWoodenAxesSeen = Math.max(maxWoodenAxesSeen, axes);
         check(axes <= 1, "wooden axe was crafted more than once after a usable axe existed: " + axes);
-        check(planks == 0 && sticks == 0 && workerPlanks == 0 && workerSticks == 0,
+        check(planks == expectedResidualPlanks() && sticks == expectedResidualSticks()
+                        && workerPlanks == 0 && workerSticks == 0,
                 "tool ingredients reappeared after the axe was crafted: planks=" + planks
-                        + " sticks=" + sticks + " workerPlanks=" + workerPlanks + " workerSticks=" + workerSticks);
+                        + " sticks=" + sticks + " workerPlanks=" + workerPlanks + " workerSticks=" + workerSticks
+                        + " expectedResidual=" + expectedResidualPlanks() + "/" + expectedResidualSticks());
+        check(TownStorage.count(TownStorage.warehouseContainers(level, town), TOOL_PLANKS)
+                        == expectedResidualPlanks()
+                        && TownStorage.count(TownStorage.warehouseContainers(level, town), TOOL_STICK)
+                        == expectedResidualSticks(),
+                "warehouse tool material changed after crafting: planks="
+                        + TownStorage.count(TownStorage.warehouseContainers(level, town), TOOL_PLANKS)
+                        + " sticks=" + TownStorage.count(TownStorage.warehouseContainers(level, town), TOOL_STICK));
         check(ingredientDropCount(level) == 0, "tool ingredients dropped after crafting");
+    }
+
+    private int expectedResidualPlanks() {
+        return initialToolPlanks - RECIPE_PLANKS;
+    }
+
+    private int expectedResidualSticks() {
+        return initialToolSticks - RECIPE_STICKS;
+    }
+
+    private void saveToolWithdrawalCheckpoint(ServerLevel level, CitizenEntity worker) {
+        check("withdrawn".equals(stopMode) && !restartedTool, "tool withdrawal checkpoint mode mismatch");
+        check(surplusToolInputs, "tool withdrawal checkpoint requires surplus real ingredients");
+        check(ingredientsHeldExact, "tool withdrawal checkpoint reached before exact withdrawal");
+        check(worker.countItem(TOOL_PLANKS) == RECIPE_PLANKS
+                        && worker.countItem(TOOL_STICK) == RECIPE_STICKS,
+                "tool withdrawal checkpoint lacks exact recipe in backpack: planks="
+                        + worker.countItem(TOOL_PLANKS) + " sticks=" + worker.countItem(TOOL_STICK));
+        check(worker.getMainHandItem().isEmpty() && woodenAxeTotal(level) == 0
+                        && worker.countItem(WOODEN_AXE) == 0,
+                "tool withdrawal checkpoint already has an axe: main=" + worker.getMainHandItem()
+                        + " total=" + woodenAxeTotal(level));
+        check(townItemTotal(level, TOOL_PLANKS) == initialToolPlanks
+                        && townItemTotal(level, TOOL_STICK) == initialToolSticks,
+                "tool withdrawal checkpoint changed total ingredients: planks="
+                        + townItemTotal(level, TOOL_PLANKS) + "/" + initialToolPlanks + " sticks="
+                        + townItemTotal(level, TOOL_STICK) + "/" + initialToolSticks);
+        check(TownStorage.count(TownStorage.warehouseContainers(level, town), TOOL_PLANKS)
+                        == expectedResidualPlanks()
+                        && TownStorage.count(TownStorage.warehouseContainers(level, town), TOOL_STICK)
+                        == expectedResidualSticks(),
+                "tool withdrawal checkpoint warehouse residual mismatch: planks="
+                        + TownStorage.count(TownStorage.warehouseContainers(level, town), TOOL_PLANKS)
+                        + " sticks=" + TownStorage.count(TownStorage.warehouseContainers(level, town), TOOL_STICK));
+        check(warehouseTotal(level) == 0, "tool withdrawal checkpoint unexpectedly deposited logs: "
+                + warehouseTotal(level));
+        check(level.getBlockState(sourcePos).is(Blocks.SPRUCE_LOG),
+                "tool withdrawal checkpoint source log is missing: " + level.getBlockState(sourcePos));
+        check(dropCount(level) == 0 && ingredientDropCount(level) == 0,
+                "tool withdrawal checkpoint leaked drops: logs=" + dropCount(level)
+                        + " ingredients=" + ingredientDropCount(level));
+        check(workerMoved, "tool withdrawal checkpoint worker never moved");
+        savedInventorySnapshot = inventorySnapshot(worker);
+        savedTerrainDigest = terrainDigest(level, sourcePos);
+        checkpointWorkerPos = worker.blockPosition().immutable();
+        lumberjackName = worker.citizenName();
+        checkpointSaved = true;
+        saveToolMarker(level, worker);
+        note("LUMBER-TOOL withdrawal checkpoint saved worker=" + lumberjackName + "/" + lumberjackId
+                + " job=" + worker.jobId() + " inventory=" + savedInventorySnapshot
+                + " warehouseLeft=oak_planks*" + expectedResidualPlanks() + "+stick*" + expectedResidualSticks()
+                + " axes=0 sourceIntact=true terrainDigest=" + savedTerrainDigest.substring(0, 12)
+                + " workerPos=" + shortPos(checkpointWorkerPos) + " gameTick=" + level.getGameTime());
+        freezeAndFinish(level.getServer(), "PASS LUMBER-TOOL-WITHDRAWAL-STOP tick=" + ticks
+                + " worker=" + lumberjackId + " held=oak_planks*" + RECIPE_PLANKS + "+stick*" + RECIPE_STICKS
+                + " warehouseLeft=oak_planks*" + expectedResidualPlanks() + "+stick*" + expectedResidualSticks()
+                + " axes=0 sourceIntact=true drops=0 gameTick=" + level.getGameTime()
+                + " restart fixture ready " + run);
+    }
+
+    private void saveToolMarker(ServerLevel level, CitizenEntity worker) {
+        Properties marker = new Properties();
+        marker.setProperty("mode", "lumber-tool-withdrawn");
+        marker.setProperty("worldId", run);
+        marker.setProperty("town", town.id.toString());
+        marker.setProperty("warehouse", warehouse.id.toString());
+        marker.setProperty("lumberCamp", lumberCamp.id.toString());
+        marker.setProperty("lumberjack", lumberjackId);
+        marker.setProperty("lumberjackName", lumberjackName);
+        marker.setProperty("workerStart", Long.toString(workerStart.asLong()));
+        marker.setProperty("checkpointWorkerPos", Long.toString(checkpointWorkerPos.asLong()));
+        marker.setProperty("toolContainer", Long.toString(toolContainerPos.asLong()));
+        marker.setProperty("source", Long.toString(sourcePos.asLong()));
+        marker.setProperty("initialPlanks", Integer.toString(initialToolPlanks));
+        marker.setProperty("initialSticks", Integer.toString(initialToolSticks));
+        marker.setProperty("inventory", savedInventorySnapshot);
+        marker.setProperty("terrainDigest", savedTerrainDigest);
+        marker.setProperty("withdrawalTick", Integer.toString(ticks));
+        marker.setProperty("withdrawalGameTick", Long.toString(withdrawalGameTick));
+        marker.setProperty("workbench.count", Integer.toString(workbenches.size()));
+        for (int i = 0; i < workbenches.size(); i++) {
+            marker.setProperty("workbench." + i, Long.toString(workbenches.get(i).asLong()));
+        }
+        try (Writer writer = Files.newBufferedWriter(Path.of("lumber-" + run + ".txt"), StandardCharsets.UTF_8)) {
+            marker.store(writer, "round 47 lumberjack tool withdrawal checkpoint");
+        } catch (Exception failure) {
+            throw new AssertionError("could not write lumber tool marker", failure);
+        }
+        TownSavedData.get(level.getServer()).setDirty();
+    }
+
+    private Properties loadToolMarker() {
+        Properties marker = new Properties();
+        Path path = Path.of("lumber-" + resume + ".txt");
+        check(Files.isRegularFile(path), "lumber tool marker missing: " + path);
+        try (Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
+            marker.load(reader);
+        } catch (Exception failure) {
+            throw new AssertionError("could not read lumber tool marker", failure);
+        }
+        return marker;
+    }
+
+    private void restoreToolCheckpoint(ServerLevel level, MinecraftServer server) {
+        Properties marker = loadToolMarker();
+        check("lumber-tool-withdrawn".equals(marker.getProperty("mode")),
+                "lumber tool marker mode mismatch: " + marker.getProperty("mode"));
+        check(resume.equals(marker.getProperty("worldId")),
+                "lumber tool marker world mismatch: " + marker.getProperty("worldId") + " vs " + resume);
+        town = TownSavedData.get(server).byId(UUID.fromString(marker.getProperty("town")));
+        check(town != null, "town missing after lumber tool restart");
+        warehouse = town.buildings.get(UUID.fromString(marker.getProperty("warehouse")));
+        lumberCamp = town.buildings.get(UUID.fromString(marker.getProperty("lumberCamp")));
+        check(warehouse != null && warehouse.status == BuildingStatus.COMPLETE && warehouse.isOperational(),
+                "warehouse missing or not operational after lumber tool restart");
+        check(lumberCamp != null && lumberCamp.isOperational() && town.lumberCamp() != null
+                        && town.lumberCamp().id.equals(lumberCamp.id),
+                "lumber camp missing or not operational after lumber tool restart");
+        lumberjackId = marker.getProperty("lumberjack", "");
+        lumberjackName = marker.getProperty("lumberjackName", "");
+        check(!lumberjackId.isBlank() && !lumberjackName.isBlank(),
+                "lumber tool marker lost worker identity");
+        workerStart = BlockPos.of(Long.parseLong(marker.getProperty("workerStart"))).immutable();
+        checkpointWorkerPos = BlockPos.of(Long.parseLong(marker.getProperty("checkpointWorkerPos"))).immutable();
+        toolContainerPos = BlockPos.of(Long.parseLong(marker.getProperty("toolContainer"))).immutable();
+        sourcePos = BlockPos.of(Long.parseLong(marker.getProperty("source"))).immutable();
+        initialToolPlanks = Integer.parseInt(marker.getProperty("initialPlanks"));
+        initialToolSticks = Integer.parseInt(marker.getProperty("initialSticks"));
+        check(initialToolPlanks == RECIPE_PLANKS * 2 && initialToolSticks == RECIPE_STICKS * 2,
+                "lumber tool marker lost surplus-input checkpoint: " + initialToolPlanks + "/" + initialToolSticks);
+        savedInventorySnapshot = marker.getProperty("inventory", "");
+        savedTerrainDigest = marker.getProperty("terrainDigest", "");
+        check(!savedInventorySnapshot.isBlank() && !savedTerrainDigest.isBlank(),
+                "lumber tool marker lost inventory or terrain fingerprint");
+        withdrawalGameTick = Long.parseLong(marker.getProperty("withdrawalGameTick"));
+        workbenches.clear();
+        workbenches.addAll(craftingTablesInBuilding(level, warehouse));
+        workbenches.addAll(craftingTablesInBuilding(level, lumberCamp));
+        int savedTables = Integer.parseInt(marker.getProperty("workbench.count", "-1"));
+        check(savedTables == workbenches.size() && savedTables > 0,
+                "workbench count changed across lumber tool restart: saved=" + savedTables
+                        + " now=" + workbenches.size());
+        for (int i = 0; i < savedTables; i++) {
+            BlockPos saved = BlockPos.of(Long.parseLong(marker.getProperty("workbench." + i))).immutable();
+            check(saved.equals(workbenches.get(i)),
+                    "workbench position changed across lumber tool restart at " + i + ": "
+                            + shortPos(saved) + " vs " + shortPos(workbenches.get(i)));
+        }
+        checkpointSaved = true;
+        ingredientsHeldExact = true;
+        note("LUMBER-TOOL restart loaded marker worker=" + lumberjackName + "/" + lumberjackId
+                + " inventory=" + savedInventorySnapshot + " initial=oak_planks*" + initialToolPlanks
+                + "+stick*" + initialToolSticks + " expectedWarehouseLeft=oak_planks*" + expectedResidualPlanks()
+                + "+stick*" + expectedResidualSticks() + " toolContainer=" + shortPos(toolContainerPos)
+                + " source=" + shortPos(sourcePos)
+                + " checkpointWorkerPos=" + shortPos(checkpointWorkerPos)
+                + " workbenches=" + workbenches.size() + " savedGameTick=" + marker.getProperty("withdrawalGameTick"));
+    }
+
+    private void verifyRestartStart(ServerLevel level, MinecraftServer server) {
+        CitizenEntity worker = findCitizen(level, lumberjackId);
+        check(worker != null, "same lumberjack missing after restart: " + lumberjackId);
+        check(JOB.equals(worker.jobId()), "restart changed lumberjack job: " + worker.jobId());
+        check(lumberjackName.equals(worker.citizenName()),
+                "restart changed lumberjack name: " + worker.citizenName() + " vs " + lumberjackName);
+        check(tallyLumberjacks(level, false) == 1, "restart expected exactly one legitimate lumberjack");
+        check(!worker.civitasLegacyGoalScheduled(), "restart scheduled legacy goal for lumberjack");
+        check(town.lumberCamp() != null && town.lumberCamp().isOperational() && town.jobSlots(JOB) > 0,
+                "restart lost operating lumber camp or job slot");
+        CivitasAiSavedData ai = CivitasAiSavedData.getIfPresent(server);
+        check(ai != null && ai.defaultMode() == ControlMode.NEW && ai.townMode(town.id) == ControlMode.NEW,
+                "lumber tool restart lost default NEW");
+        check(CivitasAiRuntime.get(level).drivesThisLevel(), "lumber tool restart lost NEW runtime");
+        check(warehouseContainerPositions(level).contains(toolContainerPos),
+                "restart lost real tool material container at " + shortPos(toolContainerPos));
+        check(!workbenches.isEmpty(), "restart lost real workbenches");
+        for (BlockPos table : workbenches) {
+            check(level.getBlockState(table).is(Blocks.CRAFTING_TABLE),
+                    "restart lost real crafting table at " + shortPos(table));
+        }
+        int workerPlanks = worker.countItem(TOOL_PLANKS);
+        int workerSticks = worker.countItem(TOOL_STICK);
+        int warehousePlanks = (int) TownStorage.count(
+                TownStorage.warehouseContainers(level, town), TOOL_PLANKS);
+        int warehouseSticks = (int) TownStorage.count(
+                TownStorage.warehouseContainers(level, town), TOOL_STICK);
+        check(workerPlanks == RECIPE_PLANKS && workerSticks == RECIPE_STICKS,
+                "restart lost inherited recipe ingredients: planks=" + workerPlanks + " sticks=" + workerSticks);
+        check(savedInventorySnapshot.equals(inventorySnapshot(worker)),
+                "restart changed worker inventory: saved=" + savedInventorySnapshot + " now="
+                        + inventorySnapshot(worker));
+        check(worker.getMainHandItem().isEmpty() && woodenAxeTotal(level) == 0
+                        && worker.countItem(WOODEN_AXE) == 0,
+                "restart fabricated or equipped an axe before verification: main=" + worker.getMainHandItem()
+                        + " total=" + woodenAxeTotal(level));
+        check(warehousePlanks == expectedResidualPlanks() && warehouseSticks == expectedResidualSticks(),
+                "restart changed real warehouse stock: planks=" + warehousePlanks + " sticks=" + warehouseSticks
+                        + " expected=" + expectedResidualPlanks() + "/" + expectedResidualSticks());
+        check(townItemTotal(level, TOOL_PLANKS) == initialToolPlanks
+                        && townItemTotal(level, TOOL_STICK) == initialToolSticks,
+                "restart changed total tool materials: planks=" + townItemTotal(level, TOOL_PLANKS)
+                        + "/" + initialToolPlanks + " sticks=" + townItemTotal(level, TOOL_STICK)
+                        + "/" + initialToolSticks);
+        check(ingredientDropCount(level) == 0 && dropCount(level) == 0 && warehouseTotal(level) == 0,
+                "restart injected or lost drops/logs: ingredientDrops=" + ingredientDropCount(level)
+                        + " logDrops=" + dropCount(level) + " warehouseLogs=" + warehouseTotal(level));
+        check(level.getBlockState(sourcePos).is(Blocks.SPRUCE_LOG),
+                "restart changed source log before harvest: " + level.getBlockState(sourcePos));
+        check(savedTerrainDigest.equals(terrainDigest(level, sourcePos)),
+                "restart fixture modified terrain around source log");
+        workerMoved = !worker.blockPosition().equals(workerStart);
+        check(workerMoved, "restart worker position did not preserve prior movement");
+        resumeGameTick = level.getGameTime();
+        note("LUMBER-TOOL restart verified sameWorker=" + worker.citizenName() + "/" + worker.jobId() + "#"
+                + lumberjackId.substring(0, 8) + " inventory=" + inventorySnapshot(worker)
+                + " warehouseLeft=oak_planks*" + warehousePlanks + "+stick*" + warehouseSticks
+                + " axes=0 sourceIntact=true terrainDigestUnchanged=true drops=0 noRefill=true"
+                + " workerPos=" + shortPos(worker.blockPosition()) + " gameTick=" + resumeGameTick
+                + " savedWithdrawalGameTick=" + withdrawalGameTick);
+    }
+
+    private static String inventorySnapshot(CitizenEntity worker) {
+        List<String> slots = new ArrayList<>();
+        for (int i = 0; i < worker.inventory().getContainerSize(); i++) {
+            ItemStack stack = worker.inventory().getItem(i);
+            if (!stack.isEmpty()) {
+                slots.add(i + "#" + stackFingerprint(stack));
+            }
+        }
+        return "main=" + stackFingerprint(worker.getMainHandItem()) + ";off="
+                + stackFingerprint(worker.getOffhandItem()) + ";slots=" + String.join(",", slots);
+    }
+
+    private static String stackFingerprint(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) {
+            return "empty";
+        }
+        return net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem())
+                + "x" + stack.getCount() + "(damage=" + stack.getDamageValue() + ")";
+    }
+
+    private static String terrainDigest(ServerLevel level, BlockPos center) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            for (int dx = -2; dx <= 2; dx++) {
+                for (int dy = -1; dy <= 3; dy++) {
+                    for (int dz = -2; dz <= 2; dz++) {
+                        BlockPos pos = center.offset(dx, dy, dz);
+                        String sample = dx + "," + dy + "," + dz + "="
+                                + level.getBlockState(pos) + "\n";
+                        digest.update(sample.getBytes(StandardCharsets.UTF_8));
+                    }
+                }
+            }
+            return HexFormat.of().formatHex(digest.digest());
+        } catch (Exception failure) {
+            throw new AssertionError("could not fingerprint terrain", failure);
+        }
     }
 
     private void monitorToolFailure(ServerLevel level, MinecraftServer server, CitizenEntity worker) {
@@ -739,6 +1112,11 @@ public final class LumberProductionSmoke {
     private void note(String message) {
         trace.append(ticks).append(' ').append(message).append('\n');
         Civitas.LOGGER.info("{}", message);
+    }
+
+    private void freezeAndFinish(MinecraftServer server, String outcome) {
+        server.tickRateManager().setFrozen(true);
+        finish(outcome);
     }
 
     private void finish(String outcome) {

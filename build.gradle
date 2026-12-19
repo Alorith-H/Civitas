@@ -240,6 +240,9 @@ tasks.register('runClient', JavaExec) {
         if (project.hasProperty('multiLumberStop')) {
             systemProperty 'civitas.multiLumberStop', project.property('multiLumberStop').toString()
         }
+        if (project.hasProperty('lumberStop')) {
+            systemProperty 'civitas.lumberStop', project.property('lumberStop').toString()
+        }
         if (project.hasProperty('smokeResume')) {
             def previous = UUID.fromString(project.property('smokeResume').toString()).toString()
             def previousReport = new File(gameDir, "result-${previous}.txt")
@@ -248,7 +251,7 @@ tasks.register('runClient', JavaExec) {
                 throw new GradleException('Resume requires a successful construction fixture')
             }
             systemProperty 'civitas.resume', previous
-            def prefix = smokeScenario == 'new-town' ? 'NewAi-' : smokeScenario == 'supplied-new' ? 'SupplyAi-' : smokeScenario == 'builder-crew' ? 'CrewAi-' : (smokeScenario == 'multi-site' || smokeScenario == 'multi-site-4b') ? 'MultiAi-' : smokeScenario == 'supplied-legacy-house' ? 'LegacySupplyAi-' : smokeScenario == 'legacy-downgrade' ? 'ModeAi-' : 'Construction-'
+            def prefix = smokeScenario == 'new-town' ? 'NewAi-' : smokeScenario == 'supplied-new' ? 'SupplyAi-' : smokeScenario == 'builder-crew' ? 'CrewAi-' : (smokeScenario == 'multi-site' || smokeScenario == 'multi-site-4b') ? 'MultiAi-' : smokeScenario == 'lumber-tool' ? 'LumberAi-' : smokeScenario == 'supplied-legacy-house' ? 'LegacySupplyAi-' : smokeScenario == 'legacy-downgrade' ? 'ModeAi-' : 'Construction-'
             args('--quickPlaySingleplayer', prefix + previous)
         } else if (project.hasProperty('smokeQuickPlay')) {
             args('--quickPlaySingleplayer', project.property('smokeQuickPlay').toString())
