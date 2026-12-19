@@ -146,22 +146,20 @@ public final class LumberCampReplant {
      * Finds the lowest remaining vertical trunk log above an owned plot. Before
      * harvest the assay starts at the plot itself; after bottom-up harvesting it
      * permits only the air prefix left by those removals, followed by the remaining
-     * vertical oak-log column and its real oak canopy. The prefix is never allowed
-     * to skip a non-air block, leave the owned column, or exceed the bounded scan.
+     * vertical oak-log column and its real oak canopy. An occupied root may
+     * preserve protection of upper logs but cannot enable harvesting.
      */
     private static OwnedTrunk matureOakTrunk(ServerLevel level, BuildingInstance camp, BlockPos plotPos) {
         if (!level.hasChunkAt(plotPos)) {
             return null;
         }
         BlockState atPlot = level.getBlockState(plotPos);
-        if (!isVerticalOakLog(atPlot) && !atPlot.isAir()) {
-            return null;
-        }
+        boolean occupiedRoot = !atPlot.isAir() && !isVerticalOakLog(atPlot);
         if (columnHasAuthoredLog(camp, plotPos)) {
             return null;
         }
         int firstOffset = -1;
-        for (int offset = 0; offset <= 12; offset++) {
+        for (int offset = occupiedRoot ? 1 : 0; offset <= 12; offset++) {
             BlockState state = level.getBlockState(plotPos.above(offset));
             if (isVerticalOakLog(state)) {
                 firstOffset = offset;
@@ -171,7 +169,7 @@ public final class LumberCampReplant {
                 return null;
             }
         }
-        if (firstOffset < 0) {
+        if (firstOffset < 0 || (occupiedRoot && firstOffset <= MAX_SEQUENTIAL_HARVEST_OFFSET)) {
             return null;
         }
         int trunk = 0;
@@ -261,9 +259,11 @@ public final class LumberCampReplant {
 
     private static boolean isPlantableMissing(ServerLevel level, BuildingInstance camp, Plot plot) {
         BlockPos pos = plot.pos();
-        return level.isLoaded(pos)
-                && level.getBlockState(pos).isAir()
-                && matureOakTrunk(level, camp, pos) == null
+        if (!level.isLoaded(pos) || !level.getBlockState(pos).isAir()) {
+            return false;
+        }
+        OwnedTrunk trunk = matureOakTrunk(level, camp, pos);
+        return (trunk == null || trunk.anchor().getY() - pos.getY() > MAX_SEQUENTIAL_HARVEST_OFFSET)
                 && plot.state().canSurvive(level, pos);
     }
 

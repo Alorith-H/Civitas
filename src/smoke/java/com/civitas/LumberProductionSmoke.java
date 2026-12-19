@@ -91,6 +91,7 @@ public final class LumberProductionSmoke {
     private static final String TRUNK_CARRY_STOP = "trunk-carried";
     private static final int MATURE_IMMATURE_GUARD_TICKS = 80;
     private static final int MATURE_POST_DEPOSIT_STABLE_TICKS = 40;
+    private static final int MAX_REACHABLE_TRUNK_OFFSET = 2;
     private static final int RECIPE_PLANKS = 3;
     private static final int RECIPE_STICKS = 2;
 
@@ -128,12 +129,20 @@ public final class LumberProductionSmoke {
     private final boolean layoutRandomTicksOn = "lumber-replant-layout-on".equals(scenario);
     private final int layoutRandomTickSpeed = layoutRandomTicksOn ? 3 : 0;
     private final int layoutWindowTicks = layoutRandomTicksOn ? 12000 : 6000;
-    private final boolean matureSurplusSapling = "lumber-replant-trunk".equals(scenario);
-    private final boolean replantTrunk = "lumber-replant-mature".equals(scenario) || matureSurplusSapling;
+    private final boolean replantCycle = "lumber-replant-cycle".equals(scenario)
+            || "lumber-replant-cycle-missing".equals(scenario)
+            || "lumber-replant-cycle-occupied".equals(scenario);
+    private final boolean cycleMissingControl = "lumber-replant-cycle-missing".equals(scenario);
+    private final boolean cycleOccupiedControl = "lumber-replant-cycle-occupied".equals(scenario);
+    private final boolean matureSurplusSapling = "lumber-replant-trunk".equals(scenario)
+            || (replantCycle && !cycleMissingControl);
+    private final boolean cycleExpectsReplant = matureSurplusSapling && !cycleOccupiedControl;
+    private final boolean replantTrunk = "lumber-replant-mature".equals(scenario)
+            || "lumber-replant-trunk".equals(scenario) || replantCycle;
     private final boolean replantMature = replantTrunk;
     private final boolean replantScenario = replantPositive || replantMissing || replantOccupied || replantMature;
     private final boolean replantCarryStop = replantPositive && REPLANT_CARRY_STOP.equals(stopMode);
-    private final boolean trunkCarryStop = replantTrunk && TRUNK_CARRY_STOP.equals(stopMode);
+    private final boolean trunkCarryStop = replantTrunk && !replantCycle && TRUNK_CARRY_STOP.equals(stopMode);
     private final boolean restartedReplant = resume != null && replantPositive;
     private final boolean restartedTrunk = resume != null && replantTrunk;
     private final boolean toolScenario = "lumber-production".equals(scenario)
@@ -249,6 +258,16 @@ public final class LumberProductionSmoke {
     private int matureWarehouseSeen;
     private int matureStableTicks;
     private int matureLastProgressTick = -1;
+    private boolean cycleOccupiedInjected;
+    private boolean cycleReplantWithdrawSeen;
+    private boolean cycleReplantHeldSeen;
+    private boolean cycleReplantPlacedSeen;
+    private int cycleReplantWithdrawTick = -1;
+    private int cycleReplantPlacedTick = -1;
+    private long cycleReplantWithdrawGameTick = -1L;
+    private long cycleReplantPlacedGameTick = -1L;
+    private BlockPos cycleReplantWithdrawWorkerPos;
+    private BlockPos cycleReplantPlaceWorkerPos;
     private int initialToolPlanks = -1;
     private int initialToolSticks = -1;
     private boolean ingredientsHeldExact;
@@ -439,6 +458,11 @@ public final class LumberProductionSmoke {
             check(level.getGameRules().getInt(GameRules.RULE_RANDOMTICKING) == layoutRandomTickSpeed,
                     "could not set the isolated layout probe randomTickSpeed");
         }
+        if (replantTrunk) {
+            level.getGameRules().getRule(GameRules.RULE_RANDOMTICKING).set(0, server);
+            check(level.getGameRules().getInt(GameRules.RULE_RANDOMTICKING) == 0,
+                    "could not isolate randomTickSpeed for the replant cycle fixture");
+        }
 
         warehouse = placeCompleted(level, town, "warehouse",
                 town.center.getX() - 42, town.center.getZ() - 8);
@@ -527,6 +551,9 @@ public final class LumberProductionSmoke {
                             + worker.countItem(REPLANT_ITEM) + " drops=" + replantDropCount(level)
                             + " total=" + replantTrackedTotal(level, worker) + " expected=" + initialReplantTotal);
         }
+        if (replantCycle) {
+            verifyCycleReplantSeed(level, worker);
+        }
         if (layoutProbe) {
             initialReplantBlocks = layoutInitialSaplings;
             initialReplantWarehouse = layoutInitialWarehouseSaplings;
@@ -582,7 +609,8 @@ public final class LumberProductionSmoke {
                 + (replantMature ? " matureLog=" + MATURE_LOG_ITEM
                 + " protectedOakLogs=" + protectedOakLogs
                 + " protectedStructureLogs=" + protectedStructureLogCount
-                + " growthAccelerator=test-side-vanilla-bonemeal" : "")
+                + " growthAccelerator=test-side-vanilla-bonemeal"
+                + " randomTickSpeed=" + level.getGameRules().getInt(GameRules.RULE_RANDOMTICKING) : "")
                 + (replantScenario ? " replantPlots=" + replantPlots.size()
                 + " replantTarget=" + shortPos(replantTarget)
                 + " initialReplantBlocks=" + initialReplantBlocks
@@ -2122,14 +2150,21 @@ public final class LumberProductionSmoke {
                             + worker.getMainHandItem().getDamageValue());
         }
         boolean idle = "\u9644\u8fd1\u6ca1\u6709\u53ef\u7528\u539f\u6728".equals(worker.activity());
-        boolean settled = matureHarvestEvents.size() >= 2
+        boolean settled = matureHarvestEvents.size() == MAX_REACHABLE_TRUNK_OFFSET + 1
                 && matureDepositEvents.size() == matureHarvestEvents.size()
                 && oakCarried == 0
                 && oakWarehouse == matureDepositEvents.size()
-                && idle;
+                && idle
+                && (!cycleExpectsReplant || cycleReplantPlacedSeen)
+                && (!cycleOccupiedControl || cycleOccupiedInjected);
         matureStableTicks = settled ? matureStableTicks + 1 : 0;
         if (matureStableTicks >= MATURE_POST_DEPOSIT_STABLE_TICKS) {
             verifyMatureTrunkFinal(level, worker, oakCounts);
+            if (replantCycle) {
+                finishCycleOutcome(level, worker, oakCounts);
+                rememberOakWarehouse(oakCounts);
+                return;
+            }
             finish("PASS LUMBER-REPLANT-TRUNK" + (restartedTrunk ? "-RESTART" : "")
                     + " tick=" + ticks + " sapling=minecraft:oak_sapling"
                     + " log=" + MATURE_LOG_ITEM + " plots=12 samePlot=" + shortPos(replantTarget)
@@ -2149,7 +2184,8 @@ public final class LumberProductionSmoke {
                     + " durabilityUsed=" + worker.getMainHandItem().getDamageValue()
                     + " saplings=" + (12 + matureExtraSaplings()) + "->"
                     + (11 - matureVanillaReplacedPlots.size() + matureExtraSaplings())
-                    + " extraSaplingWarehouse=" + matureExtraSaplings()
+                    + " extraSaplingWarehouse=" + replantWarehouseCount(level)
+                    + " rootReplanted=" + cycleReplantPlacedSeen
                     + " vanillaReplacedNurseryPlots=" + matureVanillaReplacementSummary()
                     + " rootStillAir="
                     + level.getBlockState(replantTarget).isAir()
@@ -2171,9 +2207,15 @@ public final class LumberProductionSmoke {
 
     private void observeMatureTrunkHarvests(ServerLevel level, CitizenEntity worker, int oakCarried) {
         int removed = 0;
-        while (removed < matureTrunkPositions.size()
-                && level.getBlockState(matureTrunkPositions.get(removed)).isAir()) {
-            removed++;
+        while (removed < matureTrunkPositions.size()) {
+            BlockState current = level.getBlockState(matureTrunkPositions.get(removed));
+            if (current.isAir()
+                    || (cycleReplantPlacedSeen && removed == 0 && current.is(Blocks.OAK_SAPLING))
+                    || (cycleOccupiedInjected && removed == 0 && current.is(Blocks.STONE))) {
+                removed++;
+                continue;
+            }
+            break;
         }
         check(removed >= matureHarvestEvents.size(),
                 "an already-harvested trunk log reappeared: harvested=" + matureHarvestEvents.size()
@@ -2193,8 +2235,18 @@ public final class LumberProductionSmoke {
             BlockPos trunkPos = matureTrunkPositions.get(i);
             BlockState current = level.getBlockState(trunkPos);
             if (i < removed) {
-                check(current.isAir(), "removed lower trunk log was replaced: " + shortPos(trunkPos)
-                        + " state=" + current);
+                if (cycleReplantPlacedSeen && i == 0) {
+                    check(current.is(Blocks.OAK_SAPLING),
+                            "replanted cycle root was not a real oak_sapling: " + shortPos(trunkPos)
+                                    + " state=" + current);
+                } else if (cycleOccupiedInjected && i == 0) {
+                    check(current.is(Blocks.STONE),
+                            "occupied cycle root lost the injected real stone: " + shortPos(trunkPos)
+                                    + " state=" + current);
+                } else {
+                    check(current.isAir(), "removed lower trunk log was replaced: " + shortPos(trunkPos)
+                            + " state=" + current);
+                }
             } else {
                 check(current.equals(matureTreeLogStates.get(trunkPos)),
                         "upper or non-next trunk log changed at " + shortPos(trunkPos) + ": expected="
@@ -2242,8 +2294,18 @@ public final class LumberProductionSmoke {
                     "recorded trunk position is not a vertical oak_log: " + shortPos(pos));
             BlockState current = level.getBlockState(pos);
             if (i < removed) {
-                check(current.isAir(), "harvested trunk position was not air: " + shortPos(pos)
-                        + " state=" + current);
+                if (cycleReplantPlacedSeen && i == 0) {
+                    check(current.is(Blocks.OAK_SAPLING),
+                            "replanted cycle root was not a real oak_sapling: " + shortPos(pos)
+                                    + " state=" + current);
+                } else if (cycleOccupiedInjected && i == 0) {
+                    check(current.is(Blocks.STONE),
+                            "occupied cycle root lost the injected real stone: " + shortPos(pos)
+                                    + " state=" + current);
+                } else {
+                    check(current.isAir(), "harvested trunk position was not air: " + shortPos(pos)
+                            + " state=" + current);
+                }
             } else {
                 check(current.equals(original), "remaining trunk state changed at " + shortPos(pos)
                         + ": expected=" + original + " actual=" + current);
@@ -2348,15 +2410,30 @@ public final class LumberProductionSmoke {
         check(townItemTotal(level, MATURE_LOG_ITEM) == harvested,
                 "town-wide oak_log item total does not equal harvested trunk logs: items="
                         + townItemTotal(level, MATURE_LOG_ITEM) + " harvested=" + harvested);
-        check(level.getBlockState(replantTarget).isAir(),
-                "the emptied root plot was wrongly replanted while its trunk remains: "
-                        + level.getBlockState(replantTarget));
+        check(harvested == MAX_REACHABLE_TRUNK_OFFSET + 1 && matureWarehouseSeen == harvested,
+                "reachable logs were not banked exactly once");
+        for (BlockPos upper : matureTrunkPositions.subList(harvested, matureTrunkPositions.size())) {
+            check(LumberCampReplant.isOwnedMatureOakLog(level, town, lumberCamp, upper)
+                            && !LumberCampReplant.isHarvestableOwnedMatureOakTrunk(level, town, lumberCamp, upper),
+                    "upper trunk lost protection at " + shortPos(upper));
+        }
+        BlockState root = level.getBlockState(replantTarget);
+        check(cycleExpectsReplant ? root.is(Blocks.OAK_SAPLING)
+                        : cycleOccupiedControl ? root.is(Blocks.STONE) : root.isAir(),
+                "unexpected root after harvest: " + root);
+        if (cycleExpectsReplant) {
+            check(cycleReplantHeldSeen && cycleReplantPlacedSeen
+                            && cycleReplantWithdrawGameTick > matureDepositEvents.getLast().gameTick()
+                            && cycleReplantPlacedGameTick > cycleReplantWithdrawGameTick
+                            && cycleReplantWithdrawWorkerPos.distSqr(cycleReplantPlaceWorkerPos) > 64.0D,
+                    "missing warehouse-to-plot trip after banking the last log");
+        }
         int blocks = replantBlockCount(level);
         int warehouseSaplings = replantWarehouseCount(level);
         int carriedSaplings = worker.countItem(REPLANT_ITEM);
         int saplingDrops = replantDropCount(level);
-        int expectedExtraSaplings = matureExtraSaplings();
-        int expectedPlotSaplings = 11 - matureVanillaReplacedPlots.size();
+        int expectedExtraSaplings = matureExtraSaplings() - (cycleExpectsReplant ? 1 : 0);
+        int expectedPlotSaplings = 11 - matureVanillaReplacedPlots.size() + (cycleExpectsReplant ? 1 : 0);
         check(blocks == expectedPlotSaplings
                         && warehouseSaplings == expectedExtraSaplings && carriedSaplings == 0
                         && saplingDrops == 0,
@@ -2447,6 +2524,61 @@ public final class LumberProductionSmoke {
 
     private int matureExtraSaplings() {
         return matureSurplusSapling ? 1 : 0;
+    }
+
+    private void finishCycleOutcome(ServerLevel level, CitizenEntity worker, Map<BlockPos, Integer> oakCounts) {
+        check(replantCycle, "cycle outcome requires the cycle scenario");
+        if (cycleExpectsReplant) {
+            check(cycleReplantWithdrawSeen && cycleReplantHeldSeen && cycleReplantPlacedSeen
+                            && level.getBlockState(replantTarget).is(Blocks.OAK_SAPLING),
+                    "cycle did not complete the real warehouse withdrawal and root replant: withdrawn="
+                            + cycleReplantWithdrawSeen + " held=" + cycleReplantHeldSeen + " placed="
+                            + cycleReplantPlacedSeen + " root=" + level.getBlockState(replantTarget));
+        } else if (cycleMissingControl) {
+            check(level.getBlockState(replantTarget).isAir() && !cycleReplantWithdrawSeen
+                            && !cycleReplantHeldSeen && !cycleReplantPlacedSeen,
+                    "missing-sapling cycle control replanted or withdrew a sapling: root="
+                            + level.getBlockState(replantTarget));
+        } else {
+            check(cycleOccupiedInjected && level.getBlockState(replantTarget).is(Blocks.STONE)
+                            && !cycleReplantPlacedSeen && !cycleReplantWithdrawSeen
+                            && !cycleReplantHeldSeen && worker.countItem(REPLANT_ITEM) == 0,
+                    "occupied cycle control did not preserve its occupant and stock: injected="
+                            + cycleOccupiedInjected + " placed=" + cycleReplantPlacedSeen + " root="
+                            + level.getBlockState(replantTarget) + " carried="
+                            + worker.countItem(REPLANT_ITEM));
+        }
+        int harvested = matureHarvestEvents.size();
+        int remaining = matureTreeLogStates.size() - harvested;
+        long oakWarehouse = oakCounts.values().stream().mapToLong(Integer::longValue).sum();
+        note("LUMBER-REPLANT-CYCLE accounting grown=" + matureTreeLogStates.size() + " trunkColumn="
+                + matureTrunkPositions.size() + " reachableHarvested=" + harvested + " remainingTree="
+                + remaining + " warehouse=" + oakWarehouse + " workerCarried="
+                + worker.countItem(MATURE_LOG_ITEM) + " drops=0"
+                + " saplingsBlocks=" + replantBlockCount(level) + " warehouseSaplings="
+                + replantWarehouseCount(level) + " root=" + level.getBlockState(replantTarget).getBlock()
+                + " harvests=" + matureHarvestSummary() + " deposits=" + matureDepositSummary()
+                + " axeDamage=" + worker.getMainHandItem().getDamageValue());
+        finish("PASS LUMBER-REPLANT-CYCLE" + (cycleMissingControl ? "-MISSING"
+                : cycleOccupiedControl ? "-OCCUPIED" : "")
+                + " tick=" + ticks + " sapling=minecraft:oak_sapling log=" + MATURE_LOG_ITEM
+                + " plots=12 samePlot=" + shortPos(replantTarget)
+                + " growth=test-side-vanilla-bonemeal calls=" + matureGrowthAttempts
+                + " treeLogs=" + matureTreeLogStates.size() + " trunk=" + matureTrunkLogs
+                + " leaves=" + matureTreeLeaves + " harvested=" + harvested + " remainingTreeLogs="
+                + remaining + " warehouseOakLogs=" + oakWarehouse + " workerCarried=0 drops=0"
+                + " harvests=" + matureHarvestSummary() + " deposits=" + matureDepositSummary()
+                + " axeDamage=" + worker.getMainHandItem().getDamageValue()
+                + " saplingsBlocks=" + replantBlockCount(level) + " warehouseSaplings="
+                + replantWarehouseCount(level) + " root=" + level.getBlockState(replantTarget).getBlock()
+                + " rootStillAir=" + level.getBlockState(replantTarget).isAir()
+                + " rootReplanted=" + level.getBlockState(replantTarget).is(Blocks.OAK_SAPLING)
+                + " replantWithdrawTick=" + cycleReplantWithdrawTick + " replantPlacedTick="
+                + cycleReplantPlacedTick + " replantWithdrawWorker="
+                + shortPos(cycleReplantWithdrawWorkerPos) + " replantPlaceWorker="
+                + shortPos(cycleReplantPlaceWorkerPos)
+                + " postDepositStableTicks=" + MATURE_POST_DEPOSIT_STABLE_TICKS
+                + " workerActivity=" + worker.activity());
     }
 
     private static boolean isVerticalOakLog(BlockState state) {
@@ -2543,6 +2675,10 @@ public final class LumberProductionSmoke {
             }
             return;
         }
+        if (matureChoppedSeen) {
+            observeRootRefill(level, worker, targetState, blocks, warehouse, carried, drops);
+            return;
+        }
         if (targetState.is(Blocks.OAK_LOG)) {
             check(!matureChoppedSeen, "grown oak root reappeared after harvest");
             check(matureTreeLogStates.containsKey(replantTarget),
@@ -2579,6 +2715,54 @@ public final class LumberProductionSmoke {
         } else {
             throw new AssertionError("mature-tree plot changed to unexpected post-growth block: " + targetState);
         }
+    }
+
+    private void observeRootRefill(ServerLevel level, CitizenEntity worker, BlockState root,
+                                   int blocks, int warehouse, int carried, int drops) {
+        int requiredLogs = MAX_REACHABLE_TRUNK_OFFSET + 1;
+        boolean banked = matureHarvestEvents.size() == requiredLogs
+                && oakWarehouseTotal(level) == requiredLogs && worker.countItem(MATURE_LOG_ITEM) == 0;
+        if (cycleOccupiedControl && !cycleOccupiedInjected && banked) {
+            check(root.isAir() && warehouse == 1 && carried == 0, "root or stock changed before occupation");
+            check(level.setBlock(replantTarget, Blocks.STONE.defaultBlockState(), 3),
+                    "could not occupy the emptied nursery root");
+            root = level.getBlockState(replantTarget);
+            cycleOccupiedInjected = true;
+            note("LUMBER-REPLANT-CYCLE occupied tick=" + ticks + " target=" + shortPos(replantTarget)
+                    + " state=" + root + " warehouseSaplings=" + warehouse);
+        }
+        if (cycleExpectsReplant && !cycleReplantWithdrawSeen && carried == 1) {
+            check(banked && matureDepositEvents.size() == requiredLogs && root.isAir()
+                            && warehouse == 0 && CitizenBlocks.inReach(worker, toolContainerPos),
+                    "sapling taken before banking, away from the source, or with an occupied root");
+            cycleReplantWithdrawSeen = true;
+            cycleReplantHeldSeen = true;
+            cycleReplantWithdrawTick = ticks;
+            cycleReplantWithdrawGameTick = level.getGameTime();
+            cycleReplantWithdrawWorkerPos = worker.blockPosition().immutable();
+            matureLastProgressTick = ticks;
+            note("LUMBER-REPLANT-CYCLE withdrawn tick=" + ticks + " worker=" + shortPos(worker.blockPosition())
+                    + " container=" + shortPos(toolContainerPos) + " warehouseSaplings=0 carried=1");
+        }
+        if (cycleExpectsReplant && !cycleReplantPlacedSeen && root.is(Blocks.OAK_SAPLING)) {
+            check(cycleReplantHeldSeen && banked && carried == 0 && CitizenBlocks.inReach(worker, replantTarget),
+                    "root refilled without a carried sapling or outside reach");
+            cycleReplantPlacedSeen = true;
+            cycleReplantPlacedTick = ticks;
+            cycleReplantPlacedGameTick = level.getGameTime();
+            cycleReplantPlaceWorkerPos = worker.blockPosition().immutable();
+            matureLastProgressTick = ticks;
+            note("LUMBER-REPLANT-CYCLE placed tick=" + ticks + " worker=" + shortPos(worker.blockPosition())
+                    + " target=" + shortPos(replantTarget) + " state=air->oak_sapling inReach=true");
+        }
+        check(cycleOccupiedInjected ? root.is(Blocks.STONE)
+                        : cycleReplantPlacedSeen ? root.is(Blocks.OAK_SAPLING) : root.isAir(),
+                "unexpected change to harvested root: " + root);
+        check(drops == 0 && carried == (cycleReplantWithdrawSeen && !cycleReplantPlacedSeen ? 1 : 0)
+                        && warehouse == matureExtraSaplings() - (cycleReplantWithdrawSeen ? 1 : 0)
+                        && blocks == 11 - matureVanillaReplacedPlots.size() + (cycleReplantPlacedSeen ? 1 : 0),
+                "sapling ledger drift: plots=" + blocks + " warehouse=" + warehouse
+                        + " carried=" + carried + " drops=" + drops);
     }
 
     private void accelerateMatureGrowth(ServerLevel level) {
@@ -4309,6 +4493,22 @@ public final class LumberProductionSmoke {
             }
         }
         return null;
+    }
+
+    private void verifyCycleReplantSeed(ServerLevel level, CitizenEntity worker) {
+        check(replantCycle, "cycle seed verification requires the cycle scenario");
+        int expectedWarehouse = cycleMissingControl ? 1 : 2;
+        check(initialReplantBlocks == 11 && initialReplantWarehouse == expectedWarehouse
+                        && initialReplantTotal == 11 + expectedWarehouse,
+                "cycle fixture inputs changed: blocks=" + initialReplantBlocks
+                        + " warehouse=" + initialReplantWarehouse + " total=" + initialReplantTotal);
+        check(replantWarehouseCount(level) == expectedWarehouse && worker.countItem(REPLANT_ITEM) == 0
+                        && replantBlockCount(level) == 11 && replantDropCount(level) == 0,
+                "cycle fixture sapling stock is not real/conserved: warehouse="
+                        + replantWarehouseCount(level) + " blocks=" + replantBlockCount(level)
+                        + " carried=" + worker.countItem(REPLANT_ITEM));
+        check(level.getBlockState(replantTarget).isAir(),
+                "cycle fixture target is not prepared: " + level.getBlockState(replantTarget));
     }
 
     private long townItemTotal(ServerLevel level, String itemId) {
