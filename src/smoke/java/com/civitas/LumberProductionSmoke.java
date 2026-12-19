@@ -55,6 +55,7 @@ import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.RotatedPillarBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
 import net.minecraft.world.phys.AABB;
@@ -87,6 +88,7 @@ public final class LumberProductionSmoke {
     private static final String REPLANT_ITEM = LumberCampReplant.OAK_SAPLING_ITEM;
     private static final String MATURE_LOG_ITEM = "minecraft:oak_log";
     private static final String REPLANT_CARRY_STOP = "sapling-carried";
+    private static final String TRUNK_CARRY_STOP = "trunk-carried";
     private static final int MATURE_IMMATURE_GUARD_TICKS = 80;
     private static final int MATURE_POST_DEPOSIT_STABLE_TICKS = 40;
     private static final int RECIPE_PLANKS = 3;
@@ -126,7 +128,9 @@ public final class LumberProductionSmoke {
     private final boolean replantMature = replantTrunk;
     private final boolean replantScenario = replantPositive || replantMissing || replantOccupied || replantMature;
     private final boolean replantCarryStop = replantPositive && REPLANT_CARRY_STOP.equals(stopMode);
+    private final boolean trunkCarryStop = replantTrunk && TRUNK_CARRY_STOP.equals(stopMode);
     private final boolean restartedReplant = resume != null && replantPositive;
+    private final boolean restartedTrunk = resume != null && replantTrunk;
     private final boolean toolScenario = "lumber-production".equals(scenario)
             || "lumber-tool".equals(scenario) || "lumber-tool-short".equals(scenario)
             || "lumber-tool-blocked".equals(scenario) || replantScenario;
@@ -134,7 +138,7 @@ public final class LumberProductionSmoke {
     private final boolean blockedWorkbench = "lumber-tool-blocked".equals(scenario);
     private final boolean toolFailure = shortMaterial || blockedWorkbench;
     private final boolean restartedTool = resume != null && "lumber-tool".equals(scenario);
-    private final boolean restartedLumber = restartedTool || restartedReplant;
+    private final boolean restartedLumber = restartedTool || restartedReplant || restartedTrunk;
     private final boolean surplusToolInputs = "lumber-tool".equals(scenario)
             && (restartedTool || "withdrawn".equals(stopMode));
     private final List<BlockPos> workbenches = new ArrayList<>();
@@ -202,6 +206,10 @@ public final class LumberProductionSmoke {
     private boolean workbenchConfirmed;
     private boolean resumeRestored;
     private boolean checkpointSaved;
+    private boolean trunkRestartVerified;
+    private boolean trunkRestartCarriedSeen;
+    private int trunkHarvestsAtResume = -1;
+    private int trunkDepositsAtResume = -1;
     private String lumberjackName = "";
     private String savedInventorySnapshot = "";
     private String savedTerrainDigest = "";
@@ -270,7 +278,10 @@ public final class LumberProductionSmoke {
         }
         try {
             ServerLevel level = server.overworld();
-            if (restartedReplant) {
+            if (restartedTrunk) {
+                restoreTrunkCheckpoint(level, server);
+                verifyTrunkRestartStart(level, server);
+            } else if (restartedReplant) {
                 restoreReplantCheckpoint(level, server);
                 verifyReplantRestartStart(level, server);
             } else {
@@ -280,7 +291,9 @@ public final class LumberProductionSmoke {
             server.tickRateManager().setTickRate(TICK_RATE);
             resumeRestored = true;
         } catch (Throwable failure) {
-            Civitas.LOGGER.error(restartedReplant
+            Civitas.LOGGER.error(restartedTrunk
+                    ? "Lumber trunk restart fixture failed before tick"
+                    : restartedReplant
                     ? "Lumber replant restart fixture failed before tick"
                     : "Lumber tool restart fixture failed before tick", failure);
             finish("FAIL " + failure);
@@ -299,7 +312,10 @@ public final class LumberProductionSmoke {
             ticks++;
             if (restartedLumber) {
                 if (!resumeRestored) {
-                    if (restartedReplant) {
+                    if (restartedTrunk) {
+                        restoreTrunkCheckpoint(level, server);
+                        verifyTrunkRestartStart(level, server);
+                    } else if (restartedReplant) {
                         restoreReplantCheckpoint(level, server);
                         verifyReplantRestartStart(level, server);
                     } else {
@@ -308,7 +324,9 @@ public final class LumberProductionSmoke {
                     }
                     server.tickRateManager().setTickRate(TICK_RATE);
                     resumeRestored = true;
-                    note(restartedReplant
+                    note(restartedTrunk
+                            ? "LUMBER-REPLANT-TRUNK restart restored after first runtime tick"
+                            : restartedReplant
                             ? "LUMBER-REPLANT restart restored after first runtime tick"
                             : "LUMBER-TOOL restart restored after first runtime tick");
                 }
@@ -330,12 +348,15 @@ public final class LumberProductionSmoke {
     }
 
     private void setup(ServerLevel level, MinecraftServer server, ServerPlayer player) {
-        check(stopMode.isBlank() || "lumber-tool".equals(scenario) || replantCarryStop,
-                "lumberStop only supports lumber-tool or lumber-replant sapling-carried: " + stopMode);
+        check(stopMode.isBlank() || "lumber-tool".equals(scenario) || replantCarryStop || trunkCarryStop,
+                "lumberStop only supports lumber-tool, lumber-replant sapling-carried or mature trunk-carried: "
+                        + stopMode);
         check(!"withdrawn".equals(stopMode) || "lumber-tool".equals(scenario),
                 "lumberStop=withdrawn requires scenario=lumber-tool");
         check(!REPLANT_CARRY_STOP.equals(stopMode) || replantPositive,
                 "lumberStop=sapling-carried requires scenario=lumber-replant");
+        check(!TRUNK_CARRY_STOP.equals(stopMode) || replantTrunk,
+                "lumberStop=trunk-carried requires scenario=lumber-replant-trunk or lumber-replant-mature");
         int surface = TownStructures.terrainTop(level, player.blockPosition().getX(), player.blockPosition().getZ());
         player.teleportTo(player.getX(), surface + 1.0D, player.getZ());
         check(TownManager.foundTown(player, player.blockPosition(), "LumberSmoke", "medieval_oak"),
@@ -972,6 +993,16 @@ public final class LumberProductionSmoke {
         check(oakDrops == 0, "mature trunk fixture observed dropped oak_log: " + oakDrops);
         if (matureGrowthSeen) {
             observeMatureTrunkHarvests(level, worker, oakCarried);
+            if (trunkCarryStop && !restartedTrunk && !checkpointSaved
+                    && matureHarvestEvents.size() == 2
+                    && matureDepositEvents.size() == 1
+                    && matureWarehouseSeen == 1
+                    && oakCarried == 1 && oakWarehouse == 1 && oakDrops == 0
+                    && worker.getMainHandItem().is(Items.WOODEN_AXE)
+                    && worker.getMainHandItem().getDamageValue() == 2) {
+                saveTrunkCarriedCheckpoint(level, worker);
+                return;
+            }
             check(oakWarehouse >= matureWarehouseSeen,
                     "warehouse oak_log count decreased during trunk harvest: was=" + matureWarehouseSeen
                             + " now=" + oakWarehouse);
@@ -1061,7 +1092,8 @@ public final class LumberProductionSmoke {
         matureStableTicks = settled ? matureStableTicks + 1 : 0;
         if (matureStableTicks >= MATURE_POST_DEPOSIT_STABLE_TICKS) {
             verifyMatureTrunkFinal(level, worker, oakCounts);
-            finish("PASS LUMBER-REPLANT-TRUNK tick=" + ticks + " sapling=minecraft:oak_sapling"
+            finish("PASS LUMBER-REPLANT-TRUNK" + (restartedTrunk ? "-RESTART" : "")
+                    + " tick=" + ticks + " sapling=minecraft:oak_sapling"
                     + " log=" + MATURE_LOG_ITEM + " plots=12 samePlot=" + shortPos(replantTarget)
                     + " stateTimeline=air->oak_sapling(tick" + maturePlacedTick + ")->oak_log(tick"
                     + matureGrowthTick + ")->air(tick" + matureChoppedTick + ")"
@@ -1084,7 +1116,17 @@ public final class LumberProductionSmoke {
                     + " rootStillAir="
                     + level.getBlockState(replantTarget).isAir()
                     + " postDepositStableTicks=" + MATURE_POST_DEPOSIT_STABLE_TICKS
-                    + " workerActivity=" + worker.activity());
+                    + " workerActivity=" + worker.activity()
+                    + (restartedTrunk
+                    ? " restarted=true resumeGameTick=" + resumeGameTick
+                    + " sameWorker=" + lumberjackId
+                    + " carriedAcrossRestart=oak_log*1 priorHarvests=" + trunkHarvestsAtResume
+                    + " priorDeposits=" + trunkDepositsAtResume
+                    + " harvestedAfterRestart=" + (matureHarvestEvents.size() - trunkHarvestsAtResume)
+                    + " depositedAfterRestart=" + (matureDepositEvents.size() - trunkDepositsAtResume)
+                    + " preRestartAxeDamage=2 axeDamageAfterRestart="
+                    + worker.getMainHandItem().getDamageValue()
+                    : ""));
         }
         rememberOakWarehouse(oakCounts);
     }
@@ -1215,6 +1257,22 @@ public final class LumberProductionSmoke {
         check(matureDepositEvents.size() == harvested,
                 "not every harvested trunk log reached the real warehouse: harvested=" + harvested
                         + " deposits=" + matureDepositEvents.size());
+        if (restartedTrunk) {
+            check(trunkRestartVerified && trunkRestartCarriedSeen,
+                    "mature trunk restart was not verified with the inherited carried oak_log: verified="
+                            + trunkRestartVerified + " carried=" + trunkRestartCarriedSeen);
+            check(trunkHarvestsAtResume == 2 && trunkDepositsAtResume == 1,
+                    "mature trunk restart checkpoint accounting changed: harvests=" + trunkHarvestsAtResume
+                            + " deposits=" + trunkDepositsAtResume);
+            check(harvested > trunkHarvestsAtResume && matureDepositEvents.size() > trunkDepositsAtResume,
+                    "restart did not continue harvesting and depositing the same owned trunk: harvested="
+                            + harvested + " resumedHarvests=" + trunkHarvestsAtResume + " deposits="
+                            + matureDepositEvents.size() + " resumedDeposits=" + trunkDepositsAtResume);
+            check(matureDepositEvents.get(trunkDepositsAtResume).gameTick() > resumeGameTick,
+                    "carried oak_log was not deposited after the restart: depositGameTick="
+                            + matureDepositEvents.get(trunkDepositsAtResume).gameTick()
+                            + " resumeGameTick=" + resumeGameTick);
+        }
         check(harvested < matureTrunkPositions.size(),
                 "fixture/runtime consumed the final trunk anchor: harvested=" + harvested + " trunk="
                         + matureTrunkPositions.size());
@@ -2114,6 +2172,605 @@ public final class LumberProductionSmoke {
                 + " savedWithdrawalGameTick=" + withdrawalGameTick);
     }
 
+    private void saveTrunkCarriedCheckpoint(ServerLevel level, CitizenEntity worker) {
+        check(trunkCarryStop && !restartedTrunk, "trunk carry checkpoint mode mismatch");
+        check(replantTrunk, "trunk carry checkpoint requires a mature owned trunk scenario");
+        check(matureGrowthSeen && matureWithdrawSeen && matureHeldSeen && maturePlacedSeen
+                        && matureGuardComplete && matureChoppedSeen && matureCarryingSeen,
+                "trunk checkpoint reached before the real plant/grow/chop chain completed: grown="
+                        + matureGrowthSeen + " withdraw=" + matureWithdrawSeen + " held=" + matureHeldSeen
+                        + " placed=" + maturePlacedSeen + " guard=" + matureGuardComplete + " root="
+                        + matureChoppedSeen + " carried=" + matureCarryingSeen);
+        check(matureHarvestEvents.size() == 2 && matureDepositEvents.size() == 1
+                        && matureWarehouseSeen == 1 && matureDepositEvents.getFirst().total() == 1,
+                "trunk checkpoint expected two real trunk harvests and one prior deposit: harvests="
+                        + matureHarvestEvents.size() + " deposits=" + matureDepositEvents.size()
+                        + " warehouseSeen=" + matureWarehouseSeen);
+        check(matureHarvestEvents.get(0).pos().equals(matureTrunkPositions.get(0))
+                        && matureHarvestEvents.get(1).pos().equals(matureTrunkPositions.get(1))
+                        && matureHarvestEvents.get(0).axeDamage() == 1
+                        && matureHarvestEvents.get(1).axeDamage() == 2
+                        && matureHarvestEvents.get(1).gameTick() > matureDepositEvents.getFirst().gameTick(),
+                "trunk checkpoint harvest/deposit order or axe accounting mismatch");
+        long oakWarehouse = oakWarehouseTotal(level);
+        int oakCarried = worker.countItem(MATURE_LOG_ITEM);
+        int oakDrops = itemDropCount(level, Items.OAK_LOG);
+        check(oakWarehouse == 1 && oakCarried == 1 && oakDrops == 0,
+                "trunk checkpoint must carry one oak_log while one is already in the real warehouse: carried="
+                        + oakCarried + " warehouse=" + oakWarehouse + " drops=" + oakDrops);
+        int remaining = verifyMatureTrunkLogs(level, 2);
+        check(remaining == matureTreeLogStates.size() - 2,
+                "trunk checkpoint remaining tree log mismatch: remaining=" + remaining + " grown="
+                        + matureTreeLogStates.size());
+        check(remaining + oakWarehouse + oakCarried + oakDrops == matureTreeLogStates.size(),
+                "trunk checkpoint log conservation failed: remaining=" + remaining + " warehouse="
+                        + oakWarehouse + " carried=" + oakCarried + " drops=" + oakDrops + " grown="
+                        + matureTreeLogStates.size());
+        check(level.getBlockState(replantTarget).isAir(),
+                "trunk checkpoint emptied root plot was wrongly replanted: " + level.getBlockState(replantTarget));
+        int blocks = replantBlockCount(level);
+        int warehouseSaplings = replantWarehouseCount(level);
+        int carriedSaplings = worker.countItem(REPLANT_ITEM);
+        int saplingDrops = replantDropCount(level);
+        int expectedExtraSaplings = matureExtraSaplings();
+        int expectedPlotSaplings = 11 - matureVanillaReplacedPlots.size();
+        check(blocks == expectedPlotSaplings && warehouseSaplings == expectedExtraSaplings
+                        && carriedSaplings == 0 && saplingDrops == 0
+                        && blocks + warehouseSaplings + carriedSaplings + saplingDrops
+                        == expectedPlotSaplings + expectedExtraSaplings,
+                "trunk checkpoint sapling conservation failed: blocks=" + blocks + " warehouse="
+                        + warehouseSaplings + " carried=" + carriedSaplings + " drops=" + saplingDrops
+                        + " expectedBlocks=" + expectedPlotSaplings + " expectedExtra="
+                        + expectedExtraSaplings);
+        int extraAtSource = 0;
+        for (Container container : TownStorage.warehouseContainers(level, town)) {
+            if (container instanceof BlockEntity blockEntity
+                    && blockEntity.getBlockPos().equals(toolContainerPos)) {
+                extraAtSource = TownStorage.count(List.of(container), REPLANT_ITEM);
+            }
+        }
+        check(extraAtSource == expectedExtraSaplings,
+                "trunk checkpoint surplus sapling control moved from the real source container: expected="
+                        + expectedExtraSaplings + " actual=" + extraAtSource);
+        check(townItemTotal(level, TOOL_PLANKS) == expectedResidualPlanks()
+                        && townItemTotal(level, TOOL_STICK) == expectedResidualSticks()
+                        && TownStorage.count(TownStorage.warehouseContainers(level, town), TOOL_PLANKS)
+                        == expectedResidualPlanks()
+                        && TownStorage.count(TownStorage.warehouseContainers(level, town), TOOL_STICK)
+                        == expectedResidualSticks()
+                        && worker.countItem(TOOL_PLANKS) == 0 && worker.countItem(TOOL_STICK) == 0,
+                "trunk checkpoint tool ingredients changed: planks=" + townItemTotal(level, TOOL_PLANKS)
+                        + " sticks=" + townItemTotal(level, TOOL_STICK));
+        check(toolCraftedSeen && ingredientsHeldExact && workbenchConfirmed,
+                "trunk checkpoint lost real crafting chain proof: crafted=" + toolCraftedSeen
+                        + " ingredients=" + ingredientsHeldExact + " workbench=" + workbenchConfirmed);
+        check(woodenAxeTotal(level) == 1 && maxWoodenAxesSeen <= 1,
+                "trunk checkpoint wooden axe count mismatch: total=" + woodenAxeTotal(level)
+                        + " maxSeen=" + maxWoodenAxesSeen);
+        ItemStack axe = worker.getMainHandItem();
+        check(axe.is(Items.WOODEN_AXE) && axe.isDamageableItem() && axe.getDamageValue() == 2,
+                "trunk checkpoint must hold the single crafted wooden axe with damage 2: main=" + axe
+                        + " damage=" + axe.getDamageValue());
+        check(dropCount(level) == 0 && ingredientDropCount(level) == 0,
+                "trunk checkpoint leaked real log or tool drops: logs=" + dropCount(level)
+                        + " ingredients=" + ingredientDropCount(level));
+        verifyProtectedStructureLogs(level, "trunk checkpoint");
+        check(workerMoved, "trunk checkpoint worker never moved from spawn");
+        savedInventorySnapshot = inventorySnapshot(worker);
+        savedTerrainDigest = trunkStateDigest(level, new ArrayList<>(matureTreeLogStates.keySet()));
+        checkpointWorkerPos = worker.blockPosition().immutable();
+        checkpointWorkerX = worker.getX();
+        checkpointWorkerY = worker.getY();
+        checkpointWorkerZ = worker.getZ();
+        lumberjackName = worker.citizenName();
+        checkpointSaved = true;
+        saveTrunkMarker(level, worker);
+        note("LUMBER-REPLANT-TRUNK checkpoint saved worker=" + lumberjackName + "/" + lumberjackId
+                + " job=" + worker.jobId() + " inventory=" + savedInventorySnapshot
+                + " carried=oak_log*1 warehouseOakLogs=" + oakWarehouse + " priorHarvests="
+                + matureHarvestEvents.size() + " priorDeposits=" + matureDepositEvents.size()
+                + " harvests=" + matureHarvestSummary() + " deposits=" + matureDepositSummary()
+                + " axeDamage=2 axes=1 remainingTreeLogs=" + remaining + " grownTreeLogs="
+                + matureTreeLogStates.size() + " trunk=" + matureTrunkLogs + " treeLogs="
+                + matureTreeLogStates.size() + " leaves=" + matureTreeLeaves
+                + " rootAir=true saplings=blocks*" + blocks + "+warehouse*" + warehouseSaplings
+                + "+extraSource*" + extraAtSource + " drops=0 protectedOakLogs=" + protectedOakLogs
+                + " protectedStructureLogs=" + protectedStructureLogCount
+                + " terrainDigest=" + savedTerrainDigest.substring(0, 12)
+                + " workerPos=" + shortPos(checkpointWorkerPos) + " workerExact=(" + checkpointWorkerX
+                + "," + checkpointWorkerY + "," + checkpointWorkerZ + ") gameTick=" + level.getGameTime());
+        freezeAndFinish(level.getServer(), "PASS LUMBER-REPLANT-TRUNK-STOP tick=" + ticks
+                + " worker=" + lumberjackId + " carried=oak_log*1 warehouseOakLogs=1"
+                + " priorHarvests=2 priorDeposits=1 remainingTreeLogs=" + remaining
+                + " trunk=" + matureTrunkLogs + " treeLogs=" + matureTreeLogStates.size()
+                + " rootAir=true saplings=blocks*" + blocks + "+warehouse*" + warehouseSaplings
+                + "+extraSource*" + extraAtSource + " axeDamage=2 axes=1 drops=0 gameTick="
+                + level.getGameTime() + " restart fixture ready " + run);
+    }
+
+    private void saveTrunkMarker(ServerLevel level, CitizenEntity worker) {
+        Properties marker = new Properties();
+        marker.setProperty("mode", "lumber-replant-trunk-carried");
+        marker.setProperty("worldId", run);
+        marker.setProperty("town", town.id.toString());
+        marker.setProperty("warehouse", warehouse.id.toString());
+        marker.setProperty("lumberCamp", lumberCamp.id.toString());
+        marker.setProperty("lumberjack", lumberjackId);
+        marker.setProperty("lumberjackName", lumberjackName);
+        marker.setProperty("workerStart", Long.toString(workerStart.asLong()));
+        marker.setProperty("checkpointWorkerPos", Long.toString(checkpointWorkerPos.asLong()));
+        marker.setProperty("checkpointX", Double.toString(checkpointWorkerX));
+        marker.setProperty("checkpointY", Double.toString(checkpointWorkerY));
+        marker.setProperty("checkpointZ", Double.toString(checkpointWorkerZ));
+        marker.setProperty("toolContainer", Long.toString(toolContainerPos.asLong()));
+        marker.setProperty("initialPlanks", Integer.toString(initialToolPlanks));
+        marker.setProperty("initialSticks", Integer.toString(initialToolSticks));
+        marker.setProperty("initialReplantBlocks", Integer.toString(initialReplantBlocks));
+        marker.setProperty("initialReplantWarehouse", Integer.toString(initialReplantWarehouse));
+        marker.setProperty("initialReplantTotal", Integer.toString(initialReplantTotal));
+        marker.setProperty("replantTarget", Long.toString(replantTarget.asLong()));
+        marker.setProperty("inventory", savedInventorySnapshot);
+        marker.setProperty("terrainDigest", savedTerrainDigest);
+        marker.setProperty("protected.count", Integer.toString(protectedStructureLogs.size()));
+        marker.setProperty("plot.count", Integer.toString(replantPlots.size()));
+        for (int i = 0; i < replantPlots.size(); i++) {
+            BlockPos plot = replantPlots.get(i);
+            marker.setProperty("plot." + i + ".pos", Long.toString(plot.asLong()));
+            marker.setProperty("plot." + i + ".state",
+                    blockStateFingerprint(level.getBlockState(plot)));
+        }
+        marker.setProperty("workbench.count", Integer.toString(workbenches.size()));
+        for (int i = 0; i < workbenches.size(); i++) {
+            marker.setProperty("workbench." + i, Long.toString(workbenches.get(i).asLong()));
+        }
+        marker.setProperty("trunk.count", Integer.toString(matureTrunkPositions.size()));
+        for (int i = 0; i < matureTrunkPositions.size(); i++) {
+            marker.setProperty("trunk." + i, Long.toString(matureTrunkPositions.get(i).asLong()));
+        }
+        marker.setProperty("treeLog.count", Integer.toString(matureTreeLogStates.size()));
+        int treeIndex = 0;
+        for (Map.Entry<BlockPos, BlockState> entry : matureTreeLogStates.entrySet()) {
+            marker.setProperty("treeLog." + treeIndex + ".pos", Long.toString(entry.getKey().asLong()));
+            marker.setProperty("treeLog." + treeIndex + ".original",
+                    blockStateFingerprint(entry.getValue()));
+            marker.setProperty("treeLog." + treeIndex + ".current",
+                    blockStateFingerprint(level.getBlockState(entry.getKey())));
+            treeIndex++;
+        }
+        marker.setProperty("vanilla.count", Integer.toString(matureVanillaReplacedPlots.size()));
+        int vanillaIndex = 0;
+        for (Map.Entry<BlockPos, BlockState> entry : matureVanillaReplacedPlots.entrySet()) {
+            marker.setProperty("vanilla." + vanillaIndex + ".pos", Long.toString(entry.getKey().asLong()));
+            marker.setProperty("vanilla." + vanillaIndex + ".state",
+                    blockStateFingerprint(entry.getValue()));
+            vanillaIndex++;
+        }
+        marker.setProperty("harvest.count", Integer.toString(matureHarvestEvents.size()));
+        for (int i = 0; i < matureHarvestEvents.size(); i++) {
+            MatureHarvest harvest = matureHarvestEvents.get(i);
+            marker.setProperty("harvest." + i + ".pos", Long.toString(harvest.pos().asLong()));
+            marker.setProperty("harvest." + i + ".tick", Integer.toString(harvest.tick()));
+            marker.setProperty("harvest." + i + ".gameTick", Long.toString(harvest.gameTick()));
+            marker.setProperty("harvest." + i + ".workerPos", Long.toString(harvest.workerPos().asLong()));
+            marker.setProperty("harvest." + i + ".distanceSq", Double.toString(harvest.distanceSq()));
+            marker.setProperty("harvest." + i + ".axeDamage", Integer.toString(harvest.axeDamage()));
+        }
+        marker.setProperty("deposit.count", Integer.toString(matureDepositEvents.size()));
+        for (int i = 0; i < matureDepositEvents.size(); i++) {
+            MatureDeposit deposit = matureDepositEvents.get(i);
+            marker.setProperty("deposit." + i + ".total", Integer.toString(deposit.total()));
+            marker.setProperty("deposit." + i + ".tick", Integer.toString(deposit.tick()));
+            marker.setProperty("deposit." + i + ".gameTick", Long.toString(deposit.gameTick()));
+            marker.setProperty("deposit." + i + ".container", Long.toString(deposit.container().asLong()));
+            marker.setProperty("deposit." + i + ".inReach", Boolean.toString(deposit.workerInReach()));
+        }
+        marker.setProperty("matureWithdrawTick", Integer.toString(matureWithdrawTick));
+        marker.setProperty("maturePlacedTick", Integer.toString(maturePlacedTick));
+        marker.setProperty("matureGrowthTick", Integer.toString(matureGrowthTick));
+        marker.setProperty("matureChoppedTick", Integer.toString(matureChoppedTick));
+        marker.setProperty("matureDepositTick", Integer.toString(matureDepositTick));
+        marker.setProperty("matureWithdrawGameTick", Long.toString(matureWithdrawGameTick));
+        marker.setProperty("maturePlacedGameTick", Long.toString(maturePlacedGameTick));
+        marker.setProperty("matureGrowthGameTick", Long.toString(matureGrowthGameTick));
+        marker.setProperty("matureChoppedGameTick", Long.toString(matureChoppedGameTick));
+        marker.setProperty("matureGrowthAttempts", Integer.toString(matureGrowthAttempts));
+        marker.setProperty("matureTrunkLogs", Integer.toString(matureTrunkLogs));
+        marker.setProperty("matureTreeLeaves", Integer.toString(matureTreeLeaves));
+        marker.setProperty("matureMinTargetDistanceSq", Double.toString(matureMinTargetDistanceSq));
+        marker.setProperty("matureWithdrawWorkerPos", Long.toString(matureWithdrawWorkerPos.asLong()));
+        marker.setProperty("maturePlaceWorkerPos", Long.toString(maturePlaceWorkerPos.asLong()));
+        marker.setProperty("matureChopWorkerPos", Long.toString(matureChopWorkerPos.asLong()));
+        marker.setProperty("firstToolCraftTick", Integer.toString(firstToolCraftTick));
+        marker.setProperty("craftGameTick", Long.toString(craftGameTick));
+        marker.setProperty("withdrawalGameTick", Long.toString(withdrawalGameTick));
+        try (Writer writer = Files.newBufferedWriter(Path.of("lumber-trunk-" + run + ".txt"),
+                StandardCharsets.UTF_8)) {
+            marker.store(writer, "round 52 lumberjack carried oak trunk checkpoint");
+        } catch (Exception failure) {
+            throw new AssertionError("could not write lumber trunk marker", failure);
+        }
+        TownSavedData.get(level.getServer()).setDirty();
+    }
+
+    private Properties loadTrunkMarker() {
+        Properties marker = new Properties();
+        Path path = Path.of("lumber-trunk-" + resume + ".txt");
+        check(Files.isRegularFile(path), "lumber trunk marker missing: " + path);
+        try (Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
+            marker.load(reader);
+        } catch (Exception failure) {
+            throw new AssertionError("could not read lumber trunk marker", failure);
+        }
+        return marker;
+    }
+
+    private void restoreTrunkCheckpoint(ServerLevel level, MinecraftServer server) {
+        Properties marker = loadTrunkMarker();
+        check("lumber-replant-trunk-carried".equals(marker.getProperty("mode")),
+                "lumber trunk marker mode mismatch: " + marker.getProperty("mode"));
+        check(resume.equals(marker.getProperty("worldId")),
+                "lumber trunk marker world mismatch: " + marker.getProperty("worldId") + " vs " + resume);
+        town = TownSavedData.get(server).byId(UUID.fromString(marker.getProperty("town")));
+        check(town != null, "town missing after lumber trunk restart");
+        warehouse = town.buildings.get(UUID.fromString(marker.getProperty("warehouse")));
+        lumberCamp = town.buildings.get(UUID.fromString(marker.getProperty("lumberCamp")));
+        check(warehouse != null && warehouse.status == BuildingStatus.COMPLETE && warehouse.isOperational(),
+                "warehouse missing or not operational after lumber trunk restart");
+        check(lumberCamp != null && lumberCamp.isOperational() && town.lumberCamp() != null
+                        && town.lumberCamp().id.equals(lumberCamp.id),
+                "lumber camp missing or not operational after lumber trunk restart");
+        replantPlots.clear();
+        replantPlots.addAll(LumberCampReplant.plots(town, lumberCamp).stream()
+                .map(LumberCampReplant.Plot::pos).toList());
+        int savedPlots = Integer.parseInt(marker.getProperty("plot.count", "-1"));
+        check(savedPlots == 12 && replantPlots.size() == 12,
+                "lumber trunk plot count changed across restart: saved=" + savedPlots
+                        + " now=" + replantPlots.size());
+        for (int i = 0; i < savedPlots; i++) {
+            BlockPos saved = BlockPos.of(Long.parseLong(marker.getProperty("plot." + i + ".pos"))).immutable();
+            check(saved.equals(replantPlots.get(i)),
+                    "lumber trunk plot position changed at " + i + ": saved=" + shortPos(saved)
+                            + " now=" + shortPos(replantPlots.get(i)));
+            String expectedState = marker.getProperty("plot." + i + ".state");
+            String actualState = blockStateFingerprint(level.getBlockState(saved));
+            check(expectedState != null && expectedState.equals(actualState),
+                    "lumber trunk plot state changed across restart at " + shortPos(saved) + ": saved="
+                            + expectedState + " now=" + actualState);
+        }
+        replantTarget = BlockPos.of(Long.parseLong(marker.getProperty("replantTarget"))).immutable();
+        check(replantTarget.equals(replantPlots.getFirst()),
+                "lumber trunk target is not the first owned camp plot: " + shortPos(replantTarget));
+        lumberjackId = marker.getProperty("lumberjack", "");
+        lumberjackName = marker.getProperty("lumberjackName", "");
+        check(!lumberjackId.isBlank() && !lumberjackName.isBlank(),
+                "lumber trunk marker lost worker identity");
+        workerStart = BlockPos.of(Long.parseLong(marker.getProperty("workerStart"))).immutable();
+        checkpointWorkerPos = BlockPos.of(Long.parseLong(marker.getProperty("checkpointWorkerPos"))).immutable();
+        checkpointWorkerX = Double.parseDouble(marker.getProperty("checkpointX"));
+        checkpointWorkerY = Double.parseDouble(marker.getProperty("checkpointY"));
+        checkpointWorkerZ = Double.parseDouble(marker.getProperty("checkpointZ"));
+        check(Double.isFinite(checkpointWorkerX) && Double.isFinite(checkpointWorkerY)
+                        && Double.isFinite(checkpointWorkerZ),
+                "lumber trunk marker lost exact worker position");
+        toolContainerPos = BlockPos.of(Long.parseLong(marker.getProperty("toolContainer"))).immutable();
+        initialToolPlanks = Integer.parseInt(marker.getProperty("initialPlanks"));
+        initialToolSticks = Integer.parseInt(marker.getProperty("initialSticks"));
+        check(initialToolPlanks == RECIPE_PLANKS && initialToolSticks == RECIPE_STICKS,
+                "lumber trunk marker lost ordinary tool input counts: " + initialToolPlanks + "/"
+                        + initialToolSticks);
+        initialReplantBlocks = Integer.parseInt(marker.getProperty("initialReplantBlocks"));
+        initialReplantWarehouse = Integer.parseInt(marker.getProperty("initialReplantWarehouse"));
+        initialReplantTotal = Integer.parseInt(marker.getProperty("initialReplantTotal"));
+        int expectedSpareSaplings = matureExtraSaplings();
+        check(initialReplantBlocks == 11 && initialReplantWarehouse == 1 + expectedSpareSaplings
+                        && initialReplantTotal == 11 + initialReplantWarehouse,
+                "lumber trunk marker lost surplus-sapling input: blocks=" + initialReplantBlocks
+                        + " warehouse=" + initialReplantWarehouse + " total=" + initialReplantTotal);
+        savedInventorySnapshot = marker.getProperty("inventory", "");
+        savedTerrainDigest = marker.getProperty("terrainDigest", "");
+        check(!savedInventorySnapshot.isBlank() && !savedTerrainDigest.isBlank(),
+                "lumber trunk marker lost inventory or world fingerprint");
+        matureWithdrawTick = Integer.parseInt(marker.getProperty("matureWithdrawTick"));
+        maturePlacedTick = Integer.parseInt(marker.getProperty("maturePlacedTick"));
+        matureGrowthTick = Integer.parseInt(marker.getProperty("matureGrowthTick"));
+        matureChoppedTick = Integer.parseInt(marker.getProperty("matureChoppedTick"));
+        matureDepositTick = Integer.parseInt(marker.getProperty("matureDepositTick"));
+        matureWithdrawGameTick = Long.parseLong(marker.getProperty("matureWithdrawGameTick"));
+        maturePlacedGameTick = Long.parseLong(marker.getProperty("maturePlacedGameTick"));
+        matureGrowthGameTick = Long.parseLong(marker.getProperty("matureGrowthGameTick"));
+        matureChoppedGameTick = Long.parseLong(marker.getProperty("matureChoppedGameTick"));
+        check(maturePlacedGameTick > matureWithdrawGameTick && matureGrowthGameTick > maturePlacedGameTick
+                        && matureChoppedGameTick > matureGrowthGameTick,
+                "lumber trunk marker growth timeline is out of order");
+        matureGrowthAttempts = Integer.parseInt(marker.getProperty("matureGrowthAttempts"));
+        matureTrunkLogs = Integer.parseInt(marker.getProperty("matureTrunkLogs"));
+        matureTreeLeaves = Integer.parseInt(marker.getProperty("matureTreeLeaves"));
+        matureMinTargetDistanceSq = Double.parseDouble(marker.getProperty("matureMinTargetDistanceSq"));
+        matureWithdrawWorkerPos = BlockPos.of(Long.parseLong(marker.getProperty("matureWithdrawWorkerPos"))).immutable();
+        maturePlaceWorkerPos = BlockPos.of(Long.parseLong(marker.getProperty("maturePlaceWorkerPos"))).immutable();
+        matureChopWorkerPos = BlockPos.of(Long.parseLong(marker.getProperty("matureChopWorkerPos"))).immutable();
+        firstToolCraftTick = Integer.parseInt(marker.getProperty("firstToolCraftTick"));
+        craftGameTick = Long.parseLong(marker.getProperty("craftGameTick"));
+        withdrawalGameTick = Long.parseLong(marker.getProperty("withdrawalGameTick"));
+        workbenches.clear();
+        workbenches.addAll(craftingTablesInBuilding(level, warehouse));
+        workbenches.addAll(craftingTablesInBuilding(level, lumberCamp));
+        int savedTables = Integer.parseInt(marker.getProperty("workbench.count", "-1"));
+        check(savedTables == workbenches.size() && savedTables > 0,
+                "workbench count changed across lumber trunk restart: saved=" + savedTables
+                        + " now=" + workbenches.size());
+        for (int i = 0; i < savedTables; i++) {
+            BlockPos saved = BlockPos.of(Long.parseLong(marker.getProperty("workbench." + i))).immutable();
+            check(saved.equals(workbenches.get(i)),
+                    "workbench position changed across lumber trunk restart at " + i + ": saved="
+                            + shortPos(saved) + " now=" + shortPos(workbenches.get(i)));
+        }
+        captureProtectedStructureLogs(level);
+        int savedProtected = Integer.parseInt(marker.getProperty("protected.count", "-1"));
+        check(savedProtected == protectedStructureLogCount,
+                "protected structure log count changed across lumber trunk restart: saved=" + savedProtected
+                        + " now=" + protectedStructureLogCount);
+        List<BlockPos> treeLogPositions = new ArrayList<>();
+        int savedTreeLogs = Integer.parseInt(marker.getProperty("treeLog.count", "-1"));
+        check(savedTreeLogs > 0, "lumber trunk marker lost recorded tree logs");
+        for (int i = 0; i < savedTreeLogs; i++) {
+            BlockPos pos = BlockPos.of(Long.parseLong(marker.getProperty("treeLog." + i + ".pos"))).immutable();
+            check(!treeLogPositions.contains(pos), "lumber trunk marker repeated tree log " + shortPos(pos));
+            treeLogPositions.add(pos);
+        }
+        matureTrunkPositions.clear();
+        int savedTrunk = Integer.parseInt(marker.getProperty("trunk.count", "-1"));
+        check(savedTrunk >= 4 && savedTrunk <= savedTreeLogs,
+                "lumber trunk marker lost mature trunk positions: trunk=" + savedTrunk
+                        + " treeLogs=" + savedTreeLogs);
+        for (int i = 0; i < savedTrunk; i++) {
+            BlockPos pos = BlockPos.of(Long.parseLong(marker.getProperty("trunk." + i))).immutable();
+            check(pos.equals(replantTarget.above(i)),
+                    "lumber trunk column position changed at " + i + ": saved=" + shortPos(pos)
+                            + " expected=" + shortPos(replantTarget.above(i)));
+            check(treeLogPositions.contains(pos), "lumber trunk position missing from log record " + shortPos(pos));
+            matureTrunkPositions.add(pos);
+        }
+        String currentDigest = trunkStateDigest(level, treeLogPositions);
+        check(savedTerrainDigest.equals(currentDigest),
+                "lumber trunk restart changed checkpointed plots, tree logs or protected structure logs: saved="
+                        + savedTerrainDigest.substring(0, 12) + " now=" + currentDigest.substring(0, 12));
+        matureTreeLogStates.clear();
+        for (int i = 0; i < savedTreeLogs; i++) {
+            BlockPos pos = treeLogPositions.get(i);
+            String original = marker.getProperty("treeLog." + i + ".original");
+            String expectedCurrent = marker.getProperty("treeLog." + i + ".current");
+            BlockState actual = level.getBlockState(pos);
+            check(blockStateFingerprint(actual).equals(expectedCurrent),
+                    "lumber tree log state changed across restart at " + shortPos(pos) + ": saved="
+                            + expectedCurrent + " now=" + blockStateFingerprint(actual));
+            if (actual.isAir()) {
+                BlockState originalState = verticalOakLogState();
+                check(original.equals(blockStateFingerprint(originalState)),
+                        "harvested trunk log had an unexpected original record at " + shortPos(pos) + ": "
+                                + original);
+                matureTreeLogStates.put(pos, originalState);
+            } else {
+                check(blockStateFingerprint(actual).equals(original),
+                        "remaining tree log original state changed at " + shortPos(pos) + ": recorded="
+                                + original + " actual=" + blockStateFingerprint(actual));
+                matureTreeLogStates.put(pos, actual);
+            }
+        }
+        check(matureTreeLogStates.size() == savedTreeLogs,
+                "lumber tree log record size changed across restart");
+        for (BlockPos trunkPos : matureTrunkPositions) {
+            check(isVerticalOakLog(matureTreeLogStates.get(trunkPos)),
+                    "restored trunk position is not a vertical oak_log record: " + shortPos(trunkPos));
+        }
+        matureVanillaReplacedPlots.clear();
+        int savedVanilla = Integer.parseInt(marker.getProperty("vanilla.count", "-1"));
+        for (int i = 0; i < savedVanilla; i++) {
+            BlockPos pos = BlockPos.of(Long.parseLong(marker.getProperty("vanilla." + i + ".pos"))).immutable();
+            String expected = marker.getProperty("vanilla." + i + ".state");
+            BlockState actual = level.getBlockState(pos);
+            check(replantPlots.contains(pos), "vanilla-replaced plot is not an owned nursery plot: "
+                    + shortPos(pos));
+            check(blockStateFingerprint(actual).equals(expected),
+                    "vanilla-replaced plot state changed across restart at " + shortPos(pos) + ": saved="
+                            + expected + " now=" + blockStateFingerprint(actual));
+            matureVanillaReplacedPlots.put(pos, actual);
+        }
+        for (BlockPos plot : replantPlots) {
+            if (plot.equals(replantTarget)) {
+                continue;
+            }
+            BlockState plotState = level.getBlockState(plot);
+            if (!plotState.is(Blocks.OAK_SAPLING)) {
+                check(matureVanillaReplacedPlots.containsKey(plot),
+                        "unrecorded nursery plot changed to a non-sapling block across restart at "
+                                + shortPos(plot) + ": " + plotState);
+            }
+        }
+        matureHarvestEvents.clear();
+        int harvestCount = Integer.parseInt(marker.getProperty("harvest.count", "-1"));
+        check(harvestCount == 2 && harvestCount < savedTrunk,
+                "lumber trunk checkpoint harvest count mismatch: harvests=" + harvestCount
+                        + " trunk=" + savedTrunk);
+        for (int i = 0; i < harvestCount; i++) {
+            BlockPos pos = BlockPos.of(Long.parseLong(marker.getProperty("harvest." + i + ".pos"))).immutable();
+            int tick = Integer.parseInt(marker.getProperty("harvest." + i + ".tick"));
+            long gameTick = Long.parseLong(marker.getProperty("harvest." + i + ".gameTick"));
+            BlockPos workerPos = BlockPos.of(Long.parseLong(marker.getProperty("harvest." + i + ".workerPos"))).immutable();
+            double distanceSq = Double.parseDouble(marker.getProperty("harvest." + i + ".distanceSq"));
+            int axeDamage = Integer.parseInt(marker.getProperty("harvest." + i + ".axeDamage"));
+            check(pos.equals(matureTrunkPositions.get(i)) && axeDamage == i + 1,
+                    "lumber trunk harvest marker mismatch at index=" + i + ": pos=" + shortPos(pos)
+                            + " axeDamage=" + axeDamage);
+            check(gameTick > matureGrowthGameTick && (i == 0
+                            || gameTick > matureHarvestEvents.get(i - 1).gameTick()),
+                    "lumber trunk harvest marker timeline mismatch at index=" + i);
+            matureHarvestEvents.add(new MatureHarvest(pos, tick, gameTick, workerPos, distanceSq, axeDamage));
+        }
+        matureDepositEvents.clear();
+        int depositCount = Integer.parseInt(marker.getProperty("deposit.count", "-1"));
+        check(depositCount == 1,
+                "lumber trunk checkpoint deposit count mismatch: deposits=" + depositCount);
+        for (int i = 0; i < depositCount; i++) {
+            int total = Integer.parseInt(marker.getProperty("deposit." + i + ".total"));
+            int tick = Integer.parseInt(marker.getProperty("deposit." + i + ".tick"));
+            long gameTick = Long.parseLong(marker.getProperty("deposit." + i + ".gameTick"));
+            BlockPos container = BlockPos.of(Long.parseLong(marker.getProperty("deposit." + i + ".container"))).immutable();
+            boolean inReach = Boolean.parseBoolean(marker.getProperty("deposit." + i + ".inReach"));
+            check(total == i + 1, "lumber trunk deposit total marker mismatch at index=" + i);
+            check(i < matureHarvestEvents.size() && gameTick > matureHarvestEvents.get(i).gameTick()
+                            && (i == 0 || gameTick > matureDepositEvents.get(i - 1).gameTick()),
+                    "lumber trunk deposit marker timeline mismatch at index=" + i);
+            matureDepositEvents.add(new MatureDeposit(total, tick, gameTick, container, inReach));
+        }
+        matureWarehouseSeen = depositCount;
+        matureDepositTick = matureDepositEvents.getFirst().tick();
+        matureDepositContainer = matureDepositEvents.getFirst().container();
+        matureWithdrawSeen = true;
+        matureHeldSeen = true;
+        maturePlacedSeen = true;
+        matureGuardComplete = true;
+        matureGrowthSeen = true;
+        matureChoppedSeen = true;
+        matureCarryingSeen = true;
+        maxReplantHeld = 1;
+        maxWoodenAxesSeen = 1;
+        toolCraftedSeen = true;
+        ingredientsHeldExact = true;
+        workbenchConfirmed = true;
+        matureLastProgressTick = ticks;
+        matureStableTicks = 0;
+        checkpointSaved = true;
+        note("LUMBER-REPLANT-TRUNK restart loaded marker worker=" + lumberjackName + "/" + lumberjackId
+                + " inventory=" + savedInventorySnapshot + " carried=oak_log*1 warehouseOakLogs=1"
+                + " priorHarvests=" + matureHarvestEvents.size() + " priorDeposits="
+                + matureDepositEvents.size() + " treeLogs=" + matureTreeLogStates.size()
+                + " remaining=" + (matureTreeLogStates.size() - harvestCount) + " trunk="
+                + matureTrunkPositions.size() + " axeDamage=2 saplings=" + matureVanillaReplacementSummary()
+                + " target=" + shortPos(replantTarget) + " checkpointWorkerPos="
+                + shortPos(checkpointWorkerPos));
+    }
+
+    private void verifyTrunkRestartStart(ServerLevel level, MinecraftServer server) {
+        CitizenEntity worker = findCitizen(level, lumberjackId);
+        check(worker != null, "same lumberjack missing after trunk restart: " + lumberjackId);
+        check(JOB.equals(worker.jobId()), "trunk restart changed lumberjack job: " + worker.jobId());
+        check(lumberjackName.equals(worker.citizenName()),
+                "trunk restart changed lumberjack name: " + worker.citizenName() + " vs " + lumberjackName);
+        check(tallyLumberjacks(level, false) == 1,
+                "trunk restart expected exactly one legitimate lumberjack");
+        check(!worker.civitasLegacyGoalScheduled(), "trunk restart scheduled legacy goal for lumberjack");
+        check(town.lumberCamp() != null && town.lumberCamp().isOperational() && town.jobSlots(JOB) > 0,
+                "trunk restart lost operating lumber camp or job slot");
+        CivitasAiSavedData ai = CivitasAiSavedData.getIfPresent(server);
+        check(ai != null && ai.defaultMode() == ControlMode.NEW && ai.townMode(town.id) == ControlMode.NEW,
+                "lumber trunk restart lost default NEW");
+        check(CivitasAiRuntime.get(level).drivesThisLevel(), "lumber trunk restart lost NEW runtime");
+        check(warehouseContainerPositions(level).contains(toolContainerPos),
+                "trunk restart lost real warehouse container at " + shortPos(toolContainerPos));
+        check(!workbenches.isEmpty(), "trunk restart lost real workbenches");
+        for (BlockPos table : workbenches) {
+            check(level.getBlockState(table).is(Blocks.CRAFTING_TABLE),
+                    "trunk restart lost real crafting table at " + shortPos(table));
+        }
+        check(matureGrowthSeen && matureChoppedSeen && matureCarryingSeen
+                        && matureHarvestEvents.size() == 2 && matureDepositEvents.size() == 1,
+                "trunk restart marker state mismatch");
+        long oakWarehouse = oakWarehouseTotal(level);
+        int oakCarried = worker.countItem(MATURE_LOG_ITEM);
+        int oakDrops = itemDropCount(level, Items.OAK_LOG);
+        check(oakWarehouse == 1 && oakCarried == 1 && oakDrops == 0,
+                "trunk restart lost inherited carried oak_log or warehouse record: carried=" + oakCarried
+                        + " warehouse=" + oakWarehouse + " drops=" + oakDrops);
+        ItemStack axe = worker.getMainHandItem();
+        check(axe.is(Items.WOODEN_AXE) && axe.isDamageableItem() && axe.getDamageValue() == 2,
+                "trunk restart did not preserve the single crafted axe at damage 2: main=" + axe
+                        + " damage=" + axe.getDamageValue());
+        check(woodenAxeTotal(level) == 1 && maxWoodenAxesSeen == 1,
+                "trunk restart duplicated or lost the wooden axe: total=" + woodenAxeTotal(level)
+                        + " maxSeen=" + maxWoodenAxesSeen);
+        int remaining = verifyMatureTrunkLogs(level, 2);
+        check(remaining == matureTreeLogStates.size() - 2,
+                "trunk restart remaining tree log mismatch: remaining=" + remaining + " grown="
+                        + matureTreeLogStates.size());
+        check(remaining + oakWarehouse + oakCarried + oakDrops == matureTreeLogStates.size(),
+                "trunk restart log conservation failed: remaining=" + remaining + " warehouse="
+                        + oakWarehouse + " carried=" + oakCarried + " drops=" + oakDrops + " grown="
+                        + matureTreeLogStates.size());
+        check(level.getBlockState(replantTarget).isAir(),
+                "trunk restart wrongly replanted the emptied root while a trunk remains: "
+                        + level.getBlockState(replantTarget));
+        int blocks = replantBlockCount(level);
+        int warehouseSaplings = replantWarehouseCount(level);
+        int carriedSaplings = worker.countItem(REPLANT_ITEM);
+        int saplingDrops = replantDropCount(level);
+        int expectedExtraSaplings = matureExtraSaplings();
+        int expectedPlotSaplings = 11 - matureVanillaReplacedPlots.size();
+        check(blocks == expectedPlotSaplings && warehouseSaplings == expectedExtraSaplings
+                        && carriedSaplings == 0 && saplingDrops == 0
+                        && blocks + warehouseSaplings + carriedSaplings + saplingDrops
+                        == expectedPlotSaplings + expectedExtraSaplings,
+                "trunk restart sapling conservation failed: blocks=" + blocks + " warehouse="
+                        + warehouseSaplings + " carried=" + carriedSaplings + " drops=" + saplingDrops
+                        + " expectedBlocks=" + expectedPlotSaplings + " expectedExtra="
+                        + expectedExtraSaplings);
+        int extraAtSource = 0;
+        for (Container container : TownStorage.warehouseContainers(level, town)) {
+            if (container instanceof BlockEntity blockEntity
+                    && blockEntity.getBlockPos().equals(toolContainerPos)) {
+                extraAtSource = TownStorage.count(List.of(container), REPLANT_ITEM);
+            }
+        }
+        check(extraAtSource == expectedExtraSaplings,
+                "trunk restart moved the surplus sapling control: expected=" + expectedExtraSaplings
+                        + " actual=" + extraAtSource);
+        check(townItemTotal(level, TOOL_PLANKS) == expectedResidualPlanks()
+                        && townItemTotal(level, TOOL_STICK) == expectedResidualSticks()
+                        && TownStorage.count(TownStorage.warehouseContainers(level, town), TOOL_PLANKS)
+                        == expectedResidualPlanks()
+                        && TownStorage.count(TownStorage.warehouseContainers(level, town), TOOL_STICK)
+                        == expectedResidualSticks()
+                        && worker.countItem(TOOL_PLANKS) == 0 && worker.countItem(TOOL_STICK) == 0,
+                "trunk restart changed tool ingredients: planks=" + townItemTotal(level, TOOL_PLANKS)
+                        + " sticks=" + townItemTotal(level, TOOL_STICK));
+        check(dropCount(level) == 0 && ingredientDropCount(level) == 0,
+                "trunk restart leaked or injected drops: logs=" + dropCount(level)
+                        + " ingredients=" + ingredientDropCount(level));
+        check(savedInventorySnapshot.equals(inventorySnapshot(worker)),
+                "trunk restart changed worker inventory: saved=" + savedInventorySnapshot + " now="
+                        + inventorySnapshot(worker));
+        double workerDeltaSq = worker.position().distanceToSqr(checkpointWorkerX, checkpointWorkerY, checkpointWorkerZ);
+        check(workerDeltaSq <= 4.0D,
+                "trunk restart teleported the worker entity: savedExact=(" + checkpointWorkerX + ","
+                        + checkpointWorkerY + "," + checkpointWorkerZ + ") nowExact=" + worker.position()
+                        + " deltaSq=" + workerDeltaSq + " savedBlock=" + shortPos(checkpointWorkerPos)
+                        + " loadedBlock=" + shortPos(worker.blockPosition()));
+        workerMoved = !worker.blockPosition().equals(workerStart);
+        check(workerMoved, "trunk restart worker position did not preserve prior movement");
+        check(level.getGameTime() > matureGrowthGameTick,
+                "trunk restart world time did not continue after recorded growth");
+        verifyProtectedStructureLogs(level, "trunk restart");
+        trunkRestartVerified = true;
+        trunkRestartCarriedSeen = oakCarried == 1;
+        trunkHarvestsAtResume = matureHarvestEvents.size();
+        trunkDepositsAtResume = matureDepositEvents.size();
+        resumeGameTick = level.getGameTime();
+        matureLastProgressTick = ticks;
+        matureStableTicks = 0;
+        note("LUMBER-REPLANT-TRUNK restart verified sameWorker=" + worker.citizenName() + "/"
+                + worker.jobId() + "#" + lumberjackId.substring(0, 8) + " inventory="
+                + inventorySnapshot(worker) + " carriedAcrossRestart=oak_log*1 warehouseOakLogs="
+                + oakWarehouse + " priorHarvests=" + trunkHarvestsAtResume + " priorDeposits="
+                + trunkDepositsAtResume + " remainingTreeLogs=" + remaining + " trunk="
+                + matureTrunkPositions.size() + " axeDamage=2 axes=1 rootAir=true noRefill=true"
+                + " noReplant=true saplingsPlots=" + blocks + " extraSourceSapling=" + extraAtSource
+                + " drops=0 terrainDigestUnchanged=true protectedStructureLogs="
+                + protectedStructureLogCount + " rawPositionDeltaSq=" + workerDeltaSq
+                + " savedBlock=" + shortPos(checkpointWorkerPos) + " loadedBlock="
+                + shortPos(worker.blockPosition()) + " workerExact=" + worker.position()
+                + " gameTick=" + resumeGameTick);
+    }
+
     private void saveReplantCarriedCheckpoint(ServerLevel level, CitizenEntity worker) {
         check(replantCarryStop && !restartedReplant, "replant carry checkpoint mode mismatch");
         check(replantPositive, "replant carry checkpoint requires the positive scenario");
@@ -2451,6 +3108,60 @@ public final class LumberProductionSmoke {
             return HexFormat.of().formatHex(digest.digest());
         } catch (Exception failure) {
             throw new AssertionError("could not fingerprint replant plots and surroundings", failure);
+        }
+    }
+
+    private static BlockState verticalOakLogState() {
+        return Blocks.OAK_LOG.defaultBlockState().setValue(RotatedPillarBlock.AXIS, Direction.Axis.Y);
+    }
+
+    private static String blockStateFingerprint(BlockState state) {
+        String id = net.minecraft.core.registries.BuiltInRegistries.BLOCK
+                .getKey(state.getBlock()).toString();
+        List<Map.Entry<Property<?>, Comparable<?>>> values =
+                new ArrayList<Map.Entry<Property<?>, Comparable<?>>>(state.getValues().entrySet());
+        if (values.isEmpty()) {
+            return id;
+        }
+        values.sort(Comparator.comparing(entry -> entry.getKey().getName()));
+        StringBuilder out = new StringBuilder(id).append('[');
+        for (int i = 0; i < values.size(); i++) {
+            if (i > 0) {
+                out.append(',');
+            }
+            out.append(values.get(i).getKey().getName()).append('=')
+                    .append(values.get(i).getValue());
+        }
+        return out.append(']').toString();
+    }
+
+    private String trunkStateDigest(ServerLevel level, List<BlockPos> treeLogPositions) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            List<BlockPos> plots = new ArrayList<>(replantPlots);
+            plots.sort(Comparator.comparingLong(BlockPos::asLong));
+            for (BlockPos plot : plots) {
+                digest.update(("plot=" + plot.asLong() + "="
+                        + blockStateFingerprint(level.getBlockState(plot)) + "\n")
+                        .getBytes(StandardCharsets.UTF_8));
+            }
+            List<BlockPos> treeLogs = new ArrayList<>(treeLogPositions);
+            treeLogs.sort(Comparator.comparingLong(BlockPos::asLong));
+            for (BlockPos log : treeLogs) {
+                digest.update(("treeLog=" + log.asLong() + "="
+                        + blockStateFingerprint(level.getBlockState(log)) + "\n")
+                        .getBytes(StandardCharsets.UTF_8));
+            }
+            List<BlockPos> protectedLogs = new ArrayList<>(protectedStructureLogs.keySet());
+            protectedLogs.sort(Comparator.comparingLong(BlockPos::asLong));
+            for (BlockPos log : protectedLogs) {
+                digest.update(("protected=" + log.asLong() + "="
+                        + blockStateFingerprint(level.getBlockState(log)) + "\n")
+                        .getBytes(StandardCharsets.UTF_8));
+            }
+            return HexFormat.of().formatHex(digest.digest());
+        } catch (Exception failure) {
+            throw new AssertionError("could not fingerprint lumber trunk checkpoint state", failure);
         }
     }
 
