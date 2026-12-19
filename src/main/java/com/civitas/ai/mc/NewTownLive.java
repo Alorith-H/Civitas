@@ -38,14 +38,21 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.Container;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.item.AxeItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.item.crafting.CraftingInput;
+import net.minecraft.world.item.crafting.Ingredient;
+import net.minecraft.world.item.crafting.ShapedRecipe;
 import net.minecraft.world.level.block.BedBlock;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.FenceBlock;
@@ -70,6 +77,9 @@ public final class NewTownLive {
     private static final Map<ServerLevel, Map<String, Long>> FALLBACK_GATHER_WAIT = new IdentityHashMap<>();
     private static final long ROUTE_BLOCKED_GRACE_TICKS = 80L;
     private static final String LUMBERJACK_JOB = "civitas:lumberjack";
+    private static final String LUMBER_TOOL = "minecraft:wooden_axe";
+    private static final ResourceLocation LUMBER_TOOL_RECIPE = ResourceLocation.fromNamespaceAndPath("minecraft", "wooden_axe");
+    private static final long TOOL_REACH_CACHE_TICKS = 80L;
     private static final long FALLBACK_GATHER_GRACE_TICKS = 25L;
     private static final long ROUTE_PROGRESS_STALL_TICKS = 80L;
     private static final long REACH_CACHE_TICKS = 40L;
@@ -501,6 +511,10 @@ public final class NewTownLive {
                 inProgress.add(carried);
                 continue;
             }
+            boolean hasAxe = isUsableLumberAxe(worker.citizen.getMainHandItem());
+            if (!hasAxe && !worker.toolPreparationActive && worker.toolPreparationUnavailable) {
+                continue;
+            }
             BlockPos source = nearestProductionLog(level, worker, grove);
             if (source == null) {
                 continue;
@@ -563,9 +577,16 @@ public final class NewTownLive {
                 worker.activity(itemId == null ? "附近没有可用原木" : "背包已满");
                 continue;
             }
+            if (!ensureLumberjackTool(level, town, worker, warehouse, session, now)) {
+                continue;
+            }
             if (!CitizenBlocks.inReach(worker.citizen, source)) {
                 worker.moveTo(source.getX(), source.getY(), source.getZ());
                 worker.activity("去砍树");
+                continue;
+            }
+            if (!isUsableLumberAxe(worker.citizen.getMainHandItem())) {
+                worker.activity("需要可用木斧");
                 continue;
             }
             if (!grove.chopWood(new NewTownBrain.Pos(source.getX(), source.getY(), source.getZ()))) {
@@ -573,7 +594,515 @@ public final class NewTownLive {
                 continue;
             }
             worker.give(itemId, 1);
+            ItemStack axe = worker.citizen.getMainHandItem();
+            if (axe.isDamageableItem()) {
+                axe.hurtAndBreak(1, worker.citizen, EquipmentSlot.MAINHAND);
+            }
             worker.activity("砍到原木");
+        }
+    }
+
+    private record LumberToolPlan(ShapedRecipe recipe, int width, int height, List<ItemStack> pattern,
+                                  Map<String, Integer> required, Map<String, Integer> missing,
+                                  BlockPos workbench, BlockPos containerPos, ItemStack output) {
+    }
+
+    private static boolean ensureLumberjackTool(ServerLevel level, Town town, LiveBody worker,
+                                                List<Container> warehouse, McSettleSession session, long now) {
+        if (equipUsableLumberAxe(worker.citizen)) {
+            worker.toolPreparationActive = false;
+            worker.toolPreparationUnavailable = false;
+            return true;
+        }
+        if (hasAnyUsableLumberAxe(worker.citizen)) {
+            worker.toolPreparationActive = false;
+            worker.toolPreparationUnavailable = true;
+            worker.activity("需要空出持斧主手");
+            return false;
+        }
+        BlockPos workbench = findLumberWorkbench(level, town, worker, now);
+        if (workbench == null) {
+            worker.toolPreparationActive = false;
+            worker.toolPreparationUnavailable = true;
+            worker.activity("附近没有可用工作台");
+            return false;
+        }
+        LumberToolPlan plan = planLumberTool(level, worker, warehouse, workbench);
+        if (plan == null) {
+            worker.toolPreparationActive = false;
+            worker.toolPreparationUnavailable = true;
+            worker.activity("等待木斧材料");
+            return false;
+        }
+        worker.toolPreparationActive = true;
+        worker.toolPreparationUnavailable = false;
+        if (!plan.missing.isEmpty()) {
+            if (plan.containerPos == null) {
+                worker.toolPreparationActive = false;
+                worker.activity("等待木斧材料");
+                return false;
+            }
+            if (!CitizenBlocks.inReach(worker.citizen, plan.containerPos)) {
+                worker.lastWarehouseSource = plan.containerPos;
+                worker.moveTo(plan.containerPos.getX(), plan.containerPos.getY(), plan.containerPos.getZ());
+                worker.activity("去仓库取木斧材料");
+                return false;
+            }
+            if (!withdrawLumberToolIngredients(worker, plan, warehouse, session)) {
+                worker.toolPreparationActive = false;
+                worker.activity("木斧材料取用失败");
+                return false;
+            }
+            worker.activity("木斧材料已取");
+            return false;
+        }
+        if (!CitizenBlocks.inReach(worker.citizen, plan.workbench)) {
+            worker.moveTo(plan.workbench.getX(), plan.workbench.getY(), plan.workbench.getZ());
+            worker.activity("去工作台合成木斧");
+            return false;
+        }
+        if (!craftLumberTool(level, worker, plan, session)) {
+            worker.activity("木斧合成失败");
+            return false;
+        }
+        worker.toolPreparationActive = false;
+        worker.activity("在工作台合成木斧");
+        return false;
+    }
+
+    private static boolean equipUsableLumberAxe(CitizenEntity citizen) {
+        if (isUsableLumberAxe(citizen.getMainHandItem())) {
+            return true;
+        }
+        if (!citizen.getMainHandItem().isEmpty()) {
+            return false;
+        }
+        ItemStack offhand = citizen.getOffhandItem();
+        if (isUsableLumberAxe(offhand)) {
+            ItemStack moved = offhand.copy();
+            citizen.setItemSlot(EquipmentSlot.OFFHAND, ItemStack.EMPTY);
+            citizen.setMainHandItem(moved);
+            return true;
+        }
+        for (int i = 0; i < citizen.inventory().getContainerSize(); i++) {
+            ItemStack stack = citizen.inventory().getItem(i);
+            if (!isUsableLumberAxe(stack)) {
+                continue;
+            }
+            String id = itemId(stack.getItem());
+            if (id == null) {
+                return false;
+            }
+            ItemStack removed = citizen.removeItem(id, 1);
+            if (isUsableLumberAxe(removed)) {
+                citizen.setMainHandItem(removed);
+                return true;
+            }
+            if (!removed.isEmpty()) {
+                citizen.addItem(removed);
+            }
+            return false;
+        }
+        return false;
+    }
+
+    private static boolean hasAnyUsableLumberAxe(CitizenEntity citizen) {
+        if (isUsableLumberAxe(citizen.getMainHandItem()) || isUsableLumberAxe(citizen.getOffhandItem())) {
+            return true;
+        }
+        for (int i = 0; i < citizen.inventory().getContainerSize(); i++) {
+            if (isUsableLumberAxe(citizen.inventory().getItem(i))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isUsableLumberAxe(ItemStack stack) {
+        return stack != null && !stack.isEmpty() && !TownStorage.isReserved(stack)
+                && stack.getItem() instanceof AxeItem && stack.isDamageableItem()
+                && stack.getDamageValue() < stack.getMaxDamage();
+    }
+
+    private static ShapedRecipe resolveLumberToolRecipe(ServerLevel level) {
+        var holder = level.getRecipeManager().byKey(LUMBER_TOOL_RECIPE).orElse(null);
+        if (holder == null || !(holder.value() instanceof ShapedRecipe recipe)
+                || !recipe.canCraftInDimensions(3, 3)) {
+            return null;
+        }
+        ItemStack result = recipe.getResultItem(level.registryAccess());
+        if (result.isEmpty() || !result.is(Items.WOODEN_AXE) || result.getCount() != 1) {
+            return null;
+        }
+        return recipe;
+    }
+
+    private static BlockPos findLumberWorkbench(ServerLevel level, Town town,
+                                                LiveBody worker, long now) {
+        if (town == null) {
+            return null;
+        }
+        List<BuildingInstance> stations = new ArrayList<>();
+        BuildingInstance camp = town.lumberCamp();
+        for (BuildingInstance building : town.buildings.values()) {
+            if (building.isOperational() && building.type() != null
+                    && BuildingType.isKind(building.typeId, "warehouse")) {
+                stations.add(building);
+            }
+        }
+        if (camp != null && camp.isOperational() && !stations.contains(camp)) {
+            stations.add(camp);
+        }
+        BlockPos cached = worker.toolWorkbench;
+        if (cached != null && level.getBlockState(cached).is(Blocks.CRAFTING_TABLE)) {
+            for (BuildingInstance station : stations) {
+                if (station.contains(cached)
+                        && (CitizenBlocks.inReach(worker.citizen, cached)
+                        || worker.canReachWorkCached(cached, now, TOOL_REACH_CACHE_TICKS))) {
+                    return cached;
+                }
+            }
+        }
+        for (BuildingInstance station : stations) {
+            int[] size = station.footprint();
+            int height = station.type().sizeY();
+            List<BlockPos> tables = new ArrayList<>();
+            for (int x = station.originX; x < station.originX + size[0]; x++) {
+                for (int y = station.originY; y < station.originY + height; y++) {
+                    for (int z = station.originZ; z < station.originZ + size[1]; z++) {
+                        BlockPos pos = new BlockPos(x, y, z);
+                        if (level.getBlockState(pos).is(Blocks.CRAFTING_TABLE)) {
+                            tables.add(pos.immutable());
+                        }
+                    }
+                }
+            }
+            tables.sort(Comparator.comparingDouble(pos -> pos.distSqr(worker.feet())));
+            BlockPos exposed = null;
+            for (BlockPos table : tables) {
+                if (!workbenchExposed(level, worker.citizen, table)) {
+                    continue;
+                }
+                if (exposed == null) {
+                    exposed = table;
+                }
+                if (worker.canReachWorkCached(table, now, TOOL_REACH_CACHE_TICKS)) {
+                    worker.toolWorkbench = table;
+                    return table;
+                }
+            }
+            if (exposed != null) {
+                worker.toolWorkbench = exposed;
+                return exposed;
+            }
+        }
+        worker.toolWorkbench = null;
+        return null;
+    }
+
+    private static boolean workbenchExposed(ServerLevel level, CitizenEntity worker, BlockPos table) {
+        for (net.minecraft.core.Direction direction : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+            BlockPos stand = table.relative(direction);
+            if (McNavPassage.canStand(level, stand)
+                    && CitizenBlocks.couldReach(stand, table, 0.6D)
+                    && CitizenBlocks.clearSight(level, stand, table, worker)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static LumberToolPlan planLumberTool(ServerLevel level, LiveBody worker, List<Container> warehouse,
+                                                 BlockPos workbench) {
+        ShapedRecipe recipe = resolveLumberToolRecipe(level);
+        if (recipe == null) {
+            return null;
+        }
+        Map<String, Integer> workerCounts = containerCounts(worker.citizen.inventory());
+        LumberToolPlan solo = attemptLumberToolPlan(level, recipe, workerCounts, Map.of(), null, workbench);
+        if (solo != null && solo.missing.isEmpty()) {
+            return solo;
+        }
+        List<Container> candidates = new ArrayList<>(warehouse);
+        candidates.sort(Comparator
+                .comparingInt((Container container) -> {
+                    BlockPos pos = containerPos(container);
+                    return pos != null && pos.equals(worker.toolContainer) ? 0 : 1;
+                })
+                .thenComparingDouble(container -> {
+                    BlockPos pos = containerPos(container);
+                    return pos == null ? Double.MAX_VALUE : pos.distSqr(worker.feet());
+                }));
+        for (Container candidate : candidates) {
+            BlockPos pos = containerPos(candidate);
+            if (pos == null || !warehouseHasRecipeIngredient(candidate, recipe)) {
+                continue;
+            }
+            Map<String, Integer> containerCounts = containerCounts(candidate);
+            LumberToolPlan plan = attemptLumberToolPlan(level, recipe, workerCounts, containerCounts, pos, workbench);
+            if (plan != null && !plan.missing.isEmpty()) {
+                worker.toolContainer = pos;
+                return plan;
+            }
+        }
+        return solo;
+    }
+
+    private static LumberToolPlan attemptLumberToolPlan(ServerLevel level, ShapedRecipe recipe,
+                                                        Map<String, Integer> workerCounts,
+                                                        Map<String, Integer> containerCounts,
+                                                        BlockPos containerPos, BlockPos workbench) {
+        int width = recipe.getWidth();
+        int height = recipe.getHeight();
+        if (width <= 0 || height <= 0 || width > 3 || height > 3) {
+            return null;
+        }
+        var ingredients = recipe.getIngredients();
+        int cells = width * height;
+        if (ingredients.size() != cells) {
+            return null;
+        }
+        Map<String, Integer> combined = new LinkedHashMap<>(workerCounts);
+        for (Map.Entry<String, Integer> entry : containerCounts.entrySet()) {
+            combined.merge(entry.getKey(), entry.getValue(), Integer::sum);
+        }
+        List<ItemStack> pattern = new ArrayList<>(cells);
+        Map<String, Integer> required = new LinkedHashMap<>();
+        for (int i = 0; i < cells; i++) {
+            Ingredient ingredient = ingredients.get(i);
+            if (ingredient == null || ingredient.isEmpty()) {
+                pattern.add(ItemStack.EMPTY);
+                continue;
+            }
+            String chosenId = null;
+            Item chosenItem = null;
+            for (ItemStack option : ingredient.getItems()) {
+                if (option == null || option.isEmpty()) {
+                    continue;
+                }
+                String id = itemId(option.getItem());
+                if (id == null || combined.getOrDefault(id, 0) <= 0) {
+                    continue;
+                }
+                chosenId = id;
+                chosenItem = option.getItem();
+                combined.put(id, combined.get(id) - 1);
+                break;
+            }
+            if (chosenItem == null) {
+                return null;
+            }
+            pattern.add(new ItemStack(chosenItem, 1));
+            required.merge(chosenId, 1, Integer::sum);
+        }
+        Map<String, Integer> missing = new LinkedHashMap<>();
+        for (Map.Entry<String, Integer> entry : required.entrySet()) {
+            int need = Math.max(0, entry.getValue() - workerCounts.getOrDefault(entry.getKey(), 0));
+            if (need > 0) {
+                if (containerPos == null || containerCounts.getOrDefault(entry.getKey(), 0) < need) {
+                    return null;
+                }
+                missing.put(entry.getKey(), need);
+            }
+        }
+        CraftingInput input = CraftingInput.of(width, height, pattern);
+        if (!recipe.matches(input, level)) {
+            return null;
+        }
+        ItemStack output = recipe.assemble(input, level.registryAccess());
+        if (output.isEmpty() || !output.is(Items.WOODEN_AXE) || output.getCount() != 1) {
+            return null;
+        }
+        for (ItemStack remainder : recipe.getRemainingItems(input)) {
+            if (!remainder.isEmpty()) {
+                return null;
+            }
+        }
+        return new LumberToolPlan(recipe, width, height, List.copyOf(pattern), required, missing,
+                workbench, missing.isEmpty() ? null : containerPos, output.copy());
+    }
+
+    private static Map<String, Integer> containerCounts(Container container) {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        for (int i = 0; i < container.getContainerSize(); i++) {
+            ItemStack stack = container.getItem(i);
+            if (stack.isEmpty() || TownStorage.isReserved(stack)) {
+                continue;
+            }
+            String id = itemId(stack.getItem());
+            if (id != null) {
+                counts.merge(id, stack.getCount(), Integer::sum);
+            }
+        }
+        return counts;
+    }
+
+    private static boolean warehouseHasRecipeIngredient(Container container, ShapedRecipe recipe) {
+        Map<String, Integer> counts = containerCounts(container);
+        if (counts.isEmpty()) {
+            return false;
+        }
+        for (Ingredient ingredient : recipe.getIngredients()) {
+            if (ingredient == null || ingredient.isEmpty()) {
+                continue;
+            }
+            for (ItemStack option : ingredient.getItems()) {
+                if (!option.isEmpty() && counts.containsKey(itemId(option.getItem()))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static BlockPos containerPos(Container container) {
+        return container instanceof BlockEntity blockEntity ? blockEntity.getBlockPos().immutable() : null;
+    }
+
+    private static boolean withdrawLumberToolIngredients(LiveBody worker, LumberToolPlan plan,
+                                                         List<Container> warehouse, McSettleSession session) {
+        if (plan.containerPos == null && !plan.missing.isEmpty()) {
+            return false;
+        }
+        Container target = null;
+        for (Container container : warehouse) {
+            if (plan.containerPos != null && plan.containerPos.equals(containerPos(container))) {
+                target = container;
+                break;
+            }
+        }
+        if (target == null) {
+            return false;
+        }
+        for (Map.Entry<String, Integer> entry : plan.missing.entrySet()) {
+            if (TownStorage.count(List.of(target), entry.getKey()) < entry.getValue()
+                    || worker.roomFor(entry.getKey()) < entry.getValue()) {
+                return false;
+            }
+        }
+        Map<String, Integer> withdrawn = new LinkedHashMap<>();
+        for (Map.Entry<String, Integer> entry : plan.missing.entrySet()) {
+            String itemId = entry.getKey();
+            int count = entry.getValue();
+            ItemStack pulled = TownStorage.extract(List.of(target), itemId, count);
+            if (pulled.isEmpty() || pulled.getCount() != count) {
+                if (!pulled.isEmpty()) {
+                    int leftover = TownStorage.insert(List.of(target), pulled);
+                    if (leftover > 0) {
+                        Block.popResource(worker.level, worker.feet(), pulled.copyWithCount(leftover));
+                    }
+                }
+                rollbackToolWithdrawals(worker, target, session, withdrawn);
+                return false;
+            }
+            int leftover = TownStorage.insertIntoInventory(worker.citizen.inventory(), pulled);
+            int moved = pulled.getCount() - leftover;
+            if (leftover > 0) {
+                int back = TownStorage.insert(List.of(target), pulled.copyWithCount(leftover));
+                if (back > 0) {
+                    Block.popResource(worker.level, worker.feet(), pulled.copyWithCount(back));
+                }
+            }
+            if (moved <= 0 || !NewTownBrain.settleGive(session, worker, itemId, moved,
+                    "lumber-tool-withdraw-" + worker.id())) {
+                if (moved > 0) {
+                    returnIngredient(worker, target, session, itemId, moved, false);
+                }
+                rollbackToolWithdrawals(worker, target, session, withdrawn);
+                return false;
+            }
+            withdrawn.put(itemId, moved);
+        }
+        return true;
+    }
+
+    private static void rollbackToolWithdrawals(LiveBody worker, Container target, McSettleSession session,
+                                                Map<String, Integer> withdrawn) {
+        for (Map.Entry<String, Integer> entry : withdrawn.entrySet()) {
+            returnIngredient(worker, target, session, entry.getKey(), entry.getValue(), true);
+        }
+    }
+
+    private static void returnIngredient(LiveBody worker, Container target, McSettleSession session,
+                                         String itemId, int count, boolean reverseLedger) {
+        if (reverseLedger) {
+            if (!NewTownBrain.settleTake(session, worker, itemId, count,
+                    "lumber-tool-rollback-" + worker.id())) {
+                return;
+            }
+        }
+        ItemStack removed = worker.citizen.removeItem(itemId, count);
+        int actual = removed.getCount();
+        if (actual > 0) {
+            int leftover = TownStorage.insert(List.of(target), removed.copyWithCount(actual));
+            if (leftover > 0) {
+                Block.popResource(worker.level, worker.feet(), removed.copyWithCount(leftover));
+            }
+        }
+    }
+
+    private static boolean craftLumberTool(ServerLevel level, LiveBody worker, LumberToolPlan plan,
+                                           McSettleSession session) {
+        if (!CitizenBlocks.inReach(worker.citizen, plan.workbench)
+                || !level.getBlockState(plan.workbench).is(Blocks.CRAFTING_TABLE)
+                || !worker.citizen.getMainHandItem().isEmpty()) {
+            return false;
+        }
+        CraftingInput input = CraftingInput.of(plan.width, plan.height, plan.pattern);
+        if (!plan.recipe.matches(input, level)) {
+            return false;
+        }
+        ItemStack output = plan.recipe.assemble(input, level.registryAccess());
+        if (output.isEmpty() || !output.is(Items.WOODEN_AXE) || output.getCount() != 1
+                || output.getDamageValue() != 0) {
+            return false;
+        }
+        for (ItemStack remainder : plan.recipe.getRemainingItems(input)) {
+            if (!remainder.isEmpty()) {
+                return false;
+            }
+        }
+        for (Map.Entry<String, Integer> entry : plan.required.entrySet()) {
+            if (worker.citizen.countItem(entry.getKey()) < entry.getValue()) {
+                return false;
+            }
+        }
+        Map<String, Integer> consumed = new LinkedHashMap<>();
+        for (Map.Entry<String, Integer> entry : plan.required.entrySet()) {
+            String itemId = entry.getKey();
+            int count = entry.getValue();
+            if (!NewTownBrain.settleTake(session, worker, itemId, count,
+                    "lumber-tool-craft-" + worker.id())) {
+                rollbackCraftedIngredients(session, worker, consumed);
+                return false;
+            }
+            ItemStack removed = worker.citizen.removeItem(itemId, count);
+            if (removed.getCount() != count) {
+                if (!removed.isEmpty()) {
+                    worker.give(itemId, removed.getCount());
+                    NewTownBrain.settleGive(session, worker, itemId, removed.getCount(),
+                            "lumber-tool-craft-refund-" + worker.id());
+                }
+                rollbackCraftedIngredients(session, worker, consumed);
+                return false;
+            }
+            consumed.put(itemId, count);
+        }
+        if (!NewTownBrain.settleGive(session, worker, LUMBER_TOOL, output.getCount(),
+                "lumber-tool-craft-out-" + worker.id())) {
+            rollbackCraftedIngredients(session, worker, consumed);
+            return false;
+        }
+        worker.citizen.setMainHandItem(output.copy());
+        return true;
+    }
+
+    private static void rollbackCraftedIngredients(McSettleSession session, LiveBody worker,
+                                                   Map<String, Integer> consumed) {
+        for (Map.Entry<String, Integer> entry : consumed.entrySet()) {
+            worker.give(entry.getKey(), entry.getValue());
+            NewTownBrain.settleGive(session, worker, entry.getKey(), entry.getValue(),
+                    "lumber-tool-craft-back-" + worker.id());
         }
     }
 
@@ -655,6 +1184,14 @@ public final class NewTownLive {
             return null;
         }
         return pos;
+    }
+
+    private static String itemId(Item item) {
+        if (item == null || item == Items.AIR) {
+            return null;
+        }
+        var id = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(item);
+        return id == null ? null : id.toString();
     }
 
     private static String carriedVanillaLog(CitizenEntity citizen) {
@@ -1719,6 +2256,10 @@ public final class NewTownLive {
         private int stuck;
         private BlockPos lastFeet;
         private BlockPos lastWarehouseSource;
+        private boolean toolPreparationActive;
+        private boolean toolPreparationUnavailable;
+        private BlockPos toolWorkbench;
+        private BlockPos toolContainer;
         private final Map<BlockPos, ReachCache> reachCache = new HashMap<>();
 
         private LiveBody(ServerLevel level, CivitasAiRuntime runtime, CitizenEntity citizen, String townKey) {

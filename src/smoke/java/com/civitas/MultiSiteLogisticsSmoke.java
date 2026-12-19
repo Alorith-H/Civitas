@@ -52,6 +52,7 @@ import net.minecraft.world.Difficulty;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.LevelSettings;
@@ -151,6 +152,8 @@ public final class MultiSiteLogisticsSmoke {
     private BlockState gatherTargetState2;
     private String lumberjackId = "";
     private BuildingInstance lumberCamp;
+    private BlockPos lumberToolInputPos;
+    private boolean lumberToolCraftedSeen;
     private Block lumberSourceBlock;
     private BlockPos lumberjackStart;
     private final List<BlockPos> lumberSources = new ArrayList<>();
@@ -362,6 +365,12 @@ public final class MultiSiteLogisticsSmoke {
         check(!TownStorage.warehouseContainers(level, town).isEmpty(), "real shared warehouse has no containers");
 
         if (lumberFlow()) {
+            Container toolDock = lumberToolContainer(level);
+            check(toolDock != null, "warehouse has no real tool-material dock container");
+            check(TownStorage.insert(List.of(toolDock), new ItemStack(Items.OAK_PLANKS, 3)) == 0
+                            && TownStorage.insert(List.of(toolDock), new ItemStack(Items.STICK, 2)) == 0,
+                    "could not stage real wooden axe ingredients in the warehouse dock");
+            lumberToolInputPos = ((BlockEntity) toolDock).getBlockPos().immutable();
             BuildingType campType = CivitasData.resolveBuilding(town, "lumber_camp");
             check(campType != null, "lumber_camp blueprint missing");
             int[] csize = campType.rotateSize(0);
@@ -566,6 +575,7 @@ public final class MultiSiteLogisticsSmoke {
                     + " initialChestA=" + siteAChestCount(level)
                     + " initialChestB=" + siteBChestCount(level)
                     + " initialCitizens=" + citizenTargetTotal(level)
+                    + " toolFixture=oak_planks*3+stick*2@" + shortPos(lumberToolInputPos)
                     + " externalSupplyAllowed=false");
         }
         if (triple) {
@@ -684,6 +694,14 @@ public final class MultiSiteLogisticsSmoke {
                     + " moved=" + lumberjackMoved);
         }
         int workerLogs = lumberjack.countItem(targetItem);
+        if (!lumberToolCraftedSeen && lumberjack.getMainHandItem().is(Items.WOODEN_AXE)) {
+            lumberToolCraftedSeen = true;
+            note("LUMBER-FLOW lumberjack holds real wooden_axe gameTick=" + level.getGameTime()
+                    + " worker=" + shortPos(lumberjack.blockPosition())
+                    + " damage=" + lumberjack.getMainHandItem().getDamageValue()
+                    + " toolInputRemaining=" + TownStorage.count(warehouseContainers(level), "minecraft:oak_planks")
+                    + "/" + TownStorage.count(warehouseContainers(level), "minecraft:stick"));
+        }
         if (workerLogs > 0) {
             if (!lumberHoldingSeen) {
                 note("LUMBER-FLOW lumberjack holding item=" + targetItem + " count=" + workerLogs
@@ -3085,6 +3103,17 @@ public final class MultiSiteLogisticsSmoke {
                 if (com.civitas.ai.mc.nav.McNavPassage.canStand(level, pos.relative(dir))) {
                     return new SupplyContainer(container, pos.immutable());
                 }
+            }
+        }
+        return null;
+    }
+
+    private Container lumberToolContainer(ServerLevel level) {
+        for (Container container : TownStorage.warehouseContainers(level, town)) {
+            if (container instanceof BlockEntity be
+                    && be.getBlockPos().getX() == warehouse.originX + 19
+                    && be.getBlockPos().getZ() == warehouse.originZ + 13) {
+                return container;
             }
         }
         return null;
