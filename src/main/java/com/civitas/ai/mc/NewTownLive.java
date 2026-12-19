@@ -3920,7 +3920,16 @@ public final class NewTownLive {
                 @Override
                 public boolean wood(int x, int y, int z) {
                     BlockPos pos = new BlockPos(x, y, z);
-                    return !insideTownBuilding(pos) && level.getBlockState(pos).is(BlockTags.LOGS);
+                    BlockState state = level.getBlockState(pos);
+                    if (!state.is(BlockTags.LOGS)) {
+                        return false;
+                    }
+                    BuildingInstance camp = town == null ? null : town.lumberCamp();
+                    if (state.is(Blocks.OAK_LOG)
+                            && LumberCampReplant.isOwnedMatureOakLog(level, town, camp, pos)) {
+                        return LumberCampReplant.isHarvestableOwnedMatureOakRoot(level, town, camp, pos);
+                    }
+                    return !insideTownBuilding(pos);
                 }
 
                 @Override
