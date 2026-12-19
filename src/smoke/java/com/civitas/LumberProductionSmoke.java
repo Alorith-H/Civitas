@@ -123,6 +123,11 @@ public final class LumberProductionSmoke {
     private final boolean replantPositive = "lumber-replant".equals(scenario);
     private final boolean replantMissing = "lumber-replant-missing".equals(scenario);
     private final boolean replantOccupied = "lumber-replant-occupied".equals(scenario);
+    private final boolean layoutProbe = "lumber-replant-layout-off".equals(scenario)
+            || "lumber-replant-layout-on".equals(scenario);
+    private final boolean layoutRandomTicksOn = "lumber-replant-layout-on".equals(scenario);
+    private final int layoutRandomTickSpeed = layoutRandomTicksOn ? 3 : 0;
+    private final int layoutWindowTicks = layoutRandomTicksOn ? 12000 : 6000;
     private final boolean matureSurplusSapling = "lumber-replant-trunk".equals(scenario);
     private final boolean replantTrunk = "lumber-replant-mature".equals(scenario) || matureSurplusSapling;
     private final boolean replantMature = replantTrunk;
@@ -133,7 +138,7 @@ public final class LumberProductionSmoke {
     private final boolean restartedTrunk = resume != null && replantTrunk;
     private final boolean toolScenario = "lumber-production".equals(scenario)
             || "lumber-tool".equals(scenario) || "lumber-tool-short".equals(scenario)
-            || "lumber-tool-blocked".equals(scenario) || replantScenario;
+            || "lumber-tool-blocked".equals(scenario) || replantScenario || layoutProbe;
     private final boolean shortMaterial = "lumber-tool-short".equals(scenario);
     private final boolean blockedWorkbench = "lumber-tool-blocked".equals(scenario);
     private final boolean toolFailure = shortMaterial || blockedWorkbench;
@@ -145,6 +150,53 @@ public final class LumberProductionSmoke {
     private BlockPos toolContainerPos;
     private final List<BlockPos> replantPlots = new ArrayList<>();
     private BlockPos replantTarget;
+    private final List<LayoutPlot> layoutPlots = new ArrayList<>();
+    private final Map<BlockPos, BlockState> layoutInitialPlotStates = new LinkedHashMap<>();
+    private final Map<BlockPos, BlockState> layoutLastPlotStates = new LinkedHashMap<>();
+    private final Map<BlockPos, BlockState> layoutBaselineRegion = new LinkedHashMap<>();
+    private final Map<BlockPos, BlockState> layoutSoilBaseline = new LinkedHashMap<>();
+    private final Map<BlockPos, String> layoutSoilTransitions = new LinkedHashMap<>();
+    private final Map<BlockPos, BlockState> layoutSetupOccupancy = new LinkedHashMap<>();
+    private final Map<BlockPos, String> layoutTreeFillPositions = new LinkedHashMap<>();
+    private final Map<BlockPos, String> layoutStructureChanges = new LinkedHashMap<>();
+    private final Map<BlockPos, String> layoutStructureShapeChanges = new LinkedHashMap<>();
+    private final Map<BlockPos, String> layoutGroundChanges = new LinkedHashMap<>();
+    private final Map<BlockPos, Boolean> layoutGrownPlots = new LinkedHashMap<>();
+    private final Map<BlockPos, Boolean> layoutLeafReplacedPlots = new LinkedHashMap<>();
+    private final Map<BlockPos, Boolean> layoutSaplingsUnderCanopy = new LinkedHashMap<>();
+    private final Map<BlockPos, Boolean> layoutStageAdvancedPlots = new LinkedHashMap<>();
+    private final Map<BlockPos, Boolean> layoutVanishedPlots = new LinkedHashMap<>();
+    private final Map<BlockPos, Integer> layoutPlotStageEvents = new LinkedHashMap<>();
+    private final Map<BlockPos, Integer> layoutPlotGrowthTick = new LinkedHashMap<>();
+    private final Map<BlockPos, Long> layoutPlotGrowthGameTick = new LinkedHashMap<>();
+    private int layoutInitialSaplings = -1;
+    private int layoutInitialWarehouseSaplings = -1;
+    private int layoutInitialWorkerSaplings = -1;
+    private int layoutInitialDrops = -1;
+    private int layoutInitialStage0 = -1;
+    private int layoutInitialStage1 = -1;
+    private int layoutInitialRegionBlocks = -1;
+    private int layoutInitialRegionStructures = -1;
+    private int layoutTreeScanMinX;
+    private int layoutTreeScanMaxX;
+    private int layoutTreeScanMinZ;
+    private int layoutTreeScanMaxZ;
+    private int layoutLastRegionScanTick = -1;
+    private long layoutFirstStageGameTick = -1L;
+    private long layoutFirstGrowthGameTick = -1L;
+    private int layoutFirstStageTick = -1;
+    private int layoutFirstGrowthTick = -1;
+    private int layoutNpcOakDeposits;
+    private int layoutNpcOakCarriedMax;
+    private int layoutNpcOakDropsMax;
+    private int layoutSaplingWithdrawals;
+    private int layoutSaplingPlacements;
+    private int layoutLastWorkerSaplings;
+    private int layoutMaxWorkerSaplings;
+    private int layoutLastWarehouseSaplings;
+    private int layoutMaxWarehouseSaplings;
+    private int layoutLastWarehouseOak = -1;
+    private boolean layoutProbeSetupLogged;
     private int initialReplantBlocks = -1;
     private int initialReplantWarehouse = -1;
     private int initialReplantTotal = -1;
@@ -230,6 +282,9 @@ public final class LumberProductionSmoke {
                                  boolean workerInReach) {
     }
 
+    private record LayoutPlot(BlockPos pos, int localX, int localZ, String row) {
+    }
+
     public LumberProductionSmoke() {
         if (run == null || !toolScenario) {
             return;
@@ -240,7 +295,7 @@ public final class LumberProductionSmoke {
         NeoForge.EVENT_BUS.addListener(this::client);
         NeoForge.EVENT_BUS.addListener(this::beforeTick);
         NeoForge.EVENT_BUS.addListener(this::server);
-        deadline = System.nanoTime() + 360_000_000_000L;
+        deadline = System.nanoTime() + (layoutProbe ? 480_000_000_000L : 360_000_000_000L);
     }
 
     private void client(ClientTickEvent.Post event) {
@@ -368,10 +423,22 @@ public final class LumberProductionSmoke {
                 .findFirst().orElse(null);
         check(hall != null, "founded hall site missing");
         SitePlots.removeSiteFence(level, hall);
+        if (layoutProbe) {
+            for (BuildingInstance existing : town.buildings.values()) {
+                if (existing != null && existing.type() != null) {
+                    TownStructures.clearSite(level, existing, false);
+                }
+            }
+        }
         town.buildings.clear();
         town.proposals.clear();
         town.stock.clear();
         town.stockMigrated = true;
+        if (layoutProbe) {
+            level.getGameRules().getRule(GameRules.RULE_RANDOMTICKING).set(layoutRandomTickSpeed, server);
+            check(level.getGameRules().getInt(GameRules.RULE_RANDOMTICKING) == layoutRandomTickSpeed,
+                    "could not set the isolated layout probe randomTickSpeed");
+        }
 
         warehouse = placeCompleted(level, town, "warehouse",
                 town.center.getX() - 42, town.center.getZ() - 8);
@@ -383,6 +450,9 @@ public final class LumberProductionSmoke {
         check(town.jobSlots(JOB) >= 1, "lumber camp created no legitimate lumberjack job slot");
         if (replantScenario) {
             prepareReplantFixture(level);
+        }
+        if (layoutProbe) {
+            prepareLayoutProbe(level);
         }
         if (replantMature) {
             captureProtectedStructureLogs(level);
@@ -422,8 +492,8 @@ public final class LumberProductionSmoke {
         Container toolChest = toolDockContainer(level);
         check(toolChest instanceof BlockEntity, "warehouse dock container is missing");
         toolContainerPos = ((BlockEntity) toolChest).getBlockPos().immutable();
-        int seededPlanks = shortMaterial ? 2 : surplusToolInputs ? RECIPE_PLANKS * 2 : RECIPE_PLANKS;
-        int seededSticks = surplusToolInputs ? RECIPE_STICKS * 2 : RECIPE_STICKS;
+        int seededPlanks = layoutProbe ? 0 : shortMaterial ? 2 : surplusToolInputs ? RECIPE_PLANKS * 2 : RECIPE_PLANKS;
+        int seededSticks = layoutProbe ? 0 : surplusToolInputs ? RECIPE_STICKS * 2 : RECIPE_STICKS;
         check(TownStorage.insert(List.of(toolChest), new ItemStack(Items.OAK_PLANKS, seededPlanks)) == 0,
                 "could not seed real oak planks into the tool container");
         check(TownStorage.insert(List.of(toolChest), new ItemStack(Items.STICK, seededSticks)) == 0,
@@ -457,9 +527,20 @@ public final class LumberProductionSmoke {
                             + worker.countItem(REPLANT_ITEM) + " drops=" + replantDropCount(level)
                             + " total=" + replantTrackedTotal(level, worker) + " expected=" + initialReplantTotal);
         }
+        if (layoutProbe) {
+            initialReplantBlocks = layoutInitialSaplings;
+            initialReplantWarehouse = layoutInitialWarehouseSaplings;
+            initialReplantTotal = layoutInitialSaplings + layoutInitialWarehouseSaplings;
+            replantPlots.addAll(layoutPlots.stream().map(LayoutPlot::pos).toList());
+            check(layoutProbeSetupLogged, "layout probe did not capture its authored nursery");
+            check(worker.countItem(REPLANT_ITEM) == layoutInitialWorkerSaplings
+                            && replantDropCount(level) == layoutInitialDrops
+                            && replantWarehouseCount(level) == layoutInitialWarehouseSaplings,
+                    "layout probe inventory changed between setup and first tick");
+        }
 
         workerStart = worker.blockPosition().immutable();
-        if (!replantMature) {
+        if (!replantMature && !layoutProbe) {
             int sx = town.center.getX();
             int sz = town.center.getZ() + 14;
             int groundY = TownStructures.terrainTop(level, sx, sz);
@@ -494,6 +575,10 @@ public final class LumberProductionSmoke {
                 + " initialPlanks=" + initialToolPlanks + " initialSticks=" + initialToolSticks
                 + " initialAxes=0 surplusToolInputs=" + surplusToolInputs
                 + " stopMode=" + stopMode + " mode=" + scenario
+                + (layoutProbe ? " layoutProbe=true randomTickSpeed="
+                + level.getGameRules().getInt(GameRules.RULE_RANDOMTICKING)
+                + " windowTicks=" + layoutWindowTicks + " worldSeed=" + level.getSeed()
+                + " gameTime=" + level.getGameTime() + " dayTime=" + level.getDayTime() : "")
                 + (replantMature ? " matureLog=" + MATURE_LOG_ITEM
                 + " protectedOakLogs=" + protectedOakLogs
                 + " protectedStructureLogs=" + protectedStructureLogCount
@@ -529,6 +614,955 @@ public final class LumberProductionSmoke {
         initialReplantBlocks = replantBlockCount(level);
         check(initialReplantBlocks == 11,
                 "fixture expected eleven remaining authored saplings: " + initialReplantBlocks);
+    }
+
+    private void monitorLayout(ServerLevel level, MinecraftServer server, CitizenEntity worker) {
+        check(level.getGameRules().getInt(GameRules.RULE_RANDOMTICKING) == layoutRandomTickSpeed,
+                "layout probe randomTickSpeed changed during the run");
+        verifyProtectedStructureLogs(level, "nursery layout probe");
+        int saplings = 0;
+        int grownLogs = 0;
+        int leafReplaced = 0;
+        int stage0 = 0;
+        int stage1 = 0;
+        for (LayoutPlot plot : layoutPlots) {
+            BlockState state = level.getBlockState(plot.pos());
+            if (state.is(Blocks.OAK_SAPLING)) {
+                saplings++;
+                if (state.getValue(net.minecraft.world.level.block.SaplingBlock.STAGE) == 0) {
+                    stage0++;
+                } else {
+                    stage1++;
+                }
+            } else if (state.is(Blocks.OAK_LOG)) {
+                grownLogs++;
+                if (!Boolean.TRUE.equals(layoutGrownPlots.get(plot.pos()))) {
+                    recordLayoutNaturalGrowth(level, plot,
+                            blockStateFingerprint(layoutInitialPlotStates.get(plot.pos())) + " -> "
+                                    + blockStateFingerprint(state), ticks, level.getGameTime());
+                }
+            } else if (state.is(Blocks.OAK_LEAVES)) {
+                leafReplaced++;
+                layoutLeafReplacedPlots.put(plot.pos(), true);
+            }
+        }
+        int warehouseSaplings = replantWarehouseCount(level);
+        int carriedSaplings = worker.countItem(REPLANT_ITEM);
+        int drops = replantDropCount(level);
+        int total = saplings + warehouseSaplings + carriedSaplings + drops;
+        layoutMaxWorkerSaplings = Math.max(layoutMaxWorkerSaplings, carriedSaplings);
+        layoutMaxWarehouseSaplings = Math.max(layoutMaxWarehouseSaplings, warehouseSaplings);
+        if (carriedSaplings > layoutLastWorkerSaplings) {
+            layoutSaplingWithdrawals += carriedSaplings - layoutLastWorkerSaplings;
+            note("LUMBER-NURSERY-LAYOUT npc-sapling-withdraw tick=" + ticks + " gameTick="
+                    + level.getGameTime() + " worker=" + shortPos(worker.blockPosition())
+                    + " workerSaplings=" + carriedSaplings + " warehouseSaplings=" + warehouseSaplings
+                    + " activity=" + worker.activity());
+        } else if (carriedSaplings < layoutLastWorkerSaplings) {
+            layoutSaplingPlacements += layoutLastWorkerSaplings - carriedSaplings;
+            note("LUMBER-NURSERY-LAYOUT npc-sapling-place tick=" + ticks + " gameTick="
+                    + level.getGameTime() + " worker=" + shortPos(worker.blockPosition())
+                    + " workerSaplings=" + carriedSaplings + " warehouseSaplings=" + warehouseSaplings
+                    + " activity=" + worker.activity() + " states=" + layoutStateSummary(level));
+        }
+        layoutLastWorkerSaplings = carriedSaplings;
+        layoutLastWarehouseSaplings = warehouseSaplings;
+        int oakWarehouse = (int) oakWarehouseTotal(level);
+        int oakCarried = worker.countItem(MATURE_LOG_ITEM);
+        int oakDrops = itemDropCount(level, Items.OAK_LOG);
+        layoutNpcOakCarriedMax = Math.max(layoutNpcOakCarriedMax, oakCarried);
+        layoutNpcOakDropsMax = Math.max(layoutNpcOakDropsMax, oakDrops);
+        if (oakWarehouse > layoutLastWarehouseOak) {
+            layoutNpcOakDeposits += oakWarehouse - layoutLastWarehouseOak;
+            note("LUMBER-NURSERY-LAYOUT npc-oak-deposit tick=" + ticks + " gameTick=" + level.getGameTime()
+                    + " warehouseOakLogs=" + oakWarehouse + " worker=" + shortPos(worker.blockPosition())
+                    + " workerOakCarried=" + oakCarried + " workerActivity=" + worker.activity());
+        }
+        layoutLastWarehouseOak = oakWarehouse;
+        for (LayoutPlot plot : layoutPlots) {
+            BlockState state = level.getBlockState(plot.pos());
+            BlockState previous = layoutLastPlotStates.get(plot.pos());
+            if (state.equals(previous)) {
+                continue;
+            }
+            layoutLastPlotStates.put(plot.pos(), state);
+            String transition = blockStateFingerprint(previous) + " -> " + blockStateFingerprint(state);
+            if (state.is(Blocks.OAK_SAPLING) && previous.is(Blocks.OAK_SAPLING)) {
+                int before = previous.getValue(net.minecraft.world.level.block.SaplingBlock.STAGE);
+                int after = state.getValue(net.minecraft.world.level.block.SaplingBlock.STAGE);
+                if (after > before) {
+                    layoutStageAdvancedPlots.put(plot.pos(), true);
+                    layoutPlotStageEvents.merge(plot.pos(), 1, Integer::sum);
+                    if (layoutFirstStageTick < 0) {
+                        layoutFirstStageTick = ticks;
+                        layoutFirstStageGameTick = level.getGameTime();
+                    }
+                    note("LUMBER-NURSERY-LAYOUT stage-advance tick=" + ticks + " gameTick="
+                            + level.getGameTime() + " pos=" + shortPos(plot.pos()) + " local="
+                            + plot.localX() + "," + plot.localZ() + " row=" + plot.row()
+                            + " transition=" + transition + " randomTickSpeed="
+                            + level.getGameRules().getInt(GameRules.RULE_RANDOMTICKING)
+                            + " fixtureBonemealUsed=false");
+                }
+            } else if (state.is(Blocks.OAK_LOG) && previous.is(Blocks.OAK_SAPLING)) {
+                recordLayoutNaturalGrowth(level, plot, transition, ticks, level.getGameTime());
+            } else if (state.isAir() || state.canBeReplaced()) {
+                if (state.isAir()) {
+                    layoutVanishedPlots.put(plot.pos(), true);
+                }
+                note("LUMBER-NURSERY-LAYOUT plot-lost-sapling tick=" + ticks + " gameTick="
+                        + level.getGameTime() + " pos=" + shortPos(plot.pos()) + " local="
+                        + plot.localX() + "," + plot.localZ() + " row=" + plot.row() + " transition="
+                        + transition + " warehouseSaplings=" + warehouseSaplings + " carriedSaplings="
+                        + carriedSaplings + " drops=" + drops + " worker=" + shortPos(worker.blockPosition())
+                        + " workerSapling=" + carriedSaplings + " activity=" + worker.activity());
+            } else {
+                note("LUMBER-NURSERY-LAYOUT plot-other-change tick=" + ticks + " gameTick="
+                        + level.getGameTime() + " pos=" + shortPos(plot.pos()) + " row=" + plot.row()
+                        + " transition=" + transition + " column=" + layoutColumnSummary(level, plot.pos())
+                        + " below=" + blockStateFingerprint(level.getBlockState(plot.pos().below()))
+                        + " worker=" + shortPos(worker.blockPosition()) + " workerSapling="
+                        + carriedSaplings + " warehouseSapling=" + warehouseSaplings
+                        + " drops=" + drops + " dropOak=" + oakDrops + " context="
+                        + layoutPlotContext(level, plot.pos()));
+            }
+        }
+        // Every authored plot is classified from its current block: oak sapling, oak log
+        // grown from that sapling, or oak leaves that replaced the sapling slot (which is
+        // allowed to be replaced by a neighbouring tree's vanilla canopy). A real removal
+        // leaves the slot air/replaceable and must show up in inventory, drops or NPC
+        // replant events instead of being silently counted as growth.
+        check(total + grownLogs + leafReplaced == layoutInitialSaplings + layoutInitialWarehouseSaplings,
+                "layout probe sapling stock drifted: saplings=" + saplings + " grownLogs=" + grownLogs
+                        + " leafReplaced=" + leafReplaced + " warehouse=" + warehouseSaplings + " carried="
+                        + carriedSaplings + " drops=" + drops + " expected="
+                        + (layoutInitialSaplings + layoutInitialWarehouseSaplings) + " grownEvents="
+                        + countLayoutFlags(layoutGrownPlots) + " withdrawals=" + layoutSaplingWithdrawals
+                        + " placements=" + layoutSaplingPlacements + " tick=" + ticks + " gameTick="
+                        + level.getGameTime() + " states=" + layoutStateSummary(level));
+        if (ticks % 100 == 0 && ticks - layoutLastRegionScanTick >= 100) {
+            scanLayoutRegion(level, worker);
+            layoutLastRegionScanTick = ticks;
+            if (ticks % 1000 == 0) {
+                note("LUMBER-NURSERY-LAYOUT progress tick=" + ticks + " gameTick=" + level.getGameTime()
+                        + " randomTickSpeed=" + level.getGameRules().getInt(GameRules.RULE_RANDOMTICKING)
+                        + " saplingBlocks=" + saplings + " grownLogBlocks=" + grownLogs
+                        + " leafReplacedBlocks=" + leafReplaced + " stage0=" + stage0 + " stage1=" + stage1
+                        + " warehouseSaplings=" + warehouseSaplings + " workerSaplings=" + carriedSaplings
+                        + " drops=" + drops + " stageAdvancedPlots="
+                        + countLayoutFlags(layoutStageAdvancedPlots) + " grownEvents="
+                        + countLayoutFlags(layoutGrownPlots) + " saplingsUnderCanopy="
+                        + countLayoutFlags(layoutSaplingsUnderCanopy)
+                        + " vanished=" + countLayoutFlags(layoutVanishedPlots)
+                        + " npcOakCarried=" + oakCarried + " warehouseOak=" + oakWarehouse
+                        + " dropsOak=" + oakDrops + " worker=" + shortPos(worker.blockPosition())
+                        + " activity=" + worker.activity() + " states=" + layoutStateSummary(level));
+            }
+        }
+        if (ticks >= layoutWindowTicks) {
+            scanLayoutRegion(level, worker);
+            finishLayoutProbe(level, server, worker);
+        }
+    }
+
+    private void scanLayoutRegion(ServerLevel level, CitizenEntity worker) {
+        int structureChanges = 0;
+        int shapeOnlyChanges = 0;
+        for (Map.Entry<BlockPos, BlockState> entry : layoutBaselineRegion.entrySet()) {
+            BlockPos pos = entry.getKey();
+            BlockState expected = entry.getValue();
+            BlockState current = level.getBlockState(pos);
+            if (current.equals(expected)) {
+                continue;
+            }
+            String now = blockStateFingerprint(expected) + " -> " + blockStateFingerprint(current);
+            if (expected.getBlock() == current.getBlock()) {
+                if (!now.equals(layoutStructureShapeChanges.get(pos))) {
+                    layoutStructureShapeChanges.put(pos, now);
+                    note("LUMBER-NURSERY-LAYOUT structure-shape-only tick=" + ticks + " gameTick="
+                            + level.getGameTime() + " pos=" + shortPos(pos) + " sameBlock=true transition="
+                            + now + " blockEntity=" + level.getBlockEntity(pos));
+                }
+                shapeOnlyChanges++;
+            } else {
+                if (!now.equals(layoutStructureChanges.get(pos))) {
+                    layoutStructureChanges.put(pos, now);
+                    note("LUMBER-NURSERY-LAYOUT structure-kind-change tick=" + ticks + " gameTick="
+                            + level.getGameTime() + " pos=" + shortPos(pos) + " transition=" + now);
+                }
+                structureChanges++;
+            }
+        }
+        // Authored soil is tracked separately: vanilla random ticks legitimately turn
+        // grass blocks into dirt and back. Only a non-soil block taking an authored
+        // soil cell is a structure/ground anomaly.
+        for (Map.Entry<BlockPos, BlockState> entry : layoutSoilBaseline.entrySet()) {
+            BlockPos pos = entry.getKey();
+            BlockState expected = entry.getValue();
+            BlockState current = level.getBlockState(pos);
+            if (current.equals(expected)) {
+                continue;
+            }
+            String now = blockStateFingerprint(expected) + " -> " + blockStateFingerprint(current);
+            if (isLayoutNaturalSoil(current)) {
+                if (layoutSoilTransitions.putIfAbsent(pos, now) == null) {
+                    note("LUMBER-NURSERY-LAYOUT soil-natural-transition tick=" + ticks + " gameTick="
+                            + level.getGameTime() + " pos=" + shortPos(pos) + " transition=" + now
+                            + " insideAuthoredCamp=" + lumberCamp.contains(pos));
+                }
+            } else if (!now.equals(layoutGroundChanges.get(pos))) {
+                layoutGroundChanges.put(pos, now);
+                note("LUMBER-NURSERY-LAYOUT ground-anomaly tick=" + ticks + " gameTick="
+                        + level.getGameTime() + " pos=" + shortPos(pos) + " transition=" + now
+                        + " insideAuthoredCamp=" + lumberCamp.contains(pos));
+            }
+        }
+        for (LayoutPlot plot : layoutPlots) {
+            BlockPos ground = plot.pos().below();
+            if (layoutSoilBaseline.containsKey(ground)) {
+                continue;
+            }
+            BlockState current = level.getBlockState(ground);
+            if (isLayoutNaturalSoil(current)) {
+                continue;
+            }
+            String now = blockStateFingerprint(current);
+            if (!now.equals(layoutGroundChanges.get(ground))) {
+                layoutGroundChanges.put(ground, now);
+                note("LUMBER-NURSERY-LAYOUT ground-anomaly tick=" + ticks + " gameTick=" + level.getGameTime()
+                        + " plot=" + shortPos(plot.pos()) + " ground=" + shortPos(ground) + " state=" + now);
+            }
+        }
+        int newTreePositions = 0;
+        int scanMinX = layoutTreeScanMinX;
+        int scanMaxX = layoutTreeScanMaxX;
+        int scanMinZ = layoutTreeScanMinZ;
+        int scanMaxZ = layoutTreeScanMaxZ;
+        for (int x = scanMinX; x <= scanMaxX; x++) {
+            for (int z = scanMinZ; z <= scanMaxZ; z++) {
+                for (int dy = -1; dy <= 16; dy++) {
+                    BlockPos pos = new BlockPos(x, lumberCamp.originY + dy, z);
+                    if (layoutBaselineRegion.containsKey(pos) || isLayoutPlotOrGround(pos)) {
+                        continue;
+                    }
+                    BlockState current = level.getBlockState(pos);
+                    if (!(current.is(Blocks.OAK_LOG) || current.is(Blocks.OAK_LEAVES))) {
+                        continue;
+                    }
+                    String previous = layoutTreeFillPositions.get(pos);
+                    String now = blockStateFingerprint(current);
+                    if (now.equals(previous)) {
+                        continue;
+                    }
+                    boolean newPosition = previous == null;
+                    layoutTreeFillPositions.put(pos.immutable(), now);
+                    if (newPosition) {
+                        newTreePositions++;
+                        note("LUMBER-NURSERY-LAYOUT canopy-fill tick=" + ticks + " gameTick="
+                                + level.getGameTime() + " pos=" + shortPos(pos) + " state=" + now
+                                + " insideAuthoredCamp=" + lumberCamp.contains(pos) + " coversAuthoredPlot="
+                                + (coveredLayoutPlots(pos) > 0) + " previouslyOccupied="
+                                + layoutNonAirAtSetup(pos));
+                    } else if (!previous.startsWith("minecraft:oak_leaves")) {
+                        note("LUMBER-NURSERY-LAYOUT canopy-state-change tick=" + ticks + " gameTick="
+                                + level.getGameTime() + " pos=" + shortPos(pos) + " transition=" + previous
+                                + " -> " + now);
+                    }
+                }
+            }
+        }
+        for (LayoutPlot plot : layoutPlots) {
+            if (Boolean.TRUE.equals(layoutSaplingsUnderCanopy.get(plot.pos()))) {
+                continue;
+            }
+            BlockState plotState = level.getBlockState(plot.pos());
+            if (!plotState.is(Blocks.OAK_SAPLING)) {
+                continue;
+            }
+            for (int dy = 1; dy <= 16; dy++) {
+                BlockPos at = plot.pos().above(dy);
+                BlockState state = level.getBlockState(at);
+                if (state.is(Blocks.OAK_LOG) || state.is(Blocks.OAK_LEAVES)) {
+                    layoutSaplingsUnderCanopy.put(plot.pos(), true);
+                    note("LUMBER-NURSERY-LAYOUT sapling-under-canopy tick=" + ticks + " gameTick="
+                            + level.getGameTime() + " pos=" + shortPos(plot.pos()) + " local="
+                            + plot.localX() + "," + plot.localZ() + " row=" + plot.row() + " coveredBy="
+                            + shortPos(at) + " state=" + blockStateFingerprint(state) + " plotState="
+                            + blockStateFingerprint(plotState));
+                    break;
+                }
+            }
+        }
+        if (ticks % 1000 == 0) {
+            note("LUMBER-NURSERY-LAYOUT region-scan tick=" + ticks + " structureBaseline="
+                    + layoutInitialRegionStructures + " structureKindChanged=" + structureChanges
+                    + " structureShapeOnly=" + shapeOnlyChanges + " groundAnomalies="
+                    + layoutGroundChanges.size() + " naturalSoilFirstTransitions="
+                    + layoutSoilTransitions.size()
+                    + " newTreePositionsSinceLastScan=" + newTreePositions + " treePositionsTracked="
+                    + layoutTreeFillPositions.size() + " structureKindChanges="
+                    + layoutStructureChanges.size() + " structureShapeOnlyKinds="
+                    + layoutStructureShapeChanges.size());
+        }
+    }
+
+    private boolean isLayoutPlotOrGround(BlockPos pos) {
+        for (LayoutPlot plot : layoutPlots) {
+            if (pos.equals(plot.pos()) || pos.equals(plot.pos().below())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** True when the generated position was already occupied at setup and is not a tree column itself. */
+    private boolean layoutNonAirAtSetup(BlockPos pos) {
+        if (layoutBaselineRegion.containsKey(pos)) {
+            return true;
+        }
+        BlockState original = layoutSetupOccupancy.get(pos);
+        return original != null && !original.isAir();
+    }
+
+    private int coveredLayoutPlots(BlockPos pos) {
+        int count = 0;
+        for (LayoutPlot plot : layoutPlots) {
+            if (plot.pos().getX() == pos.getX() && plot.pos().getZ() == pos.getZ()
+                    && pos.getY() > plot.pos().getY()) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private void finishLayoutProbe(ServerLevel level, MinecraftServer server, CitizenEntity worker) {
+        int saplings = 0;
+        int grownLogs = 0;
+        int leafReplaced = 0;
+        int stage0 = 0;
+        int stage1 = 0;
+        for (LayoutPlot plot : layoutPlots) {
+            BlockState state = level.getBlockState(plot.pos());
+            if (state.is(Blocks.OAK_SAPLING)) {
+                saplings++;
+                if (state.getValue(net.minecraft.world.level.block.SaplingBlock.STAGE) == 0) {
+                    stage0++;
+                } else {
+                    stage1++;
+                }
+            } else if (state.is(Blocks.OAK_LOG)) {
+                grownLogs++;
+                if (!Boolean.TRUE.equals(layoutGrownPlots.get(plot.pos()))) {
+                    recordLayoutNaturalGrowth(level, plot, "oak_sapling -> " + blockStateFingerprint(state),
+                            ticks, level.getGameTime());
+                }
+            } else if (state.is(Blocks.OAK_LEAVES)) {
+                leafReplaced++;
+                layoutLeafReplacedPlots.put(plot.pos(), true);
+            }
+        }
+        int warehouseSaplings = replantWarehouseCount(level);
+        int carriedSaplings = worker.countItem(REPLANT_ITEM);
+        int drops = replantDropCount(level);
+        int advanced = countLayoutFlags(layoutStageAdvancedPlots);
+        int vanished = countLayoutFlags(layoutVanishedPlots);
+        int grown = countLayoutFlags(layoutGrownPlots);
+        int underCanopy = countLayoutFlags(layoutSaplingsUnderCanopy);
+        check(layoutStructureChanges.isEmpty(),
+                "layout probe found authored building structure replaced or removed: "
+                        + layoutStructureChangeSummary() + " ground=" + layoutGroundChangeSummary());
+        check(layoutGroundChanges.isEmpty(),
+                "layout probe found authored soil or a nursery plot foundation changed to a non-soil block: "
+                        + layoutGroundChangeSummary());
+        check(saplings + grownLogs + leafReplaced + warehouseSaplings + carriedSaplings + drops
+                        == layoutInitialSaplings + layoutInitialWarehouseSaplings && drops == 0
+                        && carriedSaplings == 0 && warehouseSaplings == layoutInitialWarehouseSaplings
+                        && layoutSaplingWithdrawals == layoutSaplingPlacements
+                        && layoutSaplingPlacements == countNpcReplantPlacements(),
+                "layout probe final stock mismatch: saplingBlocks=" + saplings + " grownLogBlocks="
+                        + grownLogs + " leafReplacedBlocks=" + leafReplaced + " warehouse="
+                        + warehouseSaplings + " carried=" + carriedSaplings + " drops=" + drops
+                        + " initial=" + layoutInitialSaplings + " withdrawals=" + layoutSaplingWithdrawals
+                        + " placements="
+                        + layoutSaplingPlacements + " placedAtAuthoredPlots=" + countNpcReplantPlacements()
+                        + " states=" + layoutStateSummary(level));
+        // Oak logs on the plots are real natural growth recorded from the vanilla random
+        // tick transition (not inferred from the end state). Leaves may cover a plot slot
+        // either from that grown tree's own canopy or from a neighbour; they are tracked
+        // separately so neither case can hide a removed sapling.
+        check(grownLogs <= grown && layoutNpcOakCarriedMax == 0 && layoutNpcOakDropsMax == 0
+                        && layoutNpcOakDeposits == 0,
+                "layout probe final growth ledger mismatch: saplings=" + saplings + " grownLogs="
+                        + grownLogs + " leafReplaced=" + leafReplaced + " initial="
+                        + layoutInitialSaplings + " grownEvents=" + grown + " stageAdvancedPlots="
+                        + advanced + " vanished=" + vanished + " npcOakCarriedMax=" + layoutNpcOakCarriedMax
+                        + " npcOakDropsMax=" + layoutNpcOakDropsMax + " npcOakWarehouseDeposits="
+                        + layoutNpcOakDeposits);
+        verifyProtectedStructureLogs(level, "nursery layout probe final");
+        note("LUMBER-NURSERY-LAYOUT final tick=" + ticks + " gameTick=" + level.getGameTime()
+                + " worldSeed=" + level.getSeed() + " randomTickSpeed="
+                + level.getGameRules().getInt(GameRules.RULE_RANDOMTICKING) + " windowTicks="
+                + layoutWindowTicks + " tickRate=" + TICK_RATE + " era=primitive level=1 facing=0"
+                + " blueprintVersion=" + lumberCamp.type().blueprintVersion() + " campOrigin="
+                + shortPos(new BlockPos(lumberCamp.originX, lumberCamp.originY, lumberCamp.originZ))
+                + " footprint=" + lumberCamp.type().sizeX() + "x" + lumberCamp.type().sizeY() + "x"
+                + lumberCamp.type().sizeZ() + " rows=" + layoutRowSummary(level) + " states="
+                + layoutStateSummary(level) + " initialSaplings=" + layoutInitialSaplings
+                + " finalSaplingBlocks=" + saplings + " stage0=" + stage0 + " stage1=" + stage1
+                + " grownLogBlocks=" + grownLogs + " leafReplacedBlocks=" + leafReplaced + " warehouseSaplings="
+                + layoutInitialWarehouseSaplings + "->"
+                + warehouseSaplings + " carriedSaplings=" + carriedSaplings + " drops=" + drops
+                + " naturalGrowthEvents=" + grown + " naturalGrowthSummary=" + layoutGrowthSummary()
+                + " stageAdvancedPlots=" + advanced + " stageEvents="
+                + layoutStageEventSummary() + " firstStageTick=" + layoutFirstStageTick + " firstStageGameTick="
+                + layoutFirstStageGameTick + " firstGrowthTick=" + layoutFirstGrowthTick
+                + " firstGrowthGameTick=" + layoutFirstGrowthGameTick + " saplingsUnderCanopy="
+                + underCanopy + " saplingsUnderCanopySummary=" + layoutFlagSummary(layoutSaplingsUnderCanopy)
+                + " leafReplacedSummary=" + layoutFlagSummary(layoutLeafReplacedPlots)
+                + " vanishedPlots=" + vanished
+                + " vanishedSummary=" + layoutFlagSummary(layoutVanishedPlots) + " npcSaplingWithdrawals="
+                + layoutSaplingWithdrawals + " npcReplantPlacements=" + layoutSaplingPlacements
+                + " npcReplantPlacementsAtAuthoredPlots=" + countNpcReplantPlacements()
+                + " maxWorkerSaplings=" + layoutMaxWorkerSaplings + " maxWarehouseSaplings="
+                + layoutMaxWarehouseSaplings + " npcOakCarriedMax=" + layoutNpcOakCarriedMax + " npcOakDropsMax="
+                + layoutNpcOakDropsMax + " npcOakWarehouseDeposits=" + layoutNpcOakDeposits
+                + " structureBaseline=" + layoutInitialRegionStructures + " structureKindChanged="
+                + layoutStructureChanges.size() + " structureShapeOnly=" + layoutStructureShapeChanges.size()
+                + " structureKindChanges=" + layoutStructureChangeSummary()
+                + " authoredSoilBaseline=" + layoutSoilBaseline.size() + " naturalSoilFirstTransitions="
+                + layoutSoilTransitions.size() + " naturalSoilTransitionSummary="
+                + layoutSoilTransitionSummary()
+                + " groundAnomalies=" + layoutGroundChanges.size() + " groundSummary="
+                + layoutGroundChangeSummary() + " treePositionsTracked=" + layoutTreeFillPositions.size()
+                + " treeFillSummary="
+                + layoutTreeFillSummary() + " protectedStructureLogs=" + protectedStructureLogCount
+                + " fixtureBonemealUsed=false fixtureManualBlocksPlacedAfterSetup=0 workerMoved="
+                + workerMoved + " workerFinal=" + shortPos(worker.blockPosition()) + " workerActivity="
+                + worker.activity() + " deterministicSeed=true");
+        for (LayoutPlot plot : layoutPlots) {
+            BlockState current = level.getBlockState(plot.pos());
+            note("LUMBER-NURSERY-LAYOUT final-plot local=" + plot.localX() + "," + plot.localZ() + " row="
+                    + plot.row() + " pos=" + shortPos(plot.pos()) + " initial="
+                    + blockStateFingerprint(layoutInitialPlotStates.get(plot.pos())) + " final="
+                    + blockStateFingerprint(current) + " stageAdvanced="
+                    + layoutStageAdvancedPlots.get(plot.pos()) + " stageEvents="
+                    + layoutPlotStageEvents.getOrDefault(plot.pos(), 0) + " grown="
+                    + layoutGrownPlots.get(plot.pos())
+                    + " growthTick=" + layoutPlotGrowthTick.getOrDefault(plot.pos(), -1) + " growthGameTick="
+                    + layoutPlotGrowthGameTick.getOrDefault(plot.pos(), -1L) + " leafReplaced="
+                    + layoutLeafReplacedPlots.get(plot.pos()) + " underCanopy="
+                    + layoutSaplingsUnderCanopy.get(plot.pos()) + " ground="
+                    + blockStateFingerprint(level.getBlockState(plot.pos().below())) + " column="
+                    + layoutColumnSummary(level, plot.pos()) + " finalContext="
+                    + layoutPlotContext(level, plot.pos()));
+        }
+        server.tickRateManager().setFrozen(true);
+        finish("PASS LUMBER-NURSERY-LAYOUT-" + (layoutRandomTicksOn ? "ON" : "OFF") + " tick=" + ticks
+                + " gameTick=" + level.getGameTime() + " worldSeed=" + level.getSeed() + " randomTickSpeed="
+                + level.getGameRules().getInt(GameRules.RULE_RANDOMTICKING) + " era=primitive level=1 facing=0"
+                + " blueprintVersion=" + lumberCamp.type().blueprintVersion() + " authoredSaplings="
+                + layoutInitialSaplings + " finalSaplingBlocks=" + saplings + " stage0=" + stage0
+                + " stage1=" + stage1 + " grownLogBlocks=" + grownLogs + " leafReplacedBlocks="
+                + leafReplaced + " warehouseSaplings="
+                + layoutInitialWarehouseSaplings + "->" + warehouseSaplings + " carriedSaplings="
+                + carriedSaplings + " drops=" + drops + " naturalGrowthEvents=" + grown
+                + " naturalGrowthSummary=" + layoutGrowthSummary()
+                + " npcSaplingWithdrawals=" + layoutSaplingWithdrawals + " npcReplantPlacements="
+                + layoutSaplingPlacements
+                + " stageAdvancedPlots=" + advanced + " firstGrowthTick=" + layoutFirstGrowthTick
+                + " firstGrowthGameTick=" + layoutFirstGrowthGameTick + " rows=" + layoutRowSummary(level)
+                + " saplingsUnderCanopy=" + underCanopy + " leafReplacedSummary="
+                + layoutFlagSummary(layoutLeafReplacedPlots) + " vanishedPlots=" + vanished
+                + " structureKindChanged="
+                + layoutStructureChanges.size() + " structureShapeOnly=" + layoutStructureShapeChanges.size()
+                + " authoredSoilBaseline=" + layoutSoilBaseline.size() + " naturalSoilFirstTransitions="
+                + layoutSoilTransitions.size()
+                + " groundAnomalies=" + layoutGroundChanges.size()
+                + " npcOakCarriedMax=" + layoutNpcOakCarriedMax + " npcOakDropsMax=" + layoutNpcOakDropsMax
+                + " npcOakWarehouseDeposits=" + layoutNpcOakDeposits + " fixtureBonemealUsed=false");
+    }
+
+    private static int countLayoutFlags(Map<BlockPos, Boolean> flags) {
+        int count = 0;
+        for (Boolean value : flags.values()) {
+            if (Boolean.TRUE.equals(value)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private void recordLayoutNaturalGrowth(ServerLevel level, LayoutPlot plot, String transition,
+                                           int atTick, long atGameTick) {
+        if (Boolean.TRUE.equals(layoutGrownPlots.get(plot.pos()))) {
+            return;
+        }
+        layoutGrownPlots.put(plot.pos(), true);
+        layoutPlotGrowthTick.put(plot.pos(), atTick);
+        layoutPlotGrowthGameTick.put(plot.pos(), atGameTick);
+        if (layoutFirstGrowthTick < 0) {
+            layoutFirstGrowthTick = atTick;
+            layoutFirstGrowthGameTick = atGameTick;
+        }
+        note("LUMBER-NURSERY-LAYOUT natural-growth tick=" + atTick + " gameTick=" + atGameTick
+                + " pos=" + shortPos(plot.pos()) + " local=" + plot.localX() + "," + plot.localZ()
+                + " row=" + plot.row() + " transition=" + transition + " randomTickSpeed="
+                + level.getGameRules().getInt(GameRules.RULE_RANDOMTICKING) + " skyLight="
+                + level.getMaxLocalRawBrightness(plot.pos().above()) + " below="
+                + blockStateFingerprint(level.getBlockState(plot.pos().below()))
+                + " vanillaGenerated=true fixtureBonemealUsed=false");
+    }
+
+    /** Authored plots that were not saplings at setup and hold an oak sapling at the end. */
+    private int countNpcReplantPlacements() {
+        int count = 0;
+        for (LayoutPlot plot : layoutPlots) {
+            if (Boolean.TRUE.equals(layoutVanishedPlots.get(plot.pos()))
+                    && Boolean.TRUE.equals(layoutLastPlotStates.get(plot.pos()) == null ? Boolean.FALSE
+                    : layoutLastPlotStates.get(plot.pos()).is(Blocks.OAK_SAPLING))) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private String layoutRowSummary(ServerLevel level) {
+        StringBuilder out = new StringBuilder();
+        for (String row : List.of("far", "middle", "south")) {
+            if (out.length() > 0) {
+                out.append(';');
+            }
+            int plots = 0;
+            int saplings = 0;
+            int stage0 = 0;
+            int stage1 = 0;
+            int grown = 0;
+            int advanced = 0;
+            for (LayoutPlot plot : layoutPlots) {
+                if (!row.equals(plot.row())) {
+                    continue;
+                }
+                plots++;
+                BlockState state = level.getBlockState(plot.pos());
+                if (state.is(Blocks.OAK_SAPLING)) {
+                    saplings++;
+                    if (state.hasProperty(net.minecraft.world.level.block.SaplingBlock.STAGE)) {
+                        if (state.getValue(net.minecraft.world.level.block.SaplingBlock.STAGE) == 0) {
+                            stage0++;
+                        } else {
+                            stage1++;
+                        }
+                    }
+                }
+                if (Boolean.TRUE.equals(layoutGrownPlots.get(plot.pos()))) {
+                    grown++;
+                }
+                if (Boolean.TRUE.equals(layoutStageAdvancedPlots.get(plot.pos()))) {
+                    advanced++;
+                }
+            }
+            out.append(row).append("[plots=").append(plots).append(" saplings=").append(saplings)
+                    .append(" stage0=").append(stage0).append(" stage1=").append(stage1)
+                    .append(" stageAdvanced=").append(advanced).append(" naturallyGrown=").append(grown)
+                    .append(']');
+        }
+        return out.toString();
+    }
+
+    private String layoutStateSummary(ServerLevel level) {
+        StringBuilder out = new StringBuilder();
+        for (LayoutPlot plot : layoutPlots) {
+            if (out.length() > 0) {
+                out.append(';');
+            }
+            BlockState state = level.getBlockState(plot.pos());
+            out.append(plot.localX()).append(',').append(plot.localZ()).append('=');
+            if (state.is(Blocks.OAK_SAPLING)
+                    && state.hasProperty(net.minecraft.world.level.block.SaplingBlock.STAGE)) {
+                out.append("oak_sapling[stage=")
+                        .append(state.getValue(net.minecraft.world.level.block.SaplingBlock.STAGE)).append(']');
+            } else {
+                out.append(blockStateFingerprint(state));
+            }
+        }
+        return out.toString();
+    }
+
+    private String layoutFlagSummary(Map<BlockPos, Boolean> flags) {
+        StringBuilder out = new StringBuilder("[");
+        for (LayoutPlot plot : layoutPlots) {
+            if (!Boolean.TRUE.equals(flags.get(plot.pos()))) {
+                continue;
+            }
+            if (out.length() > 1) {
+                out.append(';');
+            }
+            out.append(plot.localX()).append(',').append(plot.localZ()).append('@').append(plot.row());
+        }
+        return out.append(']').toString();
+    }
+
+    private String layoutStageEventSummary() {
+        StringBuilder out = new StringBuilder("[");
+        for (LayoutPlot plot : layoutPlots) {
+            int events = layoutPlotStageEvents.getOrDefault(plot.pos(), 0);
+            if (events <= 0) {
+                continue;
+            }
+            if (out.length() > 1) {
+                out.append(';');
+            }
+            out.append(plot.localX()).append(',').append(plot.localZ()).append('@').append(plot.row())
+                    .append('=').append(events);
+        }
+        return out.append(']').toString();
+    }
+
+    private String layoutGrowthSummary() {
+        StringBuilder out = new StringBuilder("[");
+        for (LayoutPlot plot : layoutPlots) {
+            if (!Boolean.TRUE.equals(layoutGrownPlots.get(plot.pos()))) {
+                continue;
+            }
+            if (out.length() > 1) {
+                out.append(';');
+            }
+            out.append(plot.localX()).append(',').append(plot.localZ()).append('@').append(plot.row())
+                    .append(" tick=").append(layoutPlotGrowthTick.getOrDefault(plot.pos(), -1))
+                    .append(" gameTick=").append(layoutPlotGrowthGameTick.getOrDefault(plot.pos(), -1L));
+        }
+        return out.append(']').toString();
+    }
+
+    private String layoutColumnSummary(ServerLevel level, BlockPos pos) {
+        StringBuilder out = new StringBuilder();
+        for (int dy = 1; dy <= 10; dy++) {
+            BlockState state = level.getBlockState(pos.above(dy));
+            if (state.isAir()) {
+                continue;
+            }
+            if (out.length() > 0) {
+                out.append('+');
+            }
+            out.append(dy).append(':').append(state.getBlock().builtInRegistryHolder().key().location());
+        }
+        return out.length() == 0 ? "clear" : out.toString();
+    }
+
+    private String layoutStructureChangeSummary() {
+        StringBuilder out = new StringBuilder("[");
+        int shown = 0;
+        for (Map.Entry<BlockPos, String> entry : layoutStructureChanges.entrySet()) {
+            if (shown++ >= 16) {
+                out.append(";...");
+                break;
+            }
+            if (out.length() > 1) {
+                out.append(';');
+            }
+            out.append(shortPos(entry.getKey())).append('=').append(entry.getValue());
+        }
+        return out.append(']').toString();
+    }
+
+    private String layoutGroundChangeSummary() {
+        StringBuilder out = new StringBuilder("[");
+        for (Map.Entry<BlockPos, String> entry : layoutGroundChanges.entrySet()) {
+            if (out.length() > 1) {
+                out.append(';');
+            }
+            out.append(shortPos(entry.getKey())).append('=').append(entry.getValue());
+        }
+        return out.append(']').toString();
+    }
+
+    private String layoutSoilTransitionSummary() {
+        StringBuilder out = new StringBuilder("[");
+        int shown = 0;
+        for (Map.Entry<BlockPos, String> entry : layoutSoilTransitions.entrySet()) {
+            if (shown++ >= 16) {
+                out.append(";...");
+                break;
+            }
+            if (out.length() > 1) {
+                out.append(';');
+            }
+            out.append(shortPos(entry.getKey())).append('=').append(entry.getValue());
+        }
+        return out.append(']').toString();
+    }
+
+    private static boolean isLayoutNaturalSoil(BlockState state) {
+        return state.is(Blocks.GRASS_BLOCK) || state.is(Blocks.DIRT) || state.is(Blocks.COARSE_DIRT)
+                || state.is(Blocks.PODZOL) || state.is(Blocks.MYCELIUM) || state.is(Blocks.ROOTED_DIRT)
+                || state.is(Blocks.MUD) || state.is(Blocks.MOSS_BLOCK) || state.is(Blocks.DIRT_PATH)
+                || state.is(Blocks.FARMLAND) || state.is(Blocks.CLAY) || state.is(Blocks.GRAVEL);
+    }
+
+    private String layoutTreeFillSummary() {
+        StringBuilder out = new StringBuilder("[");
+        int shown = 0;
+        for (Map.Entry<BlockPos, String> entry : layoutTreeFillPositions.entrySet()) {
+            if (shown++ >= 24) {
+                out.append(";...");
+                break;
+            }
+            if (out.length() > 1) {
+                out.append(';');
+            }
+            out.append(shortPos(entry.getKey())).append('=').append(entry.getValue());
+        }
+        return out.append(']').toString();
+    }
+
+    /**
+     * Round 53 layout probe only: keep every authored nursery sapling untouched and
+     * keep the built-in lumberjack active while vanilla random ticks run (or do not
+     * run) on the real completed camp. Nothing here writes a target block, consumes
+     * or creates a sapling, or steers the worker to one particular row.
+     */
+    private void prepareLayoutProbe(ServerLevel level) {
+        BuildingType type = lumberCamp.type();
+        check(type != null && type.blueprintVersion() == 22,
+                "layout probe expected the shipped v22 lumber camp blueprint: "
+                        + (type == null ? "null" : type.blueprintVersion()));
+        check(lumberCamp.level == 1 && lumberCamp.facing == 0
+                        && "primitive".equals(String.valueOf(type.era()).toLowerCase(java.util.Locale.ROOT)),
+                "layout probe expected primitive level 1 facing 0: level=" + lumberCamp.level
+                        + " facing=" + lumberCamp.facing + " era=" + (type == null ? "null" : type.era()));
+        check(level.getSeed() == 42L && level.getGameRules().getInt(GameRules.RULE_RANDOMTICKING)
+                        == layoutRandomTickSpeed,
+                "layout probe world seed or randomTickSpeed changed: seed=" + level.getSeed()
+                        + " randomTickSpeed=" + level.getGameRules().getInt(GameRules.RULE_RANDOMTICKING));
+        int total = 0;
+        layoutBaselineRegion.clear();
+        layoutSoilBaseline.clear();
+        for (BuildingType.BuildStep step : type.buildSteps(lumberCamp.level)) {
+            BlockPos world = TownStructures.worldPos(lumberCamp, step.x(), step.y(), step.z());
+            if (step.state().is(Blocks.OAK_SAPLING)) {
+                total++;
+            }
+            if (!step.state().isAir() && !step.state().is(Blocks.OAK_SAPLING)) {
+                captureLayoutBaselineStep(level, step.state(), world.immutable());
+            }
+        }
+        check(total == 12, "layout probe expected twelve authored oak_sapling steps: " + total);
+        for (BuildingInstance building : town.buildings.values()) {
+            if (building == null || building.type() == null) {
+                continue;
+            }
+            for (BuildingType.BuildStep step : building.type().buildSteps(building.level)) {
+                if (!step.state().isAir() && !step.state().is(Blocks.OAK_SAPLING)) {
+                    BlockPos world = TownStructures.worldPos(building, step.x(), step.y(), step.z()).immutable();
+                    captureLayoutBaselineStep(level, step.state(), world);
+                }
+            }
+        }
+        layoutSetupOccupancy.clear();
+        int treeScanMinX = Integer.MAX_VALUE;
+        int treeScanMinZ = Integer.MAX_VALUE;
+        int treeScanMaxX = Integer.MIN_VALUE;
+        int treeScanMaxZ = Integer.MIN_VALUE;
+        for (LumberCampReplant.Plot plot : LumberCampReplant.plots(town, lumberCamp)) {
+            treeScanMinX = Math.min(treeScanMinX, plot.pos().getX());
+            treeScanMinZ = Math.min(treeScanMinZ, plot.pos().getZ());
+            treeScanMaxX = Math.max(treeScanMaxX, plot.pos().getX());
+            treeScanMaxZ = Math.max(treeScanMaxZ, plot.pos().getZ());
+        }
+        check(treeScanMinX != Integer.MAX_VALUE, "layout probe found no authored nursery plots");
+        layoutTreeScanMinX = treeScanMinX - 6;
+        layoutTreeScanMaxX = treeScanMaxX + 6;
+        layoutTreeScanMinZ = treeScanMinZ - 6;
+        layoutTreeScanMaxZ = treeScanMaxZ + 6;
+        for (int x = layoutTreeScanMinX; x <= layoutTreeScanMaxX; x++) {
+            for (int z = layoutTreeScanMinZ; z <= layoutTreeScanMaxZ; z++) {
+                for (int y = lumberCamp.originY - 1; y <= lumberCamp.originY + 16; y++) {
+                    BlockPos pos = new BlockPos(x, y, z).immutable();
+                    layoutSetupOccupancy.put(pos, level.getBlockState(pos));
+                }
+            }
+        }
+        layoutInitialRegionStructures = layoutBaselineRegion.size();
+        layoutPlots.clear();
+        layoutInitialPlotStates.clear();
+        layoutLastPlotStates.clear();
+        layoutGrownPlots.clear();
+        layoutLeafReplacedPlots.clear();
+        layoutSaplingsUnderCanopy.clear();
+        layoutStageAdvancedPlots.clear();
+        layoutVanishedPlots.clear();
+        layoutPlotStageEvents.clear();
+        layoutPlotGrowthTick.clear();
+        layoutPlotGrowthGameTick.clear();
+        layoutTreeFillPositions.clear();
+        layoutStructureChanges.clear();
+        layoutStructureShapeChanges.clear();
+        layoutGroundChanges.clear();
+        layoutSoilTransitions.clear();
+        layoutInitialRegionBlocks = layoutBaselineRegion.size() + layoutSoilBaseline.size();
+        layoutFirstStageTick = -1;
+        layoutFirstStageGameTick = -1L;
+        layoutFirstGrowthTick = -1;
+        layoutFirstGrowthGameTick = -1L;
+        layoutNpcOakDeposits = 0;
+        layoutNpcOakCarriedMax = 0;
+        layoutNpcOakDropsMax = 0;
+        layoutSaplingWithdrawals = 0;
+        layoutSaplingPlacements = 0;
+        layoutLastWorkerSaplings = 0;
+        layoutMaxWorkerSaplings = 0;
+        layoutLastWarehouseSaplings = 0;
+        layoutMaxWarehouseSaplings = 0;
+        layoutInitialSaplings = 0;
+        layoutInitialStage0 = 0;
+        layoutInitialStage1 = 0;
+        for (LumberCampReplant.Plot plot : LumberCampReplant.plots(town, lumberCamp)) {
+            int localX = plot.pos().getX() - lumberCamp.originX;
+            int localZ = plot.pos().getZ() - lumberCamp.originZ;
+            String row = localZ == 1 ? "far" : localZ == 5 ? "middle" : localZ == 9 ? "south" : "other";
+            check(localZ == 1 || localZ == 5 || localZ == 9,
+                    "layout probe found a plot outside the three authored rows: localZ=" + localZ);
+            LayoutPlot entry = new LayoutPlot(plot.pos().immutable(), localX, localZ, row);
+            layoutPlots.add(entry);
+            BlockState state = level.getBlockState(plot.pos());
+            check(state.is(Blocks.OAK_SAPLING),
+                    "authored nursery plot is not an oak_sapling at setup: " + shortPos(plot.pos())
+                            + " state=" + state);
+            layoutInitialPlotStates.put(entry.pos(), state);
+            layoutLastPlotStates.put(entry.pos(), state);
+            layoutInitialSaplings++;
+            if (state.hasProperty(net.minecraft.world.level.block.SaplingBlock.STAGE)) {
+                int stage = state.getValue(net.minecraft.world.level.block.SaplingBlock.STAGE);
+                if (stage == 0) {
+                    layoutInitialStage0++;
+                } else if (stage == 1) {
+                    layoutInitialStage1++;
+                }
+            }
+            layoutGrownPlots.put(entry.pos(), false);
+            layoutLeafReplacedPlots.put(entry.pos(), false);
+            layoutSaplingsUnderCanopy.put(entry.pos(), false);
+            layoutStageAdvancedPlots.put(entry.pos(), false);
+            layoutVanishedPlots.put(entry.pos(), false);
+            layoutPlotStageEvents.put(entry.pos(), 0);
+        }
+        check(layoutPlots.size() == 12 && layoutInitialSaplings == 12,
+                "layout probe must start from the twelve authored oak saplings: plots=" + layoutPlots.size()
+                        + " saplings=" + layoutInitialSaplings);
+        layoutInitialRegionBlocks = layoutBaselineRegion.size() + layoutSoilBaseline.size();
+        layoutInitialWarehouseSaplings = replantWarehouseCount(level);
+        layoutInitialWorkerSaplings = 0;
+        layoutInitialDrops = replantDropCount(level);
+        layoutLastWarehouseOak = (int) oakWarehouseTotal(level);
+        layoutLastRegionScanTick = ticks;
+        layoutProbeSetupLogged = true;
+        note("LUMBER-NURSERY-LAYOUT setup worldSeed=" + level.getSeed() + " randomTickSpeed="
+                + level.getGameRules().getInt(GameRules.RULE_RANDOMTICKING)
+                + " tickRate=" + TICK_RATE + " era=primitive level=1 facing=0 blueprintVersion="
+                + type.blueprintVersion() + " campOrigin=" + shortPos(new BlockPos(lumberCamp.originX,
+                lumberCamp.originY, lumberCamp.originZ)) + " footprint=" + type.sizeX() + "x" + type.sizeY()
+                + "x" + type.sizeZ() + " authoredSaplings=" + layoutInitialSaplings + " stage0="
+                + layoutInitialStage0 + " stage1=" + layoutInitialStage1 + " warehouseSaplings="
+                + layoutInitialWarehouseSaplings + " baselineAuthoredBlocks=" + layoutInitialRegionBlocks
+                + " baselineAuthoredStructures=" + layoutInitialRegionStructures
+                + " baselineAuthoredSoils=" + layoutSoilBaseline.size() + " windowTicks="
+                + layoutWindowTicks + " gameTime=" + level.getGameTime() + " dayTime=" + level.getDayTime()
+                + " growthPolicy=vanilla-random-tick-only-no-bonemeal-by-fixture"
+                + " setupOccupancySamples=" + layoutSetupOccupancy.size()
+                + " structureScan=" + layoutStructureScanSummary());
+        for (LayoutPlot plot : layoutPlots) {
+            note("LUMBER-NURSERY-LAYOUT plot-local=" + plot.localX() + "," + plot.localZ() + " row="
+                    + plot.row() + " pos=" + shortPos(plot.pos()) + " initialState="
+                    + blockStateFingerprint(level.getBlockState(plot.pos())) + " below="
+                    + blockStateFingerprint(level.getBlockState(plot.pos().below())) + " skyLight="
+                    + level.getMaxLocalRawBrightness(plot.pos().above()) + " chunkTicking="
+                    + level.getChunkSource().isPositionTicking(plot.pos().asLong()) + " blockTicking="
+                    + level.shouldTickBlocksAt(plot.pos()) + " localContext="
+                    + layoutPlotContext(level, plot.pos()) + " column=" + layoutColumnSummary(level, plot.pos())
+                    + " distanceToStructure=" + layoutDistanceToSouthNonFenceStructure(plot));
+        }
+    }
+
+    private void captureLayoutBaselineStep(ServerLevel level, BlockState authored, BlockPos world) {
+        BlockState actual = level.getBlockState(world);
+        if (actual.isAir() || actual.is(Blocks.OAK_SAPLING)) {
+            return;
+        }
+        if (isLayoutNaturalSoil(authored)) {
+            layoutSoilBaseline.putIfAbsent(world, actual);
+        } else {
+            layoutBaselineRegion.putIfAbsent(world, actual);
+        }
+    }
+
+    /** Authored structure positions around the nursery, measured in blueprint Z. */
+    private String layoutStructureScanSummary() {
+        int firstFenceZ = Integer.MAX_VALUE;
+        int lastFenceZ = Integer.MIN_VALUE;
+        int firstSouthStructureZ = Integer.MAX_VALUE;
+        int firstSouthNonFenceZ = Integer.MAX_VALUE;
+        int southNonFenceBlocks = 0;
+        for (Map.Entry<BlockPos, BlockState> entry : layoutBaselineRegion.entrySet()) {
+            BlockPos pos = entry.getKey();
+            BlockState state = entry.getValue();
+            if (!lumberCamp.contains(pos) || pos.getY() <= lumberCamp.originY) {
+                continue;
+            }
+            int localZ = pos.getZ() - lumberCamp.originZ;
+            if (state.is(Blocks.OAK_FENCE)) {
+                firstFenceZ = Math.min(firstFenceZ, localZ);
+                lastFenceZ = Math.max(lastFenceZ, localZ);
+            }
+            if (localZ >= 10) {
+                firstSouthStructureZ = Math.min(firstSouthStructureZ, localZ);
+                if (!state.is(Blocks.OAK_FENCE)) {
+                    firstSouthNonFenceZ = Math.min(firstSouthNonFenceZ, localZ);
+                    southNonFenceBlocks++;
+                }
+            }
+        }
+        return "nurseryRowLocalZ=far:1,middle:5,south:9 rowSpacingZ=4 fenceLocalZRange=" + firstFenceZ
+                + ".." + lastFenceZ + " firstSouthAuthoredStructureLocalZ=" + firstSouthStructureZ
+                + " firstSouthNonFenceStructureLocalZ=" + firstSouthNonFenceZ
+                + " gapSouthPlotToFirstSouthStructureZ=" + (firstSouthStructureZ - 9)
+                + " gapSouthPlotToFirstSouthNonFenceZ=" + (firstSouthNonFenceZ - 9)
+                + " southNonFenceStructureBlocks=" + southNonFenceBlocks;
+    }
+
+    private String layoutDistanceToSouthNonFenceStructure(LayoutPlot plot) {
+        int nearestDx = Integer.MAX_VALUE;
+        int nearestDz = Integer.MAX_VALUE;
+        int nearestDistance = Integer.MAX_VALUE;
+        BlockPos nearest = null;
+        for (Map.Entry<BlockPos, BlockState> entry : layoutBaselineRegion.entrySet()) {
+            BlockPos pos = entry.getKey();
+            BlockState state = entry.getValue();
+            if (!lumberCamp.contains(pos) || state.is(Blocks.OAK_FENCE)) {
+                continue;
+            }
+            if (pos.getZ() - lumberCamp.originZ < 10 || pos.getY() < plot.pos().getY()) {
+                continue;
+            }
+            int dx = Math.abs(pos.getX() - plot.pos().getX());
+            int dz = pos.getZ() - plot.pos().getZ();
+            if (dx + dz < nearestDistance) {
+                nearestDistance = dx + dz;
+                nearestDx = dx;
+                nearestDz = dz;
+                nearest = pos;
+            }
+        }
+        return "nearestSouthNonFenceStructure dx=" + nearestDx + " dz=" + nearestDz + " manhattan="
+                + nearestDistance + " at=" + shortPos(nearest);
+    }
+
+    private String layoutPlotContext(ServerLevel level, BlockPos pos) {
+        return "below=" + blockStateFingerprint(level.getBlockState(pos.below()))
+                + ",sameYNorth=" + blockStateFingerprint(level.getBlockState(pos.north()))
+                + ",sameYSouth=" + blockStateFingerprint(level.getBlockState(pos.south()))
+                + ",westFenceColumn=" + blockStateFingerprint(level.getBlockState(pos.west()))
+                + ",up2=" + blockStateFingerprint(level.getBlockState(pos.above(2)))
+                + ",up3=" + blockStateFingerprint(level.getBlockState(pos.above(3)));
     }
 
     private void captureProtectedStructureLogs(ServerLevel level) {
@@ -595,6 +1629,10 @@ public final class LumberProductionSmoke {
         check(!worker.civitasLegacyGoalScheduled(), "legacy goal became scheduled during test");
         if (!worker.blockPosition().equals(workerStart)) {
             workerMoved = true;
+        }
+        if (layoutProbe) {
+            monitorLayout(level, server, worker);
+            return;
         }
         if (toolFailure) {
             monitorToolFailure(level, server, worker);
