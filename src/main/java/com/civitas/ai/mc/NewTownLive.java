@@ -19,6 +19,7 @@ import com.civitas.entity.CitizenEntity;
 import com.civitas.data.BuildingType;
 import com.civitas.town.BuildingInstance;
 import com.civitas.town.BuildingStatus;
+import com.civitas.town.SitePlots;
 import com.civitas.town.Town;
 import com.civitas.town.TownManager;
 import com.civitas.town.TownSavedData;
@@ -628,6 +629,9 @@ public final class NewTownLive {
                 return true;
             }
             if (placeReplantSapling(level, town, camp, worker, target, session)) {
+                // Placement can succeed several blocks before the approach ends.
+                // Don't keep walking under the future canopy after planting.
+                worker.citizen.getNavigation().stop();
                 worker.activity("在伐木场补种橡树苗");
             } else {
                 worker.activity("等待可补种的橡树苗位置");
@@ -2539,10 +2543,52 @@ public final class NewTownLive {
 
         @Override
         public void moveTo(int x, int y, int z) {
-            BlockPos approach = approachStand(new BlockPos(x, y, z));
+            BlockPos work = new BlockPos(x, y, z);
+            if (LUMBERJACK_JOB.equals(job()) && routeThroughLumberGate(work)) {
+                return;
+            }
+            BlockPos approach = approachStand(work);
             if (approach != null) {
                 moveToStand(approach);
             }
+        }
+
+        // From a raised torch base the fence top is only half a step up.
+        // Clear the ring before retargeting: from the opening itself vanilla
+        // can still turn back into the yard to reach an outside job.
+        private boolean routeThroughLumberGate(BlockPos work) {
+            Town town = citizen.town();
+            BuildingInstance camp = town == null ? null : town.lumberCamp();
+            if (camp == null || !camp.isOperational() || camp.blueprintVersion < 23) {
+                return false;
+            }
+            boolean entering = camp.contains(work);
+            if (entering == camp.contains(feet()) && !SitePlots.isEntrance(camp, x(), z())) {
+                return false;
+            }
+            var outward = TownStructures.doorFacing(camp.facing);
+            var travel = entering ? outward.getOpposite() : outward;
+            BlockPos gap = SitePlots.perimeterEntrance(camp).above();
+            BlockPos side = gap.relative(outward.getClockWise());
+            var navigation = citizen.getNavigation();
+            if (!navigation.isDone()) {
+                BlockPos active = navigation.getPath().getTarget();
+                BlockPos opening = active.relative(travel.getOpposite());
+                if ((gap.equals(opening) || side.equals(opening)) && McNavPassage.canStand(level, opening)
+                        && McNavPassage.canStand(level, active)) {
+                    return true;
+                }
+                navigation.stop();
+            }
+            for (BlockPos opening : List.of(gap, side)) {
+                BlockPos beyond = opening.relative(travel);
+                if (McNavPassage.canStand(level, opening) && canReachStand(beyond)) {
+                    moveToStand(beyond);
+                    break;
+                }
+            }
+            // A blocked opening must not fall back to a direct route over the fence.
+            return true;
         }
 
         /** Moves to an already validated stand (used for the one-step side shuffle). */
