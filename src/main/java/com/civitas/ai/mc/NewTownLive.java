@@ -294,6 +294,7 @@ public final class NewTownLive {
             boolean lumberProduction = hasDedicatedLumberWorkplace(level, town);
             boolean mineProduction = hasDedicatedMineWorkplace(level, town);
             List<NewTownBrain.Body> sitePeople = withoutDedicatedProducers(people, lumberProduction, mineProduction);
+            assignFarmWork(level, town, sitePeople, session, sites.isEmpty());
             LiveGrove grove = new LiveGrove(level, town, memory, origin, level.getGameTime());
             Set<String> lumberInProgress = lumberProduction
                     ? dedicatedLumberInProgressItems(level, town, people, grove) : Set.of();
@@ -1769,6 +1770,194 @@ public final class NewTownLive {
         }
     }
 
+    private static final String WHEAT = "minecraft:wheat";
+    private static final String SEEDS = "minecraft:wheat_seeds";
+    private static final String HOE = "minecraft:wooden_hoe";
+
+    private static void assignFarmWork(ServerLevel level, Town town, List<NewTownBrain.Body> crew,
+                                       McSettleSession session, boolean idleSites) {
+        if (crew.isEmpty() || town.jobSlots("civitas:farmer") < 1) return;
+        var farms = town.buildings.values().stream().filter(b -> b.isOperational()
+                && BuildingType.isKind(b.typeId, "farm")).toList();
+        if (farms.isEmpty()) return;
+        long now = level.getGameTime();
+        int index = 0;
+        boolean hauling = false;
+        for (var it = crew.iterator(); it.hasNext();) {
+            if (!(it.next() instanceof LiveBody body)) continue;
+            boolean farmer = "civitas:farmer".equals(body.job());
+            if (farmer) {
+                if (index >= town.jobSlots("civitas:farmer")) continue;
+            } else {
+                if (!"civitas:hauler".equals(body.job())) continue;
+                var board = logisticsBoard(level, town.id, false);
+                if (board != null && board.route(body.id()) != null) continue;
+                if (body.count(WHEAT) == 0 && (!idleSites || hauling)) continue;
+            }
+            if (farmer || body.count(WHEAT) > 0 || body.farmTrip) it.remove();
+            if (now < body.nextFarmTick) {
+                if (farmer) index++;
+                else hauling |= body.farmTrip;
+                continue;
+            }
+            body.nextFarmTick = now + 10;
+            if (farmer) {
+                tendWheat(level, town, farms.get(index++ % farms.size()), body, session, now);
+            } else if (body.count(WHEAT) > 0) {
+                hauling = true;
+                body.farmTrip = false;
+                var yard = farms.stream().filter(f -> f.contains(body.feet())
+                        || SitePlots.isEntrance(f, body.x(), body.z())).findFirst().orElse(null);
+                if (yard != null) {
+                    body.activity("经农场大门送粮");
+                    body.routeThroughGate(yard, false);
+                } else storeCrop(level, body, session, TownStorage.warehouseContainers(level, town), WHEAT, now);
+            } else {
+                boolean assigned = body.farmTrip;
+                body.farmTrip = false;
+                for (var farm : farms) {
+                    var boxes = farmBoxes(level, farm);
+                    var source = findWarehouseSource(body, boxes, WHEAT);
+                    if (source == null) continue;
+                    if (!assigned) it.remove();
+                    hauling = body.farmTrip = true;
+                    if (!farm.contains(body.feet())) {
+                        body.activity("经农场大门取粮");
+                        body.routeThroughGate(farm, true);
+                        break;
+                    }
+                    fetchCrop(level, body, session, source, WHEAT, 64);
+                    break;
+                }
+            }
+        }
+    }
+
+    private static List<Container> farmBoxes(ServerLevel level, BuildingInstance farm) {
+        List<Container> boxes = new ArrayList<>();
+        for (var step : farm.type().buildSteps(farm.level)) {
+            // The yard barrel serves both sides. Shed chests can be reached
+            // from inside while the hauler outside has no path to them.
+            if (!step.state().is(Blocks.BARREL)) continue;
+            BlockPos pos = TownStructures.worldPos(farm, step.x(), step.y(), step.z());
+            if (level.isLoaded(pos) && level.getBlockState(pos).is(step.state().getBlock())
+                    && level.getBlockEntity(pos) instanceof Container box) boxes.add(box);
+        }
+        return boxes;
+    }
+
+    private static boolean approachFarm(LiveBody body, BlockPos pos, String activity) {
+        body.activity(activity);
+        if (CitizenBlocks.inReach(body.citizen, pos)) return true;
+        if (body.level.getBlockEntity(pos) instanceof Container && !"civitas:hauler".equals(body.job()))
+            body.approachWarehouse(pos, body.level.getGameTime());
+        else body.moveTo(pos.getX(), pos.getY(), pos.getZ());
+        return false;
+    }
+
+    private static void fetchCrop(ServerLevel level, LiveBody body, McSettleSession session,
+                                  SupplySource source, String item, int count) {
+        if (source == null) {
+            body.activity(HOE.equals(item) ? "等待仓库木锄" : "等待仓库小麦种子");
+            return;
+        }
+        if (approachFarm(body, source.pos(), HOE.equals(item) ? "领取木锄" : SEEDS.equals(item) ? "领取种子" : "取农场小麦")) {
+            pickUpSupply(level, source, body, session, item, Math.min(count, body.roomFor(item)));
+        }
+    }
+
+    private static void storeCrop(ServerLevel level, LiveBody body, McSettleSession session,
+                                  List<Container> boxes, String item, long now) {
+        var target = findWarehouseReturnTarget(body, boxes, item, now);
+        if (target == null) {
+            body.activity("等待可达的粮箱空位");
+            return;
+        }
+        if (!approachFarm(body, target.pos(), "交存收成")) return;
+        int amount = WHEAT.equals(item) ? body.count(item) : body.count(item) - 16;
+        if (!NewTownBrain.settleTake(session, body, item, amount, "crop-" + body.id())) return;
+        ItemStack stack = body.citizen.removeItem(item, amount);
+        int left = TownStorage.insert(List.of(target.container()), stack);
+        if (left > 0) body.citizen.addItem(stack.copyWithCount(left));
+        int refund = amount - stack.getCount() + left;
+        if (refund > 0) NewTownBrain.settleGive(session, body, item, refund, "crop-refund-" + body.id());
+    }
+
+    private static void tendWheat(ServerLevel level, Town town, BuildingInstance farm, LiveBody body,
+                                  McSettleSession session, long now) {
+        // Keep a bounded harvest batch, leaving room for the next crop's seed drops.
+        if (body.count(WHEAT) >= 16 || (body.count(WHEAT) > 0 && body.count(SEEDS) > 32)) {
+            storeCrop(level, body, session, farmBoxes(level, farm), WHEAT, now);
+            return;
+        }
+        if (body.count(SEEDS) > 32) {
+            storeCrop(level, body, session, farmBoxes(level, farm), SEEDS, now);
+            return;
+        }
+        BlockPos ripe = null, bare = null;
+        var crop = (net.minecraft.world.level.block.CropBlock) Blocks.WHEAT;
+        for (var step : farm.type().buildSteps(farm.level)) {
+            if (!step.state().is(Blocks.WHEAT)) continue;
+            var pos = TownStructures.worldPos(farm, step.x(), step.y(), step.z());
+            if (!level.isLoaded(pos) || !farm.contains(pos)
+                    || town.buildings.values().stream().anyMatch(b -> b != farm && b.contains(pos))) continue;
+            var state = level.getBlockState(pos);
+            var soil = level.getBlockState(pos.below());
+            if (state.is(crop) && crop.isMaxAge(state) && soil.is(Blocks.FARMLAND)) {
+                if (ripe == null || pos.distSqr(body.feet()) < ripe.distSqr(body.feet())) ripe = pos;
+            } else if (state.isAir() && (soil.is(Blocks.FARMLAND) || soil.is(Blocks.DIRT) || soil.is(Blocks.GRASS_BLOCK))) {
+                if (bare == null || pos.distSqr(body.feet()) < bare.distSqr(body.feet())) bare = pos;
+            }
+        }
+        if (ripe != null) {
+            if (!approachFarm(body, ripe, "收割成熟小麦")) return;
+            var drops = Block.getDrops(level.getBlockState(ripe), level, ripe, null, body.citizen, ItemStack.EMPTY);
+            var preview = new net.minecraft.world.SimpleContainer(body.citizen.inventory().getContainerSize());
+            for (int i = 0; i < preview.getContainerSize(); i++)
+                preview.setItem(i, body.citizen.inventory().getItem(i).copy());
+            for (var stack : drops) if (!preview.addItem(stack.copy()).isEmpty()) return;
+            if (!level.removeBlock(ripe, false)) return;
+            for (var stack : drops) body.citizen.addItem(stack);
+            if (body.count(SEEDS) > 0) sow(level, body, session, ripe);
+            return;
+        }
+        if (body.count(WHEAT) > 0) {
+            storeCrop(level, body, session, farmBoxes(level, farm), WHEAT, now);
+            return;
+        }
+        if (bare == null) {
+            body.activity("等待小麦成熟");
+            return;
+        }
+        boolean till = !level.getBlockState(bare.below()).is(Blocks.FARMLAND);
+        String missing = till && body.count(HOE) == 0 ? HOE : body.count(SEEDS) == 0 ? SEEDS : null;
+        if (missing != null) {
+            var source = findReachableWarehouseSource(body, TownStorage.warehouseContainers(level, town), missing, now);
+            fetchCrop(level, body, session, source, missing, HOE.equals(missing) ? 1 : 8);
+            return;
+        }
+        if (!approachFarm(body, bare.below(), till ? "耕地" : "播种小麦")) return;
+        if (!till) {
+            sow(level, body, session, bare);
+            return;
+        }
+        var hoe = body.citizen.removeItem(HOE, 1);
+        if (hoe.isEmpty()) return;
+        if (level.setBlockAndUpdate(bare.below(), Blocks.FARMLAND.defaultBlockState())) {
+            hoe.hurtAndBreak(1, level, null, ignored -> {});
+        }
+        if (!hoe.isEmpty()) body.citizen.addItem(hoe);
+    }
+
+    private static void sow(ServerLevel level, LiveBody body, McSettleSession session, BlockPos pos) {
+        if (!level.getBlockState(pos).isAir() || !level.getBlockState(pos.below()).is(Blocks.FARMLAND)
+                || !NewTownBrain.settleTake(session, body, SEEDS, 1, "sow-" + body.id())) return;
+        var seed = body.citizen.removeItem(SEEDS, 1);
+        if (!seed.isEmpty() && level.setBlockAndUpdate(pos, Blocks.WHEAT.defaultBlockState())) return;
+        if (!seed.isEmpty()) body.citizen.addItem(seed);
+        NewTownBrain.settleGive(session, body, SEEDS, 1, "sow-refund-" + body.id());
+    }
+
     private static boolean hasDedicatedLumberWorkplace(ServerLevel level, Town town) {
         if (level == null || town == null) {
             return false;
@@ -3077,6 +3266,8 @@ public final class NewTownLive {
         private int stuck;
         private BlockPos lastFeet;
         private BlockPos lastWarehouseSource;
+        private long nextFarmTick;
+        private boolean farmTrip;
         private BlockPos pickupBox;
         private BlockPos pickupStand;
         private long pickupRetry;
@@ -3188,7 +3379,10 @@ public final class NewTownLive {
             if (camp == null || !camp.isOperational() || camp.blueprintVersion < 23) {
                 return false;
             }
-            boolean entering = camp.contains(work);
+            return routeThroughGate(camp, camp.contains(work));
+        }
+
+        private boolean routeThroughGate(BuildingInstance camp, boolean entering) {
             if (entering == camp.contains(feet()) && !SitePlots.isEntrance(camp, x(), z())) {
                 return false;
             }
