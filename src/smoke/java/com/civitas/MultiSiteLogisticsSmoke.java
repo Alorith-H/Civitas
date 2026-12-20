@@ -96,6 +96,10 @@ public final class MultiSiteLogisticsSmoke {
     private final String fourBMode = System.getProperty("civitas.fourBMode", "");
     private final boolean triple = Boolean.getBoolean("civitas.multiTriple");
     private final String noticeMode = System.getProperty("civitas.multiNotice", "");
+    private final boolean listMode = "list".equals(noticeMode);
+    private final List<String> supplyChat = new CopyOnWriteArrayList<>();
+    private boolean queriedCargo;
+    private boolean queriedEmpty;
     private final String gatherMode = System.getProperty("civitas.multiGather", "");
     private final String lumberFlowMode = System.getProperty("civitas.multiLumber", "");
     private final boolean lumberCarryStop = "carry".equals(System.getProperty("civitas.multiLumberStop", ""));
@@ -259,6 +263,10 @@ public final class MultiSiteLogisticsSmoke {
 
     private void clientChat(ClientChatReceivedEvent event) {
         String text = event.getMessage().getString();
+        if (listMode && text.contains("[工地补给]")) {
+            supplyChat.add(text);
+            note("CLIENT SUPPLY " + text);
+        }
         if (text.contains("镇长补给请求")) {
             clientNotices.add(text);
             note("CLIENT CHAT " + text);
@@ -300,7 +308,7 @@ public final class MultiSiteLogisticsSmoke {
                 monitorGather(level, server);
             } else if (triple) {
                 monitorTriple(level, server);
-            } else if (!noticeMode.isBlank()) {
+            } else if (!noticeMode.isBlank() && !listMode) {
                 monitorNotice(level, server);
             } else if (fourB()) {
                 monitorFourB(level, server);
@@ -481,7 +489,8 @@ public final class MultiSiteLogisticsSmoke {
         check(warehouseItemCount(level, targetItem) == 0 && warehouseItemCount(level, targetItemB) == 0
                         && citizenItemTotal(level, targetItem) == 0 && citizenItemTotal(level, targetItemB) == 0,
                 "target material leaked before player supply");
-        if (!noticeMode.isBlank() && !"available".equals(noticeMode) && !"missing".equals(noticeMode)) {
+        if (listMode) check(carryStop, "list scenario requires multiCarryStop");
+        if (!listMode && !noticeMode.isBlank() && !"available".equals(noticeMode) && !"missing".equals(noticeMode)) {
             throw new AssertionError("unknown notice mode: " + noticeMode);
         }
         if ("available".equals(noticeMode)) {
@@ -1996,13 +2005,51 @@ public final class MultiSiteLogisticsSmoke {
         }
     }
 
+    private void querySupply(MinecraftServer server) {
+        ServerPlayer mayor = server.getPlayerList().getPlayers().getFirst();
+        server.getCommands().performPrefixedCommand(mayor.createCommandSourceStack(), "civitas shortages");
+    }
+
+    private boolean supplyReply(int offset, int transit, int stock) {
+        if (supplyChat.size() < offset + 3) return false;
+        List<String> rows = supplyChat.subList(offset, offset + 2);
+        for (BuildingInstance site : List.of(siteA, siteB)) {
+            String location = site.typeName() + " (" + site.originX + ", " + site.originY + ", " + site.originZ + ")";
+            check(rows.stream().anyMatch(row -> row.contains(location)
+                    && row.contains(targetItemObj.getDescription().getString() + "×1")),
+                    "missing site or item " + location + " in " + rows);
+        }
+        check(rows.stream().filter(row -> row.contains("在途")).count() == transit, "wrong transit rows " + rows);
+        check(supplyChat.get(offset + 2).contains(targetItem + " 当前步需求 2 在途 " + transit
+                + " 共享仓库存量 " + stock + " §a还需补入共享仓库 " + (2 - transit - stock)),
+                "wrong shared stock accounting " + supplyChat);
+        return true;
+    }
+
     private void monitorFresh(ServerLevel level, MinecraftServer server) {
         pollEvents(level);
         updateProgress(level);
         if (!initialSupplied) {
             if (hasRequest(siteA) && hasRequest(siteB)) {
+                if (listMode) {
+                    if (!queriedEmpty) {
+                        querySupply(server);
+                        queriedEmpty = true;
+                    }
+                    if (!supplyReply(0, 0, 0)) {
+                        checkStall(level, "waiting-mayor-list");
+                        return;
+                    }
+                }
                 initialSupplied = true;
-                supplyWarehouse(level, midStop || carryStop ? 2 : 3, "both-site request");
+                if (listMode) {
+                    supplyWarehouse(level, 1, "partial shared stock");
+                    querySupply(server);
+                    supplyWarehouse(level, 1, "balance of both-site request");
+                    querySupply(server);
+                } else {
+                    supplyWarehouse(level, midStop || carryStop ? 2 : 3, "both-site request");
+                }
             }
             checkStall(level, "waiting-initial-request");
             return;
@@ -2017,6 +2064,13 @@ public final class MultiSiteLogisticsSmoke {
                 check(siteA.placedSteps == firstIndexA && siteB.placedSteps == firstIndexB,
                         "carry stop must happen before any active placement");
                 checkConserved(level, 2, 0, 1, 1, 0);
+                if (listMode) {
+                    if (!queriedCargo) {
+                        querySupply(server);
+                        queriedCargo = true;
+                    }
+                    if (!supplyReply(3, 0, 1) || !supplyReply(6, 0, 2) || !supplyReply(9, 1, 1)) return;
+                }
                 carryMarkerSaved = true;
                 saveMarker(level, "carry");
                 note("MULTISITE carry-stop saved mode=carry warehouse=1 hauler=1 placed=0/4");
@@ -2992,9 +3046,25 @@ public final class MultiSiteLogisticsSmoke {
         }
         if ("carry".equals(markerMode)) {
             if (!resumeSupplied) {
+                if (listMode && !queriedCargo && NewTownLive.logisticsBodyReady(level, haulerId)
+                        && citizenTargetCount(level, haulerId) == 1 && hasRequest(siteA) && hasRequest(siteB)) {
+                    querySupply(server);
+                    queriedCargo = true;
+                }
                 if (siteA.placedSteps == firstIndexA + 1 && siteB.placedSteps == firstIndexB + 1
                         && warehouseTargetCount(level) == 0 && haulerTargetCount(level) == 0
                         && hasRequest(siteA) && hasRequest(siteB)) {
+                    if (listMode) {
+                        check(queriedCargo && supplyReply(0, 1, 1), "missing resumed cargo report " + supplyChat);
+                        if (!queriedEmpty) {
+                            querySupply(server);
+                            queriedEmpty = true;
+                        }
+                        if (!supplyReply(3, 0, 0)) {
+                            checkStall(level, "waiting-second-list");
+                            return;
+                        }
+                    }
                     resumeSupplied = true;
                     supplyWarehouse(level, 2, "restart after carried delivery");
                 }
@@ -3005,7 +3075,10 @@ public final class MultiSiteLogisticsSmoke {
                 if (completeTick < 0) {
                     completeTick = ticks;
                     note("MULTISITE restart-carry both complete; stability window started");
+                    if (listMode) querySupply(server);
                 } else if (ticks >= completeTick + 20) {
+                    if (listMode) check(supplyChat.size() == 7 && supplyChat.get(6).contains("当前没有待送"),
+                            "stale supply report " + supplyChat);
                     verifyFinalState(level, 4, 2, true);
                     freezeAndFinish(server, "PASS RESTART-CARRY tick=" + ticks + " historyA=1 historyB=1");
                 }

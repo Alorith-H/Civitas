@@ -1,12 +1,14 @@
 package com.civitas.command;
 
 import com.civitas.ai.mc.CivitasAiCommands;
+import com.civitas.ai.mc.NewTownLive;
 import com.civitas.data.CivitasData;
 import com.civitas.data.JobType;
 import com.civitas.town.Member;
 import com.civitas.town.Town;
 import com.civitas.town.TownManager;
 import com.civitas.town.TownSavedData;
+import com.civitas.town.TownStorage;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
@@ -14,6 +16,8 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.block.Blocks;
@@ -21,6 +25,9 @@ import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import com.civitas.block.SiteFenceBlock;
+
+import java.util.LinkedHashMap;
+import java.util.stream.Collectors;
 
 public final class CivitasCommands {
     private CivitasCommands() {
@@ -92,6 +99,8 @@ public final class CivitasCommands {
                                             IntegerArgumentType.getInteger(ctx, "tab"));
                                     return 1;
                                 })))
+                .then(Commands.literal("shortages")
+                        .executes(ctx -> shortages(ctx.getSource().getPlayerOrException())))
                 .then(Commands.literal("status")
                         .executes(ctx -> {
                             ServerPlayer player = ctx.getSource().getPlayerOrException();
@@ -471,6 +480,7 @@ public final class CivitasCommands {
                             player.sendSystemMessage(Component.literal("§f/civitas status §7查看城镇状态和提案"));
                             player.sendSystemMessage(Component.literal("§f/civitas auto on|off §7开关自动审批"));
                             player.sendSystemMessage(Component.literal("§f/civitas plan §7立即刷新规划（权限 2）"));
+                            player.sendSystemMessage(Component.literal("§f/civitas shortages §7镇长查看共享调拨工地当前一步的补货清单"));
                             player.sendSystemMessage(Component.literal("§f/civitas supplies §7发放调试物资（权限 2）"));
                             player.sendSystemMessage(Component.literal("§f/civitas relayout §7重排整地并重建开局建筑（权限 2）"));
                             player.sendSystemMessage(Component.literal("§f/civitas roads §7重铺门到中心的土径与路灯（权限 2）"));
@@ -539,6 +549,44 @@ public final class CivitasCommands {
             return 0;
         }
         TownManager.setAutoApprove(town, value, player, player.serverLevel());
+        return 1;
+    }
+
+    private static int shortages(ServerPlayer player) {
+        Town town = ownedTown(player);
+        Member member = town == null ? null : town.members.get(player.getUUID());
+        if (member == null || member.role != Member.Role.FOUNDER || !player.getUUID().equals(town.founder)
+                || !player.serverLevel().dimension().equals(town.dimension)) {
+            TownManager.msg(player, "请由镇长在本镇所在维度查询。");
+            return 0;
+        }
+        var lines = NewTownLive.sharedSupplyLines(player.serverLevel(), town);
+        String prefix = "§6[工地补给] §f";
+        if (lines.isEmpty()) {
+            player.sendSystemMessage(Component.literal(prefix + "当前没有待送的共享调拨请求。"));
+            return 1;
+        }
+        var warehouse = TownStorage.warehouseContainers(player.serverLevel(), town);
+        var groups = lines.stream().collect(Collectors.groupingBy(
+                NewTownLive.SupplyLine::item, LinkedHashMap::new, Collectors.toList()));
+        for (var group : groups.entrySet()) {
+            String item = group.getKey();
+            var id = ResourceLocation.tryParse(item);
+            Component label = id == null ? Component.literal(item) : BuiltInRegistries.ITEM.getOptional(id)
+                    .map(value -> value.getDescription()).orElse(Component.literal(item));
+            int transit = 0;
+            for (var line : group.getValue()) {
+                var site = line.site();
+                if (line.inTransit()) transit++;
+                player.sendSystemMessage(Component.literal(prefix + site.typeName() + " (" + site.originX + ", "
+                        + site.originY + ", " + site.originZ + ") ").append(label)
+                        .append(line.inTransit() ? "×1 §b在途" : "×1 §e待送"));
+            }
+            int demand = group.getValue().size();
+            int stock = TownStorage.count(warehouse, item);
+            player.sendSystemMessage(Component.literal(prefix + item + " 当前步需求 " + demand + " 在途 " + transit
+                    + " 共享仓库存量 " + stock + " §a还需补入共享仓库 " + Math.max(0, demand - transit - stock)));
+        }
         return 1;
     }
 

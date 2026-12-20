@@ -332,6 +332,34 @@ public final class NewTownLive {
         return board;
     }
 
+    public record SupplyLine(BuildingInstance site, String item, boolean inTransit) {}
+
+    /** Recheck physical inventory at query time, including deliveries since the last request. */
+    public static List<SupplyLine> sharedSupplyLines(ServerLevel level, Town town) {
+        NewTownLogistics.Board board = logisticsBoard(level, town.id, false);
+        if (board == null) return List.of();
+        var routes = board.activeRoutes();
+        List<SupplyLine> lines = new ArrayList<>();
+        for (BuildingInstance site : town.buildings.values()) {
+            if (site.status != BuildingStatus.CONSTRUCTION || !site.buildTasks.isEmpty()) continue;
+            String siteId = site.id.toString();
+            LiveBody builder = liveBody(level, board.assignedBuilder(siteId));
+            if (builder == null || !builder.citizen.isAlive()) continue;
+            var target = TownStructures.currentBuildTarget(site);
+            if (target == null || target.itemId() == null || target.itemId().isBlank()) continue;
+            String item = target.itemId();
+            if (builder.count(item) > 0 || new LiveDepot(level, site).count(item) > 0) continue;
+            boolean inTransit = routes.entrySet().stream().anyMatch(entry -> {
+                var route = entry.getValue();
+                if (!siteId.equals(route.siteId()) || !item.equals(route.itemId())) return false;
+                LiveBody actor = liveBody(level, entry.getKey());
+                return actor != null && actor.citizen.isAlive() && actor.count(item) > 0;
+            });
+            lines.add(new SupplyLine(site, item, inTransit));
+        }
+        return lines;
+    }
+
     private static void removeLogisticsBoard(ServerLevel level, UUID townId) {
         if (level == null || townId == null) {
             return;
