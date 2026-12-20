@@ -584,8 +584,15 @@ public final class CivitasCommands {
             }
             int demand = group.getValue().size();
             int stock = TownStorage.count(warehouse, item);
+            int missing = Math.max(0, demand - transit - stock);
+            String destination = "";
+            if (missing > 0) {
+                BlockPos box = NewTownLive.supplyBox(player.serverLevel(), town, warehouse, item);
+                destination = box == null ? " §e暂未确认可达仓箱，请稍后再查或直接补到对应工地箱"
+                        : " §b建议投放箱 (" + box.toShortString() + ")";
+            }
             player.sendSystemMessage(Component.literal(prefix + item + " 当前步需求 " + demand + " 在途 " + transit
-                    + " 共享仓库存量 " + stock + " §a还需补入共享仓库 " + Math.max(0, demand - transit - stock)));
+                    + " 共享仓库存量 " + stock + " §a还需补入共享仓库 " + missing + destination));
         }
         return 1;
     }

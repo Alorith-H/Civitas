@@ -1746,7 +1746,7 @@ public final class NewTownLive {
                 if (source == null) {
                     hauler.activity("共享仓库无可用补料");
                 } else if (!CitizenBlocks.inReach(hauler.citizen, source.pos)) {
-                    hauler.moveTo(source.pos.getX(), source.pos.getY(), source.pos.getZ());
+                    hauler.approachWarehouse(source.pos, now);
                     hauler.activity("去共享仓库取料");
                 } else {
                     int moved = pickUpSupply(level, source, hauler, session, need.itemId(), 1);
@@ -1851,6 +1851,33 @@ public final class NewTownLive {
         board.returned(hauler.id(), siteId == null ? "" : siteId, itemId, moved, now,
                 target.pos.getX(), target.pos.getY(), target.pos.getZ(), "carry->warehouse");
         return true;
+    }
+
+    /** Suggest an actual deposit point using the same carrier and path checks as warehouse returns. */
+    public static BlockPos supplyBox(ServerLevel level, Town town, List<Container> warehouse, String itemId) {
+        var bodies = BODIES.get(level);
+        if (bodies == null) return null;
+        LiveBody hauler = bodies.values().stream()
+                .filter(body -> town.id.equals(body.citizen.townId()) && body.citizen.isAlive()
+                        && body.job().contains("hauler"))
+                .min(Comparator.comparing(LiveBody::id)).orElse(null);
+        if (hauler == null || !logisticsBodyReady(level, hauler.id())) return null;
+        List<Container> open = new ArrayList<>();
+        for (Container box : warehouse) {
+            BlockPos pos = containerPos(box);
+            if (pos == null) continue;
+            var state = level.getBlockState(pos);
+            if (state.getBlock() instanceof net.minecraft.world.level.block.ChestBlock chest
+                    && net.minecraft.world.level.block.ChestBlock.getContainer(chest, state, level, pos, false) == null) continue;
+            for (var side : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+                if (McNavPassage.canStand(level, pos.relative(side))) {
+                    open.add(box);
+                    break;
+                }
+            }
+        }
+        SupplySource box = findWarehouseReturnTarget(hauler, open, itemId, level.getGameTime());
+        return box == null ? null : box.pos();
     }
 
     private static SupplySource findWarehouseReturnTarget(LiveBody hauler, List<Container> warehouse,
@@ -2485,6 +2512,9 @@ public final class NewTownLive {
         private int stuck;
         private BlockPos lastFeet;
         private BlockPos lastWarehouseSource;
+        private BlockPos pickupBox;
+        private BlockPos pickupStand;
+        private long pickupRetry;
         private boolean toolPreparationActive;
         private boolean toolPreparationUnavailable;
         private BlockPos toolWorkbench;
@@ -2728,15 +2758,29 @@ public final class NewTownLive {
             return reachable;
         }
 
+        private void approachWarehouse(BlockPos work, long now) {
+            if (!work.equals(pickupBox) || now >= pickupRetry) {
+                if (!citizen.onGround() && !citizen.isInWater() && !citizen.isInLava()) return;
+                pickupBox = work;
+                pickupStand = reachableApproach(work);
+                pickupRetry = now + REACH_CACHE_TICKS;
+            }
+            if (pickupStand != null) moveToStand(pickupStand);
+        }
+
         private boolean hasReachableApproach(BlockPos work) {
+            return reachableApproach(work) != null;
+        }
+
+        private BlockPos reachableApproach(BlockPos work) {
             if (work == null) {
-                return false;
+                return null;
             }
             if (CitizenBlocks.inReach(citizen, work)) {
-                return true;
+                return feet();
             }
             if (!(citizen.onGround() || citizen.isInWater() || citizen.isInLava())) {
-                return false;
+                return null;
             }
             LinkedHashSet<BlockPos> candidates = new LinkedHashSet<>();
             BlockPos farthest = null;
@@ -2765,12 +2809,12 @@ public final class NewTownLive {
                 }
             }
             if (candidates.isEmpty()) {
-                return false;
+                return null;
             }
             ensurePathRange(farthest);
             var path = citizen.getNavigation().createPath(candidates, 0);
-            return path != null && path.getEndNode() != null
-                    && candidates.contains(path.getEndNode().asBlockPos());
+            BlockPos end = path == null || path.getEndNode() == null ? null : path.getEndNode().asBlockPos();
+            return candidates.contains(end) ? end : null;
         }
 
         boolean canReachStand(BlockPos stand) {

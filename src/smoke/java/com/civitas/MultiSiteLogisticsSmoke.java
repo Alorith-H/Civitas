@@ -94,6 +94,9 @@ public final class MultiSiteLogisticsSmoke {
     private final boolean midStop = Boolean.getBoolean("civitas.multiMidStop");
     private final boolean carryStop = Boolean.getBoolean("civitas.multiCarryStop");
     private final String fourBMode = System.getProperty("civitas.fourBMode", "");
+    private final boolean mixedList = "mixed-list".equals(fourBMode);
+    private boolean awaitingList;
+    private int mixedStage;
     private final boolean triple = Boolean.getBoolean("civitas.multiTriple");
     private final String noticeMode = System.getProperty("civitas.multiNotice", "");
     private final boolean listMode = "list".equals(noticeMode);
@@ -263,7 +266,7 @@ public final class MultiSiteLogisticsSmoke {
 
     private void clientChat(ClientChatReceivedEvent event) {
         String text = event.getMessage().getString();
-        if (listMode && text.contains("[工地补给]")) {
+        if ((listMode || mixedList) && text.contains("[工地补给]")) {
             supplyChat.add(text);
             note("CLIENT SUPPLY " + text);
         }
@@ -2127,9 +2130,103 @@ public final class MultiSiteLogisticsSmoke {
         checkStall(level, "waiting-final-completion");
     }
 
+    private boolean readMixedList(ServerLevel level, MinecraftServer server, int rows) {
+        if (!awaitingList) {
+            supplyChat.clear();
+            querySupply(server);
+            awaitingList = true;
+        }
+        checkStall(level, "mixed-list-reply-" + mixedStage);
+        if (supplyChat.size() < rows) return false;
+        check(supplyChat.size() == rows, "unexpected supply rows " + supplyChat);
+        awaitingList = false;
+        return true;
+    }
+
+    private SupplyContainer listedBox(ServerLevel level, boolean forB, int stock) {
+        BuildingInstance site = forB ? siteB : siteA;
+        Item item = forB ? targetItemBObj : targetItemObj;
+        String id = forB ? targetItemB : targetItem;
+        String location = site.typeName() + " (" + site.originX + ", " + site.originY + ", " + site.originZ + ")";
+        check(supplyChat.stream().anyMatch(row -> row.contains(location)
+                && row.contains(item.getDescription().getString() + "×1") && row.contains("待送")),
+                "missing waiting site " + location + " " + supplyChat);
+        String summary = supplyChat.stream().filter(row -> row.contains(id + " 当前步需求 1 在途 0 共享仓库存量 "
+                + stock + " §a还需补入共享仓库 " + (1 - stock))).findFirst()
+                .orElseThrow(() -> new AssertionError("wrong per-item totals " + supplyChat));
+        if (stock == 1) {
+            check(!summary.contains("建议投放箱"), "stocked item still requests delivery");
+            return null;
+        }
+        for (Container box : warehouseContainers(level)) {
+            if (box instanceof BlockEntity block && summary.endsWith("建议投放箱 (" + block.getBlockPos().toShortString() + ")")) {
+                return new SupplyContainer(box, block.getBlockPos());
+            }
+        }
+        throw new AssertionError("no real warehouse box matches " + summary);
+    }
+
+    private void verifyMixedStock(ServerLevel level) {
+        check(externalSupplied == 0 && externalSuppliedB == 1 && warehouseItemCount(level, targetItem) == 0
+                && warehouseItemCount(level, targetItemB) == 1 && activePlaced(level) == 0
+                && completions(siteA) == 0 && completions(siteB) == 0, "mixed stock changed " + stateSummary(level));
+        for (String id : List.of(targetItem, targetItemB)) {
+            check(citizenItemTotal(level, id) == 0 && TownStorage.countSite(level, siteA, id) == 0
+                    && TownStorage.countSite(level, siteB, id) == 0 && targetDropCount(level, itemOrNull(id)) == 0,
+                    "unaccounted mixed material " + id);
+        }
+    }
+
+    private void monitorMixed(ServerLevel level, MinecraftServer server) {
+        checkStall(level, "mixed-list-" + mixedStage);
+        if (ticks % 200 == 0) note("MIXED stage=" + mixedStage + " " + stateSummary(level));
+        if (mixedStage == 0) {
+            if (!NewTownLive.logisticsBodyReady(level, haulerId)) {
+                if (ticks % 10 == 1) note("MIXED waiting for navigation " + NewTownLive.logisticsBodySnapshot(level, haulerId));
+                return;
+            }
+            if (!hasRequest(siteA) || !hasRequest(siteB) || !readMixedList(level, server, 4)) return;
+            listedBox(level, false, 0);
+            if (resume == null) {
+                supplyItem(level, targetItemBObj, targetItemB, 1, true, "first B request", listedBox(level, true, 0));
+                verifyMixedStock(level);
+                saveMarker(level, "mixed-list");
+                freezeAndFinish(server, "PASS MIXED-STOCK restart fixture ready " + run);
+                return;
+            }
+            listedBox(level, true, 1);
+            mixedStage++;
+        } else if (mixedStage == 1) {
+            if (activePlacedB(level) != 1 || !readMixedList(level, server, 4)) return;
+            listedBox(level, false, 0);
+            supplyItem(level, targetItemBObj, targetItemB, 1, true, "second B request", listedBox(level, true, 0));
+            mixedStage++;
+        } else if (mixedStage == 2 || mixedStage == 3) {
+            if (siteB.status != BuildingStatus.COMPLETE || activePlacedA(level) != mixedStage - 2
+                    || !readMixedList(level, server, 2)) return;
+            check(completions(siteB) == 1 && activePlacedB(level) == 2 && completions(siteA) == 0,
+                    "B should finish while A waits");
+            note("MIXED B complete, A placed=" + activePlacedA(level) + " externalA=" + externalSupplied);
+            supplyItem(level, targetItemObj, targetItem, 1, false, "remaining A request", listedBox(level, false, 0));
+            mixedStage++;
+        } else if (siteA.status == BuildingStatus.COMPLETE) {
+            if (completeTick < 0) completeTick = ticks;
+            if (ticks < completeTick + 20 || !readMixedList(level, server, 1)) return;
+            check(supplyChat.getFirst().contains("当前没有待送"), "stale mixed list " + supplyChat);
+            verifyFourBFinal(level, 2);
+            check(TownStorage.countSite(level, siteA, targetItemB) == 0 && TownStorage.countSite(level, siteB, targetItem) == 0,
+                    "mixed delivery in wrong chest");
+            freezeAndFinish(server, "PASS MIXED-LIST tick=" + ticks + " historyA=1 historyB=1");
+        }
+    }
+
     private void monitorFourB(ServerLevel level, MinecraftServer server) {
         pollEvents(level);
         updateProgress(level);
+        if (mixedList) {
+            monitorMixed(level, server);
+            return;
+        }
         if ("path-before".equals(fourBMode)) {
             monitorFourBPathBefore(level, server);
             return;
@@ -2870,6 +2967,8 @@ public final class MultiSiteLogisticsSmoke {
             check(builderIds.size() == 3, "triple restart lost third real builder");
             note("MULTISITE TRIPLE restart verified pendingWarehouse=2 carried=1 external=3 sites=0/6"
                     + " builders=3 conserved");
+        } else if ("mixed-list".equals(markerMode)) {
+            verifyMixedStock(level);
         } else if ("path-after-blocked".equals(markerMode)) {
             check(siteA.status == BuildingStatus.CONSTRUCTION && siteB.status == BuildingStatus.CONSTRUCTION,
                     "path-blocked restart sites are not unfinished");
@@ -3016,6 +3115,10 @@ public final class MultiSiteLogisticsSmoke {
         }
         if ("triple-mid".equals(markerMode)) {
             monitorResumeTriple(level, server);
+            return;
+        }
+        if ("mixed-list".equals(markerMode)) {
+            monitorMixed(level, server);
             return;
         }
         if ("path-after-blocked".equals(markerMode)) {
@@ -3198,7 +3301,11 @@ public final class MultiSiteLogisticsSmoke {
 
     private void supplyItem(ServerLevel level, Item itemObj, String itemId, int count,
                             boolean forSiteB, String reason) {
-        SupplyContainer chosen = chooseWarehouseContainer(level);
+        supplyItem(level, itemObj, itemId, count, forSiteB, reason, chooseWarehouseContainer(level));
+    }
+
+    private void supplyItem(ServerLevel level, Item itemObj, String itemId, int count,
+                            boolean forSiteB, String reason, SupplyContainer chosen) {
         check(chosen != null, "no accessible real warehouse container for player supply");
         int leftover = TownStorage.insert(List.of(chosen.container()), new ItemStack(itemObj, count));
         check(leftover == 0, "real warehouse rejected player supply: leftover=" + leftover);
