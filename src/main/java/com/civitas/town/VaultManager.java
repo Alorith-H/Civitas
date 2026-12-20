@@ -192,27 +192,38 @@ public final class VaultManager {
         return new Result(true, "");
     }
 
-    private static BlockPos ensureVault(ServerLevel level, Town town, BuildingInstance hall) {
-        BlockPos existing = vaultPos(town);
-        if (existing != null) {
-            return existing;
-        }
+    private static BlockPos ensureVault(ServerLevel level, Town town, BlockPos site) {
         if (town.totalVaultAccounts() > 0) {
             // Never recreate an empty chest over outstanding digital claims.
             return null;
         }
-        BlockPos site = findVaultSite(level, town, hall);
-        if (site == null) {
+        if (site == null || !isFreeVaultSite(level, town, site)) {
             return null;
         }
         if (!level.setBlockAndUpdate(site, Blocks.CHEST.defaultBlockState())) {
             return null;
         }
         markVault(level, town, site);
+        if (!isMarkedVault(level, town, site)) {
+            level.removeBlock(site, false);
+            return null;
+        }
         town.setVaultPos(site);
         TownManager.markDirty(level);
         Civitas.LOGGER.info("Created physical vault chest for town {} at {}", town.name, site);
         return site;
+    }
+
+    /**
+     * Public, side-effect-free location query used by status text and tests.
+     * It only reads loaded terrain and never places or marks a block.
+     */
+    public static BlockPos suggestedVaultSite(ServerLevel level, Town town) {
+        if (level == null || town == null) {
+            return null;
+        }
+        BuildingInstance hall = operationalHall(town);
+        return hall == null ? null : findVaultSite(level, town, hall);
     }
 
     private static boolean hallAccessible(ServerLevel level, Town town, BuildingInstance hall, ServerPlayer player) {
@@ -233,6 +244,12 @@ public final class VaultManager {
         Container vault = vaultContainer(level, town, pos);
         int reserve = vault == null ? -1 : Banknotes.valueIn(vault);
         String where = pos == null ? "未建立" : pos.toShortString();
+        if (pos == null) {
+            BlockPos suggested = suggestedVaultSite(level, town);
+            if (suggested != null) {
+                where = "未建立（建议入口 " + suggested.toShortString() + "）";
+            }
+        }
         return new Result(true, "§6[城镇金库] §f账户 " + balance + " 元 · 实体备付 "
                 + (reserve < 0 ? "金库缺失" : reserve + " 元") + " · 位置 " + where
                 + " · 城镇财政 " + town.treasuryYuan + " 元（与个人账户隔离）");
@@ -264,15 +281,25 @@ public final class VaultManager {
         ServerLevel level = player.serverLevel();
         BlockPos pos = vaultPos(town);
         if (pos == null) {
-            // Opening a vault is part of a successful deposit only. Reject
-            // distant/invalid attempts before creating any real chest or state.
+            // Opening a vault is part of a successful deposit only. Find the
+            // proposed real chest site, validate the player's range to that
+            // site, and create nothing until every precondition has passed.
             if (!hallAccessible(level, town, hall, player)) {
                 return fail("离市政厅太远，请走到金库入口附近再操作。");
             }
-            pos = ensureVault(level, town, hall);
-        }
-        if (pos == null) {
-            return fail("附近找不到可放置金库箱的安全位置，或既有金库实体丢失且仍有未兑付余额。");
+            BlockPos site = findVaultSite(level, town, hall);
+            if (site == null) {
+                return fail("附近找不到可放置金库箱的安全位置，或既有金库实体丢失且仍有未兑付余额。");
+            }
+            if (player.distanceToSqr(net.minecraft.world.phys.Vec3.atCenterOf(site))
+                    > ACCESS_RANGE * ACCESS_RANGE) {
+                return fail("请走到市政厅外拟建金库入口 " + site.toShortString()
+                        + " 的 " + (int) ACCESS_RANGE + " 格内再存款。");
+            }
+            pos = ensureVault(level, town, site);
+            if (pos == null) {
+                return fail("无法在该位置建立实体金库箱，交易取消，余额不变。");
+            }
         }
         if (!isMarkedVault(level, town, pos)) {
             return fail("金库实体不属于本城镇，或已被替换；交易取消，余额不变。");

@@ -262,10 +262,26 @@ public final class VaultSmoke {
                 // Real command entry: status works before a vault exists.
                 check(command(server, player, "civitas vault status") == 1, "vault status command failed");
                 check(town.vaultBalance(player.getUUID()) == 0, "status changed balance");
+                BlockPos suggested = VaultManager.suggestedVaultSite(level, town);
+                check(suggested != null && level.getBlockState(suggested).isAir()
+                        && !town.hasVaultPos && !TownStorage.warehouseContainers(level, town).contains(
+                                TownStorage.containerAt(level, suggested)),
+                        "vault suggestion must not create or claim a chest");
                 depositRequest = "vault-deposit-" + run;
                 withdrawRequest = "vault-withdraw-" + run;
                 replayWithdrawRequest = withdrawRequest;
-                note("STATUS PASS playerYuan=" + playerYuan(player) + " account=0 vaultNotYetCreated=true");
+                note("STATUS PASS playerYuan=" + playerYuan(player) + " account=0 vaultNotYetCreated=true"
+                        + " suggestedVault=" + suggested.toShortString());
+                if (player.distanceToSqr(net.minecraft.world.phys.Vec3.atCenterOf(suggested))
+                        > VaultManager.ACCESS_RANGE * VaultManager.ACCESS_RANGE) {
+                    // The real entry point tells the player where the proposed
+                    // vault chest will be; walk there before depositing.
+                    movePlayerToVaultAccess(level, player, suggested);
+                    originalPlayerPos = player.blockPosition();
+                    note("WALKED to suggested vault entrance " + suggested.toShortString()
+                            + " distanceSq=" + player.distanceToSqr(
+                                    net.minecraft.world.phys.Vec3.atCenterOf(suggested)));
+                }
                 stage = 1;
                 stageSince = ticks;
             }
@@ -331,19 +347,11 @@ public final class VaultSmoke {
                 check(vaultPos != null && level.getBlockEntity(vaultPos) != null, "real vault chest missing");
                 Container vault = TownStorage.containerAt(level, vaultPos);
                 check(vault != null, "vault is not a real container");
-                boolean walkedToVault = town.vaultBalance(player.getUUID()) != AFTER_DEPOSIT_BALANCE;
-                if (walkedToVault) {
-                    check(openingAttempt == 0 && town.vaultBalance(player.getUUID()) == 0
-                            && town.vaultRequests.isEmpty() && town.vaultJournal.isEmpty()
-                            && Banknotes.valueIn(vault) == 0, "opening rejection changed money state");
-                    movePlayerToVaultAccess(level, player, vaultPos);
-                    originalPlayerPos = player.blockPosition();
-                    check(command(server, player,
-                            "civitas vault deposit " + DEPOSIT + " " + depositRequest) == 1,
-                            "vault deposit after walking to vault failed");
-                } else {
-                    check(openingAttempt == 1, "opening deposit result mismatch");
-                }
+                check(openingAttempt == 1 && town.vaultBalance(player.getUUID()) == AFTER_DEPOSIT_BALANCE
+                        && town.vaultRequests.contains(depositRequest) && town.vaultJournal.size() == 1,
+                        "opening deposit result mismatch");
+                check(player.distanceToSqr(net.minecraft.world.phys.Vec3.atCenterOf(vaultPos))
+                        <= VaultManager.ACCESS_RANGE * VaultManager.ACCESS_RANGE, "deposit outside vault range");
                 check(Banknotes.valueIn(vault) == AFTER_DEPOSIT_RESERVE
                         && town.vaultBalance(player.getUUID()) == AFTER_DEPOSIT_BALANCE
                         && playerYuan(player) == 6, "deposit accounting");
@@ -382,7 +390,7 @@ public final class VaultSmoke {
                 failureCount++;
                 note("DEPOSIT PASS amount=" + DEPOSIT + " playerYuan=126->6 reserve=0->120 account=0->120"
                         + " treasury=0 marketYuan=0 notes=100+20 fullVaultRejected=true duplicateRejected=true"
-                        + " vaultPos=" + vaultPos.toShortString() + " walkedToVault=" + walkedToVault);
+                        + " vaultPos=" + vaultPos.toShortString());
                 stage = 3;
                 stageSince = ticks;
             }
@@ -566,6 +574,8 @@ public final class VaultSmoke {
             Container vault = TownStorage.containerAt(level, vaultPos);
             check(vault != null && Banknotes.valueIn(vault) == AFTER_WITHDRAW_RESERVE,
                     "vault reserve after restart drift");
+            check(player.distanceToSqr(net.minecraft.world.phys.Vec3.atCenterOf(vaultPos))
+                    <= VaultManager.ACCESS_RANGE * VaultManager.ACCESS_RANGE, "player not at vault after restart");
             check(town.vaultBalance(player.getUUID()) == AFTER_WITHDRAW_BALANCE,
                     "account after restart drift");
             check(playerYuan(player) == FINAL_PLAYER_YUAN, "player notes after restart drift");
