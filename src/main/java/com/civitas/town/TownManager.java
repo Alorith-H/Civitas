@@ -966,6 +966,8 @@ public final class TownManager {
 
     public static void syncCitizen(CitizenEntity citizen) {
         Town town = citizen.town();
+        // A stale record must not refund a meal while the entity is loading.
+        if (town != null && BreadMeal.locked(town, citizen.getUUID())) return;
         if (town == null) {
             return;
         }

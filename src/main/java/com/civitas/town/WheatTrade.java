@@ -7,9 +7,8 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
-import net.minecraft.world.SimpleContainer;
+import static com.civitas.town.MarketImages.*;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.level.block.entity.BlockEntity;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -54,37 +53,6 @@ public final class WheatTrade {
         }
     }
 
-    // Index zero is the player's 36 main slots. The remaining images are physical
-    // block entities in the deterministic order used by TownStorage.containersOf.
-    private static ListTag images(ServerLevel level, List<Container> containers) {
-        ListTag all = new ListTag();
-        for (Container container : containers) {
-            ListTag slots = new ListTag();
-            for (int i = 0; i < container.getContainerSize(); i++) {
-                slots.add(container.getItem(i).saveOptional(level.registryAccess()));
-            }
-            all.add(slots);
-        }
-        return all;
-    }
-
-    private static List<Container> decode(ServerLevel level, ListTag images, List<Container> live) {
-        if (images.size() != live.size()) throw new IllegalArgumentException("container count");
-        List<Container> copies = new ArrayList<>();
-        for (int i = 0; i < live.size(); i++) {
-            ListTag slots = images.getList(i);
-            if (slots.size() != live.get(i).getContainerSize()) throw new IllegalArgumentException("slot count");
-            Container copy = new SimpleContainer(slots.size());
-            for (int j = 0; j < slots.size(); j++) {
-                CompoundTag slot = slots.getCompound(j);
-                if (!slot.isEmpty()) copy.setItem(j, ItemStack.parse(level.registryAccess(), slot).orElseThrow());
-            }
-            copies.add(copy);
-        }
-        if (!images.equals(images(level, copies))) throw new IllegalArgumentException("invalid inventory");
-        return copies;
-    }
-
     private static CompoundTag header(Town town, ServerPlayer player, List<Container> boxes, Order order) {
         CompoundTag tag = new CompoundTag();
         tag.putInt("version", 1);
@@ -99,15 +67,7 @@ public final class WheatTrade {
         tag.putInt("stock", order.stock);
         tag.putInt("price", order.price);
         tag.putInt("total", order.total());
-        ListTag layout = new ListTag();
-        for (Container box : boxes) {
-            BlockEntity entity = (BlockEntity) box;
-            CompoundTag entry = new CompoundTag();
-            entry.putLong("pos", entity.getBlockPos().asLong());
-            entry.putString("block", entity.getBlockState().toString());
-            layout.add(entry);
-        }
-        tag.put("layout", layout);
+        MarketImages.addLayout(tag, boxes);
         return tag;
     }
 
@@ -136,14 +96,6 @@ public final class WheatTrade {
                 + net.minecraft.world.item.Items.WHEAT.getDescription().getString()
                 + (buy ? "，花费 " : "，得到 ") + order.total() + " 元（单价 " + price + " 元）。");
         return true;
-    }
-
-    private static void flush(ServerLevel level) {
-        MinecraftServer server = level.getServer();
-        TownManager.markDirty(level);
-        server.getPlayerList().saveAll();
-        server.saveAllChunks(false, true, false);
-        TownSavedData.saveNow(server);
     }
 
     private static void settle(ServerLevel level, Town town, List<Container> live, List<Container> after,
@@ -176,12 +128,16 @@ public final class WheatTrade {
             CompoundTag tag = town.marketPending;
             if (tag == null || tag.getBoolean("conflict") || server.getTickCount() % 10 != 0) continue;
             try {
+                if (BreadMeal.pending(town)) {
+                    BreadMeal.recover(server, town, tag);
+                    continue;
+                }
                 ServerPlayer player = server.getPlayerList().getPlayer(tag.getUUID("player"));
                 if (player == null || player.serverLevel() != server.getLevel(town.dimension)
                         || town.market() == null || !town.market().isOperational()) continue;
                 resume(player, town, tag);
             } catch (RuntimeException badEvidence) {
-                if (server.getTickCount() % 200 == 0) Civitas.LOGGER.warn("Blocked wheat order for {}", town.id, badEvidence);
+                if (server.getTickCount() % 200 == 0) Civitas.LOGGER.warn("Blocked market order for {}", town.id, badEvidence);
             }
         }
     }

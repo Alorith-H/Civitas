@@ -51,14 +51,19 @@ public final class MarketManager {
             return null;
         }
         int fromSavings = Math.min(amount, Math.max(0, citizen.savings()));
+        var payment = paymentFrom(citizen.inventory(), amount, fromSavings);
+        if (payment != null) citizen.addSavings(-fromSavings);
+        return payment;
+    }
+
+    static Banknotes.Cash paymentFrom(Container inventory, int amount, int fromSavings) {
         int stillNeeded = amount - fromSavings;
         Banknotes.Cash pocket = stillNeeded > 0
-                ? Banknotes.take(List.of(citizen.inventory()), stillNeeded)
+                ? Banknotes.take(List.of(inventory), stillNeeded)
                 : new Banknotes.Cash(List.of(), List.of());
         if (stillNeeded > 0 && pocket == null) {
             return null;
         }
-        citizen.addSavings(-fromSavings);
         List<ItemStack> paid = new ArrayList<>();
         paid.addAll(Banknotes.compose(fromSavings));
         if (pocket != null) {
@@ -524,6 +529,9 @@ public final class MarketManager {
         int unit = price(level, town, itemId);
         if (unit <= 0 || funds(citizen) < unit) {
             return false;
+        }
+        if (itemId.equals("minecraft:bread")) {
+            return BreadMeal.buy(level, town, citizen, marketContainers, unit, requestId);
         }
         ContainerSnapshot snapshot = ContainerSnapshot.capture(marketContainers, citizen.inventory());
         int oldSavings = citizen.savings();

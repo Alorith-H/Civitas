@@ -78,6 +78,7 @@ public final class Town {
     public final LinkedHashSet<String> marketRequests = new LinkedHashSet<>();
     // The shared recent list also receives NPC requests. Never let its eviction
     // policy make a completed player wheat order executable again.
+    final LinkedHashSet<String> mealReceipts = new LinkedHashSet<>();
     final LinkedHashSet<String> wheatReceipts = new LinkedHashSet<>();
     private static final int MAX_MARKET_REQUESTS = 256;
     /**
@@ -98,7 +99,7 @@ public final class Town {
      */
     public CompoundTag vaultPending;
     /**
-     * R68 durable write-ahead record for one player market transaction. The
+     * R68 durable write-ahead record for one market transaction. The
      * exact market/player slot layouts and the quoted price are saved before
      * the first item or note moves, then cleared only after the commit marker
      * is durable. It is separate from the vault intent and market requests.
@@ -142,7 +143,7 @@ public final class Town {
     }
 
     public boolean hasMarketRequest(String requestId) {
-        return requestId != null && (marketRequests.contains(requestId) || wheatReceipts.contains(requestId));
+        return requestId != null && (marketRequests.contains(requestId) || wheatReceipts.contains(requestId) || mealReceipts.contains(requestId));
     }
 
     public void rememberMarketRequest(String requestId) {
@@ -704,6 +705,9 @@ public final class Town {
         ListTag receipts = new ListTag();
         for (String key : wheatReceipts) receipts.add(StringTag.valueOf(key));
         tag.put("wheatReceipts", receipts);
+        ListTag meals = new ListTag();
+        for (String key : mealReceipts) meals.add(StringTag.valueOf(key));
+        tag.put("mealReceipts", meals);
         CompoundTag vaultAccountsTag = new CompoundTag();
         vaultAccounts.forEach((accountId, balance) -> vaultAccountsTag.putInt(accountId.toString(), Math.max(0, balance)));
         tag.put("vaultAccounts", vaultAccountsTag);
@@ -820,6 +824,7 @@ public final class Town {
                 town.scoutMarks.add(new BlockPos(one.getInt("x"), one.getInt("y"), one.getInt("z")));
             }
         }
+        for (var element : tag.getList("mealReceipts", 8)) town.mealReceipts.add(element.getAsString());
         for (var element : tag.getList("wheatReceipts", 8)) town.wheatReceipts.add(element.getAsString());
         for (var element : tag.getList("marketRequests", 8)) {
             town.rememberMarketRequest(element.getAsString());

@@ -104,8 +104,11 @@ public final class EconomySmoke {
     private int arrivalTick = -1;
     private long wageSlotBefore = -1L;
 
+    private final boolean recovery = "meal-recovery".equals(scenario);
+    private final String point = System.getProperty("civitas.marketRecoveryMode", "");
+
     public EconomySmoke() {
-        if (run == null || !"economy".equals(scenario)) {
+        if (run == null || (!recovery && !"economy".equals(scenario))) {
             return;
         }
         if (!UUID.fromString(run).toString().equals(run)) {
@@ -158,6 +161,12 @@ public final class EconomySmoke {
                     return;
                 }
                 setup(level, player, server);
+                if (recovery) {
+                    check(point.equals("paid") || point.equals("eaten") || point.equals("conflict"), "invalid checkpoint");
+                    com.civitas.town.BreadMeal.setTestHook(at -> {
+                        if (at.equals(point.equals("conflict") ? "paid" : point)) interruptMeal(level, server);
+                    });
+                }
                 setup = true;
                 server.tickRateManager().setTickRate(TICK_RATE);
                 return;
@@ -166,6 +175,7 @@ public final class EconomySmoke {
                 if (ticks < 20) {
                     return;
                 }
+                if (recovery && point.equals("conflict") && ticks < 100) return;
                 verifyRestart(level, server);
                 resumeChecked = true;
                 server.tickRateManager().setTickRate(TICK_RATE);
@@ -174,7 +184,8 @@ public final class EconomySmoke {
             if (resume == null) {
                 monitorFresh(level, server);
             } else {
-                monitorRestart(level, server);
+                if (recovery) verifyNextMeal(level);
+                else monitorRestart(level, server);
             }
         } catch (Throwable failure) {
             Civitas.LOGGER.error("R64 economy fixture failed", failure);
@@ -508,6 +519,56 @@ public final class EconomySmoke {
         monitorMeal(level, record, true);
     }
 
+    private void interruptMeal(ServerLevel level, MinecraftServer server) {
+        check(town.marketPending != null && worker.getUUID().equals(town.marketPending.getUUID("worker")),
+                "wrong meal worker");
+        requestId = town.marketPending.getString("request");
+        CitizenRecord record = town.citizens.get(worker.getUUID());
+        boolean paid = !point.equals("eaten");
+        check(!town.hasMarketRequest(requestId) && record.savings == WAGE && record.hunger == START_HUNGER
+                && worker.savings() == 246 && worker.hunger() == (paid ? 10 : 55)
+                && worker.inventory().countItem(Items.BREAD) == (paid ? 1 : 0)
+                && MarketManager.stock(level, town, BREAD) == 18 && totalYuan(level) == WAGE
+                && Banknotes.valueIn(TownStorage.marketContainers(level, town)) == 4
+                && drops(level).isEmpty(), "unexpected meal checkpoint");
+        check(marketContainerPos != null && CitizenBlocks.inReach(worker, marketContainerPos), "not at market");
+        // Invalid combination: bread is still in the bag but hunger is neither
+        // the documented starting value nor the completed meal value.
+        if (point.equals("conflict")) worker.setHunger(11);
+        saveMarker(level, record);
+        server.saveAllChunks(false, true, false);
+        TownSavedData.saveNow(server);
+        try {
+            Files.writeString(Path.of("result-" + run + ".txt"), "CRASH MEAL point=" + point + " worker="
+                    + worker.getUUID() + " request=" + requestId + " savings=246 record=250 market=4 bread=18 bag="
+                    + worker.inventory().countItem(Items.BREAD) + " hunger=" + worker.hunger()
+                    + " restart fixture ready " + run + "\n" + trace);
+        } catch (java.io.IOException failure) {
+            throw new AssertionError(failure);
+        }
+        Runtime.getRuntime().halt(69);
+    }
+
+    private void verifyNextMeal(ServerLevel level) {
+        check(ticks < 600 && totalYuan(level) == WAGE && town.wagesPaid == 1 && drops(level).isEmpty(),
+                "money, wage, drops or timeout");
+        if (ticks <= 100) {
+            check(totalBread(level) == 18 && worker.savings() == 246 && worker.hunger() == 55
+                    && town.marketRequests.size() == 1, "duplicate meal");
+            if (ticks == 100) setHungry(level);
+            return;
+        }
+        if (town.marketRequests.size() < 2) return;
+        CitizenRecord record = town.citizens.get(worker.getUUID());
+        check(town.marketRequests.size() == 2 && town.hasMarketRequest(requestId)
+                && town.marketPending == null && record.savings == 241 && worker.savings() == 241
+                && record.hunger == 55 && worker.hunger() == 55 && totalBread(level) == 17
+                && worker.inventory().isEmpty() && MarketManager.stock(level, town, BREAD) == 17
+                && Banknotes.valueIn(TownStorage.marketContainers(level, town)) == 9, "second meal");
+        finish("PASS MEAL RECOVERY " + point + " worker=" + worker.getUUID()
+                + " meals=2 bread=17 savings=241 cash=9 total=250 hunger=55 drops=0");
+    }
+
     private void saveMarker(ServerLevel level, CitizenRecord record) {
         Properties marker = new Properties();
         marker.setProperty("worldId", run);
@@ -565,7 +626,19 @@ public final class EconomySmoke {
         check(record != null, "worker record after restart");
         requestId = marker.getProperty("requestId");
         List<Container> marketContainers = TownStorage.marketContainers(level, town);
-        check(digest(marketContainers, worker.inventory()).equals(marker.getProperty("digest")),
+        if (recovery && point.equals("conflict")) {
+            check(town.marketPending != null && town.marketPending.getBoolean("conflict")
+                    && requestId.equals(town.marketPending.getString("request"))
+                    && !MarketManager.citizenBuyAndConsume(worker, level, town, BREAD, "new-" + run)
+                    && town.marketRequests.isEmpty() && !town.hasMarketRequest(requestId)
+                    && digest(marketContainers, worker.inventory()).equals(marker.getProperty("digest"))
+                    && worker.hunger() == 11 && record.hunger == 10 && record.savings == 250
+                    && worker.savings() == 246 && totalYuan(level) == 250 && totalBread(level) == 19
+                    && worker.inventory().countItem(Items.BREAD) == 1 && drops(level).isEmpty(), "unsafe recovery");
+            finish("PASS MEAL CONFLICT locked worker=" + workerId + " unchanged ticks=" + ticks);
+            return;
+        }
+        if (!recovery) check(digest(marketContainers, worker.inventory()).equals(marker.getProperty("digest")),
                 "market/worker inventory digest after restart");
         check(MarketManager.stock(level, town, BREAD) == 18
                 && MarketManager.price(level, town, BREAD) == BREAD_PRICE_AFTER, "bread/price after restart");
@@ -582,6 +655,13 @@ public final class EconomySmoke {
         boughtSeen = true;
         arrivedSeen = true;
         movedSeen = true;
+        if (recovery) {
+            check(town.marketPending == null && town.marketRequests.size() == 1, "unresolved meal");
+            check(!MarketManager.citizenBuyAndConsume(worker, level, town, BREAD, requestId), "replayed meal");
+            note("RECOVERED worker=" + workerId + " request=" + requestId
+                    + " savings=246 record=246 hunger=55 bread=18 market=4 replayRejected=true");
+            return;
+        }
         // Move to the next wage slot so an empty-treasury wage tick runs again.
         long nextSlot = Banknotes.wageSlot(level.getDayTime()) + 1;
         level.setDayTime(nextSlot * WAGE_PERIOD);

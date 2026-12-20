@@ -246,7 +246,7 @@ tasks.register('runClient', JavaExec) {
         if (project.hasProperty('lumberStop')) {
             systemProperty 'civitas.lumberStop', project.property('lumberStop').toString()
         }
-        if (smokeScenario == 'market-recovery') {
+        if (smokeScenario in ['market-recovery', 'meal-recovery']) {
             if (!isolatedGameDir || !gameDir.toPath().normalize().startsWith(layout.buildDirectory.get().asFile.toPath()) ||
                     (!project.hasProperty('smokeResume') && project.findProperty('smokeExpectCrash') != 'true')) {
                 throw new GradleException('Market recovery requires a dedicated build directory and explicit crash or resume')
@@ -259,7 +259,7 @@ tasks.register('runClient', JavaExec) {
         if (project.hasProperty('smokeResume')) {
             def previous = UUID.fromString(project.property('smokeResume').toString()).toString()
             def previousReport = new File(gameDir, "result-${previous}.txt")
-            def recoveryCrash = smokeScenario in ['vault-recovery', 'market-recovery'] && previousReport.isFile() &&
+            def recoveryCrash = smokeScenario in ['vault-recovery', 'market-recovery', 'meal-recovery'] && previousReport.isFile() &&
                     previousReport.text.startsWith('CRASH')
             if (!previousReport.isFile() || (!previousReport.text.startsWith('PASS') && !recoveryCrash) ||
                     !previousReport.text.contains('restart fixture ready')) {
@@ -269,7 +269,7 @@ tasks.register('runClient', JavaExec) {
             def prefix = smokeScenario == 'new-town' ? 'NewAi-' : smokeScenario == 'supplied-new' ? 'SupplyAi-' : smokeScenario == 'builder-crew' ? 'CrewAi-' : (smokeScenario == 'multi-site' || smokeScenario == 'multi-site-4b') ? 'MultiAi-' : (smokeScenario == 'lumber-tool' || smokeScenario == 'lumber-replant' || smokeScenario == 'lumber-replant-trunk' || smokeScenario == 'lumber-replant-mature') ? 'LumberAi-' : smokeScenario == 'supplied-legacy-house' ? 'LegacySupplyAi-' : smokeScenario == 'legacy-downgrade' ? 'ModeAi-' : 'Construction-'
             if (smokeScenario == 'farm') prefix = 'LumberAi-'
             if (smokeScenario in ['market', 'market-recovery']) prefix = 'MarketAi-'
-            if (smokeScenario == 'economy') prefix = 'EconomyAi-'
+            if (smokeScenario in ['economy', 'meal-recovery']) prefix = 'EconomyAi-'
             if (smokeScenario == 'vault') prefix = 'VaultAi-'
             if (smokeScenario == 'banknote') prefix = 'BanknoteAi-'
             if (smokeScenario == 'vault-recovery') prefix = 'VaultRecoveryAi-'
@@ -284,13 +284,13 @@ tasks.register('runClient', JavaExec) {
             }
             ignoreExitValue = project.hasProperty('smokeExpectCrash') &&
                     project.property('smokeExpectCrash').toString() == 'true' &&
-                    smokeScenario in ['vault-recovery', 'market-recovery']
+                    smokeScenario in ['vault-recovery', 'market-recovery', 'meal-recovery']
         }
         doLast {
             def report = new File(gameDir, "result-${systemProperties['civitas.smoke']}.txt")
             def expectCrash = project.hasProperty('smokeExpectCrash') &&
                     project.property('smokeExpectCrash').toString() == 'true'
-            def acceptedCrash = expectCrash && smokeScenario in ['vault-recovery', 'market-recovery'] && report.exists() &&
+            def acceptedCrash = expectCrash && smokeScenario in ['vault-recovery', 'market-recovery', 'meal-recovery'] && report.exists() &&
                     report.text.startsWith('CRASH')
             if (!report.exists() || (!report.text.startsWith('PASS') && !acceptedCrash)) {
                 throw new GradleException("Construction smoke failed. See ${report} and the client log.")

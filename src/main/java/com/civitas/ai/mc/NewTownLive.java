@@ -266,6 +266,7 @@ public final class NewTownLive {
             Map<UUID, LiveBody> bodies = BODIES.computeIfAbsent(level, ignored -> new HashMap<>());
             List<NewTownBrain.Body> people = new ArrayList<>();
             for (CitizenEntity citizen : citizens) {
+                if (com.civitas.town.BreadMeal.locked(town, citizen.getUUID())) continue;
                 if (town.id.equals(citizen.townId())) {
                     LiveBody body = bodies.get(citizen.getUUID());
                     if (body == null || body.citizen != citizen || !townKey.equals(body.townKey)) {
