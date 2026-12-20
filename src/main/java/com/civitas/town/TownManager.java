@@ -1164,30 +1164,6 @@ public final class TownManager {
     }
 
     private static void maintainProductionSites(ServerLevel level, Town town) {
-        BuildingInstance mine = town.mine();
-        if (mine != null && mine.status == BuildingStatus.COMPLETE) {
-            int ores = 0;
-            BuildingType type = mine.type();
-            if (type != null) {
-                int[] size = type.rotateSize(mine.facing);
-                for (int x = -6; x <= 6; x++) {
-                    for (int z = -6; z <= 6; z++) {
-                        for (int y = -3; y <= 3; y++) {
-                            BlockPos pos = new BlockPos(mine.originX + size[0] / 2 + x,
-                                    mine.originY + y, mine.originZ + size[1] / 2 + z);
-                            if (level.isLoaded(pos) && (level.getBlockState(pos).is(net.minecraft.world.level.block.Blocks.COAL_ORE)
-                                    || level.getBlockState(pos).is(net.minecraft.world.level.block.Blocks.IRON_ORE)
-                                    || level.getBlockState(pos).is(net.minecraft.world.level.block.Blocks.COPPER_ORE))) {
-                                ores++;
-                            }
-                        }
-                    }
-                }
-            }
-            if (ores < 6) {
-                TownStructures.refillMineOres(level, town, mine, 10);
-            }
-        }
         BuildingInstance lumber = town.lumberCamp();
         if (lumber != null && lumber.status == BuildingStatus.COMPLETE) {
             boolean hasTree = false;

@@ -2417,50 +2417,8 @@ public final class TownStructures {
         if (type == null) {
             return;
         }
+        // The shaft is excavated by the worker. Never clear or refill terrain on completion.
         decorateMineYard(level, town, mine);
-        int[] size = type.rotateSize(mine.facing);
-        Direction front = doorFacing(mine.facing).getOpposite();
-        int cx = mine.originX + size[0] / 2 + front.getStepX() * (size[0] / 2 + 3);
-        int cz = mine.originZ + size[1] / 2 + front.getStepZ() * (size[1] / 2 + 3);
-        int surface = standY(level, cx, cz);
-        RandomSource random = level.getRandom();
-        for (int dx = -3; dx <= 3; dx++) {
-            for (int dz = -3; dz <= 3; dz++) {
-                if (dx * dx + dz * dz > 11) {
-                    continue;
-                }
-                for (int dy = 0; dy <= 2; dy++) {
-                    int x = cx + dx;
-                    int z = cz + dz;
-                    BlockPos pos = new BlockPos(x, surface + dy, z);
-                    if (!level.isLoaded(pos) || isProtectedMineBlock(level.getBlockState(pos))) {
-                        continue;
-                    }
-                    level.setBlock(pos, Blocks.AIR.defaultBlockState(), 2);
-                }
-                int floorY = surface - 1;
-                if (floorY < mine.originY - 6) {
-                    floorY = mine.originY - 6;
-                }
-                BlockPos floor = new BlockPos(cx + dx, floorY, cz + dz);
-                if (level.isLoaded(floor) && level.getBlockState(floor).isAir()) {
-                    level.setBlock(floor, Blocks.STONE.defaultBlockState(), 2);
-                }
-            }
-        }
-        // A walkable stair into the pit.
-        int stairX = mine.originX + size[0] / 2;
-        int stairZ = mine.originZ + size[1] / 2 + (front.getStepZ() != 0 ? front.getStepZ() * (size[1] / 2) : 0);
-        for (int i = 0; i < 4; i++) {
-            BlockPos step = new BlockPos(stairX + front.getStepX() * (i + 1), surface - i,
-                    stairZ + front.getStepZ() * (i + 1));
-            if (level.isLoaded(step) && !isProtectedMineBlock(level.getBlockState(step))) {
-                level.setBlock(step, Blocks.AIR.defaultBlockState(), 2);
-                level.setBlock(step.below(), Blocks.COBBLESTONE.defaultBlockState(), 2);
-            }
-        }
-        refillMineOres(level, town, mine, 12);
-        com.civitas.Civitas.LOGGER.info("Prepared mine quarry for {} at {}", mine.typeName(), mine.corePos());
     }
 
     public static boolean isProtectedMineBlock(BlockState state) {
@@ -2471,42 +2429,42 @@ public final class TownStructures {
                 || state.is(Blocks.CHEST);
     }
 
-    public static int refillMineOres(ServerLevel level, Town town, BuildingInstance mine, int amount) {
-        if (mine == null) {
-            return 0;
-        }
-        BuildingType type = mine.type();
-        if (type == null) {
-            return 0;
-        }
-        int[] size = type.rotateSize(mine.facing);
-        Direction front = doorFacing(mine.facing).getOpposite();
-        int cx = mine.originX + size[0] / 2 + front.getStepX() * (size[0] / 2 + 3);
-        int cz = mine.originZ + size[1] / 2 + front.getStepZ() * (size[1] / 2 + 3);
-        int surface = standY(level, cx, cz);
-        RandomSource random = level.getRandom();
-        int placed = 0;
-        for (int attempt = 0; attempt < amount * 8 && placed < amount; attempt++) {
-            int dx = random.nextInt(7) - 3;
-            int dz = random.nextInt(7) - 3;
-            if (dx * dx + dz * dz > 11) {
-                continue;
+    public record MineStep(BlockPos stand, BlockPos target) {}
+
+    // Local 3..7 square of the hoist. Leave the central barrel, its column,
+    // and a landing by the entrance intact. Each step has three blocks of
+    // clearance so a worker can jump back up. World blocks persist the cursor.
+    private static final int[][] SHAFT = {
+            {6,7},{6,6},{6,5},{6,4},{6,3},{5,3},{4,3},{3,3},
+            {3,4},{3,5},{3,6},{3,7},{4,7},{5,7}
+    };
+
+    public static MineStep nextMineStep(ServerLevel level, Town town, BuildingInstance mine) {
+        if (mine == null || mine != town.mine() || !mine.isOperational() || mine.type() == null
+                || !blueprintState(mine, 6, 1, 8).isAir()) return null;
+        BlockPos stand = worldPos(mine, 6, 1, 8);
+        for (int d = 0; d < SHAFT.length; d++) {
+            int x = SHAFT[d][0], z = SHAFT[d][1];
+            if (!blueprintState(mine, x, 0, z).is(Blocks.DEEPSLATE_TILES)) return null;
+            // A level landing after every three drops gives room to turn and return.
+            BlockPos feet = worldPos(mine, x, -(d - (d + 1) / 4), z);
+            if (feet.getY() <= level.getMinBuildHeight() || !level.isLoaded(feet)
+                    || !level.getBlockState(feet.below()).isFaceSturdy(level, feet.below(), Direction.UP)) return null;
+            for (int h = 2; h >= 0; h--) {
+                BlockPos pos = feet.above(h);
+                BlockState state = level.getBlockState(pos);
+                if (state.isAir()) continue;
+                if (pos.getY() > mine.originY || state.hasBlockEntity()
+                        || (pos.getY() == mine.originY ? !state.is(Blocks.DEEPSLATE_TILES)
+                        : !(state.is(Blocks.STONE) || state.is(Blocks.DIRT) || state.is(Blocks.DEEPSLATE)))) return null;
+                for (Direction side : Direction.values()) {
+                    if (!level.getFluidState(pos.relative(side)).isEmpty()) return null;
+                }
+                return new MineStep(stand, pos);
             }
-            BlockPos pos = new BlockPos(cx + dx, surface, cz + dz);
-            if (!level.isLoaded(pos) || !level.getBlockState(pos).isAir()) {
-                continue;
-            }
-            BlockState ore = switch (random.nextInt(5)) {
-                case 0, 1 -> Blocks.COAL_ORE.defaultBlockState();
-                case 2 -> Blocks.IRON_ORE.defaultBlockState();
-                case 3 -> Blocks.COPPER_ORE.defaultBlockState();
-                default -> Blocks.STONE.defaultBlockState();
-            };
-            level.setBlock(pos.below(), Blocks.STONE.defaultBlockState(), 2);
-            level.setBlock(pos, ore, 2);
-            placed++;
+            stand = feet;
         }
-        return placed;
+        return null;
     }
 
     /** Plant an original small grove only when no natural trees remain nearby. */

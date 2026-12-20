@@ -65,6 +65,9 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
+import net.minecraft.world.level.levelgen.FlatLevelSource;
+import net.minecraft.world.level.levelgen.flat.FlatLayerInfo;
+import net.minecraft.world.level.levelgen.flat.FlatLevelGeneratorSettings;
 import net.minecraft.world.phys.AABB;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.fml.common.Mod;
@@ -110,6 +113,7 @@ public final class MultiSiteLogisticsSmoke {
     private boolean queriedEmpty;
     private final String gatherMode = System.getProperty("civitas.multiGather", "");
     private final String lumberFlowMode = System.getProperty("civitas.multiLumber", "");
+    private final String mineFlowMode = System.getProperty("civitas.multiMine", "");
     private final boolean lumberCarryStop = "carry".equals(System.getProperty("civitas.multiLumberStop", ""));
     private final String world = "MultiAi-" + (resume == null ? run : resume);
     private final StringBuilder trace = new StringBuilder();
@@ -185,6 +189,46 @@ public final class MultiSiteLogisticsSmoke {
     private boolean lumberChainLogged;
     private boolean lumberCarryCheckpointSaved;
     private BlockPos lumberHarvestedPos;
+    private BuildingInstance operationalMine;
+    private String minerId = "";
+    private BlockPos minerStart;
+    private BlockPos mineToolDock;
+    private final Map<BlockPos, BlockState> mineOriginalStone = new LinkedHashMap<>();
+    private int mineStoneBefore;
+    private boolean mineSawPickaxe;
+    private boolean mineSawHoldingCobble;
+    private boolean mineSawDeposit;
+    private boolean mineSawHaulerPickup;
+    private boolean mineSawHaulerCarry;
+    private boolean mineSawWarehouse;
+    private boolean mineSawSiteChest;
+    private boolean mineSawBuilderHold;
+    private boolean mineSupplyGiven;
+    private boolean mineMissingChecked;
+    private int mineMissingStartTick = -1;
+    private int mineCraftedTick = -1;
+    private int mineFirstHarvestTick = -1;
+    private int mineHaulerTick = -1;
+    private int mineChestTick = -1;
+    private int mineBuilderTick = -1;
+    private int mineWoodBefore;
+    private int mineStickBefore;
+    private int mineCobbleMined;
+    private int mineCobblePlaced;
+    private int minePickaxeDamage;
+    private boolean minePickaxeCraftedOnce;
+    private int minePeakLoad;
+    private int mineStoneDestroyed;
+    private int mineNoticesAtSupply = -1;
+    private int mineShortageEventsAtSupply = -1;
+    private final Map<BlockPos, BlockState> mineQuarryObserved = new LinkedHashMap<>();
+    private int mineMinerReachChecks;
+    private int mineHaulerPickupTick = -1;
+    private int mineDepositTick = -1;
+    private int mineHaulerWarehouseTick = -1;
+    private boolean mineIngredientsSeen;
+    private final Map<BlockPos, BlockState> mineControls = new LinkedHashMap<>();
+    private final List<NewTownLogistics.Event> mineLegEvents = new ArrayList<>();
 
     private Town town;
     private BuildingInstance siteA;
@@ -241,6 +285,10 @@ public final class MultiSiteLogisticsSmoke {
         return "flow".equals(lumberFlowMode);
     }
 
+    private boolean mineFlow() {
+        return "flow".equals(mineFlowMode);
+    }
+
     private boolean tripleMode() {
         return triple || siteC != null;
     }
@@ -271,9 +319,19 @@ public final class MultiSiteLogisticsSmoke {
             var settings = new LevelSettings(world, GameType.CREATIVE, false, Difficulty.PEACEFUL,
                     true, new GameRules(), WorldDataConfiguration.DEFAULT);
             mc.createWorldOpenFlows().createFreshLevel(world, settings,
-                    new WorldOptions(42L, false, false), access ->
-                            access.registryOrThrow(Registries.WORLD_PRESET).getOrThrow(WorldPresets.FLAT)
-                                    .createWorldDimensions(), title);
+                    new WorldOptions(42L, false, false), access -> {
+                        var dimensions = access.registryOrThrow(Registries.WORLD_PRESET)
+                                .getOrThrow(WorldPresets.FLAT).createWorldDimensions();
+                        if (!mineFlow() && !lumberFlow()) return dimensions;
+                        var flat = new FlatLevelGeneratorSettings(java.util.Optional.empty(),
+                                access.registryOrThrow(Registries.BIOME).getHolderOrThrow(net.minecraft.world.level.biome.Biomes.PLAINS),
+                                List.of());
+                        flat.getLayersInfo().add(new FlatLayerInfo(1, Blocks.BEDROCK));
+                        flat.getLayersInfo().add(new FlatLayerInfo(64, Blocks.STONE));
+                        flat.getLayersInfo().add(new FlatLayerInfo(1, Blocks.GRASS_BLOCK));
+                        flat.updateLayers();
+                        return dimensions.replaceOverworldGenerator(access, new FlatLevelSource(flat));
+                    }, title);
         }
     }
 
@@ -353,7 +411,9 @@ public final class MultiSiteLogisticsSmoke {
                 setup(level, server, player);
                 return;
             }
-            if (!lumberFlowMode.isBlank()) {
+            if (mineFlow()) {
+                monitorMineFlow(level, server);
+            } else if (!lumberFlowMode.isBlank()) {
                 monitorLumberFlow(level, server);
             } else if (!gatherMode.isBlank()) {
                 monitorGather(level, server);
@@ -373,7 +433,8 @@ public final class MultiSiteLogisticsSmoke {
     }
 
     private void setup(ServerLevel level, MinecraftServer server, ServerPlayer player) {
-        BlockPos center = foundingCenter(level, player.blockPosition());
+        // Keep the warehouse corner that reproduced a finished path without actual reach.
+        BlockPos center = foundingCenter(level, lumberFlow() ? new BlockPos(4, 2, -2) : player.blockPosition());
         check(center != null, "no flat founding center");
         Direction facing = player.getDirection();
         BlockPos click = center.relative(facing.getOpposite(), 8);
@@ -396,7 +457,13 @@ public final class MultiSiteLogisticsSmoke {
         if (!lumberFlowMode.isBlank() && !lumberFlow()) {
             throw new AssertionError("unknown multiLumber mode: " + lumberFlowMode);
         }
+        if (!mineFlowMode.isBlank() && !mineFlow()) {
+            throw new AssertionError("unknown multiMine mode: " + mineFlowMode);
+        }
         check(!(lumberFlow() && !gatherMode.isBlank()), "lumber flow cannot combine with gather mode");
+        check(!(mineFlow() && (lumberFlow() || !gatherMode.isBlank() || !noticeMode.isBlank()
+                        || triple || midStop || carryStop || fourB())),
+                "mine flow must not combine with other fixture modes");
         check(!lumberFlow() || (noticeMode.isBlank() && !triple && !midStop && !carryStop),
                 "lumber flow must not combine with notice/triple/restart stop modes");
         check(!lumberCarryStop || lumberFlow(), "multiLumberStop=carry requires multiLumber=flow");
@@ -422,6 +489,11 @@ public final class MultiSiteLogisticsSmoke {
         TownStructures.placeInstant(level, warehouse);
         check(warehouse.status == BuildingStatus.COMPLETE, "warehouse fixture did not complete");
         check(!TownStorage.warehouseContainers(level, town).isEmpty(), "real shared warehouse has no containers");
+
+        if (mineFlow()) {
+            setupMineFixture(level, server, player, warehouseType);
+            return;
+        }
 
         if (lumberFlow()) {
             Container toolDock = lumberToolContainer(level);
@@ -695,6 +767,181 @@ public final class MultiSiteLogisticsSmoke {
                 + " count=" + lumberSources.size() + " initialWarehouse=0 initialChests=0 initialCarried=0");
     }
 
+    /**
+     * Round-61 mine-to-site fixture. It prebuilds one warehouse and one
+     * operational mine on 64 layers of generated stone, then
+     * leaves two active cobblestone steps per house_double worksite for NEW
+     * builders. No cobblestone or pickaxe/tool material starts in any world
+     * inventory. The test side only supplies the requested real planks/sticks
+     * once the miner has been observed waiting without them.
+     */
+    private void setupMineFixture(ServerLevel level, MinecraftServer server, ServerPlayer player,
+                                  BuildingType warehouseType) {
+        BuildingType mineType = CivitasData.resolveBuilding(town, "mine");
+        check(mineType != null, "mine blueprint missing");
+        int[] msize = mineType.rotateSize(0);
+        int mx = town.center.getX() - msize[0] / 2;
+        int mz = town.center.getZ() + 56;
+        int my = TownStructures.medianTerrain(level, mx, mz, mx + msize[0] - 1, mz + msize[1] - 1);
+        level.getChunkAt(new BlockPos(mx, my, mz));
+        level.getChunkAt(new BlockPos(mx + msize[0] - 1, my, mz + msize[1] - 1));
+        operationalMine = new BuildingInstance(UUID.randomUUID(), mineType.id(), mx, my, mz, 0,
+                BuildingStatus.COMPLETE);
+        operationalMine.level = 1;
+        operationalMine.totalSteps = mineType.buildSteps(1).size();
+        operationalMine.placedSteps = operationalMine.totalSteps;
+        operationalMine.createdTick = level.getGameTime();
+        operationalMine.landPaid = true;
+        operationalMine.blueprintVersion = mineType.blueprintVersion();
+        town.buildings.put(operationalMine.id, operationalMine);
+        TownStructures.placeInstant(level, operationalMine);
+        check(operationalMine.status == BuildingStatus.COMPLETE, "mine fixture did not complete");
+        check(town.mine() != null && town.mine().id.equals(operationalMine.id),
+                "completed mine was not indexed as the town mine");
+        check(operationalMine.isOperational() && town.jobSlots("civitas:miner") > 0,
+                "mine fixture has no legitimate miner slot");
+        check(!TownStorage.containersFor(level, operationalMine).isEmpty(),
+                "mine fixture has no real production container");
+        TownStructures.prepareMine(level, town, operationalMine);
+        BlockPos surface = TownStructures.worldPos(operationalMine, 6, 0, 7);
+        check(surface.getY() == level.getMinBuildHeight() + 65
+                && level.getBlockState(surface.below(65)).is(Blocks.BEDROCK), "wrong mine world depth");
+        for (int depth = 1; depth <= 64; depth++) {
+            check(level.getBlockState(surface.below(depth)).is(Blocks.STONE), "missing natural stone " + depth);
+        }
+        note("MINE-FLOW seed=42 bedrock=1 stone=64 grass=1 surface=" + surface);
+        for (int[] cell : new int[][]{{6,-1,6},{6,-1,5},{6,-2,5},{6,-1,4}}) {
+            BlockPos pos = TownStructures.worldPos(operationalMine, cell[0], cell[1], cell[2]);
+            check(level.getBlockState(pos).is(Blocks.STONE), "expected generated stone " + pos);
+            mineOriginalStone.put(pos, level.getBlockState(pos));
+        }
+        mineStoneBefore = mineOriginalStone.size();
+        for (int x = 2; x <= 8; x++) for (int z = 2; z <= 8; z++) {
+            for (int y = -3; y <= 4; y++) {
+                BlockPos pos = TownStructures.worldPos(operationalMine, x, y, z);
+                mineQuarryObserved.put(pos, level.getBlockState(pos));
+            }
+        }
+        for (int[] cell : new int[][]{{5,-1,5},{6,-1,9},{5,1,-3}}) {
+            BlockPos pos = TownStructures.worldPos(operationalMine, cell[0], cell[1], cell[2]);
+            if (cell[1] > 0) level.setBlock(pos, Blocks.STONE.defaultBlockState(), 3);
+            check(level.getBlockState(pos).is(Blocks.STONE), "missing control " + pos);
+            mineControls.put(pos, level.getBlockState(pos));
+            mineQuarryObserved.put(pos, level.getBlockState(pos));
+        }
+        check(TownStructures.nextMineStep(level, town, operationalMine) != null, "no shaft entrance");
+        note("MINE-FLOW shaft seam=" + mineOriginalStone.keySet() + " controls=" + mineControls);
+        // A mine's own cobblestone is its buried layer-0 foundation. Use a
+        // normal above-ground house blueprint for the two active cobblestone
+        // placements, while the operational mine remains the real stone
+        // source. The two missing steps need not be adjacent: the built prefix
+        // advances over the prebuilt middle steps and exposes the second one.
+        BuildingType siteType = CivitasData.resolveBuilding(town, "house_double");
+        check(siteType != null, "house_double blueprint missing for mine-flow sites");
+        List<BuildingType.BuildStep> steps = siteType.buildSteps(1);
+        int[] pairA = chooseCobblePair(steps, null);
+        check(pairA != null && pairA[0] < pairA[1], "house_double blueprint has no two accessible cobblestone steps");
+        int az = Math.floorDiv(town.center.getZ() - 20, 16) * 16 + 3;
+        int ax = Math.floorDiv(town.center.getX() - 32, 16) * 16 + 3;
+        int bx = Math.floorDiv(town.center.getX() + 20, 16) * 16 + 3;
+        int bz = az;
+        siteA = createActiveSite(level, siteType, steps, pairA, ax, az, level.getGameTime() + 1);
+        siteB = createActiveSite(level, siteType, steps, pairA, bx, bz, level.getGameTime() + 2);
+        siteAChest = placeSiteChest(level, siteA);
+        siteBChest = placeSiteChest(level, siteB);
+        firstIndexA = pairA[0];
+        secondIndexA = pairA[1];
+        firstIndexB = pairA[0];
+        secondIndexB = pairA[1];
+        targetA1 = targetAt(siteA, steps, firstIndexA).pos().immutable();
+        targetA2 = targetAt(siteA, steps, secondIndexA).pos().immutable();
+        targetB1 = targetAt(siteB, steps, firstIndexB).pos().immutable();
+        targetB2 = targetAt(siteB, steps, secondIndexB).pos().immutable();
+        targetItem = targetAt(siteA, steps, firstIndexA).itemId();
+        targetItemObj = itemOrNull(targetItem);
+        targetItemB = targetItem;
+        targetItemBObj = targetItemObj;
+        check("minecraft:cobblestone".equals(targetItem), "mine active pair is not cobblestone: " + targetItem);
+        check(level.getBlockState(targetA1).isAir() && level.getBlockState(targetA2).isAir()
+                        && level.getBlockState(targetB1).isAir() && level.getBlockState(targetB2).isAir(),
+                "mine-flow active house targets were not left open for NEW builders");
+        check(missingBlueprintSteps(level, siteA) == 2 && missingBlueprintSteps(level, siteB) == 2,
+                "mine fixture must leave exactly two active steps per site");
+        check(warehouseItemCount(level, "minecraft:cobblestone") == 0
+                        && TownStorage.countSite(level, siteA, targetItem) == 0
+                        && TownStorage.countSite(level, siteB, targetItem) == 0
+                        && citizenItemTotal(level, targetItem) == 0
+                        && TownStorage.count(TownStorage.containersFor(level, operationalMine), targetItem) == 0
+                        && TownStorage.count(warehouseContainers(level), "minecraft:wooden_pickaxe") == 0
+                        && citizenItemTotal(level, "minecraft:wooden_pickaxe") == 0,
+                "mine fixture started with cobblestone or pickaxe stock");
+        check(TownManager.debugSpawnCitizen(player, town, "civitas:miner"),
+                "could not spawn legitimate miner");
+        List<CitizenEntity> people = citizens(level);
+        check(people.size() == 4, "expected 2 builders + 1 hauler + 1 miner, got " + people.size());
+        for (CitizenEntity citizen : people) {
+            String job = citizen.jobId() == null ? "" : citizen.jobId();
+            if (job.contains("builder")) {
+                builderIds.add(citizen.getStringUUID());
+            } else if (job.contains("hauler")) {
+                haulerId = citizen.getStringUUID();
+            } else if (job.contains("miner")) {
+                minerId = citizen.getStringUUID();
+                minerStart = citizen.blockPosition().immutable();
+            }
+        }
+        check(builderIds.size() == 2 && !haulerId.isBlank() && !minerId.isBlank(),
+                "mine fixture roles incomplete: builders=" + builderIds.size());
+        check(town.workers("civitas:miner") == 1, "expected exactly one real town miner");
+        CivitasAiSavedData ai = CivitasAiSavedData.getIfPresent(server);
+        check(ai != null && ai.defaultMode() == ControlMode.NEW && ai.townMode(town.id) == ControlMode.NEW,
+                "isolated mine world did not use default NEW");
+        check(CivitasAiRuntime.get(level).drivesThisLevel(), "NEW runtime not driving isolated mine world");
+        for (CitizenEntity citizen : people) {
+            check(!citizen.civitasLegacyGoalScheduled(), "legacy goal scheduled for " + citizen.citizenName());
+        }
+        // Deliberately leave the shared warehouse without planks/sticks and
+        // record the miner's wait before the test side simulates mayor supply.
+        mineWoodBefore = TownStorage.count(warehouseContainers(level), "minecraft:oak_planks");
+        mineStickBefore = TownStorage.count(warehouseContainers(level), "minecraft:stick");
+        note("MINE-FLOW setup world=" + world + " town=" + town.id + " mine=" + operationalMine.id
+                + " siteBlueprint=" + siteType.id()
+                + " sites=" + siteA.id + "/" + siteB.id + " totalSteps=" + steps.size() + "/" + steps.size()
+                + " prebuiltPerSite=" + (steps.size() - 2) + " activePerSite=2 pair=" + pairA[0] + "," + pairA[1]
+                + " targetItem=" + targetItem + " targetA=" + shortPos(targetA1) + "/" + shortPos(targetA2)
+                + " targetB=" + shortPos(targetB1) + "/" + shortPos(targetB2)
+                + " chestA=" + shortPos(siteAChest) + " chestB=" + shortPos(siteBChest)
+                + " builders=" + builderNames(level) + " hauler=" + citizenLabel(level, haulerId)
+                + " miner=" + citizenLabel(level, minerId) + " minerStart=" + shortPos(minerStart)
+                + " initialWarehouse=" + warehouseItemCount(level, "minecraft:cobblestone")
+                + " initialMineBox=" + TownStorage.count(TownStorage.containersFor(level, operationalMine), targetItem)
+                + " initialChestA=" + siteAChestCount(level) + " initialChestB=" + siteBChestCount(level)
+                + " initialCitizenCobble=" + citizenItemTotal(level, "minecraft:cobblestone")
+                + " initialTool=0 initialPlanks=" + mineWoodBefore + " initialSticks=" + mineStickBefore
+                + " externalCobbleAllowed=false mode=NEW");
+        server.tickRateManager().setTickRate(TICK_RATE);
+        lastProgressTick = ticks;
+        lastSignature = stateSignature(level);
+    }
+
+    private static int[] chooseCobblePair(List<BuildingType.BuildStep> steps, String excluded) {
+        int first = -1;
+        for (int i = 0; i + 1 < steps.size(); i++) {
+            BuildingType.BuildStep a = steps.get(i);
+            if (a.requiredItem() != null && "minecraft:cobblestone".equals(a.requiredItem())
+                    && (excluded == null || !excluded.equals(a.requiredItem()))
+                    && !a.door() && a.y() >= 1) {
+                if (first < 0) {
+                    first = i;
+                } else if (a.x() != steps.get(first).x() || a.y() != steps.get(first).y()
+                        || a.z() != steps.get(first).z()) {
+                    return new int[]{first, i};
+                }
+            }
+        }
+        return null;
+    }
+
     private boolean insideAnyBuilding(BlockPos pos) {
         if (town == null || pos == null) {
             return false;
@@ -875,6 +1122,339 @@ public final class MultiSiteLogisticsSmoke {
             }
         }
         checkStall(level, "lumber-flow");
+    }
+
+    private void monitorMineFlow(ServerLevel level, MinecraftServer server) {
+        pollEvents(level);
+        pollMineLegEvents(level);
+        updateProgress(level);
+        CitizenEntity miner = findCitizen(level, minerId);
+        check(miner != null && "civitas:miner".equals(miner.jobId()),
+                "legitimate miner missing or job changed");
+        check(operationalMine != null && town.mine() != null && town.mine().isOperational(),
+                "mine stopped operating during production");
+        check(town.jobSlots("civitas:miner") > 0, "miner job slot disappeared");
+        List<Container> warehouse = warehouseContainers(level);
+        List<Container> mineBoxes = TownStorage.containersFor(level, operationalMine);
+        int stoneNow = stoneRemaining(level);
+        int mineBoxCobble = TownStorage.count(mineBoxes, "minecraft:cobblestone");
+        int warehouseCobble = TownStorage.count(warehouse, "minecraft:cobblestone");
+        int carried = citizenItemTotal(level, "minecraft:cobblestone");
+        int chestA = siteAChestCount(level);
+        int chestB = siteBChestCount(level);
+        int placed = activePlaced(level);
+        int drops = targetDropCount(level, Items.COBBLESTONE);
+        auditMineQuarryTick(level, miner, stoneNow);
+        int visibleNow = placed + chestA + chestB + warehouseCobble + mineBoxCobble + carried + drops;
+        check(mineStoneDestroyed == visibleNow,
+                "cobblestone stock exceeds real mining: destroyed=" + mineStoneDestroyed
+                        + " visible=" + visibleNow + " placed=" + placed + " carried=" + carried
+                        + " warehouse=" + warehouseCobble + " mineBox=" + mineBoxCobble
+                        + " chestA=" + chestA + " chestB=" + chestB + " drops=" + drops);
+        int wood = TownStorage.count(warehouse, "minecraft:oak_planks");
+        int stick = TownStorage.count(warehouse, "minecraft:stick");
+
+        // Missing-material control: before any external planks/sticks exist,
+        // the miner must neither invent a pickaxe nor touch any stone.
+        if (!mineSupplyGiven) {
+            if (mineMissingStartTick < 0) {
+                mineMissingStartTick = ticks;
+                note("MINE-FLOW missing-material wait started tick=" + ticks + " gameTick=" + level.getGameTime()
+                        + " miner=" + citizenLabel(level, minerId)
+                        + " held=" + inventorySummary(level) + " authorizedStone=" + stoneNow
+                        + " warehouseCobble=" + warehouseCobble + " mineBoxCobble=" + mineBoxCobble);
+            }
+            check(!miner.getMainHandItem().is(Items.WOODEN_PICKAXE)
+                            && citizenItemTotal(level, "minecraft:wooden_pickaxe") == 0,
+                    "miner produced a pickaxe without real planks/sticks");
+            check(mineStoneDestroyed == 0 && mineBoxCobble == 0 && warehouseCobble == 0
+                            && carried == 0 && placed == 0 && drops == 0,
+                    "missing-material wait changed stone or cobblestone stock: destroyed="
+                            + mineStoneDestroyed + " carried=" + carried + " mineBox=" + mineBoxCobble);
+            if (!mineMissingChecked && ticks >= mineMissingStartTick + 60) {
+                mineMissingChecked = true;
+                check(mineStoneDestroyed == 0 && mineBoxCobble == 0 && warehouseCobble == 0,
+                        "missing-material wait did not remain stable for 60 ticks");
+                check(clientNotices.size() <= 2,
+                        "missing-tool-material wait spammed the mayor: " + clientNotices);
+                mineNoticesAtSupply = clientNotices.size();
+                mineShortageEventsAtSupply = (int) events.stream()
+                        .filter(e -> "shortage-notice".equals(e.action())).count();
+                SupplyContainer dock = chooseWarehouseContainer(level);
+                check(dock != null, "no accessible real warehouse dock for mayor tool-material supply");
+                int leftWood = TownStorage.insert(List.of(dock.container()), new ItemStack(Items.OAK_PLANKS, 3));
+                int leftStick = TownStorage.insert(List.of(dock.container()), new ItemStack(Items.STICK, 2));
+                check(leftWood == 0 && leftStick == 0, "warehouse rejected real planks/sticks: "
+                        + leftWood + "/" + leftStick);
+                mineToolDock = dock.pos();
+                mineSupplyGiven = true;
+                note("MINE-FLOW MAYOR-SUPPLY tool-materials only item=minecraft:oak_planks*3+minecraft:stick*2"
+                        + " into=" + shortPos(dock.pos()) + " tick=" + ticks
+                        + " gameTick=" + level.getGameTime() + " cobbleSupplied=0");
+            }
+        }
+
+        if (mineSupplyGiven && !mineIngredientsSeen && miner.countItem("minecraft:oak_planks") == 3
+                && miner.countItem("minecraft:stick") == 2) {
+            check(wood == 0 && stick == 0 && com.civitas.entity.CitizenBlocks.inReach(miner, mineToolDock),
+                    "mine tool pickup was not a real dock withdrawal");
+            mineIngredientsSeen = true;
+            note("MINE-FLOW withdrew 3+2 from " + mineToolDock + " tick=" + ticks);
+        }
+        if (!mineSawPickaxe && miner.getMainHandItem().is(Items.WOODEN_PICKAXE)) {
+            check(mineIngredientsSeen && miner.countItem("minecraft:oak_planks") == 0
+                    && miner.countItem("minecraft:stick") == 0 && miner.getMainHandItem().getDamageValue() == 0,
+                    "pickaxe recipe input mismatch");
+            check(BlockPos.betweenClosedStream(miner.blockPosition().offset(-5,-5,-5),
+                    miner.blockPosition().offset(5,5,5)).anyMatch(p -> level.getBlockState(p).is(Blocks.CRAFTING_TABLE)
+                    && com.civitas.entity.CitizenBlocks.inReach(miner, p)), "missing reachable crafting table");
+            mineSawPickaxe = true;
+            minePickaxeCraftedOnce = true;
+            mineCraftedTick = ticks;
+            minePickaxeDamage = miner.getMainHandItem().getDamageValue();
+            note("MINE-FLOW pickaxe-crafted tick=" + ticks + " gameTick=" + level.getGameTime()
+                    + " actor=" + citizenLabel(level, minerId) + " item=minecraft:wooden_pickaxe"
+                    + " damage=" + minePickaxeDamage + " maxDamage=" + miner.getMainHandItem().getMaxDamage()
+                    + " planksRemaining=" + wood + " sticksRemaining=" + stick
+                    + " at=" + shortPos(miner.blockPosition()));
+        }
+        // The tool is crafted exactly once: while it stays in hand or the
+        // miner has not lost it, no second pickaxe may exist.
+        if (mineSawPickaxe) {
+            int pickaxes = citizens(level).stream().mapToInt(c -> (c.getMainHandItem().is(Items.WOODEN_PICKAXE) ? 1 : 0)
+                    + (c.getOffhandItem().is(Items.WOODEN_PICKAXE) ? 1 : 0)).sum() + citizenItemTotal(level, "minecraft:wooden_pickaxe")
+                    + TownStorage.count(warehouse, "minecraft:wooden_pickaxe");
+            check(pickaxes <= 1, "duplicate wooden pickaxe detected: " + pickaxes);
+            if (miner.getMainHandItem().is(Items.WOODEN_PICKAXE)) {
+                int damage = miner.getMainHandItem().getDamageValue();
+                check(damage >= minePickaxeDamage, "pickaxe damage moved backwards");
+                minePickaxeDamage = damage;
+            }
+        }
+
+        if (miner.countItem("minecraft:cobblestone") > minePeakLoad) {
+            minePeakLoad = miner.countItem("minecraft:cobblestone");
+            note("MINE-FLOW batch=" + minePeakLoad + " miner=" + miner.blockPosition() + " tick=" + ticks);
+        }
+        if (miner.countItem("minecraft:cobblestone") > 0) {
+            if (!mineSawHoldingCobble) {
+                mineSawHoldingCobble = true;
+                note("MINE-FLOW miner-holding real cobblestone count="
+                        + miner.countItem("minecraft:cobblestone") + " tick=" + ticks
+                        + " gameTick=" + level.getGameTime() + " at=" + shortPos(miner.blockPosition()));
+            }
+        }
+        if (mineBoxCobble > 0) {
+            if (!mineSawDeposit) {
+                check(minePeakLoad == TOTAL_ACTIVE_STEPS && mineBoxCobble + haulerItemCount(level, "minecraft:cobblestone") == TOTAL_ACTIVE_STEPS,
+                        "expected one trip for all four stones, peak=" + minePeakLoad + " box=" + mineBoxCobble);
+                mineSawDeposit = true;
+                mineDepositTick = ticks;
+                note("MINE-FLOW mine-box-deposit item=minecraft:cobblestone count=" + mineBoxCobble
+                        + " tick=" + ticks + " gameTick=" + level.getGameTime()
+                        + " containers=" + mineBoxes.size());
+            }
+        }
+        int haulerCarried = haulerItemCount(level, "minecraft:cobblestone");
+        if (haulerCarried > 0) {
+            if (!mineSawHaulerCarry) {
+                mineSawHaulerCarry = true;
+                mineHaulerTick = ticks;
+                mineHaulerPickupTick = ticks;
+                note("MINE-FLOW hauler-carry item=minecraft:cobblestone count=" + haulerCarried
+                        + " actor=" + citizenLabel(level, haulerId) + " tick=" + ticks
+                        + " gameTick=" + level.getGameTime() + " at=" + shortPos(findCitizen(level, haulerId).blockPosition()));
+            }
+        }
+        if (warehouseCobble > 0) {
+            if (!mineSawWarehouse) {
+                mineSawWarehouse = true;
+                mineHaulerWarehouseTick = ticks;
+                note("MINE-FLOW warehouse-stock item=minecraft:cobblestone count=" + warehouseCobble
+                        + " tick=" + ticks + " gameTick=" + level.getGameTime());
+            }
+        }
+        if (chestA > 0 || chestB > 0) {
+            if (!mineSawSiteChest) {
+                mineSawSiteChest = true;
+                mineChestTick = ticks;
+                note("MINE-FLOW site-chest-stock A=" + chestA + " B=" + chestB
+                        + " tick=" + ticks + " gameTick=" + level.getGameTime());
+            }
+        }
+        if (!mineSawBuilderHold) {
+            for (String builder : builderIds) {
+                int held = citizenItemCount(level, builder, "minecraft:cobblestone");
+                if (held > 0) {
+                    mineSawBuilderHold = true;
+                    mineBuilderTick = ticks;
+                    note("MINE-FLOW builder-holding item=minecraft:cobblestone count=" + held
+                            + " actor=" + citizenLabel(level, builder) + " tick=" + ticks
+                            + " gameTick=" + level.getGameTime());
+                    break;
+                }
+            }
+        }
+        if (ticks % 100 == 0) {
+            note("MINE-FLOW progress ticks=" + ticks + " miner=" + shortPos(miner.blockPosition())
+                    + " activity=" + miner.activity() + " pickaxe="
+                    + (miner.getMainHandItem().is(Items.WOODEN_PICKAXE)
+                            ? "damage=" + miner.getMainHandItem().getDamageValue() : "none")
+                    + " stone=" + stoneNow + "/" + mineStoneBefore + " mineBox=" + mineBoxCobble
+                    + " warehouse=" + warehouseCobble + " chestA=" + chestA + " chestB=" + chestB
+                    + " placed=" + placed + "/4");
+        }
+        if (siteA.status == BuildingStatus.COMPLETE && siteB.status == BuildingStatus.COMPLETE) {
+            if (completeTick < 0) {
+                completeTick = ticks;
+                note("MINE-FLOW both sites complete; stability window started");
+            } else if (ticks >= completeTick + 20) {
+                verifyMineFinal(level);
+                freezeAndFinish(server, "PASS MINE-FLOW tick=" + ticks
+                        + " item=minecraft:cobblestone mined=" + mineCobbleMined
+                        + " placed=" + mineCobblePlaced
+                        + " history=1/1 externalCobble=0");
+                return;
+            }
+        }
+        checkStall(level, "mine-flow");
+    }
+
+    private int stoneRemaining(ServerLevel level) {
+        return (int) mineOriginalStone.keySet().stream().filter(p -> level.getBlockState(p).is(Blocks.STONE)).count();
+    }
+
+    private void auditMineQuarryTick(ServerLevel level, CitizenEntity miner, int stoneNow) {
+        for (var cell : mineQuarryObserved.entrySet()) {
+            BlockPos pos = cell.getKey();
+            BlockState before = cell.getValue(), after = level.getBlockState(pos);
+            if (before.equals(after)) continue;
+            boolean tile = before.is(Blocks.DEEPSLATE_TILES) && pos.getX() == operationalMine.originX + 6
+                    && pos.getZ() >= operationalMine.originZ + 4 && pos.getZ() <= operationalMine.originZ + 7;
+            check(after.isAir() && (tile || mineOriginalStone.containsKey(pos))
+                    && com.civitas.entity.CitizenBlocks.inReach(miner, pos), "unauthorized change " + pos + before + after + " tick=" + ticks + " workers=" + citizens(level).stream().map(c -> c.blockPosition().toString()).toList());
+            check(miner.getMainHandItem().is(Items.WOODEN_PICKAXE)
+                    && miner.getMainHandItem().getDamageValue() == ++minePickaxeDamage, "shaft durability");
+            if (!tile) {
+                mineStoneDestroyed++;
+                mineMinerReachChecks++;
+                if (mineFirstHarvestTick < 0) mineFirstHarvestTick = ticks;
+                check(miner.blockPosition().getY() <= operationalMine.originY - (mineStoneDestroyed == 4 ? 2 : 0), "surface mining");
+            }
+            note("MINE-FLOW dig=" + before + " pos=" + pos + " miner=" + miner.blockPosition()
+                    + " damage=" + minePickaxeDamage + " stoneLeft=" + stoneNow + " tick=" + ticks);
+            cell.setValue(after);
+        }
+    }
+
+    private void pollMineLegEvents(ServerLevel level) {
+        List<NewTownLogistics.Event> all = NewTownLive.drainMineLogisticsEvents(level, town.id);
+        mineLegEvents.addAll(all);
+        for (NewTownLogistics.Event event : all) {
+            note("MINE-LEG tick=" + event.tick() + " action=" + event.action()
+                    + " actor=" + citizenLabel(level, event.actorId()) + " item=" + event.itemId()
+                    + " count=" + event.count() + " pos=" + shortPos(event.x(), event.y(), event.z())
+                    + " detail=" + event.detail());
+            if ("mine-picked".equals(event.action())) {
+                mineSawHaulerPickup = true;
+            }
+        }
+    }
+
+    private void verifyMineFinal(ServerLevel level) {
+        check(siteA.status == BuildingStatus.COMPLETE && siteB.status == BuildingStatus.COMPLETE,
+                "mine flow sites are not complete");
+        check(siteA.placedSteps == siteA.totalSteps && siteB.placedSteps == siteB.totalSteps,
+                "mine flow completion numerator mismatch: " + siteA.placedSteps + "/" + siteA.totalSteps
+                        + " " + siteB.placedSteps + "/" + siteB.totalSteps);
+        check(siteA.buildTasks.isEmpty() && siteB.buildTasks.isEmpty(), "legacy buildTasks appeared");
+        check(completions(siteA) == 1 && completions(siteB) == 1,
+                "mine flow completion history mismatch: " + completions(siteA) + "/" + completions(siteB));
+        int placed = activePlaced(level);
+        check(placed == TOTAL_ACTIVE_STEPS, "mine flow active placements=" + placed + "/" + TOTAL_ACTIVE_STEPS);
+        List<Container> warehouse = warehouseContainers(level);
+        List<Container> mineBoxes = TownStorage.containersFor(level, operationalMine);
+        int stoneNow = stoneRemaining(level);
+        int destroyed = mineStoneDestroyed;
+        int warehouseCobble = TownStorage.count(warehouse, "minecraft:cobblestone");
+        int mineBoxCobble = TownStorage.count(mineBoxes, "minecraft:cobblestone");
+        int carried = citizenItemTotal(level, "minecraft:cobblestone");
+        int chestA = siteAChestCount(level);
+        int chestB = siteBChestCount(level);
+        int drops = targetDropCount(level, Items.COBBLESTONE);
+        check(mineSawPickaxe && minePickaxeCraftedOnce, "no real crafted wooden pickaxe was observed");
+        check(mineSawHoldingCobble && mineSawDeposit && mineSawHaulerPickup && mineSawHaulerCarry
+                        && mineSawWarehouse && mineSawSiteChest && mineSawBuilderHold,
+                "mine flow real state chain incomplete: pickaxe=" + mineSawPickaxe
+                        + " holding=" + mineSawHoldingCobble + " deposit=" + mineSawDeposit
+                        + " haulerPickup=" + mineSawHaulerPickup
+                        + " haulerCarry=" + mineSawHaulerCarry + " warehouse=" + mineSawWarehouse
+                        + " siteChest=" + mineSawSiteChest + " builder=" + mineSawBuilderHold);
+        check(mineMinerReachChecks == destroyed && minePickaxeDamage == destroyed + 4 && destroyed == 4,
+                "pickaxe damage does not match real mining actions: damage=" + minePickaxeDamage
+                        + " destroyed=" + destroyed + " reachVerified=" + mineMinerReachChecks);
+        check(carried == 0 && drops == 0,
+                "mine flow loose cobblestone: carried=" + carried + " drops=" + drops);
+        check(externalSupplied == 0 && externalSuppliedB == 0,
+                "test supplied cobblestone in mine flow: " + externalSupplied + "/" + externalSuppliedB);
+        int wood = TownStorage.count(warehouse, "minecraft:oak_planks");
+        int stick = TownStorage.count(warehouse, "minecraft:stick");
+        int pickaxes = citizens(level).stream().mapToInt(c -> (c.getMainHandItem().is(Items.WOODEN_PICKAXE) ? 1 : 0)
+                    + (c.getOffhandItem().is(Items.WOODEN_PICKAXE) ? 1 : 0)).sum() + citizenItemTotal(level, "minecraft:wooden_pickaxe")
+                + TownStorage.count(warehouse, "minecraft:wooden_pickaxe");
+        check(wood == mineWoodBefore && stick == mineStickBefore && pickaxes == 1,
+                "tool material accounting mismatch: planks=" + wood + " sticks=" + stick
+                        + " pickaxes=" + pickaxes);
+        int accounted = placed + warehouseCobble + mineBoxCobble + chestA + chestB + carried + drops;
+        check(destroyed == accounted,
+                "cobblestone conservation failed: mined=" + destroyed + " accounted=" + accounted
+                        + " placed=" + placed + " warehouse=" + warehouseCobble + " mineBox=" + mineBoxCobble
+                        + " chestA=" + chestA + " chestB=" + chestB + " carried=" + carried + " drops=" + drops);
+        mineCobbleMined = destroyed;
+        mineCobblePlaced = placed;
+        check(citizenItemTotal(level, "minecraft:deepslate_tiles") + TownStorage.count(mineBoxes, "minecraft:deepslate_tiles") == 4
+                && targetDropCount(level, Items.DEEPSLATE_TILES) == 0, "shaft tile accounting");
+        check(mineNoticesAtSupply >= 0
+                        && clientNotices.size() == mineNoticesAtSupply,
+                "mayor shortage notice changed after tool-material supply: before=" + mineNoticesAtSupply
+                        + " after=" + clientNotices.size() + " " + clientNotices);
+        check((int) events.stream().filter(e -> "shortage-notice".equals(e.action())).count()
+                        == mineShortageEventsAtSupply,
+                "server shortage-notice event fired after tool-material supply");
+        // The regular warehouse->site evidence must still be a real hauler,
+        // real site chests, real builders, and one settlement per site.
+        verifyEventEvidence(level, 2, false);
+        check(mineFirstHarvestTick >= 0 && mineCraftedTick >= 0
+                        && mineCraftedTick <= mineFirstHarvestTick
+                        && mineFirstHarvestTick <= mineDepositTick
+                        && mineDepositTick <= mineHaulerPickupTick
+                        && mineHaulerPickupTick <= mineHaulerTick
+                        && mineHaulerTick <= mineHaulerWarehouseTick
+                        && mineHaulerWarehouseTick <= mineChestTick
+                        && mineChestTick <= mineBuilderTick,
+                "mine flow temporal order mismatch: craft=" + mineCraftedTick
+                        + " harvest=" + mineFirstHarvestTick + " deposit=" + mineDepositTick
+                        + " haulerPickup=" + mineHaulerPickupTick + " haulerCarry=" + mineHaulerTick
+                        + " warehouse=" + mineHaulerWarehouseTick + " chest=" + mineChestTick
+                        + " builder=" + mineBuilderTick);
+        long pickEvents = mineLegEvents.stream().filter(e -> "mine-picked".equals(e.action())).count();
+        long depositEvents = mineLegEvents.stream().filter(e -> "mine-deposited".equals(e.action())).count();
+        check(pickEvents == TOTAL_ACTIVE_STEPS && depositEvents == TOTAL_ACTIVE_STEPS && depositEvents == pickEvents,
+                "mine leg events mismatch: picked=" + pickEvents + " deposited=" + depositEvents);
+        for (NewTownLogistics.Event event : mineLegEvents) {
+            check(haulerId.equals(event.actorId()) && "minecraft:cobblestone".equals(event.itemId()),
+                    "mine leg event has wrong actor/item: " + event);
+        }
+        note("MINE-FLOW verified initialAuthorizedStone=" + mineOriginalStone.size()
+                + " authorizedStoneLeft=" + stoneNow + " mined=" + destroyed
+                + " placed=" + placed + " warehouse=" + warehouseCobble + " mineBox=" + mineBoxCobble
+                + " chestA=" + chestA + " chestB=" + chestB + " carried=" + carried + " drops=" + drops
+                + " externalCobble=0 toolMaterials=oak_planks*3+stick*2"
+                + " pickaxeDamage=" + minePickaxeDamage
+                + " peakLoad=" + minePeakLoad + " monitoredCells=" + mineQuarryObserved.size()
+                + " pickEvents=" + pickEvents + " depositEvents=" + depositEvents
+                + " history=" + completions(siteA) + "/" + completions(siteB)
+                + " miner=" + citizenLabel(level, minerId) + " hauler=" + citizenLabel(level, haulerId));
     }
 
     private BlockPos firstHarvestedLumberSource(ServerLevel level) {
@@ -3472,6 +4052,14 @@ public final class MultiSiteLogisticsSmoke {
             base += "|" + siteC.status + ":" + siteC.placedSteps + ":" + completions(siteC)
                     + "|cc" + siteCChestCount(level) + "|p" + activePlacedTriple(level);
         }
+        if (mineFlow()) {
+            base += "|mc" + citizenItemTotal(level, "minecraft:cobblestone")
+                    + "|mw" + warehouseItemCount(level, "minecraft:cobblestone")
+                    + "|mm" + TownStorage.count(TownStorage.containersFor(level, operationalMine),
+                    "minecraft:cobblestone")
+                    + "|ms" + stoneRemaining(level)
+                    + "|mp" + inventorySummary(level);
+        }
         return base;
     }
 
@@ -3812,6 +4400,7 @@ public final class MultiSiteLogisticsSmoke {
             maxX = Math.max(maxX, siteC.originX + 16);
             maxZ = Math.max(maxZ, siteC.originZ + 16);
         }
+        if (operationalMine != null) maxZ = Math.max(maxZ, operationalMine.originZ + 32);
         int minY = level.getMinBuildHeight();
         int maxY = Math.max(siteA.originY, warehouse.originY) + 24;
         AABB box = new AABB(minX, minY, minZ, maxX, maxY, maxZ);

@@ -240,6 +240,9 @@ tasks.register('runClient', JavaExec) {
         if (project.hasProperty('multiLumberStop')) {
             systemProperty 'civitas.multiLumberStop', project.property('multiLumberStop').toString()
         }
+        if (project.hasProperty('multiMine')) {
+            systemProperty 'civitas.multiMine', project.property('multiMine').toString()
+        }
         if (project.hasProperty('lumberStop')) {
             systemProperty 'civitas.lumberStop', project.property('lumberStop').toString()
         }

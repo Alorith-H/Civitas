@@ -48,6 +48,7 @@ import net.minecraft.world.item.AxeItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.PickaxeItem;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.crafting.CraftingInput;
 import net.minecraft.world.item.crafting.Ingredient;
@@ -80,6 +81,11 @@ public final class NewTownLive {
     private static final String LUMBERJACK_JOB = "civitas:lumberjack";
     private static final String LUMBER_TOOL = "minecraft:wooden_axe";
     private static final ResourceLocation LUMBER_TOOL_RECIPE = ResourceLocation.fromNamespaceAndPath("minecraft", "wooden_axe");
+    private static final String MINER_JOB = "civitas:miner";
+    private static final String MINER_TOOL = "minecraft:wooden_pickaxe";
+    private static final ResourceLocation MINER_TOOL_RECIPE =
+            ResourceLocation.fromNamespaceAndPath("minecraft", "wooden_pickaxe");
+    private static final String COBBLE_ITEM = "minecraft:cobblestone";
     private static final long TOOL_REACH_CACHE_TICKS = 80L;
     private static final long FALLBACK_GATHER_GRACE_TICKS = 25L;
     private static final long ROUTE_PROGRESS_STALL_TICKS = 80L;
@@ -205,6 +211,12 @@ public final class NewTownLive {
         return body != null && work != null && body.hasReachableApproach(work);
     }
 
+    /** Drains only the bounded dedicated mine leg diagnostics. */
+    public static List<NewTownLogistics.Event> drainMineLogisticsEvents(ServerLevel level, UUID townId) {
+        NewTownLogistics.Board board = logisticsBoard(level, townId, false);
+        return board == null ? List.of() : board.drainMineEvents();
+    }
+
     private static LiveBody liveBody(ServerLevel level, String actorId) {
         if (level == null || actorId == null || actorId.isBlank()) {
             return null;
@@ -280,22 +292,27 @@ public final class NewTownLive {
                 depot = new LiveDepot(level, liveSite.building);
             }
             boolean lumberProduction = hasDedicatedLumberWorkplace(level, town);
-            List<NewTownBrain.Body> sitePeople = lumberProduction
-                    ? withoutDedicatedLumberjacks(people) : people;
+            boolean mineProduction = hasDedicatedMineWorkplace(level, town);
+            List<NewTownBrain.Body> sitePeople = withoutDedicatedProducers(people, lumberProduction, mineProduction);
             LiveGrove grove = new LiveGrove(level, town, memory, origin, level.getGameTime());
             Set<String> lumberInProgress = lumberProduction
                     ? dedicatedLumberInProgressItems(level, town, people, grove) : Set.of();
+            Set<String> mineInProgress = mineProduction
+                    ? dedicatedMineInProgressItems(level, town, people, sites) : Set.of();
+            Set<String> productionInProgress = new LinkedHashSet<>(lumberInProgress);
+            productionInProgress.addAll(mineInProgress);
             boolean crewHandled = false;
-            boolean multiBoardActive = logisticsBoard(level, town.id, false) != null;
+            boolean multiBoardActive = logisticsBoard(level, town.id, false) != null
+                    || (mineProduction && mineSitesNeedCobble(sites));
             if (sites.isEmpty()) {
                 removeLogisticsBoard(level, town.id);
                 removeGatherNoticeBoards(level);
             } else if (sites.size() == 1 && !multiBoardActive && sites.getFirst() instanceof LiveSite liveSite) {
                 crewHandled = tickCrew(level, runtime.owners(), townKey, town, liveSite, sitePeople, ledger, session,
-                        depot, lumberInProgress);
+                        depot, productionInProgress, mineInProgress);
             } else {
                 crewHandled = tickMultiSite(level, runtime.owners(), townKey, town, sites, sitePeople, ledger, session,
-                        multiBoardActive, lumberInProgress);
+                        multiBoardActive, lumberInProgress, mineInProgress);
             }
             if (!crewHandled) {
                 NewTownBrain.tick(true, sitePeople, sites, grove,
@@ -304,6 +321,9 @@ public final class NewTownLive {
             }
             if (lumberProduction) {
                 tickDedicatedLumberjacks(level, town, people, grove, session, ledger, runtime.owners(), townKey);
+            }
+            if (mineProduction) {
+                tickDedicatedMiners(level, town, people, sites, session, ledger, runtime.owners(), townKey);
             }
             cleanupCompletedAccess(level, bodies);
             if (!people.isEmpty()) {
@@ -635,6 +655,388 @@ public final class NewTownLive {
     }
 
     /**
+     * A dedicated miner only exists when the town owns an operational mine, an
+     * authored miner slot, a real shared warehouse and a real mine container.
+     * There is no fallback that invents stone or a pickaxe.
+     */
+    private static List<Container> mineDocks(ServerLevel level, BuildingInstance mine) {
+        // Use loading containers by the entrance, excluding the fenced shaft and furnaces.
+        BlockPos entrance = SitePlots.perimeterEntrance(mine);
+        return TownStorage.containersOf(level, mine).stream()
+                .filter(box -> box instanceof net.minecraft.world.level.block.entity.BarrelBlockEntity
+                        || box instanceof net.minecraft.world.level.block.entity.ChestBlockEntity)
+                .filter(box -> containerPos(box).distSqr(entrance) <= 36)
+                .toList();
+    }
+
+    private static boolean hasDedicatedMineWorkplace(ServerLevel level, Town town) {
+        if (level == null || town == null) {
+            return false;
+        }
+        BuildingInstance mine = town.mine();
+        return mine != null && mine.isOperational() && town.jobSlots(MINER_JOB) > 0
+                && !TownStorage.warehouseContainers(level, town).isEmpty()
+                && !mineDocks(level, mine).isEmpty();
+    }
+
+    private static List<LiveBody> dedicatedMiners(Town town, List<NewTownBrain.Body> people) {
+        if (town == null || people == null || town.jobSlots(MINER_JOB) <= 0) {
+            return List.of();
+        }
+        List<LiveBody> miners = new ArrayList<>();
+        for (NewTownBrain.Body raw : people) {
+            if (raw instanceof LiveBody live && MINER_JOB.equals(live.job())) {
+                miners.add(live);
+            }
+        }
+        return miners;
+    }
+
+    private static boolean isUsableMinerPickaxe(ItemStack stack) {
+        return stack != null && !stack.isEmpty() && !TownStorage.isReserved(stack)
+                && stack.getItem() instanceof PickaxeItem && stack.isDamageableItem()
+                && stack.getDamageValue() < stack.getMaxDamage();
+    }
+
+    private static boolean equipUsableMinerPickaxe(CitizenEntity citizen) {
+        if (isUsableMinerPickaxe(citizen.getMainHandItem())) {
+            return true;
+        }
+        if (!citizen.getMainHandItem().isEmpty()) {
+            return false;
+        }
+        ItemStack offhand = citizen.getOffhandItem();
+        if (isUsableMinerPickaxe(offhand)) {
+            ItemStack moved = offhand.copy();
+            citizen.setItemSlot(EquipmentSlot.OFFHAND, ItemStack.EMPTY);
+            citizen.setMainHandItem(moved);
+            return true;
+        }
+        for (int i = 0; i < citizen.inventory().getContainerSize(); i++) {
+            ItemStack stack = citizen.inventory().getItem(i);
+            if (!isUsableMinerPickaxe(stack)) {
+                continue;
+            }
+            String id = itemId(stack.getItem());
+            if (id == null) {
+                return false;
+            }
+            ItemStack removed = citizen.removeItem(id, 1);
+            if (isUsableMinerPickaxe(removed)) {
+                citizen.setMainHandItem(removed);
+                return true;
+            }
+            if (!removed.isEmpty()) {
+                citizen.addItem(removed);
+            }
+            return false;
+        }
+        return false;
+    }
+
+    private static boolean hasAnyUsableMinerPickaxe(CitizenEntity citizen) {
+        if (isUsableMinerPickaxe(citizen.getMainHandItem()) || isUsableMinerPickaxe(citizen.getOffhandItem())) {
+            return true;
+        }
+        for (int i = 0; i < citizen.inventory().getContainerSize(); i++) {
+            if (isUsableMinerPickaxe(citizen.inventory().getItem(i))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean mineSitesNeedCobble(List<NewTownBrain.Site> sites) {
+        if (sites == null) {
+            return false;
+        }
+        for (NewTownBrain.Site raw : sites) {
+            if (!(raw instanceof LiveSite live) || live.building == null || live.target == null
+                    || live.building.status != BuildingStatus.CONSTRUCTION) {
+                continue;
+            }
+            TownStructures.BuildTarget current = TownStructures.currentBuildTarget(live.building);
+            if (current != null && COBBLE_ITEM.equals(current.itemId())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Keep the mayor quiet only while a real miner can actually make progress
+     * toward the requested cobblestone. Missing ingredients, a missing
+     * workbench or no authorized bare-stone cell all mean: wait for the mayor.
+     */
+    private static Set<String> dedicatedMineInProgressItems(ServerLevel level, Town town,
+                                                             List<NewTownBrain.Body> people,
+                                                             List<NewTownBrain.Site> sites) {
+        if (!mineSitesNeedCobble(sites)) {
+            return Set.of();
+        }
+        BuildingInstance mine = town.mine();
+        List<Container> warehouse = TownStorage.warehouseContainers(level, town);
+        List<Container> mineBoxes = mineDocks(level, mine);
+        if (TownStorage.count(mineBoxes, COBBLE_ITEM) > 0
+                || TownStorage.count(warehouse, COBBLE_ITEM) > 0) {
+            return Set.of(COBBLE_ITEM);
+        }
+        List<LiveBody> miners = dedicatedMiners(town, people);
+        if (miners.isEmpty()) {
+            return Set.of();
+        }
+        long now = Math.max(0L, level.getGameTime());
+        if (people.stream().anyMatch(body -> body instanceof LiveBody live
+                && live.job().contains("hauler") && live.count(COBBLE_ITEM) > 0)) return Set.of(COBBLE_ITEM);
+        var step = TownStructures.nextMineStep(level, town, mine);
+        for (LiveBody worker : miners) {
+            if (worker.count(COBBLE_ITEM) > 0) {
+                return Set.of(COBBLE_ITEM);
+            }
+            if (isUsableMinerPickaxe(worker.citizen.getMainHandItem())) {
+                if (step != null && (worker.canReachStand(step.stand()) || !worker.citizen.onGround()))
+                    return Set.of(COBBLE_ITEM);
+                continue;
+            }
+            if (worker.toolPreparationActive || !worker.toolPreparationUnavailable) {
+                BlockPos table = findMinerWorkbench(level, town, worker, now);
+                if (table == null) {
+                    continue;
+                }
+                LumberToolPlan plan = planMinerTool(level, worker, warehouse, table);
+                if (plan != null && (plan.missing.isEmpty() || plan.containerPos != null)) {
+                    return Set.of(COBBLE_ITEM);
+                }
+            }
+        }
+        return Set.of();
+    }
+
+    /**
+     * One dedicated miner. The pickaxe is assembled from the real vanilla
+     * recipe after withdrawing real planks/sticks; only the next stair cell in the operating mine's authored quarry is broken, through the
+     * normal CitizenBlocks reach/drop/tool path. Cobblestone is then deposited
+     * into a real mine container, never straight into a numeric stock.
+     */
+    private static void tickDedicatedMiners(ServerLevel level, Town town, List<NewTownBrain.Body> people,
+                                            List<NewTownBrain.Site> sites, McSettleSession session,
+                                            McNeedLedger ledger, com.civitas.ai.supply.OwnerRegistry owners,
+                                            String townKey) {
+        if (level == null || town == null || people == null || session == null) {
+            return;
+        }
+        BuildingInstance mine = town.mine();
+        if (mine == null || !mine.isOperational()) {
+            return;
+        }
+        List<Container> warehouse = TownStorage.warehouseContainers(level, town);
+        List<Container> mineBoxes = mineDocks(level, mine);
+        if (warehouse.isEmpty() || mineBoxes.isEmpty()) {
+            return;
+        }
+        long now = Math.max(0L, level.getGameTime());
+        List<LiveBody> miners = dedicatedMiners(town, people);
+        for (LiveBody worker : miners) {
+            NewTownBrain.claim(owners, worker.id(), townKey);
+            ledger.noteWorker(worker.id());
+            int load = worker.count(COBBLE_ITEM);
+            if (load == 0) {
+                worker.mineReturning = false;
+                worker.mineGoal = 0;
+                worker.lastDig = now;
+            }
+            int demand = 0;
+            for (var raw : sites) {
+                if (raw instanceof LiveSite live && live.building.status == BuildingStatus.CONSTRUCTION
+                        && COBBLE_ITEM.equals(live.target.itemId())
+                        && !TownStructures.equivalent(level.getBlockState(live.target.pos()), live.target.state())
+                        && TownStorage.countSite(level, live.building, COBBLE_ITEM) == 0) demand++;
+            }
+            int available = TownStorage.count(warehouse, COBBLE_ITEM) + TownStorage.count(mineBoxes, COBBLE_ITEM);
+            for (var body : people) {
+                if (body instanceof LiveBody live && (MINER_JOB.equals(live.job())
+                        || live.job().contains("builder") || live.job().contains("hauler"))) {
+                    available += live.count(COBBLE_ITEM);
+                }
+            }
+            // Once the first stone is in hand, include later unbuilt cobble steps
+            // at the requesting sites. Scan once per trip, never every navigation tick.
+            if (load > 0) {
+                if (worker.mineGoal == 0) worker.mineGoal = mineBatchDemand(level, sites);
+                if (demand > 0) demand = Math.max(demand, worker.mineGoal);
+                if (worker.mineReturning || available >= demand || load >= Items.COBBLESTONE.getDefaultMaxStackSize()
+                        || worker.roomFor(COBBLE_ITEM) == 0 || now - worker.lastDig >= 100
+                        || !isUsableMinerPickaxe(worker.citizen.getMainHandItem())) {
+                    depositMinedCobble(level, worker, mineBoxes, session, now);
+                    continue;
+                }
+            }
+            if (available >= demand) {
+                worker.activity("矿场待命");
+                continue;
+            }
+            if (!ensureMinerPickaxe(level, town, worker, warehouse, session, now)) {
+                continue;
+            }
+            if (!isUsableMinerPickaxe(worker.citizen.getMainHandItem())) {
+                worker.activity("需要可用木镐");
+                continue;
+            }
+            if (worker.roomFor(COBBLE_ITEM) <= 0) {
+                worker.activity("背包已满");
+                continue;
+            }
+            var step = TownStructures.nextMineStep(level, town, mine);
+            if (step == null) {
+                if (load > 0) depositMinedCobble(level, worker, mineBoxes, session, now);
+                else worker.activity("矿道受阻或已到安全深度");
+                continue;
+            }
+            if (!worker.feet().equals(step.stand()) || !worker.citizen.onGround()) {
+                worker.moveToStand(step.stand());
+                worker.activity("沿井架台阶下矿");
+                continue;
+            }
+            worker.citizen.getNavigation().stop();
+            BlockState rock = level.getBlockState(step.target());
+            String drop = rock.is(Blocks.STONE) ? COBBLE_ITEM : rock.is(Blocks.DEEPSLATE)
+                    ? "minecraft:cobbled_deepslate" : itemId(rock.getBlock().asItem());
+            if (drop == null || worker.roomFor(drop) == 0) {
+                if (load > 0) depositMinedCobble(level, worker, mineBoxes, session, now);
+                else worker.activity("请清理矿工背包");
+                continue;
+            }
+            if (CitizenBlocks.destroy(level, worker.citizen, step.target())) {
+                worker.lastDig = now;
+                worker.activity("开挖矿道");
+            }
+        }
+    }
+
+    private static int mineBatchDemand(ServerLevel level, List<NewTownBrain.Site> sites) {
+        int total = 0;
+        for (var raw : sites) {
+            if (!(raw instanceof LiveSite site) || site.building.status != BuildingStatus.CONSTRUCTION
+                    || !COBBLE_ITEM.equals(site.target.itemId())) continue;
+            var building = site.building;
+            int missing = 0;
+            for (var step : building.type().buildSteps(building.level)) {
+                if (!step.state().is(Blocks.COBBLESTONE)) continue;
+                var pos = TownStructures.worldPos(building, step.x(), step.y(), step.z());
+                if (level.isLoaded(pos) && !TownStructures.equivalent(level.getBlockState(pos), step.state())) {
+                    missing++;
+                }
+            }
+            total += Math.max(0, missing - TownStorage.countSite(level, building, COBBLE_ITEM));
+        }
+        return total;
+    }
+
+    private static boolean ensureMinerPickaxe(ServerLevel level, Town town, LiveBody worker,
+                                               List<Container> warehouse, McSettleSession session, long now) {
+        if (equipUsableMinerPickaxe(worker.citizen)) {
+            worker.toolPreparationActive = false;
+            worker.toolPreparationUnavailable = false;
+            return true;
+        }
+        if (hasAnyUsableMinerPickaxe(worker.citizen)) {
+            worker.toolPreparationActive = false;
+            worker.toolPreparationUnavailable = true;
+            worker.activity("需要空出持镐主手");
+            return false;
+        }
+        BlockPos workbench = findMinerWorkbench(level, town, worker, now);
+        if (workbench == null) {
+            worker.toolPreparationActive = false;
+            worker.toolPreparationUnavailable = true;
+            worker.activity("矿场附近没有可用工作台");
+            return false;
+        }
+        LumberToolPlan plan = planMinerTool(level, worker, warehouse, workbench);
+        if (plan == null) {
+            worker.toolPreparationActive = false;
+            worker.toolPreparationUnavailable = true;
+            worker.activity("等待木镐材料");
+            return false;
+        }
+        worker.toolPreparationActive = true;
+        worker.toolPreparationUnavailable = false;
+        if (!plan.missing.isEmpty()) {
+            if (plan.containerPos == null) {
+                worker.toolPreparationActive = false;
+                worker.activity("等待木镐材料");
+                return false;
+            }
+            if (!CitizenBlocks.inReach(worker.citizen, plan.containerPos)) {
+                worker.lastWarehouseSource = plan.containerPos;
+                worker.moveTo(plan.containerPos.getX(), plan.containerPos.getY(), plan.containerPos.getZ());
+                worker.activity("去仓库取木镐材料");
+                return false;
+            }
+            if (!withdrawLumberToolIngredients(worker, plan, warehouse, session)) {
+                worker.toolPreparationActive = false;
+                worker.activity("木镐材料取用失败");
+                return false;
+            }
+            worker.activity("木镐材料已取");
+            return false;
+        }
+        if (!CitizenBlocks.inReach(worker.citizen, plan.workbench)) {
+            worker.moveTo(plan.workbench.getX(), plan.workbench.getY(), plan.workbench.getZ());
+            worker.activity("去工作台合成木镐");
+            return false;
+        }
+        if (!craftLumberTool(level, worker, plan, session)) {
+            worker.activity("木镐合成失败");
+            return false;
+        }
+        worker.toolPreparationActive = false;
+        worker.activity("在工作台合成木镐");
+        return false;
+    }
+
+    private static void depositMinedCobble(ServerLevel level, LiveBody worker, List<Container> mineBoxes,
+                                            McSettleSession session, long now) {
+        worker.mineReturning = true;
+        SupplySource target = findWarehouseReturnTarget(worker, mineBoxes, COBBLE_ITEM, now);
+        if (target == null) {
+            worker.activity("等待矿场产地箱空位");
+            return;
+        }
+        if (!CitizenBlocks.inReach(worker.citizen, target.pos())) {
+            worker.lastWarehouseSource = target.pos().immutable();
+            worker.moveTo(target.pos().getX(), target.pos().getY(), target.pos().getZ());
+            worker.activity("把圆石运到矿场产地箱");
+            return;
+        }
+        int amount = Math.min(worker.count(COBBLE_ITEM), Items.COBBLESTONE.getDefaultMaxStackSize());
+        if (!NewTownBrain.settleTake(session, worker, COBBLE_ITEM, amount, "mine-deposit-" + worker.id())) {
+            worker.activity("结算未扣料");
+            return;
+        }
+        ItemStack removed = worker.citizen.removeItem(COBBLE_ITEM, amount);
+        int taken = removed.getCount();
+        if (taken < amount) {
+            NewTownBrain.settleGive(session, worker, COBBLE_ITEM, amount - taken, "mine-deposit-refund-" + worker.id());
+        }
+        if (taken <= 0) {
+            worker.activity("背包没有圆石");
+            return;
+        }
+        int leftover = TownStorage.insert(List.of(target.container()), removed);
+        int moved = taken - leftover;
+        if (leftover > 0) {
+            worker.give(COBBLE_ITEM, leftover);
+            NewTownBrain.settleGive(session, worker, COBBLE_ITEM, leftover, "mine-deposit-refund-" + worker.id());
+        }
+        if (moved <= 0) {
+            worker.activity("矿场产地箱已满");
+            return;
+        }
+        worker.activity("圆石存入矿场产地箱");
+    }
+
+    /**
      * One-at-a-time oak sapling replanting inside the active lumber camp's own
      * blueprint nursery cells. The worker withdraws one real item from a
      * reachable real warehouse container, walks to the declared plot, and only
@@ -831,7 +1233,7 @@ public final class NewTownLive {
         }
     }
 
-    private record LumberToolPlan(ShapedRecipe recipe, int width, int height, List<ItemStack> pattern,
+    private record LumberToolPlan(String toolId, ShapedRecipe recipe, int width, int height, List<ItemStack> pattern,
                                   Map<String, Integer> required, Map<String, Integer> missing,
                                   BlockPos workbench, BlockPos containerPos, ItemStack output) {
     }
@@ -953,39 +1355,54 @@ public final class NewTownLive {
                 && stack.getDamageValue() < stack.getMaxDamage();
     }
 
-    private static ShapedRecipe resolveLumberToolRecipe(ServerLevel level) {
-        var holder = level.getRecipeManager().byKey(LUMBER_TOOL_RECIPE).orElse(null);
+    private static ShapedRecipe resolveToolRecipe(ServerLevel level, ResourceLocation recipeId, Item expected) {
+        var holder = level.getRecipeManager().byKey(recipeId).orElse(null);
         if (holder == null || !(holder.value() instanceof ShapedRecipe recipe)
                 || !recipe.canCraftInDimensions(3, 3)) {
             return null;
         }
         ItemStack result = recipe.getResultItem(level.registryAccess());
-        if (result.isEmpty() || !result.is(Items.WOODEN_AXE) || result.getCount() != 1) {
+        if (result.isEmpty() || !result.is(expected) || result.getCount() != 1) {
             return null;
         }
         return recipe;
     }
 
+    private static ShapedRecipe resolveLumberToolRecipe(ServerLevel level) {
+        return resolveToolRecipe(level, LUMBER_TOOL_RECIPE, Items.WOODEN_AXE);
+    }
+
     private static BlockPos findLumberWorkbench(ServerLevel level, Town town,
                                                 LiveBody worker, long now) {
+        return findToolWorkbench(level, town, worker, now, false);
+    }
+
+    private static BlockPos findMinerWorkbench(ServerLevel level, Town town, LiveBody worker, long now) {
+        return findToolWorkbench(level, town, worker, now, true);
+    }
+
+    /**
+     * Existing authored workstations only: miners prefer the mine, lumberjacks keep warehouse priority.
+     */
+    private static BlockPos findToolWorkbench(ServerLevel level, Town town, LiveBody worker, long now,
+                                              boolean mining) {
         if (town == null) {
             return null;
         }
         List<BuildingInstance> stations = new ArrayList<>();
-        BuildingInstance camp = town.lumberCamp();
+        BuildingInstance workplace = mining ? town.mine() : town.lumberCamp();
+        if (mining && workplace != null && workplace.isOperational()) stations.add(workplace);
         for (BuildingInstance building : town.buildings.values()) {
             if (building.isOperational() && building.type() != null
                     && BuildingType.isKind(building.typeId, "warehouse")) {
                 stations.add(building);
             }
         }
-        if (camp != null && camp.isOperational() && !stations.contains(camp)) {
-            stations.add(camp);
-        }
+        if (!mining && workplace != null && workplace.isOperational()) stations.add(workplace);
         BlockPos cached = worker.toolWorkbench;
         if (cached != null && level.getBlockState(cached).is(Blocks.CRAFTING_TABLE)) {
             for (BuildingInstance station : stations) {
-                if (station.contains(cached)
+                if (station.isOperational() && station.contains(cached)
                         && (CitizenBlocks.inReach(worker.citizen, cached)
                         || worker.canReachWorkCached(cached, now, TOOL_REACH_CACHE_TICKS))) {
                     return cached;
@@ -993,6 +1410,9 @@ public final class NewTownLive {
             }
         }
         for (BuildingInstance station : stations) {
+            if (!station.isOperational()) {
+                continue;
+            }
             int[] size = station.footprint();
             int height = station.type().sizeY();
             List<BlockPos> tables = new ArrayList<>();
@@ -1043,12 +1463,24 @@ public final class NewTownLive {
 
     private static LumberToolPlan planLumberTool(ServerLevel level, LiveBody worker, List<Container> warehouse,
                                                  BlockPos workbench) {
-        ShapedRecipe recipe = resolveLumberToolRecipe(level);
+        return planTool(level, worker, warehouse, workbench, LUMBER_TOOL, LUMBER_TOOL_RECIPE, Items.WOODEN_AXE);
+    }
+
+    private static LumberToolPlan planMinerTool(ServerLevel level, LiveBody worker, List<Container> warehouse,
+                                                BlockPos workbench) {
+        return planTool(level, worker, warehouse, workbench, MINER_TOOL, MINER_TOOL_RECIPE, Items.WOODEN_PICKAXE);
+    }
+
+    private static LumberToolPlan planTool(ServerLevel level, LiveBody worker, List<Container> warehouse,
+                                           BlockPos workbench, String toolId, ResourceLocation recipeId,
+                                           Item expectedOutput) {
+        ShapedRecipe recipe = resolveToolRecipe(level, recipeId, expectedOutput);
         if (recipe == null) {
             return null;
         }
         Map<String, Integer> workerCounts = containerCounts(worker.citizen.inventory());
-        LumberToolPlan solo = attemptLumberToolPlan(level, recipe, workerCounts, Map.of(), null, workbench);
+        LumberToolPlan solo = attemptToolPlan(level, toolId, expectedOutput, recipe, workerCounts, Map.of(),
+                null, workbench);
         if (solo != null && solo.missing.isEmpty()) {
             return solo;
         }
@@ -1068,7 +1500,8 @@ public final class NewTownLive {
                 continue;
             }
             Map<String, Integer> containerCounts = containerCounts(candidate);
-            LumberToolPlan plan = attemptLumberToolPlan(level, recipe, workerCounts, containerCounts, pos, workbench);
+            LumberToolPlan plan = attemptToolPlan(level, toolId, expectedOutput, recipe, workerCounts,
+                    containerCounts, pos, workbench);
             if (plan != null && !plan.missing.isEmpty()) {
                 worker.toolContainer = pos;
                 return plan;
@@ -1077,10 +1510,10 @@ public final class NewTownLive {
         return solo;
     }
 
-    private static LumberToolPlan attemptLumberToolPlan(ServerLevel level, ShapedRecipe recipe,
-                                                        Map<String, Integer> workerCounts,
-                                                        Map<String, Integer> containerCounts,
-                                                        BlockPos containerPos, BlockPos workbench) {
+    private static LumberToolPlan attemptToolPlan(ServerLevel level, String toolId, Item expectedOutput,
+                                                  ShapedRecipe recipe, Map<String, Integer> workerCounts,
+                                                  Map<String, Integer> containerCounts,
+                                                  BlockPos containerPos, BlockPos workbench) {
         int width = recipe.getWidth();
         int height = recipe.getHeight();
         if (width <= 0 || height <= 0 || width > 3 || height > 3) {
@@ -1139,7 +1572,7 @@ public final class NewTownLive {
             return null;
         }
         ItemStack output = recipe.assemble(input, level.registryAccess());
-        if (output.isEmpty() || !output.is(Items.WOODEN_AXE) || output.getCount() != 1) {
+        if (output.isEmpty() || !output.is(expectedOutput) || output.getCount() != 1) {
             return null;
         }
         for (ItemStack remainder : recipe.getRemainingItems(input)) {
@@ -1147,7 +1580,7 @@ public final class NewTownLive {
                 return null;
             }
         }
-        return new LumberToolPlan(recipe, width, height, List.copyOf(pattern), required, missing,
+        return new LumberToolPlan(toolId, recipe, width, height, List.copyOf(pattern), required, missing,
                 workbench, missing.isEmpty() ? null : containerPos, output.copy());
     }
 
@@ -1233,7 +1666,7 @@ public final class NewTownLive {
                 }
             }
             if (moved <= 0 || !NewTownBrain.settleGive(session, worker, itemId, moved,
-                    "lumber-tool-withdraw-" + worker.id())) {
+                    plan.toolId + "-tool-withdraw-" + worker.id())) {
                 if (moved > 0) {
                     returnIngredient(worker, target, session, itemId, moved, false);
                 }
@@ -1277,12 +1710,13 @@ public final class NewTownLive {
                 || !worker.citizen.getMainHandItem().isEmpty()) {
             return false;
         }
+        Item expectedOutput = plan.toolId.equals(MINER_TOOL) ? Items.WOODEN_PICKAXE : Items.WOODEN_AXE;
         CraftingInput input = CraftingInput.of(plan.width, plan.height, plan.pattern);
         if (!plan.recipe.matches(input, level)) {
             return false;
         }
         ItemStack output = plan.recipe.assemble(input, level.registryAccess());
-        if (output.isEmpty() || !output.is(Items.WOODEN_AXE) || output.getCount() != 1
+        if (output.isEmpty() || !output.is(expectedOutput) || output.getCount() != 1
                 || output.getDamageValue() != 0) {
             return false;
         }
@@ -1301,7 +1735,7 @@ public final class NewTownLive {
             String itemId = entry.getKey();
             int count = entry.getValue();
             if (!NewTownBrain.settleTake(session, worker, itemId, count,
-                    "lumber-tool-craft-" + worker.id())) {
+                    plan.toolId + "-tool-craft-" + worker.id())) {
                 rollbackCraftedIngredients(session, worker, consumed);
                 return false;
             }
@@ -1310,15 +1744,15 @@ public final class NewTownLive {
                 if (!removed.isEmpty()) {
                     worker.give(itemId, removed.getCount());
                     NewTownBrain.settleGive(session, worker, itemId, removed.getCount(),
-                            "lumber-tool-craft-refund-" + worker.id());
+                            plan.toolId + "-tool-craft-refund-" + worker.id());
                 }
                 rollbackCraftedIngredients(session, worker, consumed);
                 return false;
             }
             consumed.put(itemId, count);
         }
-        if (!NewTownBrain.settleGive(session, worker, LUMBER_TOOL, output.getCount(),
-                "lumber-tool-craft-out-" + worker.id())) {
+        if (!NewTownBrain.settleGive(session, worker, plan.toolId, output.getCount(),
+                plan.toolId + "-tool-craft-out-" + worker.id())) {
             rollbackCraftedIngredients(session, worker, consumed);
             return false;
         }
@@ -1344,14 +1778,18 @@ public final class NewTownLive {
                 && !TownStorage.warehouseContainers(level, town).isEmpty();
     }
 
-    /** Dedicated lumberjacks keep their production role instead of joining site fallback crews. */
-    private static List<NewTownBrain.Body> withoutDedicatedLumberjacks(List<NewTownBrain.Body> people) {
+    /** Dedicated producers keep their trade instead of joining site fallback crews. */
+    private static List<NewTownBrain.Body> withoutDedicatedProducers(List<NewTownBrain.Body> people,
+                                                                     boolean lumberProduction,
+                                                                     boolean mineProduction) {
         if (people == null || people.isEmpty()) {
             return List.of();
         }
         List<NewTownBrain.Body> sitePeople = new ArrayList<>(people.size());
         for (NewTownBrain.Body raw : people) {
-            if (raw instanceof LiveBody live && LUMBERJACK_JOB.equals(live.job())) {
+            if (raw instanceof LiveBody live
+                    && ((lumberProduction && LUMBERJACK_JOB.equals(live.job()))
+                    || (mineProduction && MINER_JOB.equals(live.job())))) {
                 continue;
             }
             sitePeople.add(raw);
@@ -1507,7 +1945,7 @@ public final class NewTownLive {
                                          String townKey, Town town, List<NewTownBrain.Site> rawSites,
                                          List<NewTownBrain.Body> people, McNeedLedger ledger,
                                          McSettleSession session, boolean continuingBoard,
-                                         Set<String> lumberInProgress) {
+                                         Set<String> lumberInProgress, Set<String> mineInProgress) {
         List<LiveSite> sites = new ArrayList<>();
         for (NewTownBrain.Site raw : rawSites) {
             if (raw instanceof LiveSite live && live.building != null && live.target != null
@@ -1669,6 +2107,22 @@ public final class NewTownLive {
             }
         }
 
+        // Mine output uses the real hauler too, but its source is the mine's
+        // production container, not a site warehouse route. Handle that leg
+        // before any ordinary site-route recovery can mistake carried cobble
+        // for a warehouse-to-site delivery.
+        boolean mineTransfer = tickMineTransfer(level, town, warehouse, hauler, session, board, now,
+                mineInProgress != null && mineInProgress.contains(COBBLE_ITEM),
+                needs.stream().anyMatch(need -> COBBLE_ITEM.equals(need.itemId())));
+        if (mineTransfer) {
+            Set<String> productionItems = new LinkedHashSet<>(lumberInProgress == null ? Set.of() : lumberInProgress);
+            if (mineInProgress != null) {
+                productionItems.addAll(mineInProgress);
+            }
+            notifyUnmetMultiSiteNeeds(level, town, warehouse, hauler, board, bySite, needs, now, productionItems);
+            ledger.noteWorker(hauler.id());
+            return true;
+        }
         NewTownLogistics.Route route = board.route(hauler.id());
         String carrying = carriedDemandItem(hauler, needs, route);
         if (route != null && (carrying == null || !route.itemId().equals(carrying))) {
@@ -1761,7 +2215,11 @@ public final class NewTownLive {
                 }
             }
         }
-        notifyUnmetMultiSiteNeeds(level, town, warehouse, hauler, board, bySite, needs, now, lumberInProgress);
+        Set<String> productionItems = new LinkedHashSet<>(lumberInProgress == null ? Set.of() : lumberInProgress);
+        if (mineInProgress != null) {
+            productionItems.addAll(mineInProgress);
+        }
+        notifyUnmetMultiSiteNeeds(level, town, warehouse, hauler, board, bySite, needs, now, productionItems);
         ledger.noteWorker(hauler.id());
         return true;
     }
@@ -1808,6 +2266,112 @@ public final class NewTownLive {
                     context.site.target.pos().getX(), context.site.target.pos().getY(),
                     context.site.target.pos().getZ(), "recipient=" + town.founder + " " + notice);
         }
+    }
+
+    /**
+     * The real mine-to-warehouse leg for the existing dedicated hauler. It
+     * moves one genuinely mined cobblestone at a time from a mine production
+     * container to a real shared warehouse container. Ordinary warehouse to
+     * site dispatch resumes on the next tick after the item is actually in
+     * the warehouse.
+     */
+    private static boolean tickMineTransfer(ServerLevel level, Town town, List<Container> warehouse,
+                                             LiveBody hauler, McSettleSession session,
+                                             NewTownLogistics.Board board, long now,
+                                             boolean mineProduction, boolean siteNeedsCobble) {
+        if (level == null || town == null || hauler == null || session == null
+                || warehouse == null || warehouse.isEmpty()) {
+            return false;
+        }
+        BuildingInstance mine = town.mine();
+        if (mine == null || !mine.isOperational()) {
+            return false;
+        }
+        List<Container> mineBoxes = mineDocks(level, mine);
+        if (mineBoxes.isEmpty()) {
+            return false;
+        }
+        int carried = hauler.count(COBBLE_ITEM);
+        NewTownLogistics.Route route = board.route(hauler.id());
+        // A real site-bound cobblestone route owns the hauler. Never clear or
+        // hijack it just because the same item type is also mined.
+        if (route != null && COBBLE_ITEM.equals(route.itemId())) {
+            return false;
+        }
+        if (carried > 0) {
+            if (route != null) {
+                return false;
+            }
+            SupplySource target = findWarehouseReturnTarget(hauler, warehouse, COBBLE_ITEM, now);
+            if (target == null) {
+                hauler.activity("等待可达的共享仓库空位");
+                return true;
+            }
+            if (!CitizenBlocks.inReach(hauler.citizen, target.pos())) {
+                hauler.lastWarehouseSource = target.pos().immutable();
+                hauler.moveTo(target.pos().getX(), target.pos().getY(), target.pos().getZ());
+                hauler.activity("把矿场圆石运回共享仓库");
+                return true;
+            }
+            if (!NewTownBrain.settleTake(session, hauler, COBBLE_ITEM, 1, "mine-carry-" + hauler.id())) {
+                hauler.activity("矿场圆石结算未扣料");
+                return true;
+            }
+            ItemStack removed = hauler.citizen.removeItem(COBBLE_ITEM, 1);
+            int taken = removed.getCount();
+            if (taken <= 0) {
+                NewTownBrain.settleGive(session, hauler, COBBLE_ITEM, 1, "mine-carry-refund-" + hauler.id());
+                hauler.activity("背包没有矿场圆石");
+                return true;
+            }
+            int leftover = TownStorage.insert(List.of(target.container()), removed);
+            int moved = taken - leftover;
+            if (leftover > 0) {
+                hauler.give(COBBLE_ITEM, leftover);
+                NewTownBrain.settleGive(session, hauler, COBBLE_ITEM, leftover, "mine-carry-refund-" + hauler.id());
+            }
+            if (moved <= 0) {
+                hauler.activity("共享仓库已满");
+                return true;
+            }
+            hauler.lastWarehouseSource = target.pos().immutable();
+            hauler.activity("矿场圆石存入共享仓库");
+            board.noteMine("mine-deposited", hauler.id(), COBBLE_ITEM, 1, now,
+                    target.pos().getX(), target.pos().getY(), target.pos().getZ(), "mineChest->warehouse");
+            return true;
+        }
+        if (!mineProduction || !siteNeedsCobble || hauler.roomFor(COBBLE_ITEM) <= 0) {
+            return false;
+        }
+        if (route != null) {
+            return false;
+        }
+        // The dedicated hauler must not steal site-bound cobblestone that is
+        // already in the shared warehouse; this leg only fetches real mine
+        // production containers. Only one haul at a time.
+        if (TownStorage.count(warehouse, COBBLE_ITEM) > 0) {
+            return false;
+        }
+        SupplySource source = findReachableWarehouseSource(hauler, mineBoxes, COBBLE_ITEM, now);
+        if (source == null) {
+            return false;
+        }
+        if (!CitizenBlocks.inReach(hauler.citizen, source.pos())) {
+            hauler.lastWarehouseSource = source.pos().immutable();
+            hauler.moveTo(source.pos().getX(), source.pos().getY(), source.pos().getZ());
+            hauler.activity("去矿场产地箱取圆石");
+            return true;
+        }
+        int moved = pickUpSupply(level, source, hauler, session, COBBLE_ITEM, 1);
+        if (moved > 0) {
+            hauler.lastWarehouseSource = source.pos().immutable();
+            hauler.activity("从矿场产地箱取到圆石");
+            board.noteMine("mine-picked", hauler.id(), COBBLE_ITEM, moved, now,
+                    source.pos().getX(), source.pos().getY(), source.pos().getZ(), "mineChest->carry");
+            return true;
+        }
+        hauler.activity("矿场产地箱取不出圆石");
+        return true;
     }
 
     private static boolean returnCarriedToWarehouse(ServerLevel level, List<Container> warehouse, LiveBody hauler,
@@ -2040,7 +2604,7 @@ public final class NewTownLive {
                                     String townKey, Town town, LiveSite liveSite,
                                     List<NewTownBrain.Body> people, McNeedLedger ledger,
                                     McSettleSession session, NewTownBrain.Depot depot,
-                                    Set<String> lumberInProgress) {
+                                    Set<String> lumberInProgress, Set<String> mineInProgress) {
         BuildingInstance building = liveSite.building;
         if (building == null || building.type() == null || building.status != BuildingStatus.CONSTRUCTION
                 || !building.buildTasks.isEmpty()) {
@@ -2260,8 +2824,9 @@ public final class NewTownLive {
                 SupplySource source = findSupplySource(level, building, itemId, supplier);
                 if (source == null) {
                     supplier.activity("等待补给源");
-                    if (board.shortageNoticePending(itemId)
-                            && (lumberInProgress == null || !lumberInProgress.contains(itemId))) {
+                    boolean productionInProgress = (lumberInProgress != null && lumberInProgress.contains(itemId))
+                            || (mineInProgress != null && mineInProgress.contains(itemId));
+                    if (board.shortageNoticePending(itemId) && !productionInProgress) {
                         int missing = Math.max(1, needed);
                         String notice = TownManager.notifyMayorMaterialShortage(level, town, building,
                                 itemId, missing);
@@ -2515,6 +3080,9 @@ public final class NewTownLive {
         private BlockPos pickupBox;
         private BlockPos pickupStand;
         private long pickupRetry;
+        private int mineGoal;
+        private boolean mineReturning;
+        private long lastDig;
         private boolean toolPreparationActive;
         private boolean toolPreparationUnavailable;
         private BlockPos toolWorkbench;
@@ -2761,8 +3329,14 @@ public final class NewTownLive {
         private void approachWarehouse(BlockPos work, long now) {
             if (!work.equals(pickupBox) || now >= pickupRetry) {
                 if (!citizen.onGround() && !citizen.isInWater() && !citizen.isInLava()) return;
+                // The path may finish near a corner where the actual eye ray
+                // is occluded even though the cell centre has a clear view.
+                // Retry from a different cell, still requiring real reach to withdraw.
+                BlockPos failed = work.equals(pickupBox) && citizen.getNavigation().isDone()
+                        && pickupStand != null && pickupStand.distSqr(feet()) <= 2 ? pickupStand : null;
                 pickupBox = work;
-                pickupStand = reachableApproach(work);
+                pickupStand = reachableApproach(work, failed);
+                if (pickupStand == null && failed != null) pickupStand = reachableApproach(work);
                 pickupRetry = now + REACH_CACHE_TICKS;
             }
             if (pickupStand != null) moveToStand(pickupStand);
@@ -2773,6 +3347,10 @@ public final class NewTownLive {
         }
 
         private BlockPos reachableApproach(BlockPos work) {
+            return reachableApproach(work, null);
+        }
+
+        private BlockPos reachableApproach(BlockPos work, BlockPos failed) {
             if (work == null) {
                 return null;
             }
@@ -2792,7 +3370,7 @@ public final class NewTownLive {
                             continue;
                         }
                         BlockPos candidate = work.offset(dx, dy, dz);
-                        if (candidate.equals(work)
+                        if (candidate.equals(work) || candidate.equals(failed)
                                 || !McNavPassage.canStand(level, candidate)
                                 || !CitizenBlocks.couldReach(candidate, work, 0.6D)
                                 || !CitizenBlocks.clearSight(level, candidate, work, citizen)) {

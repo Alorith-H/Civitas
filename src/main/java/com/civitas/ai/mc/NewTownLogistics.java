@@ -23,6 +23,8 @@ import java.util.TreeMap;
  */
 public final class NewTownLogistics {
     public static final int MAX_EVENTS = 512;
+    /** High-volume mine diagnostics use a separate bounded queue and never evict site route evidence. */
+    public static final int MAX_MINE_EVENTS = 4096;
 
     public record Need(String siteId, String itemId, int count) {
         public Need {
@@ -70,6 +72,7 @@ public final class NewTownLogistics {
         private final Set<String> openRequests = new LinkedHashSet<>();
         private final Set<String> shortageNotified = new LinkedHashSet<>();
         private final Deque<Event> events = new ArrayDeque<>();
+        private final Deque<Event> mineEvents = new ArrayDeque<>();
 
         private static final class RouteProgress {
             int x;
@@ -313,6 +316,31 @@ public final class NewTownLogistics {
                 return;
             }
             addEvent(new Event(tick, action, siteId, actorId, itemId, count, x, y, z, detail));
+        }
+
+        /** Records the dedicated mine production leg without consuming the site board's bounded event history. */
+        public synchronized void noteMine(String action, String actorId, String itemId, int count,
+                                          long tick, int x, int y, int z, String detail) {
+            if (action == null || action.isBlank()) {
+                return;
+            }
+            mineEvents.addLast(new Event(tick, action, "", actorId, itemId, count, x, y, z, detail));
+            while (mineEvents.size() > MAX_MINE_EVENTS) {
+                mineEvents.removeFirst();
+            }
+        }
+
+        public synchronized List<Event> mineEvents() {
+            return List.copyOf(mineEvents);
+        }
+
+        public synchronized List<Event> drainMineEvents() {
+            if (mineEvents.isEmpty()) {
+                return List.of();
+            }
+            List<Event> copy = List.copyOf(mineEvents);
+            mineEvents.clear();
+            return copy;
         }
 
         public synchronized List<Event> events() {
