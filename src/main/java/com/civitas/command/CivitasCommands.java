@@ -380,6 +380,7 @@ public final class CivitasCommands {
                                             String item = normalizeItem(StringArgumentType.getString(ctx, "item"));
                                             return com.civitas.town.MarketManager.playerSell(player, town, item, 1) ? 1 : 0;
                                         }))))
+                .then(vaultBranch())
                 .then(Commands.literal("work")
                         .executes(ctx -> {
                             ServerPlayer player = ctx.getSource().getPlayerOrException();
@@ -492,6 +493,8 @@ public final class CivitasCommands {
                             player.sendSystemMessage(Component.literal("§f/civitas rank <1-4> §7立刻把附近建筑换成该等级蓝图（权限 2）"));
                             player.sendSystemMessage(Component.literal("§f/civitas rank all <1-4> §7立刻把全镇建筑换成该等级（权限 2）"));
                             player.sendSystemMessage(Component.literal("§f/civitas market buy|sell <物品> §7与市场按浮动价格交易"));
+                            player.sendSystemMessage(Component.literal("§f/civitas vault [status] §7查看个人金库账户、实体备付和位置"));
+                            player.sendSystemMessage(Component.literal("§f/civitas vault deposit|withdraw <元> [请求号] §7在实体金库存入/取出真实纸币"));
                             player.sendSystemMessage(Component.literal("§f/civitas hungry §7调试：让市民变饿（权限 2）"));
                             player.sendSystemMessage(Component.literal("§f/civitas abandon §7调试：移除当前城镇数据（权限 2）"));
                             player.sendSystemMessage(Component.literal("§f/civitas ai status|mode|diag §7新 AI 协议层控制（mode 需权限 2）"));
@@ -596,6 +599,74 @@ public final class CivitasCommands {
             return town;
         }
         return data.findNear(player.serverLevel().dimension(), player.getX(), player.getZ(), 96.0D);
+    }
+
+    private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> vaultBranch() {
+        return Commands.literal("vault")
+                .executes(ctx -> vaultStatus(ctx.getSource().getPlayerOrException()))
+                .then(Commands.literal("status")
+                        .executes(ctx -> vaultStatus(ctx.getSource().getPlayerOrException())))
+                .then(Commands.literal("deposit")
+                        .then(Commands.argument("yuan", IntegerArgumentType.integer(
+                                1, com.civitas.town.VaultManager.MAX_AMOUNT))
+                                .executes(ctx -> vaultDeposit(ctx.getSource().getPlayerOrException(),
+                                        IntegerArgumentType.getInteger(ctx, "yuan"), null))
+                                .then(Commands.argument("requestId", StringArgumentType.word())
+                                        .executes(ctx -> vaultDeposit(ctx.getSource().getPlayerOrException(),
+                                                IntegerArgumentType.getInteger(ctx, "yuan"),
+                                                StringArgumentType.getString(ctx, "requestId"))))))
+                .then(Commands.literal("withdraw")
+                        .then(Commands.argument("yuan", IntegerArgumentType.integer(
+                                1, com.civitas.town.VaultManager.MAX_AMOUNT))
+                                .executes(ctx -> vaultWithdraw(ctx.getSource().getPlayerOrException(),
+                                        IntegerArgumentType.getInteger(ctx, "yuan"), null))
+                                .then(Commands.argument("requestId", StringArgumentType.word())
+                                        .executes(ctx -> vaultWithdraw(ctx.getSource().getPlayerOrException(),
+                                                IntegerArgumentType.getInteger(ctx, "yuan"),
+                                                StringArgumentType.getString(ctx, "requestId"))))));
+    }
+
+    private static int vaultStatus(ServerPlayer player) {
+        Town town = ownedTown(player);
+        if (town == null) {
+            TownManager.msg(player, "§e你还没有城镇。");
+            return 0;
+        }
+        var result = com.civitas.town.VaultManager.status(player, town);
+        TownManager.msg(player, result.message());
+        return result.ok() ? 1 : 0;
+    }
+
+    private static int vaultDeposit(ServerPlayer player, int yuan, String requestId) {
+        Town town = ownedTown(player);
+        if (town == null) {
+            TownManager.msg(player, "§e你还没有城镇。");
+            return 0;
+        }
+        var result = com.civitas.town.VaultManager.deposit(player, town, yuan,
+                requestId == null ? newVaultRequestId(player) : requestId);
+        TownManager.msg(player, result.message());
+        return result.ok() ? 1 : 0;
+    }
+
+    private static int vaultWithdraw(ServerPlayer player, int yuan, String requestId) {
+        Town town = ownedTown(player);
+        if (town == null) {
+            TownManager.msg(player, "§e你还没有城镇。");
+            return 0;
+        }
+        var result = com.civitas.town.VaultManager.withdraw(player, town, yuan,
+                requestId == null ? newVaultRequestId(player) : requestId);
+        TownManager.msg(player, result.message());
+        return result.ok() ? 1 : 0;
+    }
+
+    private static final java.util.concurrent.atomic.AtomicLong VAULT_REQUEST_SEQ =
+            new java.util.concurrent.atomic.AtomicLong();
+
+    private static String newVaultRequestId(ServerPlayer player) {
+        return "vault-" + player.getUUID() + "-" + player.serverLevel().getGameTime()
+                + "-" + VAULT_REQUEST_SEQ.incrementAndGet();
     }
 
     private static Town findNear(ServerPlayer player) {

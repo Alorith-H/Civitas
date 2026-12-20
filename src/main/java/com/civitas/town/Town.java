@@ -77,6 +77,23 @@ public final class Town {
      */
     public final LinkedHashSet<String> marketRequests = new LinkedHashSet<>();
     private static final int MAX_MARKET_REQUESTS = 256;
+    /**
+     * Personal vault accounts, backed by real banknotes in the town's single
+     * physical vault. These are deliberately separate from {@link #treasuryYuan}
+     * and from the market's real cash float.
+     */
+    public final Map<UUID, Integer> vaultAccounts = new LinkedHashMap<>();
+    /** Successful vault request ids survive reload so a replayed order cannot pay twice. */
+    public final LinkedHashSet<String> vaultRequests = new LinkedHashSet<>();
+    /** Committed vault transactions only; no pending or in-flight entry is implied. */
+    public final List<String> vaultJournal = new ArrayList<>();
+    /** Block position of the real vault container once a mayor has opened one. */
+    public boolean hasVaultPos;
+    public int vaultX;
+    public int vaultY;
+    public int vaultZ;
+    private static final int MAX_VAULT_REQUESTS = 256;
+    private static final int MAX_VAULT_JOURNAL = 256;
 
     public Town(UUID id, String name, UUID founder, ResourceKey<Level> dimension, BlockPos center) {
         this.id = id;
@@ -119,6 +136,84 @@ public final class Town {
         while (marketRequests.size() > MAX_MARKET_REQUESTS) {
             marketRequests.remove(marketRequests.iterator().next());
         }
+    }
+
+    public int vaultBalance(UUID playerId) {
+        Integer balance = vaultAccounts.get(playerId);
+        return balance == null ? 0 : Math.max(0, balance);
+    }
+
+    public boolean creditVault(UUID playerId, int yuan) {
+        if (playerId == null || yuan <= 0) {
+            return false;
+        }
+        int balance = vaultBalance(playerId);
+        if (balance > Integer.MAX_VALUE - yuan) {
+            return false;
+        }
+        vaultAccounts.put(playerId, balance + yuan);
+        return true;
+    }
+
+    public boolean debitVault(UUID playerId, int yuan) {
+        if (playerId == null || yuan <= 0) {
+            return false;
+        }
+        int balance = vaultBalance(playerId);
+        if (balance < yuan) {
+            return false;
+        }
+        if (balance == yuan) {
+            vaultAccounts.remove(playerId);
+        } else {
+            vaultAccounts.put(playerId, balance - yuan);
+        }
+        return true;
+    }
+
+    public int totalVaultAccounts() {
+        int total = 0;
+        for (int balance : vaultAccounts.values()) {
+            if (balance > 0 && total <= Integer.MAX_VALUE - balance) {
+                total += balance;
+            }
+        }
+        return total;
+    }
+
+    public boolean hasVaultRequest(String requestId) {
+        return requestId != null && vaultRequests.contains(requestId);
+    }
+
+    public void rememberVaultRequest(String requestId) {
+        if (requestId == null || requestId.isBlank()) {
+            return;
+        }
+        vaultRequests.add(requestId);
+        while (vaultRequests.size() > MAX_VAULT_REQUESTS) {
+            vaultRequests.remove(vaultRequests.iterator().next());
+        }
+    }
+
+    public void recordVaultJournal(String line) {
+        if (line == null || line.isBlank()) {
+            return;
+        }
+        vaultJournal.add(line);
+        while (vaultJournal.size() > MAX_VAULT_JOURNAL) {
+            vaultJournal.remove(0);
+        }
+    }
+
+    public Optional<BlockPos> vaultPos() {
+        return hasVaultPos ? Optional.of(new BlockPos(vaultX, vaultY, vaultZ)) : Optional.empty();
+    }
+
+    public void setVaultPos(BlockPos pos) {
+        hasVaultPos = pos != null;
+        vaultX = pos == null ? 0 : pos.getX();
+        vaultY = pos == null ? 0 : pos.getY();
+        vaultZ = pos == null ? 0 : pos.getZ();
     }
 
     public Optional<Member> member(UUID playerId) {
@@ -589,6 +684,23 @@ public final class Town {
             marketRequestList.add(StringTag.valueOf(requestId));
         }
         tag.put("marketRequests", marketRequestList);
+        CompoundTag vaultAccountsTag = new CompoundTag();
+        vaultAccounts.forEach((accountId, balance) -> vaultAccountsTag.putInt(accountId.toString(), Math.max(0, balance)));
+        tag.put("vaultAccounts", vaultAccountsTag);
+        ListTag vaultRequestList = new ListTag();
+        for (String requestId : vaultRequests) {
+            vaultRequestList.add(StringTag.valueOf(requestId));
+        }
+        tag.put("vaultRequests", vaultRequestList);
+        ListTag vaultJournalList = new ListTag();
+        for (String line : vaultJournal) {
+            vaultJournalList.add(StringTag.valueOf(line));
+        }
+        tag.put("vaultJournal", vaultJournalList);
+        tag.putBoolean("hasVaultPos", hasVaultPos);
+        tag.putInt("vaultX", vaultX);
+        tag.putInt("vaultY", vaultY);
+        tag.putInt("vaultZ", vaultZ);
         return tag;
     }
 
@@ -685,6 +797,28 @@ public final class Town {
         for (var element : tag.getList("marketRequests", 8)) {
             town.rememberMarketRequest(element.getAsString());
         }
+        CompoundTag vaultAccountsTag = tag.getCompound("vaultAccounts");
+        for (String key : vaultAccountsTag.getAllKeys()) {
+            try {
+                UUID accountId = UUID.fromString(key);
+                int balance = Math.max(0, vaultAccountsTag.getInt(key));
+                if (balance > 0) {
+                    town.vaultAccounts.put(accountId, balance);
+                }
+            } catch (IllegalArgumentException invalidId) {
+                // Ignore malformed ledger keys; never turn them into balance.
+            }
+        }
+        for (var element : tag.getList("vaultRequests", 8)) {
+            town.rememberVaultRequest(element.getAsString());
+        }
+        for (var element : tag.getList("vaultJournal", 8)) {
+            town.recordVaultJournal(element.getAsString());
+        }
+        town.hasVaultPos = tag.getBoolean("hasVaultPos");
+        town.vaultX = tag.getInt("vaultX");
+        town.vaultY = tag.getInt("vaultY");
+        town.vaultZ = tag.getInt("vaultZ");
         return town;
     }
 }
