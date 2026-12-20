@@ -129,7 +129,11 @@ public final class LumberProductionSmoke {
     private final boolean layoutRandomTicksOn = "lumber-replant-layout-on".equals(scenario);
     private final int layoutRandomTickSpeed = layoutRandomTicksOn ? 3 : 0;
     private final int layoutWindowTicks = layoutRandomTicksOn ? 12000 : 6000;
-    private final boolean yardGateProbe = "lumber-replant-gate".equals(scenario);
+    private final boolean northGate = "lumber-replant-gate-north".equals(scenario);
+    private final boolean blockedGate = "lumber-replant-gate-blocked".equals(scenario);
+    private final boolean yardGateProbe = "lumber-replant-gate".equals(scenario) || northGate || blockedGate;
+    private int gateBlockedAt = -1;
+    private int gateRestoredAt = -1;
     private final boolean replantCycle = "lumber-replant-cycle".equals(scenario)
             || "lumber-replant-cycle-missing".equals(scenario)
             || "lumber-replant-cycle-occupied".equals(scenario) || yardGateProbe;
@@ -698,9 +702,8 @@ public final class LumberProductionSmoke {
     }
 
     /**
-     * The v23 yard keeps one outer ring with two open gate cells on the south lane.
-     * Record those cells before the NPC moves. The fixture never opens, closes,
-     * replaces, or otherwise edits them.
+     * Record both rotated v23 openings before the NPC moves. Only the closure
+     * scenario temporarily obstructs them, restoring the captured states.
      */
     private void prepareYardGateProbe(ServerLevel level) {
         check(lumberCamp.blueprintVersion >= 23,
@@ -1733,13 +1736,14 @@ public final class LumberProductionSmoke {
     private BuildingInstance placeCompleted(ServerLevel level, Town town, String kind, int originX, int originZ) {
         BuildingType type = CivitasData.resolveBuilding(town, kind);
         check(type != null, kind + " blueprint missing");
-        int[] size = type.rotateSize(0);
+        int facing = northGate && kind.equals("lumber_camp") ? 2 : 0;
+        int[] size = type.rotateSize(facing);
         int originY = TownStructures.medianTerrain(level, originX, originZ,
                 originX + size[0] - 1, originZ + size[1] - 1);
         level.getChunkAt(new BlockPos(originX, originY, originZ));
         level.getChunkAt(new BlockPos(originX + size[0] - 1, originY, originZ + size[1] - 1));
         BuildingInstance building = new BuildingInstance(UUID.randomUUID(), type.id(), originX, originY, originZ,
-                0, BuildingStatus.COMPLETE);
+                facing, BuildingStatus.COMPLETE);
         building.level = 1;
         building.totalSteps = type.buildSteps(1).size();
         building.placedSteps = building.totalSteps;
@@ -2682,6 +2686,15 @@ public final class LumberProductionSmoke {
                     + footprintChanges + "] roofChanged=" + roofChanged + " [" + roofChanges + "]");
             check(fixtureOpenedCampDoors == 0,
                     "gate fixture must not open camp doors itself: opened=" + fixtureOpenedCampDoors);
+            if (northGate) {
+                check(TownStructures.doorFacing(lumberCamp.facing) == Direction.NORTH, "expected north gate");
+            }
+            if (blockedGate) {
+                check(gateRestoredAt == gateBlockedAt + 80 && gateBlockedAt >= 0
+                                && yardGateExitTicks.stream().anyMatch(t -> t > gateRestoredAt
+                                && t < matureDepositEvents.getFirst().tick()),
+                        "first cargo did not leave after the gate reopened");
+            }
             check(yardGateSeenOutside && yardGateSeenInside && yardGateEntries >= 1,
                     "lumberjack never completed a real outside->v23-gate->inside trip: outside="
                             + yardGateSeenOutside + " inside=" + yardGateSeenInside + " entries="
@@ -2889,16 +2902,47 @@ public final class LumberProductionSmoke {
         }
     }
 
+    private void probeGateClosure(ServerLevel level, CitizenEntity worker, BlockPos pos) {
+        if (gateRestoredAt >= 0 || (gateBlockedAt < 0 && worker.countItem(MATURE_LOG_ITEM) == 0)) {
+            return;
+        }
+        BlockPos gap = yardGateGap.above();
+        BlockPos side = yardGateSide.above();
+        if (gateBlockedAt < 0) {
+            check(pos.distSqr(gap) > 16 && pos.distSqr(side) > 16
+                            && level.getBlockState(gap).equals(yardGateGapInitial)
+                            && level.getBlockState(side).equals(yardGateSideInitial), "unsafe gate closure");
+            gateBlockedAt = ticks;
+            for (BlockPos cell : List.of(gap, side)) {
+                level.setBlockAndUpdate(cell, Blocks.OAK_FENCE.defaultBlockState());
+            }
+            note("LUMBER-GATE blocked tick=" + ticks + " worker=" + shortPos(pos) + " carried=1 warehouse=0");
+        }
+        check(level.getBlockState(gap).is(Blocks.OAK_FENCE) && level.getBlockState(side).is(Blocks.OAK_FENCE)
+                        && lumberCamp.contains(pos) && worker.countItem(MATURE_LOG_ITEM) == 1
+                        && oakWarehouseTotal(level) == 0 && itemDropCount(level, Items.OAK_LOG) == 0,
+                "blocked gate or cargo changed at tick=" + ticks + " worker=" + shortPos(pos));
+        if (ticks == gateBlockedAt + 80) {
+            level.setBlockAndUpdate(gap, yardGateGapInitial);
+            level.setBlockAndUpdate(side, yardGateSideInitial);
+            gateRestoredAt = ticks;
+            note("LUMBER-GATE restored tick=" + ticks + " worker=" + shortPos(pos) + " carried=1 warehouse=0");
+        }
+    }
+
     /**
      * Observe actual NEW navigation of the dedicated lumberjack. Every change of
      * the camp footprint must be through one of the two real v23 gate cells.
-     * This is an observer only: no teleport, door edit, or item grant.
+     * The closure probe changes only the route, never the NPC or cargo.
      */
     private void observeYardGate(ServerLevel level, CitizenEntity worker) {
         if (!yardGateProbe) {
             return;
         }
         BlockPos pos = worker.blockPosition().immutable();
+        if (blockedGate) {
+            probeGateClosure(level, worker, pos);
+        }
         if (pos.equals(yardGateLastPos)) {
             return;
         }
