@@ -14,7 +14,9 @@ public final class ClientPacketHandler {
             if (minecraft.screen instanceof com.civitas.client.TownScreen town) town.updateSupplies(tag);
             return;
         }
-        if (minecraft.screen instanceof com.civitas.client.TownScreen screen) {
+        if (minecraft.screen instanceof com.civitas.client.BanknoteDetailScreen details) {
+            details.update(tag);
+        } else if (minecraft.screen instanceof com.civitas.client.TownScreen screen) {
             screen.update(tag);
         } else {
             minecraft.setScreen(new com.civitas.client.TownScreen(tag));

@@ -70,6 +70,13 @@ public final class TownScreen extends Screen {
         this.rebuildWidgets();
     }
 
+    /** Opens the player-facing banknote preview from the real overview entry. */
+    public void openBanknoteDetails() {
+        if (minecraft != null) {
+            minecraft.setScreen(new BanknoteDetailScreen(this, snapshot));
+        }
+    }
+
     private void setTab(int tab) {
         this.tab = tab;
         supplyPage = 0;
@@ -168,6 +175,8 @@ public final class TownScreen extends Screen {
                         "§e真实经济：买地入金库、旅馆可调价、合住与多风格住宅。高等级宅会带动邻居向往升级。"), false);
             }
         }).bounds(left + 296, y2, 40, 18));
+        addRenderableWidget(new PanelButton(Component.literal("金库纸币"), b -> openBanknoteDetails())
+                .bounds(left + 344, y2, 72, 18));
     }
 
     private void initProposals() {
