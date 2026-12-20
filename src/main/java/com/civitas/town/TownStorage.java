@@ -27,11 +27,15 @@ public final class TownStorage {
     private TownStorage() {
     }
 
-    /** Convert any legacy physical notes in storage into the abstract treasury ledger. */
+    /**
+     * Convert physical notes left in the shared warehouse into the abstract
+     * treasury ledger. Market containers are deliberately excluded: cash held
+     * there is the market's trading float and must stay available for buyers
+     * and sellers.
+     */
     public static int absorbNotesIntoTreasury(ServerLevel level, Town town) {
         int absorbed = 0;
         List<Container> containers = new ArrayList<>(warehouseContainers(level, town));
-        containers.addAll(marketContainers(level, town));
         for (Container container : containers) {
             for (int i = 0; i < container.getContainerSize(); i++) {
                 ItemStack stack = container.getItem(i);

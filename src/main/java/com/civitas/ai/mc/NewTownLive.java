@@ -17,8 +17,12 @@ import com.civitas.ai.nav.StandPoint;
 import com.civitas.entity.CitizenBlocks;
 import com.civitas.entity.CitizenEntity;
 import com.civitas.data.BuildingType;
+import com.civitas.data.CivitasData;
 import com.civitas.town.BuildingInstance;
 import com.civitas.town.BuildingStatus;
+import com.civitas.town.Banknotes;
+import com.civitas.town.CitizenRecord;
+import com.civitas.town.MarketManager;
 import com.civitas.town.SitePlots;
 import com.civitas.town.Town;
 import com.civitas.town.TownManager;
@@ -91,6 +95,9 @@ public final class NewTownLive {
     private static final long ROUTE_PROGRESS_STALL_TICKS = 80L;
     private static final long REACH_CACHE_TICKS = 40L;
     private static final int REACH_CACHE_ENTRIES = 64;
+    private static final int HUNGER_EAT_THRESHOLD = 30;
+    private static final int FOOD_RESTORE = 45;
+    private static final long FOOD_RETRY_TICKS = 10L;
 
     private record ReachCache(long until, boolean reachable) {
     }
@@ -247,6 +254,7 @@ public final class NewTownLive {
         ledger.beginFrame();
         var session = McSettleModule.session(level);
         NewTownScan.Memory memory = GROVES.computeIfAbsent(level, ignored -> new NewTownScan.Memory());
+        long now = level.getGameTime();
         for (Town town : towns.towns()) {
             if (town == null || town.dimension == null || !town.dimension.equals(level.dimension())) {
                 continue;
@@ -265,6 +273,22 @@ public final class NewTownLive {
                         bodies.put(citizen.getUUID(), body);
                     }
                     people.add(body);
+                }
+            }
+            // A hungry citizen spends this tick on a real meal (or waiting for
+            // a real food source). Keep that navigation/activity out of the
+            // work lists so a builder, hauler or producer cannot overwrite it
+            // in the same tick.
+            Set<String> foodBusy = new HashSet<>();
+            for (NewTownBrain.Body raw : people) {
+                if (raw instanceof LiveBody body && tickCitizenFood(level, town, body, now)) {
+                    foodBusy.add(body.id());
+                }
+            }
+            List<NewTownBrain.Body> workPeople = new ArrayList<>(people.size());
+            for (NewTownBrain.Body raw : people) {
+                if (!(raw instanceof LiveBody body) || !foodBusy.contains(body.id())) {
+                    workPeople.add(raw);
                 }
             }
             List<NewTownBrain.Site> sites = new ArrayList<>();
@@ -293,13 +317,13 @@ public final class NewTownLive {
             }
             boolean lumberProduction = hasDedicatedLumberWorkplace(level, town);
             boolean mineProduction = hasDedicatedMineWorkplace(level, town);
-            List<NewTownBrain.Body> sitePeople = withoutDedicatedProducers(people, lumberProduction, mineProduction);
+            List<NewTownBrain.Body> sitePeople = withoutDedicatedProducers(workPeople, lumberProduction, mineProduction);
             assignFarmWork(level, town, sitePeople, session, sites.isEmpty());
             LiveGrove grove = new LiveGrove(level, town, memory, origin, level.getGameTime());
             Set<String> lumberInProgress = lumberProduction
-                    ? dedicatedLumberInProgressItems(level, town, people, grove) : Set.of();
+                    ? dedicatedLumberInProgressItems(level, town, workPeople, grove) : Set.of();
             Set<String> mineInProgress = mineProduction
-                    ? dedicatedMineInProgressItems(level, town, people, sites) : Set.of();
+                    ? dedicatedMineInProgressItems(level, town, workPeople, sites) : Set.of();
             Set<String> productionInProgress = new LinkedHashSet<>(lumberInProgress);
             productionInProgress.addAll(mineInProgress);
             boolean crewHandled = false;
@@ -318,13 +342,13 @@ public final class NewTownLive {
             if (!crewHandled) {
                 NewTownBrain.tick(true, sitePeople, sites, grove,
                         runtime.owners(), ledger, session, townKey, depot);
-                notifyFallbackLogShortage(level, town, sites, people, grove, depot);
+                notifyFallbackLogShortage(level, town, sites, workPeople, grove, depot);
             }
             if (lumberProduction) {
-                tickDedicatedLumberjacks(level, town, people, grove, session, ledger, runtime.owners(), townKey);
+                tickDedicatedLumberjacks(level, town, workPeople, grove, session, ledger, runtime.owners(), townKey);
             }
             if (mineProduction) {
-                tickDedicatedMiners(level, town, people, sites, session, ledger, runtime.owners(), townKey);
+                tickDedicatedMiners(level, town, workPeople, sites, session, ledger, runtime.owners(), townKey);
             }
             cleanupCompletedAccess(level, bodies);
             if (!people.isEmpty()) {
@@ -1773,6 +1797,139 @@ public final class NewTownLive {
     private static final String WHEAT = "minecraft:wheat";
     private static final String SEEDS = "minecraft:wheat_seeds";
     private static final String HOE = "minecraft:wooden_hoe";
+
+    /**
+     * NEW-only personal food loop. A hungry citizen first eats real carried
+     * food; otherwise they walk to a real reachable market container, buy one
+     * edible market good at the live price through the atomic market service,
+     * and consume it from their backpack. No food, money or loose change is
+     * ever dropped or minted here. A citizen that is eating or waiting for a
+     * real source is excluded from work for this tick so navigation/activity
+     * cannot be overwritten.
+     */
+    private static boolean tickCitizenFood(ServerLevel level, Town town, LiveBody body, long now) {
+        if (level == null || town == null || body == null || body.citizen == null) {
+            return false;
+        }
+        CitizenEntity citizen = body.citizen;
+        if (citizen.hunger() >= HUNGER_EAT_THRESHOLD) {
+            return false;
+        }
+        if (now < body.nextFoodTick) {
+            return true;
+        }
+        body.nextFoodTick = now + FOOD_RETRY_TICKS;
+        // 1. Existing real food in the citizen's own backpack is eaten first.
+        for (int i = 0; i < citizen.inventory().getContainerSize(); i++) {
+            ItemStack stack = citizen.inventory().getItem(i);
+            if (stack.isEmpty() || CitizenEntity.isReserved(stack) || !CitizenBlocks.edible(stack)) {
+                continue;
+            }
+            ResourceLocation id = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem());
+            if (id == null) {
+                continue;
+            }
+            ItemStack eaten = citizen.removeItem(id.toString(), 1);
+            if (eaten.isEmpty()) {
+                continue;
+            }
+            citizen.setHunger(Math.min(100, citizen.hunger() + FOOD_RESTORE));
+            citizen.adjustSatisfaction(3);
+            citizen.setActivity("吃自备食物：" + eaten.getHoverName().getString());
+            syncFoodRecord(town, citizen);
+            return true;
+        }
+        // 2. Otherwise find an operational market with real edible stock.
+        BuildingInstance market = town.market();
+        if (market == null || !market.isOperational() || market.status != BuildingStatus.COMPLETE
+                || !town.dimension.equals(level.dimension())) {
+            citizen.setActivity("饥饿：等待运营市场");
+            syncFoodRecord(town, citizen);
+            return true;
+        }
+        List<Container> marketContainers = TownStorage.marketContainers(level, town);
+        if (marketContainers.isEmpty()) {
+            citizen.setActivity("饥饿：等待市场食物");
+            syncFoodRecord(town, citizen);
+            return true;
+        }
+        String chosen = null;
+        int chosenPrice = 0;
+        int cheapestStockedPrice = Integer.MAX_VALUE;
+        int funds = MarketManager.funds(citizen);
+        for (String food : CivitasData.rules().foods()) {
+            ResourceLocation id = ResourceLocation.tryParse(food);
+            Item item = id == null ? null : net.minecraft.core.registries.BuiltInRegistries.ITEM.get(id);
+            if (item == null || !CitizenBlocks.edible(new ItemStack(item))
+                    || !CivitasData.rules().marketGoods().containsKey(food)) {
+                continue;
+            }
+            if (MarketManager.stock(level, town, food) <= 0) {
+                continue;
+            }
+            int unit = MarketManager.price(level, town, food);
+            cheapestStockedPrice = Math.min(cheapestStockedPrice, unit);
+            if (chosen == null && unit <= funds) {
+                chosen = food;
+                chosenPrice = unit;
+            }
+        }
+        if (chosen == null) {
+            citizen.setActivity(cheapestStockedPrice == Integer.MAX_VALUE
+                    ? "饥饿：等待市场食物"
+                    : "饥饿：缺钱买食物（需 " + cheapestStockedPrice + " 元，只有 " + funds + " 元）");
+            syncFoodRecord(town, citizen);
+            return true;
+        }
+        // 3. Choose a real market container that actually holds the chosen
+        // food and has a reachable exposed standing position.
+        Container sourceContainer = null;
+        BlockPos sourcePos = null;
+        for (Container container : marketContainers) {
+            if (TownStorage.count(List.of(container), chosen) <= 0
+                    || !(container instanceof BlockEntity blockEntity)) {
+                continue;
+            }
+            BlockPos pos = blockEntity.getBlockPos().immutable();
+            boolean usable = CitizenBlocks.inReach(citizen, pos)
+                    || (containerExposed(body, pos)
+                    && body.canReachWorkCached(pos, now, REACH_CACHE_TICKS));
+            if (!usable) {
+                continue;
+            }
+            if (sourceContainer == null || pos.distSqr(body.feet()) < sourcePos.distSqr(body.feet())) {
+                sourceContainer = container;
+                sourcePos = pos;
+            }
+        }
+        if (sourceContainer == null) {
+            citizen.setActivity("饥饿：等待可达的市场容器");
+            syncFoodRecord(town, citizen);
+            return true;
+        }
+        if (!CitizenBlocks.inReach(citizen, sourcePos)) {
+            body.approachWarehouse(sourcePos, now);
+            citizen.setActivity("去市场买食物");
+            syncFoodRecord(town, citizen);
+            return true;
+        }
+        String requestId = "npc-food-" + citizen.getStringUUID() + "-" + now + "-" + chosen;
+        if (MarketManager.citizenBuyAndConsume(citizen, level, town, chosen, requestId)) {
+            body.nextFoodTick = now + 20L;
+            return true;
+        }
+        citizen.setActivity("饥饿：市场交易失败，等待重试");
+        syncFoodRecord(town, citizen);
+        return true;
+    }
+
+    private static void syncFoodRecord(Town town, CitizenEntity citizen) {
+        CitizenRecord record = town.citizens.get(citizen.getUUID());
+        if (record != null) {
+            record.hunger = citizen.hunger();
+            record.activity = citizen.activity();
+        }
+    }
 
     private static void assignFarmWork(ServerLevel level, Town town, List<NewTownBrain.Body> crew,
                                        McSettleSession session, boolean idleSites) {
@@ -3267,6 +3424,7 @@ public final class NewTownLive {
         private BlockPos lastFeet;
         private BlockPos lastWarehouseSource;
         private long nextFarmTick;
+        private long nextFoodTick;
         private boolean farmTrip;
         private BlockPos pickupBox;
         private BlockPos pickupStand;

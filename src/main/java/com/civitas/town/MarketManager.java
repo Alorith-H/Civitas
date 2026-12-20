@@ -466,6 +466,97 @@ public final class MarketManager {
         return true;
     }
 
+    /**
+     * One atomic NEW-economy purchase for an employed citizen: pay the live
+     * price into the market's real containers, take one real edible item from
+     * market stock, and consume it from the citizen's backpack. Either the
+     * whole purchase and meal commit, or market containers, backpack and
+     * savings are restored exactly. A persisted request id makes a replayed
+     * purchase a no-op, including after a restart.
+     */
+    public static boolean citizenBuyAndConsume(CitizenEntity citizen, ServerLevel level, Town town,
+                                               String itemId, String requestId) {
+        if (citizen == null || level == null || town == null || itemId == null || itemId.isBlank()) {
+            return false;
+        }
+        BuildingInstance market = town.market();
+        if (market == null || !market.isOperational() || market.status != BuildingStatus.COMPLETE) {
+            return false;
+        }
+        if (!town.dimension.equals(level.dimension())) {
+            return false;
+        }
+        ResourceLocation id = ResourceLocation.tryParse(itemId);
+        Item item = id == null ? null : BuiltInRegistries.ITEM.get(id);
+        if (item == null || item == net.minecraft.world.item.Items.AIR
+                || !CivitasData.rules().marketGoods().containsKey(itemId)
+                || !com.civitas.entity.CitizenBlocks.edible(new ItemStack(item))) {
+            return false;
+        }
+        if (requestId == null || requestId.isBlank() || town.hasMarketRequest(requestId)) {
+            return false;
+        }
+        List<Container> marketContainers = TownStorage.marketContainers(level, town);
+        if (marketContainers.isEmpty() || stock(level, town, itemId) < 1) {
+            return false;
+        }
+        int unit = price(level, town, itemId);
+        if (unit <= 0 || funds(citizen) < unit) {
+            return false;
+        }
+        ContainerSnapshot snapshot = ContainerSnapshot.capture(marketContainers, citizen.inventory());
+        int oldSavings = citizen.savings();
+        int oldHunger = citizen.hunger();
+        int oldSatisfaction = citizen.satisfaction();
+        boolean committed = false;
+        try {
+            ItemStack goods = TownStorage.extract(marketContainers, itemId, 1);
+            if (goods.isEmpty() || goods.getCount() != 1) {
+                return false;
+            }
+            Banknotes.Cash money = withdrawPayment(citizen, unit);
+            if (money == null || money.paidYuan() != unit) {
+                return false;
+            }
+            if (!Banknotes.put(marketContainers, money.paid()).isEmpty()) {
+                return false;
+            }
+            if (TownStorage.insertIntoInventory(citizen.inventory(), goods.copy()) != 0) {
+                return false;
+            }
+            if (!Banknotes.put(List.of(citizen.inventory()), money.looseChange()).isEmpty()) {
+                return false;
+            }
+            ItemStack eaten = citizen.removeItem(itemId, 1);
+            if (eaten.isEmpty() || eaten.getCount() != 1) {
+                return false;
+            }
+            citizen.setHunger(Math.min(100, citizen.hunger() + 45));
+            citizen.adjustSatisfaction(3);
+            citizen.setActivity("在市场买并吃掉 " + eaten.getHoverName().getString());
+            CitizenRecord record = town.citizens.get(citizen.getUUID());
+            if (record != null) {
+                // Entity and record are both authoritative at different times:
+                // syncCitizen restores a higher record balance into the entity,
+                // so the spent amount must be mirrored immediately.
+                record.savings = citizen.savings();
+                record.hunger = citizen.hunger();
+                record.activity = citizen.activity();
+            }
+            town.rememberMarketRequest(requestId);
+            TownManager.markDirty(level);
+            committed = true;
+            return true;
+        } finally {
+            if (!committed) {
+                snapshot.restore(marketContainers, citizen.inventory());
+                citizen.setSavings(oldSavings);
+                citizen.setHunger(oldHunger);
+                citizen.setSatisfaction(oldSatisfaction);
+            }
+        }
+    }
+
     /** Merchant restocks market from the warehouse, preserving item identity. */
     public static int restockFromWarehouse(ServerLevel level, Town town, int maxStacks) {
         List<Container> warehouse = TownStorage.warehouseContainers(level, town);
