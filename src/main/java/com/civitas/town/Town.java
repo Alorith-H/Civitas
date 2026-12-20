@@ -76,6 +76,9 @@ public final class Town {
      * replayed or duplicated request is rejected even after a restart.
      */
     public final LinkedHashSet<String> marketRequests = new LinkedHashSet<>();
+    // The shared recent list also receives NPC requests. Never let its eviction
+    // policy make a completed player wheat order executable again.
+    final LinkedHashSet<String> wheatReceipts = new LinkedHashSet<>();
     private static final int MAX_MARKET_REQUESTS = 256;
     /**
      * Personal vault accounts, backed by real banknotes in the town's single
@@ -94,6 +97,13 @@ public final class Town {
      * persisted. Null/empty means there is no unresolved vault transaction.
      */
     public CompoundTag vaultPending;
+    /**
+     * R68 durable write-ahead record for one player market transaction. The
+     * exact market/player slot layouts and the quoted price are saved before
+     * the first item or note moves, then cleared only after the commit marker
+     * is durable. It is separate from the vault intent and market requests.
+     */
+    public CompoundTag marketPending;
     /** Block position of the real vault container once a mayor has opened one. */
     public boolean hasVaultPos;
     public int vaultX;
@@ -132,7 +142,7 @@ public final class Town {
     }
 
     public boolean hasMarketRequest(String requestId) {
-        return requestId != null && marketRequests.contains(requestId);
+        return requestId != null && (marketRequests.contains(requestId) || wheatReceipts.contains(requestId));
     }
 
     public void rememberMarketRequest(String requestId) {
@@ -691,6 +701,9 @@ public final class Town {
             marketRequestList.add(StringTag.valueOf(requestId));
         }
         tag.put("marketRequests", marketRequestList);
+        ListTag receipts = new ListTag();
+        for (String key : wheatReceipts) receipts.add(StringTag.valueOf(key));
+        tag.put("wheatReceipts", receipts);
         CompoundTag vaultAccountsTag = new CompoundTag();
         vaultAccounts.forEach((accountId, balance) -> vaultAccountsTag.putInt(accountId.toString(), Math.max(0, balance)));
         tag.put("vaultAccounts", vaultAccountsTag);
@@ -710,6 +723,9 @@ public final class Town {
         tag.putInt("vaultZ", vaultZ);
         if (vaultPending != null && !vaultPending.isEmpty()) {
             tag.put("vaultPending", vaultPending.copy());
+        }
+        if (marketPending != null) {
+            tag.put("marketPending", marketPending.copy());
         }
         return tag;
     }
@@ -804,6 +820,7 @@ public final class Town {
                 town.scoutMarks.add(new BlockPos(one.getInt("x"), one.getInt("y"), one.getInt("z")));
             }
         }
+        for (var element : tag.getList("wheatReceipts", 8)) town.wheatReceipts.add(element.getAsString());
         for (var element : tag.getList("marketRequests", 8)) {
             town.rememberMarketRequest(element.getAsString());
         }
@@ -834,6 +851,10 @@ public final class Town {
             if (!pending.isEmpty()) {
                 town.vaultPending = pending.copy();
             }
+        }
+        if (tag.contains("marketPending")) {
+            // Even an empty or malformed intent must keep the market locked.
+            town.marketPending = tag.getCompound("marketPending").copy();
         }
         return town;
     }

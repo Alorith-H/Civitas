@@ -86,8 +86,11 @@ public final class MarketManager {
     }
 
     public static int price(ServerLevel level, Town town, String itemId) {
+        return priceForStock(itemId, stock(level, town, itemId));
+    }
+
+    static int priceForStock(String itemId, int stock) {
         int base = CivitasData.rules().marketGoods().getOrDefault(itemId, 2);
-        int stock = stock(level, town, itemId);
         int target = Math.max(1, CivitasData.rules().marketTargetStock());
         double range = CivitasData.rules().marketPriceRange();
         double factor = 1.0D + ((target - stock) / (double) target) * range;
@@ -162,10 +165,10 @@ public final class MarketManager {
      * A player's real main inventory (36 slots), deliberately excluding armor
      * and offhand slots so a market trade can never consume or fill equipment.
      */
-    private static final class PlayerMainContainer implements Container {
+    static final class PlayerMainContainer implements Container {
         private final ServerPlayer player;
 
-        private PlayerMainContainer(ServerPlayer player) {
+        PlayerMainContainer(ServerPlayer player) {
             this.player = player;
         }
 
@@ -298,6 +301,10 @@ public final class MarketManager {
         if (market == null) {
             return false;
         }
+        if (town.marketPending != null) {
+            TownManager.msg(player, "§c市场有待核对的交易，暂时无法买卖。");
+            return false;
+        }
         int amount = Math.max(1, Math.min(16, count));
         if (request.requestId() != null && town.hasMarketRequest(request.requestId())) {
             TownManager.msg(player, "§c重复的交易请求，已忽略。");
@@ -320,6 +327,10 @@ public final class MarketManager {
             return false;
         }
         List<Container> marketContainers = TownStorage.marketContainers(level, town);
+        if (itemId.equals("minecraft:wheat")) {
+            return WheatTrade.execute(player, town, marketContainers, main, request.requestId(),
+                    true, amount, available, unit);
+        }
         ContainerSnapshot snapshot = ContainerSnapshot.capture(marketContainers, main);
         ItemStack goods = TownStorage.extract(marketContainers, itemId, amount);
         if (goods.isEmpty() || goods.getCount() != amount) {
@@ -369,6 +380,10 @@ public final class MarketManager {
         if (market == null) {
             return false;
         }
+        if (town.marketPending != null) {
+            TownManager.msg(player, "§c市场有待核对的交易，暂时无法买卖。");
+            return false;
+        }
         int amount = Math.max(1, Math.min(16, count));
         if (request.requestId() != null && town.hasMarketRequest(request.requestId())) {
             TownManager.msg(player, "§c重复的交易请求，已忽略。");
@@ -392,6 +407,10 @@ public final class MarketManager {
         if (marketMoney < total) {
             TownManager.msg(player, "§c市场没有足够的钞票支付货款（需要 " + total + " 元，市场只有 " + marketMoney + " 元）。");
             return false;
+        }
+        if (itemId.equals("minecraft:wheat")) {
+            return WheatTrade.execute(player, town, marketContainers, main, request.requestId(),
+                    false, amount, available, unit);
         }
         ContainerSnapshot snapshot = ContainerSnapshot.capture(marketContainers, main);
         Banknotes.Cash payment = Banknotes.take(marketContainers, total);
@@ -439,6 +458,7 @@ public final class MarketManager {
 
     public static boolean citizenBuy(CitizenEntity citizen, ServerLevel level, Town town,
                                      String itemId, int count) {
+        if (town != null && town.marketPending != null) return false;
         int amount = Math.max(1, Math.min(8, count));
         if (stock(level, town, itemId) < amount) {
             return false;
@@ -476,6 +496,7 @@ public final class MarketManager {
      */
     public static boolean citizenBuyAndConsume(CitizenEntity citizen, ServerLevel level, Town town,
                                                String itemId, String requestId) {
+        if (town != null && town.marketPending != null) return false;
         if (citizen == null || level == null || town == null || itemId == null || itemId.isBlank()) {
             return false;
         }
@@ -559,6 +580,7 @@ public final class MarketManager {
 
     /** Merchant restocks market from the warehouse, preserving item identity. */
     public static int restockFromWarehouse(ServerLevel level, Town town, int maxStacks) {
+        if (town != null && town.marketPending != null) return 0;
         List<Container> warehouse = TownStorage.warehouseContainers(level, town);
         List<Container> market = TownStorage.marketContainers(level, town);
         int moved = 0;
@@ -584,6 +606,7 @@ public final class MarketManager {
 
     /** Move market notes back to the warehouse treasury. Returns yuan moved. */
     public static int bankMarketCurrency(ServerLevel level, Town town, int maxStacks) {
+        if (town != null && town.marketPending != null) return 0;
         return Banknotes.moveStacks(TownStorage.marketContainers(level, town),
                 TownStorage.warehouseContainers(level, town), maxStacks);
     }

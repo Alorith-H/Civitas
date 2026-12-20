@@ -11,6 +11,7 @@ import com.civitas.town.Banknotes;
 import com.civitas.town.BuildingInstance;
 import com.civitas.town.BuildingStatus;
 import com.civitas.town.MarketManager;
+import com.civitas.town.WheatTrade;
 import com.civitas.town.SitePlots;
 import com.civitas.town.Town;
 import com.civitas.town.TownManager;
@@ -135,7 +136,7 @@ public final class MarketSmoke {
     }
 
     public MarketSmoke() {
-        if (run == null || !"market".equals(scenario)) {
+        if (run == null || !("market".equals(scenario) || "market-recovery".equals(scenario))) {
             return;
         }
         if (!UUID.fromString(run).toString().equals(run)) {
@@ -326,6 +327,10 @@ public final class MarketSmoke {
         ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
         try {
             ticks++;
+            if ("market-recovery".equals(scenario)) {
+                if (ticks == 40) recovery(level, player);
+                return;
+            }
             if (resume == null && !setup) {
                 if (ticks < 20) {
                     return;
@@ -361,6 +366,88 @@ public final class MarketSmoke {
             Civitas.LOGGER.error("R63 market fixture failed", failure);
             finish("FAIL " + failure);
         }
+    }
+
+    private void recovery(ServerLevel level, ServerPlayer player) throws Exception {
+        String mode = System.getProperty("civitas.marketRecoveryMode");
+        boolean committed = "committed".equals(mode);
+        check(committed || "buy".equals(mode) || "sell".equals(mode), "unknown market recovery mode");
+        boolean buy = committed || mode.equals("buy");
+        String key = "r68-" + mode + "-" + (resume == null ? run : resume);
+        if (resume == null) {
+            setup(level, player, level.getServer());
+            if (!buy) {
+                check(MarketManager.playerBuy(player, town, WHEAT + "|17|3|seed-" + run, 1), "prepare sale");
+                assertTrade(level, player, 16, 23, 4);
+            }
+            WheatTrade.setTestHook(point -> {
+                if (!point.equals(committed ? "committed" : buy ? "player" : "both")) return;
+                check(town.marketPending != null && key.equals(town.marketPending.getString("request"))
+                        && town.hasMarketRequest(key) == committed, "unexpected order status");
+                var boxes = TownStorage.marketContainers(level, town);
+                int bagYuan = Banknotes.valueIn(List.of(player.getInventory()));
+                int marketYuan = Banknotes.valueIn(boxes);
+                check(bagYuan == (buy ? 7 : 11) && marketYuan == (committed ? 23 : buy ? 20 : 19)
+                        && player.getInventory().countItem(Items.WHEAT) == (buy ? 1 : 0)
+                        && MarketManager.stock(level, town, WHEAT) == (committed ? 16 : 17), "wrong crash state");
+                level.getServer().getPlayerList().saveAll();
+                level.getServer().saveAllChunks(false, true, false);
+                TownSavedData.saveNow(level.getServer());
+                try {
+                    Files.writeString(Path.of("result-" + run + ".txt"), "CRASH MARKET " + key + " point=" + point
+                            + " playerYuan=" + bagYuan + " marketYuan=" + marketYuan + " marketWheat=" + MarketManager.stock(level, town, WHEAT) + " playerWheat="
+                            + player.getInventory().countItem(Items.WHEAT) + " player=" + player.getUUID()
+                            + " restart fixture ready " + run + "\n" + trace);
+                } catch (java.io.IOException ex) {
+                    throw new AssertionError(ex);
+                }
+                // Only this explicitly opted-in isolated smoke JVM, never a running game.
+                Runtime.getRuntime().halt(68);
+            });
+            try {
+                CompoundTag action = new CompoundTag();
+                action.putString("action", buy ? "market_buy" : "market_sell");
+                action.putString("arg", WHEAT + (buy ? "|17|3|" : "|16|4|") + key);
+                TownManager.handleAction(player, action);
+                throw new AssertionError("missing crash checkpoint");
+            } finally {
+                WheatTrade.setTestHook(null);
+            }
+        }
+        town = TownSavedData.get(level.getServer()).findTownOfPlayer(player.getUUID());
+        check(town != null && town.marketPending == null && town.hasMarketRequest(key), "automatic recovery");
+        assertTrade(level, player, buy ? 16 : 17, buy ? 23 : 19, buy ? 4 : 3);
+        var boxes = TownStorage.marketContainers(level, town);
+        String digest = slotDigest(boxes, player);
+        String quote = WHEAT + (buy ? "|16|4|" : "|17|3|");
+        check(!(buy ? MarketManager.playerBuy(player, town, quote + key, 1)
+                : MarketManager.playerSell(player, town, quote + key, 1)), "replay accepted");
+        // Supply an incomplete intent and verify both directions remain locked.
+        town.marketPending = new CompoundTag();
+        check(!MarketManager.playerBuy(player, town, quote + run, 1)
+                && !MarketManager.playerSell(player, town, quote + run, 1)
+                && digest.equals(slotDigest(boxes, player)), "missing evidence changed inventory");
+        town.marketPending = null;
+        check(buy ? MarketManager.playerSell(player, town, quote + run, 1)
+                : MarketManager.playerBuy(player, town, quote + run, 1), "new trade failed");
+        assertTrade(level, player, buy ? 17 : 16, buy ? 19 : 22, buy ? 3 : 4);
+        check(town.marketRequests.size() == (buy ? 2 : 3) && town.hasMarketRequest(run), "receipt count");
+        if (committed) {
+            for (int i = 0; i < 257; i++) town.rememberMarketRequest("fixture-" + i);
+            check(!town.marketRequests.contains(key) && town.hasMarketRequest(key)
+                    && !MarketManager.playerBuy(player, town, WHEAT + "|17|3|" + key, 1), "evicted replay");
+            assertTrade(level, player, 17, 19, 3);
+            note("replay after eviction rejected");
+        }
+        finish("PASS MARKET RECOVERY " + key + " replayRejected missingEvidenceBlocked continued player=" + player.getUUID());
+    }
+
+    private void assertTrade(ServerLevel level, ServerPlayer player, int stock, int yuan, int price) {
+        check(MarketManager.stock(level, town, WHEAT) == stock && MarketManager.price(level, town, WHEAT) == price
+                && Banknotes.valueIn(TownStorage.marketContainers(level, town)) == yuan && drops(level).isEmpty()
+                && goodsTotal(level, player) == INITIAL_WHEAT && yuanTotal(level, player) == TOTAL_YUAN,
+                "settlement mismatch " + stock + "/" + yuan + "/" + price);
+        note("marketWheat=" + stock + " marketYuan=" + yuan + " price=" + price + " wheatTotal=17 yuanTotal=30 drops=0");
     }
 
     private void setup(ServerLevel level, ServerPlayer player, MinecraftServer server) {
