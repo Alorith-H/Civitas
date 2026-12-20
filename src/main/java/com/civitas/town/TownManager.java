@@ -1666,6 +1666,16 @@ public final class TownManager {
         String target = tag.getString("target");
         String arg = tag.getString("arg");
         switch (action) {
+            case "supply_report" -> {
+                CompoundTag reply = new CompoundTag();
+                reply.putBoolean("supplyReply", true);
+                reply.putString("townId", target);
+                if (town.id.toString().equals(target) && SupplyReport.allowed(player, town)) {
+                    reply.put("supplies", SupplyReport.groups(player, town));
+                }
+                CivitasNetwork.sendSnapshot(player, reply);
+                return;
+            }
             case "refresh" -> {
             }
             case "approve" -> {
@@ -2712,6 +2722,7 @@ public final class TownManager {
         ServerLevel level = player.serverLevel();
         CompoundTag tag = new CompoundTag();
         Member member = town.members.get(player.getUUID());
+        tag.putString("townId", town.id.toString());
         tag.putString("townName", town.name);
         if (town.guiTab >= 0) {
             tag.putInt("openTab", Math.min(5, town.guiTab));

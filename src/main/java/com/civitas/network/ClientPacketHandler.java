@@ -10,6 +10,10 @@ public final class ClientPacketHandler {
 
     public static void handleSnapshot(CompoundTag tag) {
         Minecraft minecraft = Minecraft.getInstance();
+        if (tag.getBoolean("supplyReply")) {
+            if (minecraft.screen instanceof com.civitas.client.TownScreen town) town.updateSupplies(tag);
+            return;
+        }
         if (minecraft.screen instanceof com.civitas.client.TownScreen screen) {
             screen.update(tag);
         } else {

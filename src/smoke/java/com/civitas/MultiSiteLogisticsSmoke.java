@@ -94,7 +94,12 @@ public final class MultiSiteLogisticsSmoke {
     private final boolean midStop = Boolean.getBoolean("civitas.multiMidStop");
     private final boolean carryStop = Boolean.getBoolean("civitas.multiCarryStop");
     private final String fourBMode = System.getProperty("civitas.fourBMode", "");
-    private final boolean mixedList = "mixed-list".equals(fourBMode);
+    private final boolean panelMode = "panel-list".equals(fourBMode);
+    private volatile CompoundTag panel;
+    private volatile boolean flippedPanel;
+    private volatile boolean sawTransit;
+    private boolean panelOpened;
+    private final boolean mixedList = panelMode || "mixed-list".equals(fourBMode);
     private boolean awaitingList;
     private int mixedStage;
     private final boolean triple = Boolean.getBoolean("civitas.multiTriple");
@@ -253,6 +258,14 @@ public final class MultiSiteLogisticsSmoke {
         if (mc.getOverlay() != null) {
             return;
         }
+        if (panelMode && mc.screen instanceof com.civitas.client.TownScreen screen) {
+            try {
+                inspectPanel(screen);
+            } catch (ReflectiveOperationException | AssertionError failure) {
+                finish("FAIL panel " + failure);
+                return;
+            }
+        }
         if (!started && mc.screen instanceof TitleScreen title) {
             started = true;
             var settings = new LevelSettings(world, GameType.CREATIVE, false, Difficulty.PEACEFUL,
@@ -262,6 +275,41 @@ public final class MultiSiteLogisticsSmoke {
                             access.registryOrThrow(Registries.WORLD_PRESET).getOrThrow(WorldPresets.FLAT)
                                     .createWorldDimensions(), title);
         }
+    }
+
+    private void inspectPanel(com.civitas.client.TownScreen screen) throws ReflectiveOperationException {
+        var tab = screen.getClass().getDeclaredField("tab");
+        tab.setAccessible(true);
+        if (tab.getInt(screen) != 6) {
+            press(screen, "补货");
+            return;
+        }
+        var field = screen.getClass().getDeclaredField("supplyReply");
+        field.setAccessible(true);
+        CompoundTag reply = (CompoundTag) field.get(screen);
+        if (reply == null || reply.equals(panel)) return;
+        check(reply.contains("supplies"), "mayor denied");
+        var groups = reply.getList("supplies", 10);
+        if (groups.size() == 2 && !flippedPanel) {
+            press(screen, "下一页");
+            flippedPanel = true;
+        }
+        for (var entry : groups) {
+            if (((CompoundTag) entry).getInt("transit") > 0) sawTransit = true;
+        }
+        note("CLIENT PANEL " + reply);
+        panel = reply;
+    }
+
+    private static void press(com.civitas.client.TownScreen screen, String label) {
+        for (var child : screen.children()) {
+            if (child instanceof net.minecraft.client.gui.components.Button button && button.active
+                    && label.equals(button.getMessage().getString())) {
+                button.onPress();
+                return;
+            }
+        }
+        throw new AssertionError("missing button " + label);
     }
 
     private void clientChat(ClientChatReceivedEvent event) {
@@ -2131,6 +2179,31 @@ public final class MultiSiteLogisticsSmoke {
     }
 
     private boolean readMixedList(ServerLevel level, MinecraftServer server, int rows) {
+        if (panelMode) {
+            if (!panelOpened) {
+                ServerPlayer mayor = server.getPlayerList().getPlayers().getFirst();
+                var member = town.members.get(mayor.getUUID());
+                var role = member.role;
+                try {
+                    member.role = com.civitas.town.Member.Role.OFFICIAL;
+                    check(!com.civitas.town.SupplyReport.allowed(mayor, town)
+                            && com.civitas.town.SupplyReport.groups(mayor, town).isEmpty(), "official saw private data");
+                } finally {
+                    member.role = role;
+                }
+                note("PANEL official denied; opening civitas gui");
+                server.getCommands().performPrefixedCommand(mayor.createCommandSourceStack(), "civitas gui");
+                panelOpened = true;
+            }
+            CompoundTag reply = panel;
+            if (reply == null) return false;
+            var groups = reply.getList("supplies", 10);
+            if (groups.size() != rows / 2) return false;
+            for (var entry : groups) {
+                var group = (CompoundTag) entry;
+                if (group.getInt("missing") != 1 || !group.contains("box")) return false;
+            }
+        }
         if (!awaitingList) {
             supplyChat.clear();
             querySupply(server);
@@ -2157,6 +2230,20 @@ public final class MultiSiteLogisticsSmoke {
         if (stock == 1) {
             check(!summary.contains("建议投放箱"), "stocked item still requests delivery");
             return null;
+        }
+        if (panelMode) {
+            var groups = panel.getList("supplies", 10);
+            boolean match = false;
+            for (var entry : groups) {
+                var group = (CompoundTag) entry;
+                var sites = group.getList("sites", 10);
+                if (id.equals(group.getString("item")) && sites.size() == 1
+                        && sites.getCompound(0).getString("location").equals(location)
+                        && !sites.getCompound(0).getBoolean("carried") && group.getInt("missing") == 1
+                        && group.getInt("stock") == 0 && group.getInt("transit") == 0
+                        && summary.endsWith("建议投放箱 (" + group.getString("box") + ")")) match = true;
+            }
+            check(match, "panel and command disagree " + panel);
         }
         for (Container box : warehouseContainers(level)) {
             if (box instanceof BlockEntity block && summary.endsWith("建议投放箱 (" + block.getBlockPos().toShortString() + ")")) {
@@ -2190,6 +2277,10 @@ public final class MultiSiteLogisticsSmoke {
             if (resume == null) {
                 supplyItem(level, targetItemBObj, targetItemB, 1, true, "first B request", listedBox(level, true, 0));
                 verifyMixedStock(level);
+                if (panelMode) {
+                    mixedStage++;
+                    return;
+                }
                 saveMarker(level, "mixed-list");
                 freezeAndFinish(server, "PASS MIXED-STOCK restart fixture ready " + run);
                 return;
@@ -2216,6 +2307,10 @@ public final class MultiSiteLogisticsSmoke {
             verifyFourBFinal(level, 2);
             check(TownStorage.countSite(level, siteA, targetItemB) == 0 && TownStorage.countSite(level, siteB, targetItem) == 0,
                     "mixed delivery in wrong chest");
+            if (panelMode) {
+                check(flippedPanel && sawTransit && panel.getList("supplies", 10).isEmpty(), "missing panel evidence");
+                note("PANEL paged=true transit=true empty=true");
+            }
             freezeAndFinish(server, "PASS MIXED-LIST tick=" + ticks + " historyA=1 historyB=1");
         }
     }

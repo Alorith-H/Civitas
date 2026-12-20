@@ -1,14 +1,14 @@
 package com.civitas.command;
 
 import com.civitas.ai.mc.CivitasAiCommands;
-import com.civitas.ai.mc.NewTownLive;
+import com.civitas.town.SupplyReport;
 import com.civitas.data.CivitasData;
 import com.civitas.data.JobType;
 import com.civitas.town.Member;
 import com.civitas.town.Town;
 import com.civitas.town.TownManager;
 import com.civitas.town.TownSavedData;
-import com.civitas.town.TownStorage;
+import net.minecraft.nbt.CompoundTag;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
@@ -26,8 +26,6 @@ import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import com.civitas.block.SiteFenceBlock;
 
-import java.util.LinkedHashMap;
-import java.util.stream.Collectors;
 
 public final class CivitasCommands {
     private CivitasCommands() {
@@ -554,42 +552,36 @@ public final class CivitasCommands {
 
     private static int shortages(ServerPlayer player) {
         Town town = ownedTown(player);
-        Member member = town == null ? null : town.members.get(player.getUUID());
-        if (member == null || member.role != Member.Role.FOUNDER || !player.getUUID().equals(town.founder)
-                || !player.serverLevel().dimension().equals(town.dimension)) {
+        if (!SupplyReport.allowed(player, town)) {
             TownManager.msg(player, "请由镇长在本镇所在维度查询。");
             return 0;
         }
-        var lines = NewTownLive.sharedSupplyLines(player.serverLevel(), town);
+        var groups = SupplyReport.groups(player, town);
         String prefix = "§6[工地补给] §f";
-        if (lines.isEmpty()) {
+        if (groups.isEmpty()) {
             player.sendSystemMessage(Component.literal(prefix + "当前没有待送的共享调拨请求。"));
             return 1;
         }
-        var warehouse = TownStorage.warehouseContainers(player.serverLevel(), town);
-        var groups = lines.stream().collect(Collectors.groupingBy(
-                NewTownLive.SupplyLine::item, LinkedHashMap::new, Collectors.toList()));
-        for (var group : groups.entrySet()) {
-            String item = group.getKey();
+        for (int i = 0; i < groups.size(); i++) {
+            CompoundTag group = groups.getCompound(i);
+            String item = group.getString("item");
             var id = ResourceLocation.tryParse(item);
             Component label = id == null ? Component.literal(item) : BuiltInRegistries.ITEM.getOptional(id)
                     .map(value -> value.getDescription()).orElse(Component.literal(item));
-            int transit = 0;
-            for (var line : group.getValue()) {
-                var site = line.site();
-                if (line.inTransit()) transit++;
-                player.sendSystemMessage(Component.literal(prefix + site.typeName() + " (" + site.originX + ", "
-                        + site.originY + ", " + site.originZ + ") ").append(label)
-                        .append(line.inTransit() ? "×1 §b在途" : "×1 §e待送"));
+            var sites = group.getList("sites", 10);
+            for (int j = 0; j < sites.size(); j++) {
+                var row = sites.getCompound(j);
+                player.sendSystemMessage(Component.literal(prefix + row.getString("location") + " ").append(label)
+                        .append(row.getBoolean("carried") ? "×1 §b在途" : "×1 §e待送"));
             }
-            int demand = group.getValue().size();
-            int stock = TownStorage.count(warehouse, item);
-            int missing = Math.max(0, demand - transit - stock);
+            int demand = sites.size();
+            int transit = group.getInt("transit");
+            int stock = group.getInt("stock");
+            int missing = group.getInt("missing");
             String destination = "";
             if (missing > 0) {
-                BlockPos box = NewTownLive.supplyBox(player.serverLevel(), town, warehouse, item);
-                destination = box == null ? " §e暂未确认可达仓箱，请稍后再查或直接补到对应工地箱"
-                        : " §b建议投放箱 (" + box.toShortString() + ")";
+                destination = !group.contains("box") ? " §e暂未确认可达仓箱，请稍后再查或直接补到对应工地箱"
+                        : " §b建议投放箱 (" + group.getString("box") + ")";
             }
             player.sendSystemMessage(Component.literal(prefix + item + " 当前步需求 " + demand + " 在途 " + transit
                     + " 共享仓库存量 " + stock + " §a还需补入共享仓库 " + missing + destination));

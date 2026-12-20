@@ -25,6 +25,9 @@ public final class TownScreen extends Screen {
     private int tab;
     private int proposalPage;
     private int marketPage;
+    private CompoundTag supplyReply;
+    private int supplyPage;
+    private int supplyAge;
     private int sitePage;
     private int siteScroll;
     private int citizenPage;
@@ -66,6 +69,9 @@ public final class TownScreen extends Screen {
 
     private void setTab(int tab) {
         this.tab = tab;
+        supplyPage = 0;
+        supplyReply = null;
+        if (tab == 6) requestSupplies();
         this.proposalPage = 0;
         this.marketPage = 0;
         siteScroll = sitePage = citizenPage = 0;
@@ -82,7 +88,7 @@ public final class TownScreen extends Screen {
         top = Math.round((height / scale - panelHeight) / 2);
 
         int tabY = top + 24;
-        String[] labels = {"总览", "提案", "市民", "工作", "市场", "工地"};
+        String[] labels = {"总览", "提案", "市民", "工作", "市场", "工地", "补货"};
         int tabWidth = (panelWidth - 16) / labels.length;
         for (int i = 0; i < labels.length; i++) {
             final int index = i;
@@ -109,6 +115,7 @@ public final class TownScreen extends Screen {
             case 3 -> initJobs();
             case 4 -> initMarket();
             case 5 -> initSites();
+            case 6 -> initSupplies();
             default -> {
             }
         }
@@ -218,6 +225,7 @@ public final class TownScreen extends Screen {
     @Override
     public void tick() {
         super.tick();
+        if (tab == 6 && ++supplyAge >= 40) requestSupplies();
         if (tab == 5 && minecraft != null && minecraft.player != null
                 && minecraft.player.tickCount % 40 == 0) {
             sendAction("refresh", "", "");
@@ -248,6 +256,83 @@ public final class TownScreen extends Screen {
             change.accept(page + 1);
             rebuildWidgets();
         }).bounds(x + 64, y, 60, 18)).active = page + 1 < pages;
+    }
+
+    private void requestSupplies() {
+        supplyAge = 0;
+        sendAction("supply_report", snapshot.getString("townId"), "");
+    }
+
+    public void updateSupplies(CompoundTag reply) {
+        if (tab != 6 || !snapshot.getString("townId").equals(reply.getString("townId"))) return;
+        supplyReply = reply;
+        rebuildWidgets();
+    }
+
+    private ListTag supplyGroups() {
+        return supplyReply == null ? new ListTag() : supplyReply.getList("supplies", 10);
+    }
+
+    // One material per page, with a single shared total even when several sites compete.
+    private static final int SITES_PER_PAGE = 8;
+
+    private int supplyPages() {
+        int pages = 0;
+        for (var entry : supplyGroups()) {
+            int count = ((CompoundTag) entry).getList("sites", 10).size();
+            pages += Math.ceilDiv(count, SITES_PER_PAGE);
+        }
+        return Math.max(1, pages);
+    }
+
+    private void initSupplies() {
+        int pages = supplyPages();
+        supplyPage = Math.min(supplyPage, pages - 1);
+        pager(supplyPage, pages, page -> supplyPage = page);
+        addRenderableWidget(new PanelButton(Component.literal("刷新补货"), b -> requestSupplies())
+                .bounds(left + 10, top + 316, 82, 18));
+    }
+
+    private void renderSupplies(GuiGraphics g, int mx, int my) {
+        int x = left + 14;
+        g.drawString(font, "共享调拨  /  仅统计各工地当前一步，每 2 秒更新", x, top + 69, MUTED, false);
+        if (supplyGroups().isEmpty()) {
+            String status = supplyReply == null ? "正在查询仓库…" : !supplyReply.contains("supplies")
+                    ? "仅限镇长在本镇所在维度查看" : "当前没有待送的共享调拨请求";
+            g.drawCenteredString(font, status, left + 224, top + 166, GOLD);
+            return;
+        }
+        int page = supplyPage;
+        for (var entry : supplyGroups()) {
+            CompoundTag group = (CompoundTag) entry;
+            ListTag sites = group.getList("sites", 10);
+            int pages = Math.ceilDiv(sites.size(), SITES_PER_PAGE);
+            if (page >= pages) {
+                page -= pages;
+                continue;
+            }
+            String item = group.getString("item");
+            int missing = group.getInt("missing");
+            g.fill(x - 4, top + 84, left + 438, top + 130, 0xFF20353B);
+            drawItemSlot(g, item, sites.size(), x, top + 87, mx, my);
+            g.drawString(font, fit(itemLabel(item), 156) + " ×" + sites.size(), x + 24, top + 92, TEXT, false);
+            g.drawString(font, "仓存 " + group.getInt("stock") + "    在途 " + group.getInt("transit")
+                    + "    合计缺 " + missing, x + 214, top + 92, missing > 0 ? GOLD : MINT, false);
+            String hint = missing == 0 ? "现有库存和在途物资足够，无需补货"
+                    : group.contains("box") ? "请补 " + missing + " 件到仓箱  (" + group.getString("box") + ")"
+                    : "暂未确认可达仓箱，请稍后刷新或直接补到对应工地箱";
+            g.drawString(font, hint, x, top + 113, missing > 0 ? GOLD : MINT, false);
+            int start = page * SITES_PER_PAGE;
+            for (int i = start; i < Math.min(sites.size(), start + SITES_PER_PAGE); i++) {
+                var row = sites.getCompound(i);
+                int y = top + 141 + 21 * (i - start);
+                boolean carried = row.getBoolean("carried");
+                g.drawString(font, fit(row.getString("location"), 316), x, y, TEXT, false);
+                g.drawString(font, carried ? "×1   在途" : "×1   待送", x + 338, y, carried ? MINT : GOLD, false);
+            }
+            g.drawCenteredString(font, "材料清单  " + (supplyPage + 1) + " / " + supplyPages(), left + 215, top + 321, MUTED);
+            return;
+        }
     }
 
     private void initSites() {
@@ -392,7 +477,7 @@ public final class TownScreen extends Screen {
 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-        if (keyCode >= GLFW.GLFW_KEY_1 && keyCode <= GLFW.GLFW_KEY_6) {
+        if (keyCode >= GLFW.GLFW_KEY_1 && keyCode <= GLFW.GLFW_KEY_7) {
             setTab(keyCode - GLFW.GLFW_KEY_1);
             return true;
         }
@@ -430,6 +515,7 @@ public final class TownScreen extends Screen {
             case 3 -> renderJobs(graphics);
             case 4 -> renderMarket(graphics, mouseX, mouseY);
             case 5 -> renderSites(graphics);
+            case 6 -> renderSupplies(graphics, mouseX, mouseY);
             default -> {
             }
         }
