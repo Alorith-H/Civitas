@@ -256,6 +256,7 @@ tasks.register('runClient', JavaExec) {
             systemProperty 'civitas.resume', previous
             def prefix = smokeScenario == 'new-town' ? 'NewAi-' : smokeScenario == 'supplied-new' ? 'SupplyAi-' : smokeScenario == 'builder-crew' ? 'CrewAi-' : (smokeScenario == 'multi-site' || smokeScenario == 'multi-site-4b') ? 'MultiAi-' : (smokeScenario == 'lumber-tool' || smokeScenario == 'lumber-replant' || smokeScenario == 'lumber-replant-trunk' || smokeScenario == 'lumber-replant-mature') ? 'LumberAi-' : smokeScenario == 'supplied-legacy-house' ? 'LegacySupplyAi-' : smokeScenario == 'legacy-downgrade' ? 'ModeAi-' : 'Construction-'
             if (smokeScenario == 'farm') prefix = 'LumberAi-'
+            if (smokeScenario == 'market') prefix = 'MarketAi-'
             args('--quickPlaySingleplayer', prefix + previous)
         } else if (project.hasProperty('smokeQuickPlay')) {
             args('--quickPlaySingleplayer', project.property('smokeQuickPlay').toString())

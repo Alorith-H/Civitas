@@ -109,6 +109,11 @@ public final class StationBlock extends HorizontalDirectionalBlock {
             TownManager.openOverview(serverPlayer, town);
             return InteractionResult.CONSUME;
         }
+        if (BuildingType.isKind(building.typeId, "market") && building.isOperational()) {
+            town.guiTab = 4;
+            TownManager.openOverview(serverPlayer, town);
+            return InteractionResult.CONSUME;
+        }
         BuildingType type = building.type();
         String name = building.typeName();
         StringBuilder head = new StringBuilder("§6").append(name).append("§r");

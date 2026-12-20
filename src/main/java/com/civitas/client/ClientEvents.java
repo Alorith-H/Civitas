@@ -2,9 +2,11 @@ package com.civitas.client;
 
 import com.civitas.entity.CitizenMenu;
 import com.civitas.registry.CivitasRegistry;
+import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.neoforged.neoforge.client.event.ClientChatReceivedEvent;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 import net.neoforged.neoforge.client.event.RegisterMenuScreensEvent;
 
@@ -13,6 +15,19 @@ import java.lang.reflect.Proxy;
 
 public final class ClientEvents {
     private ClientEvents() {
+    }
+
+    /** Show the server's market result on the market page as well as in chat. */
+    public static void onClientChat(ClientChatReceivedEvent event) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.screen instanceof TownScreen screen && screen.isMarketTab()) {
+            String text = event.getMessage().getString();
+            if (text.contains("买入 ") || text.contains("卖出 ") || text.contains("交易")
+                    || text.contains("市场") || text.contains("背包") || text.contains("钞票")
+                    || text.contains("报价") || text.contains("重复")) {
+                screen.setMarketNotice(text);
+            }
+        }
     }
 
     public static void registerRenderers(EntityRenderersEvent.RegisterRenderers event) {

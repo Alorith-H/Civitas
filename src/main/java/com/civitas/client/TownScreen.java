@@ -15,6 +15,7 @@ import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 /** Town management surface. Every item is shown with its real in-game icon. */
 public final class TownScreen extends Screen {
@@ -32,6 +33,8 @@ public final class TownScreen extends Screen {
     private int siteScroll;
     private int citizenPage;
     private float scale = 1;
+    private String marketNotice = "";
+    private volatile String lastMarketRequestId = "";
     private static final int GOLD = 0xFFEDC27D;
     private static final int MINT = 0xFF82D9BE;
     private static final int TEXT = 0xFFE6EDE8;
@@ -269,6 +272,22 @@ public final class TownScreen extends Screen {
         rebuildWidgets();
     }
 
+    public boolean isMarketTab() {
+        return tab == 4;
+    }
+
+    public void setMarketNotice(String notice) {
+        this.marketNotice = notice == null ? "" : notice;
+    }
+
+    public String marketNotice() {
+        return marketNotice;
+    }
+
+    public String lastMarketRequestId() {
+        return lastMarketRequestId;
+    }
+
     private ListTag supplyGroups() {
         return supplyReply == null ? new ListTag() : supplyReply.getList("supplies", 10);
     }
@@ -449,9 +468,19 @@ public final class TownScreen extends Screen {
             int row = i - start;
             int x = left + 10 + (row % 2) * (panelWidth / 2);
             int y = top + 82 + (row / 2) * 48;
-            addRenderableWidget(new PanelButton(Component.literal("买"), b -> sendAction("market_buy", "", item))
+            int stock = good.getInt("stock");
+            int price = good.getInt("price");
+            addRenderableWidget(new PanelButton(Component.literal("买"), b -> {
+                String requestId = UUID.randomUUID().toString();
+                lastMarketRequestId = requestId;
+                sendAction("market_buy", "", item + "|" + stock + "|" + price + "|" + requestId);
+            })
                     .bounds(x + 108, y + 10, 40, 18));
-            addRenderableWidget(new PanelButton(Component.literal("卖"), b -> sendAction("market_sell", "", item))
+            addRenderableWidget(new PanelButton(Component.literal("卖"), b -> {
+                String requestId = UUID.randomUUID().toString();
+                lastMarketRequestId = requestId;
+                sendAction("market_sell", "", item + "|" + stock + "|" + price + "|" + requestId);
+            })
                     .bounds(x + 152, y + 10, 40, 18));
         }
         if (pages > 1) {
@@ -764,6 +793,9 @@ public final class TownScreen extends Screen {
                 + snapshot.getString("currencyName")
                 + "   §7左键买/卖各 1 个，货币为真实物品", x, y, 0xFFFFFF, false);
         y += 15;
+        if (!marketNotice.isEmpty()) {
+            graphics.drawString(font, fit(marketNotice, 420), x, top + panelHeight - 105, 0xFFEDC27D, false);
+        }
         ListTag market = snapshot.getList("market", 10);
         int perPage = 6;
         int pages = Math.max(1, (market.size() + perPage - 1) / perPage);

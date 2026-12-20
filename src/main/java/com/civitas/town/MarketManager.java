@@ -9,6 +9,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 
@@ -119,80 +120,321 @@ public final class MarketManager {
         }
     }
 
-    public static boolean playerBuy(ServerPlayer player, Town town, String itemId, int count) {
-        ServerLevel level = player.serverLevel();
+    /**
+     * The trade request sent by the market screen. A GUI request carries the
+     * stock and price the player actually saw, plus one request id. Command
+     * requests keep the older single-item form and use the live quote.
+     */
+    private record Request(String itemId, Integer quotedStock, Integer quotedPrice, String requestId) {
+    }
+
+    private record ContainerSnapshot(List<ItemStack> market, List<ItemStack> player) {
+        static ContainerSnapshot capture(List<Container> market, Container player) {
+            List<ItemStack> marketStacks = new ArrayList<>();
+            for (Container container : market) {
+                for (int i = 0; i < container.getContainerSize(); i++) {
+                    marketStacks.add(container.getItem(i).copy());
+                }
+            }
+            List<ItemStack> playerStacks = new ArrayList<>();
+            for (int i = 0; i < player.getContainerSize(); i++) {
+                playerStacks.add(player.getItem(i).copy());
+            }
+            return new ContainerSnapshot(marketStacks, playerStacks);
+        }
+
+        void restore(List<Container> market, Container player) {
+            int index = 0;
+            for (Container container : market) {
+                for (int i = 0; i < container.getContainerSize(); i++) {
+                    container.setItem(i, this.market.get(index++).copy());
+                }
+                container.setChanged();
+            }
+            for (int i = 0; i < player.getContainerSize(); i++) {
+                player.setItem(i, this.player.get(i).copy());
+            }
+            player.setChanged();
+        }
+    }
+
+    /**
+     * A player's real main inventory (36 slots), deliberately excluding armor
+     * and offhand slots so a market trade can never consume or fill equipment.
+     */
+    private static final class PlayerMainContainer implements Container {
+        private final ServerPlayer player;
+
+        private PlayerMainContainer(ServerPlayer player) {
+            this.player = player;
+        }
+
+        @Override
+        public int getContainerSize() {
+            return 36;
+        }
+
+        @Override
+        public boolean isEmpty() {
+            for (int i = 0; i < 36; i++) {
+                if (!player.getInventory().getItem(i).isEmpty()) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        @Override
+        public ItemStack getItem(int slot) {
+            return slot >= 0 && slot < 36 ? player.getInventory().getItem(slot) : ItemStack.EMPTY;
+        }
+
+        @Override
+        public ItemStack removeItem(int slot, int count) {
+            return slot >= 0 && slot < 36 ? player.getInventory().removeItem(slot, count) : ItemStack.EMPTY;
+        }
+
+        @Override
+        public ItemStack removeItemNoUpdate(int slot) {
+            return slot >= 0 && slot < 36 ? player.getInventory().removeItemNoUpdate(slot) : ItemStack.EMPTY;
+        }
+
+        @Override
+        public void setItem(int slot, ItemStack stack) {
+            if (slot >= 0 && slot < 36) {
+                player.getInventory().setItem(slot, stack);
+            }
+        }
+
+        @Override
+        public void setChanged() {
+            player.getInventory().setChanged();
+        }
+
+        @Override
+        public boolean stillValid(Player player) {
+            return player == this.player && player.isAlive();
+        }
+
+        @Override
+        public void clearContent() {
+            for (int i = 0; i < 36; i++) {
+                player.getInventory().setItem(i, ItemStack.EMPTY);
+            }
+            player.getInventory().setChanged();
+        }
+    }
+
+    private static Request parseRequest(ServerPlayer player, String raw) {
+        if (raw == null || raw.isBlank()) {
+            TownManager.msg(player, "§c无效的交易请求。");
+            return null;
+        }
+        String[] parts = raw.split("\\|", -1);
+        if (parts.length == 1) {
+            return new Request(parts[0].trim(), null, null, null);
+        }
+        if (parts.length != 4 || parts[0].isBlank() || parts[3].isBlank()) {
+            TownManager.msg(player, "§c无效的交易请求。");
+            return null;
+        }
+        try {
+            int stock = Integer.parseInt(parts[1]);
+            int price = Integer.parseInt(parts[2]);
+            if (stock < 0 || price < 1) {
+                TownManager.msg(player, "§c无效的交易报价。");
+                return null;
+            }
+            return new Request(parts[0].trim(), stock, price, parts[3].trim());
+        } catch (NumberFormatException failure) {
+            TownManager.msg(player, "§c无效的交易报价。");
+            return null;
+        }
+    }
+
+    private static BuildingInstance checkedMarket(ServerPlayer player, Town town, String itemId) {
         BuildingInstance market = town.market();
-        if (market == null || market.status != BuildingStatus.COMPLETE) {
+        if (market == null || market.status != BuildingStatus.COMPLETE || !market.isOperational()) {
             TownManager.msg(player, "§c城镇还没有已完工的市场。");
+            return null;
+        }
+        if (!town.isMember(player.getUUID())) {
+            TownManager.msg(player, "§c只有城镇成员可以交易市场。");
+            return null;
+        }
+        if (!town.dimension.equals(player.serverLevel().dimension())) {
+            TownManager.msg(player, "§c你不在市场所在的维度。");
+            return null;
+        }
+        double distance = player.distanceToSqr(net.minecraft.world.phys.Vec3.atCenterOf(market.corePos()));
+        if (distance > 24.0D * 24.0D) {
+            TownManager.msg(player, "§c离市场太远，请走到市场 24 格内再交易。");
+            return null;
+        }
+        if (!CivitasData.rules().marketGoods().containsKey(itemId)) {
+            TownManager.msg(player, "§c市场不出售或收购该物品。");
+            return null;
+        }
+        return market;
+    }
+
+    private static boolean validateQuote(ServerPlayer player, Request request, int stock, int price) {
+        if (request.quotedStock() != null
+                && (request.quotedStock() != stock || request.quotedPrice() != price)) {
+            TownManager.msg(player, "§c报价已过期，请查看最新价格后重试。");
+            return false;
+        }
+        return true;
+    }
+
+    public static boolean playerBuy(ServerPlayer player, Town town, String itemId, int count) {
+        Request request = parseRequest(player, itemId);
+        if (request == null) {
+            return false;
+        }
+        itemId = request.itemId();
+        ServerLevel level = player.serverLevel();
+        BuildingInstance market = checkedMarket(player, town, itemId);
+        if (market == null) {
             return false;
         }
         int amount = Math.max(1, Math.min(16, count));
+        if (request.requestId() != null && town.hasMarketRequest(request.requestId())) {
+            TownManager.msg(player, "§c重复的交易请求，已忽略。");
+            return false;
+        }
         int available = stock(level, town, itemId);
+        int unit = price(level, town, itemId);
+        if (!validateQuote(player, request, available, unit)) {
+            return false;
+        }
         if (available < amount) {
             TownManager.msg(player, "§c市场库存不足：只剩 " + available + " 个。");
             return false;
         }
-        int unit = price(level, town, itemId);
         int total = unit * amount;
-        int paid = Banknotes.valueIn(List.of(player.getInventory()));
+        Container main = new PlayerMainContainer(player);
+        int paid = Banknotes.valueIn(List.of(main));
         if (paid < total) {
             TownManager.msg(player, "§c需要 " + total + " 元，你只有 " + paid + " 元。");
             return false;
         }
-        ItemStack goods = TownStorage.extract(TownStorage.marketContainers(level, town), itemId, amount);
-        if (goods.isEmpty()) {
-            TownManager.msg(player, "§c市场货物刚刚被买走了。");
+        List<Container> marketContainers = TownStorage.marketContainers(level, town);
+        ContainerSnapshot snapshot = ContainerSnapshot.capture(marketContainers, main);
+        ItemStack goods = TownStorage.extract(marketContainers, itemId, amount);
+        if (goods.isEmpty() || goods.getCount() != amount) {
+            snapshot.restore(marketContainers, main);
+            TownManager.msg(player, "§c市场货物刚刚被买走了，交易取消。");
             return false;
         }
-        Banknotes.Cash money = Banknotes.take(List.of(player.getInventory()), total);
+        Banknotes.Cash money = Banknotes.take(List.of(main), total);
         if (money == null) {
-            TownStorage.insert(TownStorage.marketContainers(level, town), goods);
+            snapshot.restore(marketContainers, main);
             TownManager.msg(player, "§c钞票不足，交易取消。");
             return false;
         }
-        List<ItemStack> unfitted = Banknotes.put(TownStorage.marketContainers(level, town), money.paid());
-        giveAll(player, unfitted);
-        giveAll(player, money.looseChange());
+        if (!Banknotes.put(marketContainers, money.paid()).isEmpty()) {
+            snapshot.restore(marketContainers, main);
+            TownManager.msg(player, "§c市场容器已满，无法收下货款，交易取消。");
+            return false;
+        }
+        if (TownStorage.insert(List.of(main), goods.copy()) > 0) {
+            snapshot.restore(marketContainers, main);
+            TownManager.msg(player, "§c背包已满，无法装下商品，交易取消。");
+            return false;
+        }
+        if (!Banknotes.put(List.of(main), money.looseChange()).isEmpty()) {
+            snapshot.restore(marketContainers, main);
+            TownManager.msg(player, "§c背包已满，无法找零，交易取消。");
+            return false;
+        }
         String goodsName = goods.getHoverName().getString();
-        give(player, goods.copy());
+        if (request.requestId() != null) {
+            town.rememberMarketRequest(request.requestId());
+        }
         TownManager.msg(player, "§a买入 " + goods.getCount() + " × " + goodsName
-                + "，花费 " + total + " 元（单价 " + unit + "）。");
+                + "，花费 " + total + " 元（单价 " + unit + " 元）。");
         TownManager.markDirty(level);
         return true;
     }
 
     public static boolean playerSell(ServerPlayer player, Town town, String itemId, int count) {
+        Request request = parseRequest(player, itemId);
+        if (request == null) {
+            return false;
+        }
+        itemId = request.itemId();
         ServerLevel level = player.serverLevel();
-        BuildingInstance market = town.market();
-        if (market == null || market.status != BuildingStatus.COMPLETE) {
-            TownManager.msg(player, "§c城镇还没有已完工的市场。");
+        BuildingInstance market = checkedMarket(player, town, itemId);
+        if (market == null) {
             return false;
         }
         int amount = Math.max(1, Math.min(16, count));
-        if (countIn(player.getInventory(), itemId) < amount) {
-            TownManager.msg(player, "§c你背包里没有足够的 " + itemId + "。");
+        if (request.requestId() != null && town.hasMarketRequest(request.requestId())) {
+            TownManager.msg(player, "§c重复的交易请求，已忽略。");
             return false;
         }
+        int available = stock(level, town, itemId);
         int unit = price(level, town, itemId);
+        if (!validateQuote(player, request, available, unit)) {
+            return false;
+        }
+        Container main = new PlayerMainContainer(player);
+        int owned = TownStorage.count(List.of(main), itemId);
+        String goodsName = itemName(itemId);
+        if (owned < amount) {
+            TownManager.msg(player, "§c你背包里没有足够的 " + goodsName + "（需要 " + amount + "，现有 " + owned + "）。");
+            return false;
+        }
         int total = unit * amount;
-        Banknotes.Cash payment = Banknotes.take(TownStorage.marketContainers(level, town), total);
+        List<Container> marketContainers = TownStorage.marketContainers(level, town);
+        int marketMoney = Banknotes.valueIn(marketContainers);
+        if (marketMoney < total) {
+            TownManager.msg(player, "§c市场没有足够的钞票支付货款（需要 " + total + " 元，市场只有 " + marketMoney + " 元）。");
+            return false;
+        }
+        ContainerSnapshot snapshot = ContainerSnapshot.capture(marketContainers, main);
+        Banknotes.Cash payment = Banknotes.take(marketContainers, total);
         if (payment == null) {
-            TownManager.msg(player, "§c市场没有足够的钞票支付货款。");
+            snapshot.restore(marketContainers, main);
+            TownManager.msg(player, "§c市场没有足够的可用钞票支付货款，交易取消。");
             return false;
         }
-        ItemStack goods = TownStorage.extract(List.of(player.getInventory()), itemId, amount);
-        if (goods.isEmpty()) {
-            Banknotes.put(TownStorage.marketContainers(level, town), payment.paid());
-            Banknotes.put(TownStorage.marketContainers(level, town), payment.looseChange());
+        if (!Banknotes.put(marketContainers, payment.looseChange()).isEmpty()) {
+            snapshot.restore(marketContainers, main);
+            TownManager.msg(player, "§c市场容器已满，无法找零，交易取消。");
             return false;
         }
-        TownStorage.insert(TownStorage.marketContainers(level, town), goods);
-        giveAll(player, payment.paid());
-        Banknotes.put(TownStorage.marketContainers(level, town), payment.looseChange());
+        ItemStack goods = TownStorage.extract(List.of(main), itemId, amount);
+        if (goods.isEmpty() || goods.getCount() != amount) {
+            snapshot.restore(marketContainers, main);
+            TownManager.msg(player, "§c背包里的货物不足，交易取消。");
+            return false;
+        }
+        if (TownStorage.insert(marketContainers, goods.copy()) > 0) {
+            snapshot.restore(marketContainers, main);
+            TownManager.msg(player, "§c市场容器已满，无法收下货物，交易取消。");
+            return false;
+        }
+        if (!Banknotes.put(List.of(main), payment.paid()).isEmpty()) {
+            snapshot.restore(marketContainers, main);
+            TownManager.msg(player, "§c背包已满，无法收下货款，交易取消。");
+            return false;
+        }
+        if (request.requestId() != null) {
+            town.rememberMarketRequest(request.requestId());
+        }
         TownManager.msg(player, "§a卖出 " + amount + " × " + goods.getHoverName().getString()
-                + "，得到 " + total + " 元（单价 " + unit + "）。");
+                + "，得到 " + total + " 元（单价 " + unit + " 元）。");
         TownManager.markDirty(level);
         return true;
+    }
+
+    private static String itemName(String itemId) {
+        ResourceLocation id = ResourceLocation.tryParse(itemId);
+        Item item = id == null ? null : BuiltInRegistries.ITEM.get(id);
+        return item == null || item == net.minecraft.world.item.Items.AIR
+                ? itemId : new ItemStack(item).getHoverName().getString();
     }
 
     public static boolean citizenBuy(CitizenEntity citizen, ServerLevel level, Town town,
@@ -264,7 +506,7 @@ public final class MarketManager {
         int count = 0;
         for (int i = 0; i < container.getContainerSize(); i++) {
             ItemStack stack = container.getItem(i);
-            if (!stack.isEmpty() && stack.is(item)) {
+            if (!stack.isEmpty() && stack.is(item) && !TownStorage.isReserved(stack)) {
                 count += stack.getCount();
             }
         }

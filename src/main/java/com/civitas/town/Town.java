@@ -11,6 +11,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.StringTag;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.Level;
@@ -19,6 +20,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -69,6 +71,12 @@ public final class Town {
     public String colonyStyle = "";
     /** Persisted districts for city evolution policies. */
     public final List<District> districts = new ArrayList<>();
+    /**
+     * Recently settled player market request ids. Kept in the town save so a
+     * replayed or duplicated request is rejected even after a restart.
+     */
+    public final LinkedHashSet<String> marketRequests = new LinkedHashSet<>();
+    private static final int MAX_MARKET_REQUESTS = 256;
 
     public Town(UUID id, String name, UUID founder, ResourceKey<Level> dimension, BlockPos center) {
         this.id = id;
@@ -97,6 +105,20 @@ public final class Town {
         }
         this.treasuryYuan -= yuan;
         return true;
+    }
+
+    public boolean hasMarketRequest(String requestId) {
+        return requestId != null && marketRequests.contains(requestId);
+    }
+
+    public void rememberMarketRequest(String requestId) {
+        if (requestId == null || requestId.isBlank()) {
+            return;
+        }
+        marketRequests.add(requestId);
+        while (marketRequests.size() > MAX_MARKET_REQUESTS) {
+            marketRequests.remove(marketRequests.iterator().next());
+        }
     }
 
     public Optional<Member> member(UUID playerId) {
@@ -562,6 +584,11 @@ public final class Town {
             scouts.add(one);
         }
         tag.put("scouts", scouts);
+        ListTag marketRequestList = new ListTag();
+        for (String requestId : marketRequests) {
+            marketRequestList.add(StringTag.valueOf(requestId));
+        }
+        tag.put("marketRequests", marketRequestList);
         return tag;
     }
 
@@ -654,6 +681,9 @@ public final class Town {
                 CompoundTag one = (CompoundTag) element;
                 town.scoutMarks.add(new BlockPos(one.getInt("x"), one.getInt("y"), one.getInt("z")));
             }
+        }
+        for (var element : tag.getList("marketRequests", 8)) {
+            town.rememberMarketRequest(element.getAsString());
         }
         return town;
     }
