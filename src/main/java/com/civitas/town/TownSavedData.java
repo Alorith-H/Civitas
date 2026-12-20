@@ -47,6 +47,7 @@ public final class TownSavedData extends SavedData {
     public CompoundTag save(CompoundTag tag, HolderLookup.Provider provider) {
         ListTag list = new ListTag();
         for (Town town : towns.values()) {
+            VaultManager.beforeWorldSave(town);
             list.add(town.save());
         }
         tag.put("towns", list);

@@ -14,6 +14,7 @@ import com.civitas.registry.CivitasRegistry;
 import com.civitas.town.Town;
 import com.civitas.town.TownManager;
 import com.civitas.town.TownSavedData;
+import com.civitas.town.VaultManager;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.IEventBus;
@@ -71,6 +72,9 @@ public final class Civitas {
         NeoForge.EVENT_BUS.addListener(CivitasAiLifecycle::onLevelTick);
         NeoForge.EVENT_BUS.addListener(CivitasAiLifecycle::onLevelUnload);
         NeoForge.EVENT_BUS.addListener(CivitasAiLifecycle::onServerStopping);
+        // Recover durable vault intents before ordinary town simulation can
+        // mutate the player or vault containers on this server tick.
+        NeoForge.EVENT_BUS.addListener((ServerTickEvent.Post event) -> VaultManager.onServerTick(event.getServer()));
         NeoForge.EVENT_BUS.addListener((ServerTickEvent.Post event) -> TownManager.tick(event.getServer()));
         NeoForge.EVENT_BUS.addListener(Civitas::onPlayerLogin);
         NeoForge.EVENT_BUS.addListener(net.neoforged.bus.api.EventPriority.LOWEST, com.civitas.town.WorkRamp::onBreak);

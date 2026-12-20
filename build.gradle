@@ -246,10 +246,15 @@ tasks.register('runClient', JavaExec) {
         if (project.hasProperty('lumberStop')) {
             systemProperty 'civitas.lumberStop', project.property('lumberStop').toString()
         }
+        if (project.hasProperty('vaultRecoveryMode')) {
+            systemProperty 'civitas.vaultRecoveryMode', project.property('vaultRecoveryMode').toString()
+        }
         if (project.hasProperty('smokeResume')) {
             def previous = UUID.fromString(project.property('smokeResume').toString()).toString()
             def previousReport = new File(gameDir, "result-${previous}.txt")
-            if (!previousReport.isFile() || !previousReport.text.startsWith('PASS') ||
+            def recoveryCrash = smokeScenario == 'vault-recovery' && previousReport.isFile() &&
+                    previousReport.text.startsWith('CRASH')
+            if (!previousReport.isFile() || (!previousReport.text.startsWith('PASS') && !recoveryCrash) ||
                     !previousReport.text.contains('restart fixture ready')) {
                 throw new GradleException('Resume requires a successful construction fixture')
             }
@@ -260,6 +265,7 @@ tasks.register('runClient', JavaExec) {
             if (smokeScenario == 'economy') prefix = 'EconomyAi-'
             if (smokeScenario == 'vault') prefix = 'VaultAi-'
             if (smokeScenario == 'banknote') prefix = 'BanknoteAi-'
+            if (smokeScenario == 'vault-recovery') prefix = 'VaultRecoveryAi-'
             args('--quickPlaySingleplayer', prefix + previous)
         } else if (project.hasProperty('smokeQuickPlay')) {
             args('--quickPlaySingleplayer', project.property('smokeQuickPlay').toString())
@@ -269,10 +275,17 @@ tasks.register('runClient', JavaExec) {
             if (!options.exists()) {
                 options.text = 'version:3955\nlang:zh_cn\nonboardAccessibility:false\nguiScale:2\nsoundCategory_master:0.0\n'
             }
+            ignoreExitValue = project.hasProperty('smokeExpectCrash') &&
+                    project.property('smokeExpectCrash').toString() == 'true' &&
+                    smokeScenario == 'vault-recovery'
         }
         doLast {
             def report = new File(gameDir, "result-${systemProperties['civitas.smoke']}.txt")
-            if (!report.exists() || !report.text.startsWith('PASS')) {
+            def expectCrash = project.hasProperty('smokeExpectCrash') &&
+                    project.property('smokeExpectCrash').toString() == 'true'
+            def acceptedCrash = expectCrash && smokeScenario == 'vault-recovery' && report.exists() &&
+                    report.text.startsWith('CRASH')
+            if (!report.exists() || (!report.text.startsWith('PASS') && !acceptedCrash)) {
                 throw new GradleException("Construction smoke failed. See ${report} and the client log.")
             }
             logger.lifecycle(report.text)

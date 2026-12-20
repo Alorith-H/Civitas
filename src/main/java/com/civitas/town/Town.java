@@ -85,8 +85,15 @@ public final class Town {
     public final Map<UUID, Integer> vaultAccounts = new LinkedHashMap<>();
     /** Successful vault request ids survive reload so a replayed order cannot pay twice. */
     public final LinkedHashSet<String> vaultRequests = new LinkedHashSet<>();
-    /** Committed vault transactions only; no pending or in-flight entry is implied. */
+    /** Committed vault transactions. An in-flight intent, when present, lives in vaultPending. */
     public final List<String> vaultJournal = new ArrayList<>();
+    /**
+     * R67 durable write-ahead record for the single vault transaction currently
+     * being applied. It is copied into the town SavedData before any physical
+     * note or account mutation and cleared only after the committed result is
+     * persisted. Null/empty means there is no unresolved vault transaction.
+     */
+    public CompoundTag vaultPending;
     /** Block position of the real vault container once a mayor has opened one. */
     public boolean hasVaultPos;
     public int vaultX;
@@ -701,6 +708,9 @@ public final class Town {
         tag.putInt("vaultX", vaultX);
         tag.putInt("vaultY", vaultY);
         tag.putInt("vaultZ", vaultZ);
+        if (vaultPending != null && !vaultPending.isEmpty()) {
+            tag.put("vaultPending", vaultPending.copy());
+        }
         return tag;
     }
 
@@ -819,6 +829,12 @@ public final class Town {
         town.vaultX = tag.getInt("vaultX");
         town.vaultY = tag.getInt("vaultY");
         town.vaultZ = tag.getInt("vaultZ");
+        if (tag.contains("vaultPending", 10)) {
+            CompoundTag pending = tag.getCompound("vaultPending");
+            if (!pending.isEmpty()) {
+                town.vaultPending = pending.copy();
+            }
+        }
         return town;
     }
 }
