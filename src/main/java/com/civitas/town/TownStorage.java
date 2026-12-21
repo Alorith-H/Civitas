@@ -438,6 +438,76 @@ public final class TownStorage {
         return remaining;
     }
 
+    /**
+     * Bakery and other production outputs must never merge into a player-renamed
+     * stack. This is deliberately a separate helper so existing logistics keep
+     * their established behaviour.
+     */
+    public static boolean fitsUnreserved(Container container, ItemStack input) {
+        if (container == null || input == null || input.isEmpty()) {
+            return false;
+        }
+        int remaining = input.getCount();
+        int max = Math.min(64, input.getMaxStackSize());
+        for (int i = 0; i < container.getContainerSize(); i++) {
+            ItemStack slot = container.getItem(i);
+            if (slot.isEmpty()) {
+                remaining -= max;
+            } else if (!isReserved(slot) && ItemStack.isSameItemSameComponents(slot, input)) {
+                remaining -= Math.max(0, max - slot.getCount());
+            }
+            if (remaining <= 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Insert without touching reserved custom-named stacks. Returns the leftover count. */
+    public static int insertUnreserved(List<Container> containers, ItemStack input) {
+        if (input == null || input.isEmpty()) {
+            return 0;
+        }
+        int remaining = input.getCount();
+        int max = Math.min(64, input.getMaxStackSize());
+        for (Container container : containers) {
+            for (int i = 0; i < container.getContainerSize() && remaining > 0; i++) {
+                ItemStack slot = container.getItem(i);
+                if (slot.isEmpty() || isReserved(slot)
+                        || !ItemStack.isSameItemSameComponents(slot, input)) {
+                    continue;
+                }
+                int room = Math.min(max, slot.getMaxStackSize()) - slot.getCount();
+                if (room <= 0) {
+                    continue;
+                }
+                int moved = Math.min(room, remaining);
+                slot.grow(moved);
+                container.setItem(i, slot);
+                container.setChanged();
+                remaining -= moved;
+            }
+            if (remaining <= 0) {
+                break;
+            }
+        }
+        for (Container container : containers) {
+            for (int i = 0; i < container.getContainerSize() && remaining > 0; i++) {
+                if (!container.getItem(i).isEmpty()) {
+                    continue;
+                }
+                int moved = Math.min(max, remaining);
+                container.setItem(i, input.copyWithCount(moved));
+                container.setChanged();
+                remaining -= moved;
+            }
+            if (remaining <= 0) {
+                break;
+            }
+        }
+        return remaining;
+    }
+
     public static ItemStack extract(List<Container> containers, String itemId, int requested) {
         ResourceLocation id = ResourceLocation.tryParse(itemId);
         Item item = id == null ? null : BuiltInRegistries.ITEM.get(id);

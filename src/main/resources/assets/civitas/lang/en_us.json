@@ -25,5 +25,6 @@
   "block.civitas.farm_station": "Farm Planting Bench",
   "block.civitas.lumber_camp_station": "Lumber Camp Workbench",
   "block.civitas.market_station": "Market Counter",
-  "block.civitas.builder_hut_station": "Builder Hut Workbench"
+  "block.civitas.builder_hut_station": "Builder Hut Workbench",
+  "block.civitas.bakery_station": "Bakery Kneading Bench"
 }

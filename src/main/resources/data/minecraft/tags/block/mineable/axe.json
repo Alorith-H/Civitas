@@ -13,6 +13,7 @@
     "civitas:farm_station",
     "civitas:lumber_camp_station",
     "civitas:market_station",
-    "civitas:builder_hut_station"
+    "civitas:builder_hut_station",
+    "civitas:bakery_station"
   ]
 }

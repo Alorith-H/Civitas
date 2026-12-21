@@ -25,5 +25,6 @@
   "block.civitas.farm_station": "农场种植台",
   "block.civitas.lumber_camp_station": "伐木场工作台",
   "block.civitas.market_station": "市场柜台",
-  "block.civitas.builder_hut_station": "建造师小屋工作台"
+  "block.civitas.builder_hut_station": "建造师小屋工作台",
+  "block.civitas.bakery_station": "面包房烘焙台"
 }

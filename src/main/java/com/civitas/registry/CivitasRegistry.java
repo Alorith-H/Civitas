@@ -97,6 +97,7 @@ public final class CivitasRegistry {
             {"farm", "14"},
             {"lumber_camp", "16"},
             {"market", "16"},
+            {"bakery", "16"},
             {"builder_hut", "12"}
         };
         for (String[] spec : specs) {

@@ -1,5 +1,6 @@
 package com.civitas.ai.mc;
 
+import com.civitas.Civitas;
 import com.civitas.ai.core.ClaimToken;
 import com.civitas.ai.core.ControlMode;
 import com.civitas.ai.core.TaskStatus;
@@ -20,6 +21,7 @@ import com.civitas.data.BuildingType;
 import com.civitas.data.CivitasData;
 import com.civitas.town.BuildingInstance;
 import com.civitas.town.BuildingStatus;
+import com.civitas.town.BakeryProduction;
 import com.civitas.town.Banknotes;
 import com.civitas.town.CitizenRecord;
 import com.civitas.town.MarketManager;
@@ -286,9 +288,12 @@ public final class NewTownLive {
                     foodBusy.add(body.id());
                 }
             }
+            BakeryProduction.tick(level, town, now);
+            Set<String> bakeryBusy = tickBakeryLogistics(level, town, people, foodBusy, now);
             List<NewTownBrain.Body> workPeople = new ArrayList<>(people.size());
             for (NewTownBrain.Body raw : people) {
-                if (!(raw instanceof LiveBody body) || !foodBusy.contains(body.id())) {
+                if (!(raw instanceof LiveBody body) || (!foodBusy.contains(body.id())
+                        && !bakeryBusy.contains(body.id()))) {
                     workPeople.add(raw);
                 }
             }
@@ -1932,6 +1937,242 @@ public final class NewTownLive {
         }
     }
 
+    /**
+     * Real bakery-to-market delivery for the existing hauler profession. The
+     * output chest is the only source and an operational market container is
+     * the only destination. A carrying hauler is kept out of every other work
+     * list so a navigation target or activity cannot make the loaf disappear.
+     */
+    private static Set<String> tickBakeryLogistics(ServerLevel level, Town town, List<NewTownBrain.Body> people,
+                                                   Set<String> foodBusy, long now) {
+        if (level == null || town == null || people == null || people.isEmpty()
+                || town.dimension == null || !town.dimension.equals(level.dimension())) {
+            return Set.of();
+        }
+        List<LiveBody> haulers = new ArrayList<>();
+        for (NewTownBrain.Body raw : people) {
+            if (raw instanceof LiveBody body && "civitas:hauler".equals(body.job())
+                    && !foodBusy.contains(body.id())) {
+                haulers.add(body);
+            }
+        }
+        if (haulers.isEmpty()) {
+            return Set.of();
+        }
+        // A hauler already carrying bread must finish that delivery before any
+        // new pickup. Otherwise use one hauler, leaving other haulers available
+        // for normal town logistics.
+        LiveBody carrier = null;
+        for (LiveBody body : haulers) {
+            if (body.count(BakeryProduction.BREAD) > 0) {
+                carrier = body;
+                break;
+            }
+        }
+        Set<String> busy = new HashSet<>();
+        if (carrier != null) {
+            busy.add(carrier.id());
+            deliverBakeryBread(level, town, carrier, now);
+            return busy;
+        }
+        BuildingInstance bakery = town.firstCompletedKind("bakery");
+        if (bakery == null || !BakeryProduction.isEnabled(level, bakery)) {
+            return busy;
+        }
+        Container output = TownStorage.containerAt(level, BakeryProduction.outputPos(bakery));
+        if (output == null || TownStorage.count(List.of(output), BakeryProduction.BREAD) <= 0) {
+            return busy;
+        }
+        BuildingInstance market = operationalMarket(town);
+        if (market == null) {
+            return busy;
+        }
+        List<Container> marketContainers = TownStorage.marketContainers(level, town);
+        BlockPos marketPos = firstBreadTarget(marketContainers, null);
+        if (marketPos == null) {
+            return busy;
+        }
+        LiveBody hauler = haulers.getFirst();
+        busy.add(hauler.id());
+        BlockPos sourcePos = BakeryProduction.outputPos(bakery);
+        if (!CitizenBlocks.inReach(hauler.citizen, sourcePos)) {
+            if (hauler.bakerySourcePos == null || !hauler.bakerySourcePos.equals(sourcePos)) {
+                hauler.bakerySourcePos = sourcePos;
+                hauler.bakerySourceStallSince = now;
+                hauler.bakerySourceRetries = 0;
+            }
+            boolean exposed = containerExposed(hauler, sourcePos);
+            boolean reachable = exposed && hauler.canReachWorkCached(sourcePos, now, REACH_CACHE_TICKS);
+            if (!reachable) {
+                if (now % 40L == 0L) {
+                    Civitas.LOGGER.info("BAKERY wait source exposed={} reachable={} hauler={} feet={} work={} retries={}",
+                            exposed, reachable, hauler.id(), hauler.feet(), sourcePos, hauler.bakerySourceRetries);
+                }
+                if (now - hauler.bakerySourceStallSince >= BAKERY_APPROACH_STALL_TICKS) {
+                    hauler.bakerySourceStallSince = now;
+                    hauler.bakerySourceRetries++;
+                    hauler.bakeryPickupBox = null;
+                    hauler.bakeryPickupStand = null;
+                    hauler.bakeryPickupRetry = 0L;
+                    hauler.forgetReach(sourcePos);
+                }
+                hauler.activity("等待可达的面包房成品箱");
+                return busy;
+            }
+            approachBakeryContainer(hauler, sourcePos, now);
+            hauler.activity("去面包房取面包");
+            return busy;
+        }
+        Container source = TownStorage.containerAt(level, sourcePos);
+        if (source == null) {
+            hauler.activity("等待面包房成品箱");
+            return busy;
+        }
+        List<ItemStack> sourceBefore = snapshotContainers(List.of(source));
+        List<ItemStack> bagBefore = snapshotContainers(List.of(hauler.citizen.inventory()));
+        ItemStack bread = TownStorage.extract(List.of(source), BakeryProduction.BREAD, 1);
+        boolean picked = bread.getCount() == 1
+                && TownStorage.insertUnreserved(List.of(hauler.citizen.inventory()), bread) == 0;
+        if (!picked) {
+            restoreContainers(List.of(source), sourceBefore);
+            restoreContainers(List.of(hauler.citizen.inventory()), bagBefore);
+            hauler.activity("面包房成品箱取货失败");
+            return busy;
+        }
+        hauler.activity("把面包运到市场");
+        return busy;
+    }
+
+    private static void deliverBakeryBread(ServerLevel level, Town town, LiveBody hauler, long now) {
+        if (hauler == null || hauler.count(BakeryProduction.BREAD) <= 0) {
+            return;
+        }
+        BuildingInstance market = operationalMarket(town);
+        if (market == null) {
+            hauler.activity("面包等待运营市场");
+            return;
+        }
+        List<Container> marketContainers = TownStorage.marketContainers(level, town);
+        BlockPos targetPos = firstBreadTarget(marketContainers, null);
+        if (targetPos == null) {
+            hauler.activity("面包等待市场空位");
+            return;
+        }
+        if (!CitizenBlocks.inReach(hauler.citizen, targetPos)) {
+            boolean exposed = containerExposed(hauler, targetPos);
+            boolean reachable = exposed && hauler.canReachWorkCached(targetPos, now, REACH_CACHE_TICKS);
+            if (!reachable) {
+                hauler.activity("等待可达的市场面包箱");
+                return;
+            }
+            approachBakeryContainer(hauler, targetPos, now);
+            hauler.activity("把面包运到市场");
+            return;
+        }
+        List<ItemStack> marketBefore = snapshotContainers(marketContainers);
+        List<ItemStack> bagBefore = snapshotContainers(List.of(hauler.citizen.inventory()));
+        ItemStack bread = TownStorage.extract(List.of(hauler.citizen.inventory()), BakeryProduction.BREAD, 1);
+        boolean delivered = bread.getCount() == 1
+                && TownStorage.insertUnreserved(marketContainers, bread) == 0;
+        if (!delivered) {
+            restoreContainers(marketContainers, marketBefore);
+            restoreContainers(List.of(hauler.citizen.inventory()), bagBefore);
+            hauler.activity("市场面包交付失败");
+            return;
+        }
+        TownManager.markDirty(level);
+        hauler.activity("面包送入市场");
+        Civitas.LOGGER.info("BAKERY deliver hauler={} target={} marketBread={}",
+                hauler.id(), targetPos.toShortString(), TownStorage.count(marketContainers, BakeryProduction.BREAD));
+    }
+
+    private static final long BAKERY_APPROACH_STALL_TICKS = 80L;
+
+    /**
+     * Bakery and market containers are both in buildings with doors. Reuse the
+     * real reachable-stand search but keep a small per-container retry state so
+     * a stale reach cache or a door-side failed stand cannot pin the hauler
+     * forever. This never moves a citizen directly and never opens/creates a
+     * path: every retry still goes through the existing navigation control.
+     */
+    private static void approachBakeryContainer(LiveBody hauler, BlockPos work, long now) {
+        if (hauler == null || work == null) {
+            return;
+        }
+        if (!work.equals(hauler.bakeryPickupBox) || now >= hauler.bakeryPickupRetry) {
+            if (!hauler.citizen.onGround() && !hauler.citizen.isInWater() && !hauler.citizen.isInLava()) {
+                return;
+            }
+            boolean sameBox = work.equals(hauler.bakeryPickupBox);
+            BlockPos failed = sameBox && hauler.citizen.getNavigation().isDone()
+                    && hauler.bakeryPickupStand != null
+                    && hauler.bakeryPickupStand.distSqr(hauler.feet()) <= 2.0D
+                    ? hauler.bakeryPickupStand : null;
+            BlockPos currentStand = sameBox ? hauler.bakeryPickupStand : null;
+            hauler.bakeryPickupBox = work.immutable();
+            BlockPos next = hauler.reachableApproach(work, failed);
+            if (next == null && currentStand != null && !currentStand.equals(failed)) {
+                next = hauler.reachableApproach(work, currentStand);
+            }
+            hauler.bakeryPickupStand = next;
+            if (hauler.bakeryPickupStand == null && failed != null) {
+                hauler.bakeryPickupStand = hauler.reachableApproach(work, null);
+            }
+            hauler.bakeryPickupRetry = now + REACH_CACHE_TICKS;
+        }
+        if (hauler.bakeryPickupStand != null) {
+            hauler.moveToStand(hauler.bakeryPickupStand);
+        }
+    }
+
+    private static BuildingInstance operationalMarket(Town town) {
+        BuildingInstance market = town == null ? null : town.market();
+        return market != null && market.isOperational()
+                && market.status != BuildingStatus.ABANDONED
+                && market.status != BuildingStatus.DESTROYED ? market : null;
+    }
+
+    private static BlockPos firstBreadTarget(List<Container> containers, BlockPos preferred) {
+        ItemStack one = new ItemStack(Items.BREAD);
+        BlockPos best = null;
+        double bestDistance = Double.MAX_VALUE;
+        for (Container container : containers) {
+            if (!(container instanceof BlockEntity block) || !TownStorage.fitsUnreserved(container, one)) {
+                continue;
+            }
+            BlockPos pos = block.getBlockPos().immutable();
+            if (preferred != null && pos.equals(preferred)) {
+                return pos;
+            }
+            double distance = preferred == null ? 0.0D : pos.distSqr(preferred);
+            if (best == null || distance < bestDistance) {
+                best = pos;
+                bestDistance = distance;
+            }
+        }
+        return best;
+    }
+
+    private static List<ItemStack> snapshotContainers(List<Container> containers) {
+        List<ItemStack> result = new ArrayList<>();
+        for (Container container : containers) {
+            for (int i = 0; i < container.getContainerSize(); i++) {
+                result.add(container.getItem(i).copy());
+            }
+        }
+        return result;
+    }
+
+    private static void restoreContainers(List<Container> containers, List<ItemStack> snapshot) {
+        int index = 0;
+        for (Container container : containers) {
+            for (int i = 0; i < container.getContainerSize() && index < snapshot.size(); i++) {
+                container.setItem(i, snapshot.get(index++).copy());
+            }
+            container.setChanged();
+        }
+    }
+
     private static void assignFarmWork(ServerLevel level, Town town, List<NewTownBrain.Body> crew,
                                        McSettleSession session, boolean idleSites) {
         if (crew.isEmpty() || town.jobSlots("civitas:farmer") < 1) return;
@@ -3437,6 +3678,13 @@ public final class NewTownLive {
         private boolean toolPreparationUnavailable;
         private BlockPos toolWorkbench;
         private BlockPos toolContainer;
+        private BlockPos bakerySourcePos;
+        private long bakerySourceStallSince;
+        private boolean bakerySourceStallSinceReached;
+        private int bakerySourceRetries;
+        private BlockPos bakeryPickupBox;
+        private BlockPos bakeryPickupStand;
+        private long bakeryPickupRetry;
         private final Map<BlockPos, ReachCache> reachCache = new HashMap<>();
 
         private LiveBody(ServerLevel level, CivitasAiRuntime runtime, CitizenEntity citizen, String townKey) {
@@ -3679,6 +3927,12 @@ public final class NewTownLive {
             return reachable;
         }
 
+        private void forgetReach(BlockPos work) {
+            if (work != null) {
+                reachCache.remove(work.immutable());
+            }
+        }
+
         private void approachWarehouse(BlockPos work, long now) {
             if (!work.equals(pickupBox) || now >= pickupRetry) {
                 if (!citizen.onGround() && !citizen.isInWater() && !citizen.isInLava()) return;
@@ -3713,6 +3967,7 @@ public final class NewTownLive {
             if (!(citizen.onGround() || citizen.isInWater() || citizen.isInLava())) {
                 return null;
             }
+            BlockPos currentFeet = feet();
             LinkedHashSet<BlockPos> candidates = new LinkedHashSet<>();
             BlockPos farthest = null;
             int farthestDistance = -1;
@@ -3724,6 +3979,7 @@ public final class NewTownLive {
                         }
                         BlockPos candidate = work.offset(dx, dy, dz);
                         if (candidate.equals(work) || candidate.equals(failed)
+                                || candidate.equals(currentFeet)
                                 || !McNavPassage.canStand(level, candidate)
                                 || !CitizenBlocks.couldReach(candidate, work, 0.6D)
                                 || !CitizenBlocks.clearSight(level, candidate, work, citizen)) {

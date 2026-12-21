@@ -387,6 +387,12 @@ public final class SitePlots {
         if (building == null || building.type() == null || !level.isLoaded(building.corePos())) {
             return;
         }
+        // Keep the street pickup counter open. The compact bakery has no
+        // permanent perimeter; its temporary construction hoarding is removed
+        // by finishPlot.
+        if (BuildingType.isKind(building.typeId, "bakery")) {
+            return;
+        }
         boolean created = ensureRingPosts(level, building);
         Town town = townOf(level, building);
         boolean traditional = traditionalLook(town, building);

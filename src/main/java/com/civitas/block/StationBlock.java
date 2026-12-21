@@ -1,6 +1,7 @@
 package com.civitas.block;
 
 import com.civitas.data.BuildingType;
+import com.civitas.town.BakeryProduction;
 import com.civitas.town.BuildingInstance;
 import com.civitas.town.Town;
 import com.civitas.town.TownManager;
@@ -134,6 +135,12 @@ public final class StationBlock extends HorizontalDirectionalBlock {
         }
         if (building.status != null && building.status.underWorks()) {
             serverPlayer.sendSystemMessage(Component.literal("§7施工进度 " + Math.round(building.progress() * 100) + "%"));
+        }
+        if (BuildingType.isKind(building.typeId, "bakery") && serverLevel != null) {
+            String status = BakeryProduction.status(serverLevel, building);
+            if (!status.isBlank()) {
+                serverPlayer.sendSystemMessage(Component.literal(status));
+            }
         }
         return InteractionResult.CONSUME;
     }
