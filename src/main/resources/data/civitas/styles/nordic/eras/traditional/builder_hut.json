@@ -17,7 +17,6 @@
     "8": "minecraft:bricks",
     "A": "minecraft:cobblestone",
     "B": "minecraft:spruce_planks",
-    "C": "civitas:town_core",
     "G": "minecraft:spruce_fence",
     "H": "minecraft:lantern",
     "J": "minecraft:cobblestone_stairs",
@@ -45,7 +44,7 @@
       "...................",
       "......AAAAAA.......",
       "......AUUUUAAA.....",
-      "......AUCUUAAA.....",
+      "......AUUUUAAA.....",
       "......AUUUUAAA.....",
       "......AAAAAAAA.....",
       ".......AAAA........",
@@ -318,7 +317,7 @@
         "...................",
         "......AAAAAA.......",
         "......AUUUUAAA.....",
-        "......AUCUUAAA.....",
+        "......AUUUUAAA.....",
         "......AUUUUAAA.....",
         "......AAAAAAAA.....",
         ".......AAAA........",
@@ -590,7 +589,7 @@
         "...................",
         "......AAAAAA.......",
         "......AUUUUAAA.....",
-        "......AUCUUAAA.....",
+        "......AUUUUAAA.....",
         "......AUUUUAAA.....",
         "......AAAAAAAA.....",
         ".......AAAA........",
@@ -862,7 +861,7 @@
         "...................",
         "......AAAAAA.......",
         "......AUUUUAAA.....",
-        "......AUCUUAAA.....",
+        "......AUUUUAAA.....",
         "......AUUUUAAA.....",
         "......AAAAAAAA.....",
         ".......AAAA........",
@@ -1134,7 +1133,7 @@
         "...................",
         "......AAAAAA.......",
         "......AUUUUAAA.....",
-        "......AUCUUAAA.....",
+        "......AUUUUAAA.....",
         "......AUUUUAAA.....",
         "......AAAAAAAA.....",
         ".......AAAA........",
@@ -1426,5 +1425,15 @@
   "era": "traditional",
   "blueprint_version": 17,
   "historical_value": 5,
-  "kind": "builder_hut"
+  "kind": "builder_hut",
+  "origin": {
+    "x": 8,
+    "y": 0,
+    "z": 10
+  },
+  "anchor": {
+    "x": 7,
+    "y": 1,
+    "z": 9
+  }
 }

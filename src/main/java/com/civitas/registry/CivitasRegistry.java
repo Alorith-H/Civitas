@@ -4,7 +4,6 @@ import com.civitas.Civitas;
 import com.civitas.block.BlueprintMarkerBlock;
 import com.civitas.block.SiteFenceBlock;
 import com.civitas.block.StationBlock;
-import com.civitas.block.TownCoreBlock;
 import com.civitas.entity.CitizenEntity;
 import com.civitas.entity.CitizenMenu;
 import com.civitas.entity.SiteFenceEntity;
@@ -38,13 +37,6 @@ public final class CivitasRegistry {
             DeferredRegister.create(Registries.CREATIVE_MODE_TAB, Civitas.MODID);
     public static final DeferredRegister<MenuType<?>> MENUS =
             DeferredRegister.create(Registries.MENU, Civitas.MODID);
-
-    public static final DeferredBlock<TownCoreBlock> TOWN_CORE = BLOCKS.register("town_core",
-            () -> new TownCoreBlock(BlockBehaviour.Properties.of()
-                    .mapColor(MapColor.GOLD)
-                    .strength(-1.0F, 3600000.0F)
-                    .sound(SoundType.METAL)
-                    .noLootTable()));
 
     public static final DeferredBlock<SiteFenceBlock> SITE_FENCE = BLOCKS.register("site_fence",
             () -> new SiteFenceBlock(BlockBehaviour.Properties.of()
@@ -81,8 +73,6 @@ public final class CivitasRegistry {
     private static DeferredItem<NoteItem> note(String name, int yuan) {
         return ITEMS.register(name, () -> new NoteItem(yuan, new Item.Properties().stacksTo(64)));
     }
-    public static final DeferredItem<net.minecraft.world.item.BlockItem> TOWN_CORE_ITEM =
-            ITEMS.registerSimpleBlockItem("town_core", TOWN_CORE, new Item.Properties());
     public static final DeferredItem<net.minecraft.world.item.BlockItem> SITE_FENCE_ITEM =
             ITEMS.registerSimpleBlockItem("site_fence", SITE_FENCE, new Item.Properties());
 
@@ -152,17 +142,12 @@ public final class CivitasRegistry {
                         output.accept(NOTE_10.get());
                         output.accept(NOTE_20.get());
                         output.accept(NOTE_100.get());
-                        output.accept(TOWN_CORE_ITEM.get());
                         output.accept(SITE_FENCE_ITEM.get());
                         STATION_ITEMS.values().forEach(item -> output.accept(item.get()));
                     })
                     .build());
 
     private CivitasRegistry() {
-    }
-
-    public static Block townCoreBlock() {
-        return TOWN_CORE.get();
     }
 
     public static final net.neoforged.neoforge.registries.DeferredHolder<MenuType<?>, MenuType<CitizenMenu>> CITIZEN_MENU =

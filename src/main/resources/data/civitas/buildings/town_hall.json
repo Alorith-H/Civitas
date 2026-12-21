@@ -29,7 +29,6 @@
     ";": "minecraft:gravel",
     "=": "minecraft:ochre_froglight",
     "B": "minecraft:stone_brick_slab",
-    "C": "minecraft:oak_planks",
     "D": "minecraft:lectern",
     "E": "minecraft:white_terracotta",
     "F": "minecraft:dark_oak_slab",
@@ -82,7 +81,7 @@
       ".wwww..wwwwwwwwwww..wwww.",
       ".wwww..wwwwwwwwwww..wwww.",
       ".wwww..wwwwwwwwwww..wwww.",
-      ".wwww..wwwwwCwwwww..wwww.",
+      ".wwww..wwwwwwwwwww..wwww.",
       ".wwww..wwwwwwwwwww..wwww.",
       ".wwww..wwwwwwwwwww..wwww.",
       ".wwww..wwwwwwwwwww..wwww.",
@@ -499,7 +498,7 @@
         ".wwww..wwwwwwwwwww..wwww.",
         ".wwww..wwwwwwwwwww..wwww.",
         ".wwww..wwwwwwwwwww..wwww.",
-        ".wwww..wwwwwCwwwww..wwww.",
+        ".wwww..wwwwwwwwwww..wwww.",
         ".wwww..wwwwwwwwwww..wwww.",
         ".wwww..wwwwwwwwwww..wwww.",
         ".wwww..wwwwwwwwwww..wwww.",
@@ -915,7 +914,7 @@
         ".ee.wwwwwwwwwwwwwwwww.ee.",
         ".ee.wwwwwwwwwwwwwwwww.ee.",
         ".ee&wwwwwwwwwwwwwwwww&ee.",
-        ".ee&wwwwwwwwCwwwwwwww&ee.",
+        ".ee&wwwwwwwwwwwwwwwww&ee.",
         ".ee&wwwwwwwwwwwwwwwww&ee.",
         ".ee&wwwwwwwwwwwwwwwww&ee.",
         ".ee&wwwwwwwwwwwwwwwww&ee.",
@@ -1331,7 +1330,7 @@
         "..aaaaaa777777777aaaaaa..",
         "..aaaaaa777777777aaaaaa..",
         ".eaaaa)a777777777a)aaaae.",
-        "..aaaaaa7777C7777aaaaaa..",
+        "..aaaaaa777777777aaaaaa..",
         "..aaaaaa777777777aaaaaa..",
         ".eaaaaaa777777777aaaaaae.",
         "..aaaaaa777777777aaaaaa..",
@@ -1747,7 +1746,7 @@
         ".77777711111111111777777.",
         "e77777711111111111777777e",
         ".777V77111V111V11177V777.",
-        "e77777711111C11111777777e",
+        "e77777711111111111777777e",
         ".77777711111111111777777.",
         "e77777711111111111777777e",
         ".77777711111111111777777.",
@@ -2188,5 +2187,15 @@
   "era": "primitive",
   "blueprint_version": 21,
   "historical_value": 50,
-  "kind": "town_hall"
+  "kind": "town_hall",
+  "origin": {
+    "x": 12,
+    "y": 0,
+    "z": 6
+  },
+  "anchor": {
+    "x": 12,
+    "y": 1,
+    "z": 3
+  }
 }

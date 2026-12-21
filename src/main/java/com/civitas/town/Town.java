@@ -518,7 +518,7 @@ public final class Town {
 
     public BuildingInstance findBuildingAt(BlockPos pos) {
         for (BuildingInstance building : buildings.values()) {
-            if (building.isOperational() && building.corePos().equals(pos)) {
+            if (building.isOperational() && building.anchorPos().equals(pos)) {
                 return building;
             }
         }

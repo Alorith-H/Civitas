@@ -2,7 +2,6 @@ package com.civitas.data;
 
 import com.civitas.Civitas;
 import com.civitas.city.Era;
-import com.civitas.registry.CivitasRegistry;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -41,6 +40,9 @@ public final class BuildingType {
     private final int coreX;
     private final int coreY;
     private final int coreZ;
+    private final int anchorX;
+    private final int anchorY;
+    private final int anchorZ;
     private final String[][] layers;
     private final Map<Character, BlockState> palette;
     private final Map<String, Integer> materials;
@@ -65,6 +67,7 @@ public final class BuildingType {
 
     private BuildingType(ResourceLocation id, String kind, String name, String description, String category,
                          int sizeX, int sizeY, int sizeZ, int coreX, int coreY, int coreZ,
+                         int anchorX, int anchorY, int anchorZ,
                          String[][] layers, Map<Character, BlockState> palette,
                          Map<String, Integer> materials, Map<ResourceLocation, Integer> jobs,
                          int housing, int priority, boolean storage, boolean foodSource,
@@ -81,6 +84,9 @@ public final class BuildingType {
         this.coreX = coreX;
         this.coreY = coreY;
         this.coreZ = coreZ;
+        this.anchorX = anchorX;
+        this.anchorY = anchorY;
+        this.anchorZ = anchorZ;
         this.layers = layers;
         this.palette = palette;
         this.materials = materials;
@@ -148,8 +154,10 @@ public final class BuildingType {
             if (extra.sizeX != primary.sizeX || extra.sizeY != primary.sizeY || extra.sizeZ != primary.sizeZ) {
                 throw new IllegalArgumentException("level " + (i + 1) + " size differs from level 1");
             }
-            if (extra.coreX != primary.coreX || extra.coreY != primary.coreY || extra.coreZ != primary.coreZ) {
-                throw new IllegalArgumentException("level " + (i + 1) + " moves the core");
+            if (extra.coreX != primary.coreX || extra.coreY != primary.coreY || extra.coreZ != primary.coreZ
+                    || extra.anchorX != primary.anchorX || extra.anchorY != primary.anchorY
+                    || extra.anchorZ != primary.anchorZ) {
+                throw new IllegalArgumentException("level " + (i + 1) + " moves the building origin or anchor");
             }
             grids.add(extra.layers);
             steps.add(extra.buildSteps);
@@ -265,26 +273,24 @@ public final class BuildingType {
             palette.put(key, block.defaultBlockState());
         }
 
-        int coreX = -1;
-        int coreY = -1;
-        int coreZ = -1;
-        for (int y = 0; y < sizeY; y++) {
-            for (int z = 0; z < sizeZ; z++) {
-                String row = rawLayers.get(y)[z];
-                int x = row.indexOf('C');
-                while (x >= 0) {
-                    if (coreX >= 0) {
-                        throw new IllegalArgumentException("more than one core block (C)");
-                    }
-                    coreX = x;
-                    coreY = y;
-                    coreZ = z;
-                    x = row.indexOf('C', x + 1);
-                }
-            }
+        JsonObject origin = json.getAsJsonObject("origin");
+        JsonObject anchor = json.getAsJsonObject("anchor");
+        if (origin == null || anchor == null) {
+            throw new IllegalArgumentException("blueprint requires origin and functional anchor");
         }
-        if (coreX < 0) {
-            throw new IllegalArgumentException("no core block (C) in layers");
+        int coreX = origin.get("x").getAsInt();
+        int coreY = origin.get("y").getAsInt();
+        int coreZ = origin.get("z").getAsInt();
+        int anchorX = anchor.get("x").getAsInt();
+        int anchorY = anchor.get("y").getAsInt();
+        int anchorZ = anchor.get("z").getAsInt();
+        if (coreX < 0 || coreX >= sizeX || coreY < 0 || coreY >= sizeY || coreZ < 0 || coreZ >= sizeZ
+                || anchorX < 0 || anchorX >= sizeX || anchorY < 0 || anchorY >= sizeY || anchorZ < 0 || anchorZ >= sizeZ) {
+            throw new IllegalArgumentException("origin or anchor is outside blueprint bounds");
+        }
+        char anchorChar = rawLayers.get(anchorY)[anchorZ].charAt(anchorX);
+        if (anchorChar == 'C' || isAirChar(anchorChar) || !palette.containsKey(anchorChar)) {
+            throw new IllegalArgumentException("anchor does not point to a real block");
         }
 
         Map<String, Integer> materials = parseCountMap(json.getAsJsonObject("materials"));
@@ -300,7 +306,8 @@ public final class BuildingType {
         }
 
         BuildingType type = new BuildingType(id, kind, name, description, category, sizeX, sizeY, sizeZ,
-                coreX, coreY, coreZ, rawLayers.toArray(new String[0][]), palette,
+                coreX, coreY, coreZ, anchorX, anchorY, anchorZ,
+                rawLayers.toArray(new String[0][]), palette,
                 materials, jobs, housing, priority, storage, foodSource,
                 maxLevel, Collections.unmodifiableMap(jobBonus), housingPerLevel, lodging,
                 era, blueprintVersion, historicalValue);
@@ -342,7 +349,7 @@ public final class BuildingType {
             for (int z = 0; z < sizeZ; z++) {
                 for (int x = 0; x < sizeX; x++) {
                     char ch = layers[y][z].charAt(x);
-                    if (isAirChar(ch) || ch == 'C') {
+                    if (isAirChar(ch)) {
                         continue;
                     }
                     BlockState state = palette.get(ch);
@@ -466,6 +473,10 @@ public final class BuildingType {
         return coreZ;
     }
 
+    public int anchorX() { return anchorX; }
+    public int anchorY() { return anchorY; }
+    public int anchorZ() { return anchorZ; }
+
     public Map<String, Integer> materials() {
         return materials;
     }
@@ -588,15 +599,16 @@ public final class BuildingType {
             return Blocks.AIR.defaultBlockState();
         }
         char ch = grid[y][z].charAt(x);
-        if (ch == 'C') {
-            return CivitasRegistry.TOWN_CORE.get().defaultBlockState();
-        }
         BlockState state = palette.get(ch);
         return state == null ? Blocks.AIR.defaultBlockState() : state;
     }
 
     public boolean isCore(int x, int y, int z) {
         return x == coreX && y == coreY && z == coreZ;
+    }
+
+    public boolean isAnchor(int x, int y, int z) {
+        return x == anchorX && y == anchorY && z == anchorZ;
     }
 
     public int widthForFacing(int facing) {
@@ -637,6 +649,11 @@ public final class BuildingType {
     public BlockPos rotateCore(int originX, int originY, int originZ, int facing) {
         int[] p = rotate(coreX, coreZ, facing);
         return new BlockPos(originX + p[0], originY + coreY, originZ + p[1]);
+    }
+
+    public BlockPos rotateAnchor(int originX, int originY, int originZ, int facing) {
+        int[] p = rotate(anchorX, anchorZ, facing);
+        return new BlockPos(originX + p[0], originY + anchorY, originZ + p[1]);
     }
 
     public record BuildStep(int x, int y, int z, BlockState state, String requiredItem, boolean door) {

@@ -1,6 +1,5 @@
 {
   "itemGroup.civitas": "Civitas / Citizens' Town",
-  "block.civitas.town_core": "Town Core",
   "block.civitas.blueprint_marker": "Planning Marker",
   "block.civitas.site_fence": "Site Hoarding",
   "item.civitas.town_charter": "Foundation Charter",
@@ -11,7 +10,6 @@
   "item.civitas.note_10": "10 Yuan Note",
   "item.civitas.note_20": "20 Yuan Note",
   "item.civitas.note_100": "100 Yuan Note",
-  "item.civitas.town_core": "Town Core",
   "entity.civitas.citizen": "Citizen",
   "entity.civitas.site_fence_mark": "Site Hoarding",
   "block.civitas.town_hall_station": "Town Hall Council Desk",

@@ -13,6 +13,7 @@ import com.civitas.network.CivitasNetwork;
 import com.civitas.registry.CivitasRegistry;
 import com.civitas.town.Town;
 import com.civitas.town.TownManager;
+import com.civitas.town.TownProtection;
 import com.civitas.town.TownSavedData;
 import com.civitas.town.VaultManager;
 import com.civitas.town.WheatTrade;
@@ -52,6 +53,7 @@ public final class Civitas {
         modEventBus.addListener(Civitas::registerAttributes);
 
         NeoForge.EVENT_BUS.addListener(Civitas::addReloadListeners);
+        NeoForge.EVENT_BUS.addListener(TownProtection::onBreak);
         NeoForge.EVENT_BUS.addListener(CivitasCommands::register);
         McNavModule.install();
         McSettleModule.install();

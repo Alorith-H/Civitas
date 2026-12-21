@@ -114,6 +114,15 @@ public final class BuildingInstance {
         return type.rotateCore(originX, originY, originZ, facing);
     }
 
+    /** Physical functional block used to identify and interact with this building. */
+    public BlockPos anchorPos() {
+        BuildingType type = type();
+        if (type == null) {
+            return new BlockPos(originX, originY, originZ);
+        }
+        return type.rotateAnchor(originX, originY, originZ, facing);
+    }
+
     public BlockPos centerPos() {
         BuildingType type = type();
         if (type == null) {

@@ -18,7 +18,6 @@
     "7": "minecraft:smooth_stone",
     "=": "minecraft:ochre_froglight",
     "@": "minecraft:grass_block",
-    "C": "minecraft:oak_planks",
     "E": "minecraft:white_terracotta",
     "F": "minecraft:dark_oak_slab",
     "H": "minecraft:white_wool",
@@ -64,7 +63,7 @@
       "wwwwwww7wwwwwwwwwwwww",
       "wwwwwwwwwwwwwwwwwwwww",
       "wwwwwwwwwwwwwwwwwwwww",
-      "wwwwwwwCwwwwwwwwwwwww",
+      "wwwwwwwwwwwwwwwwwwwww",
       "wwwwwwwwwwwwwwwwwwwww",
       "wwwwwwwwwwwwwwwwwwwww",
       "wwwwwwwwwwwwwwwwwwwww",
@@ -295,7 +294,7 @@
         "wwwwwww7wwwwwwwwwwwww",
         "wwwwwwwwwwwwwwwwwwwww",
         "wwwwwwwwwwwwwwwwwwwww",
-        "wwwwwwwCwwwwwwwwwwwww",
+        "wwwwwwwwwwwwwwwwwwwww",
         "wwwwwwwwwwwwwwwwwwwww",
         "wwwwwwwwwwwwwwwwwwwww",
         "wwwwwwwwwwwwwwwwwwwww",
@@ -525,7 +524,7 @@
         "sssssss7sssssssssssss",
         "sssssssssssssssssssss",
         "sssssssssssssssssssss",
-        "sssssssCsssssssssssss",
+        "sssssssssssssssssssss",
         "sssssssssssssssssssss",
         "sssssssssssssssssssss",
         "sssssssssssssssssssss",
@@ -755,7 +754,7 @@
         "777777777777777777777",
         "777)7777777)7777)7777",
         "777777777777777777777",
-        "7777777C7777777777777",
+        "777777777777777777777",
         "777777777777777777777",
         "777777777777777777777",
         "7)777)777)777)7777777",
@@ -985,7 +984,7 @@
         "7777777V7777777777777",
         "777V7777777V7777V7777",
         "777777777777777777777",
-        "7777777C7777777777777",
+        "777777777777777777777",
         "777777777777777777777",
         "777777777777777777777",
         "777777777777777777777",
@@ -1235,5 +1234,15 @@
   "era": "primitive",
   "blueprint_version": 21,
   "historical_value": 8,
-  "kind": "warehouse"
+  "kind": "warehouse",
+  "origin": {
+    "x": 7,
+    "y": 0,
+    "z": 12
+  },
+  "anchor": {
+    "x": 17,
+    "y": 1,
+    "z": 13
+  }
 }

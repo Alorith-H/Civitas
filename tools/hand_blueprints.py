@@ -76,7 +76,9 @@ SHARED = {
     "Y": "minecraft:barrel",
     "N": "minecraft:potted_poppy",
     "M": "minecraft:campfire",
-    "C": "civitas:town_core",
+    # C is retained only as a generator-local ordinary floor character.
+    # Runtime blueprints must use an explicit functional anchor and contain no C.
+    "C": "minecraft:oak_planks",
     "Q": "minecraft:bookshelf",
     "D": "minecraft:lectern",
     "I": "minecraft:bell",

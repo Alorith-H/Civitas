@@ -22,7 +22,6 @@
     "=": "minecraft:ochre_froglight",
     "@": "minecraft:grass_block",
     "A": "minecraft:andesite",
-    "C": "minecraft:oak_planks",
     "E": "minecraft:white_terracotta",
     "F": "minecraft:dark_oak_slab",
     "H": "minecraft:white_wool",
@@ -70,7 +69,7 @@
       "@;bQQQQQb;;;;;@",
       "@;bbTbTbb;;;;;@",
       "@;;;sws;;;;;;;@",
-      "@;;;sCs;;;;;;;@",
+      "@;;;sss;;;;;;;@",
       "@;;;sws;;;;;;;@",
       "@;;;sws;;;;;;;@",
       "@;;;sws;;;;;;;@",
@@ -294,7 +293,7 @@
         "@;bQQQQQb;;;;;@",
         "@;bbTbTbb;;;;;@",
         "@;;;sws;;;;;;;@",
-        "@;;;sCs;;;;;;;@",
+        "@;;;sss;;;;;;;@",
         "@;;;sws;;;;;;;@",
         "@;;;sws;;;;;;;@",
         "@;;;sws;;;;;;;@",
@@ -517,7 +516,7 @@
         "@;bQQQQQb;;;;;@",
         "@;bbTbTbb;;;;;@",
         "@;;;sss;;;;;;;@",
-        "@;;;sCs;;;;;;;@",
+        "@;;;sss;;;;;;;@",
         "@;;;sss;;;;;;;@",
         "@;;;sss;;;;;;;@",
         "@;;;sss;;;;;;;@",
@@ -740,7 +739,7 @@
         "@aTQQQQQTaaaaa@",
         "@aT)TTT)Taaaaa@",
         "@aaai7iaaaaaaa@",
-        "@aaaiCiaaaaaaa@",
+        "@aaaiiiaaaaaaa@",
         "@aaai7iaaaaaaa@",
         "@aaai7ia)aaaaa@",
         "@aaai7iaaaaaaa@",
@@ -963,7 +962,7 @@
         "@aTQQQQQTaaaaa@",
         "@aTTTTTTTaaaaa@",
         "@aaaV7Vaaaaaaa@",
-        "@aaaiCiaaaaaaa@",
+        "@aaaiiiaaaaaaa@",
         "@aaai7iaaaaaaa@",
         "@aaaV7VaVaaaaa@",
         "@aaai7iaaaaaaa@",
@@ -1206,5 +1205,15 @@
   "era": "primitive",
   "blueprint_version": 22,
   "historical_value": 5,
-  "kind": "mine"
+  "kind": "mine",
+  "origin": {
+    "x": 5,
+    "y": 0,
+    "z": 10
+  },
+  "anchor": {
+    "x": 11,
+    "y": 1,
+    "z": 10
+  }
 }

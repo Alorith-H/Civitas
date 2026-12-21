@@ -22,7 +22,6 @@
     ";": "minecraft:gravel",
     "=": "minecraft:ochre_froglight",
     "@": "minecraft:grass_block",
-    "C": "minecraft:oak_planks",
     "E": "minecraft:white_terracotta",
     "F": "minecraft:dark_oak_slab",
     "K": "minecraft:stripped_oak_log",
@@ -79,7 +78,7 @@
       "@@@wwwwww;;;::::::@@@",
       "@@@wwwwww;;;::::::@@@",
       "@@@::::::;;;::::::@@@",
-      "@@@::::::;C;::::::@@@",
+      "@@@::::::;;;::::::@@@",
       "@@@::::::;;;::::::@@@",
       "@@@::::::;;;::::::@@@"
     ],
@@ -282,7 +281,7 @@
         "@@@wwwwww;;;::::::@@@",
         "@@@wwwwww;;;::::::@@@",
         "@@@::::::;;;::::::@@@",
-        "@@@::::::;C;::::::@@@",
+        "@@@::::::;;;::::::@@@",
         "@@@::::::;;;::::::@@@",
         "@@@::::::;;;::::::@@@"
       ],
@@ -484,7 +483,7 @@
         "@@@ssssss;;;::::::@@@",
         "@@@ssssss;;;::::::@@@",
         "@@@::::::;;;::::::@@@",
-        "@@@::::::;C;::::::@@@",
+        "@@@::::::;;;::::::@@@",
         "@@@::::::;;;::::::@@@",
         "@@@::::::;;;::::::@@@"
       ],
@@ -686,7 +685,7 @@
         "@@@777777777aaaaaa@@@",
         "@@@777777777aaaaaa@@@",
         "@@@a)aaa)-7-aaaaaa@@@",
-        "@@@aaaaaa-C-aaaaa)@@@",
+        "@@@aaaaaa---aaaaa)@@@",
         ")@@aaaaaa-7-aaaaaa@@)",
         "@@@aaaaaa-7-aaaaaa@@@"
       ],
@@ -888,7 +887,7 @@
         "@@@777777777aaaaaa@@@",
         "@@@777777777aaaaaa@@@",
         "@@@aaaaaa-7-aaaaaa@@@",
-        "@@@aaaaaa-C-aaaaaa@@@",
+        "@@@aaaaaa---aaaaaa@@@",
         "@@@aaaaaa-7-aaaaaa@@@",
         "@@@aaaaaa-7-aaaaaa@@@"
       ],
@@ -1100,5 +1099,15 @@
   "era": "primitive",
   "blueprint_version": 23,
   "historical_value": 5,
-  "kind": "lumber_camp"
+  "kind": "lumber_camp",
+  "origin": {
+    "x": 10,
+    "y": 0,
+    "z": 20
+  },
+  "anchor": {
+    "x": 7,
+    "y": 1,
+    "z": 16
+  }
 }

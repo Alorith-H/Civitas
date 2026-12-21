@@ -4878,6 +4878,9 @@ public final class NewTownLive {
     }
 
     private static boolean protectedBlock(BuildingInstance building, BlockPos pos, BlockState state) {
+        if (building != null && building.anchorPos().equals(pos)) {
+            return true;
+        }
         if (state.getBlock() instanceof FenceBlock || state.getBlock() instanceof WallBlock) {
             return true;
         }

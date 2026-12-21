@@ -1,6 +1,5 @@
 {
   "itemGroup.civitas": "Civitas / 市民城镇",
-  "block.civitas.town_core": "城镇核心",
   "block.civitas.blueprint_marker": "规划标记",
   "block.civitas.site_fence": "施工围栏",
   "item.civitas.town_charter": "奠基契约",
@@ -11,7 +10,6 @@
   "item.civitas.note_10": "10元钞票",
   "item.civitas.note_20": "20元钞票",
   "item.civitas.note_100": "100元钞票",
-  "item.civitas.town_core": "城镇核心",
   "entity.civitas.citizen": "市民",
   "entity.civitas.site_fence_mark": "施工围栏",
   "block.civitas.town_hall_station": "市政厅议事案",

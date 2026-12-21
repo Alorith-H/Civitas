@@ -20,7 +20,6 @@
     "=": "minecraft:ochre_froglight",
     "?": "minecraft:red_bed",
     "@": "minecraft:grass_block",
-    "C": "minecraft:oak_planks",
     "E": "minecraft:white_terracotta",
     "F": "minecraft:dark_oak_slab",
     "L": "minecraft:spruce_fence",
@@ -66,7 +65,7 @@
       "wwwwwwwwwwwww",
       "wwwwwwwwwwwww",
       "wwwwwwwwwwwww",
-      "wwwwwwCwwwwww",
+      "wwwwwwwwwwwww",
       "wwwwwwwwwwwww",
       "wwwwwwwwwwwww",
       "@@@@@@@@@@@@@"
@@ -261,7 +260,7 @@
         "wwwwwwwwwwwww",
         "wwwwwwwwwwwww",
         "wwwwwwwwwwwww",
-        "wwwwwwCwwwwww",
+        "wwwwwwwwwwwww",
         "wwwwwwwwwwwww",
         "wwwwwwwwwwwww",
         "@@@@@@@@@@@@@"
@@ -455,7 +454,7 @@
         "sssssssssssss",
         "sssssssssssss",
         "sssssssssssss",
-        "ssssssCssssss",
+        "sssssssssssss",
         "sssssssssssss",
         "sssssssssssss",
         "@@@@@@@@@@@@@"
@@ -649,7 +648,7 @@
         "7777777777777",
         "7777777777777",
         "7777777777777",
-        "7)7777C777777",
+        "7)77777777777",
         "7777777777777",
         "7777)777)7777",
         "@@@@@@@@@@@@@"
@@ -843,7 +842,7 @@
         "7777777777777",
         "7777777777777",
         "7777777777777",
-        "777777C777777",
+        "7777777777777",
         "7777777777777",
         "7777777777777",
         "@@@@@@@@@@@@@"
@@ -1053,5 +1052,15 @@
   "era": "primitive",
   "blueprint_version": 21,
   "historical_value": 12,
-  "kind": "house_family"
+  "kind": "house_family",
+  "origin": {
+    "x": 6,
+    "y": 0,
+    "z": 10
+  },
+  "anchor": {
+    "x": 8,
+    "y": 1,
+    "z": 10
+  }
 }

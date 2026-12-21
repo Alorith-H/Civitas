@@ -688,7 +688,6 @@ public final class TownManager {
         }
         for (BuildingInstance building : new java.util.ArrayList<>(town.buildings.values())) {
             TownStructures.clearSite(level, building, true);
-            level.setBlockAndUpdate(building.corePos(), Blocks.AIR.defaultBlockState());
         }
         town.buildings.clear();
         town.proposals.clear();
@@ -1186,7 +1185,7 @@ public final class TownManager {
     }
 
     private static void ensureWaitingMarker(ServerLevel level, BuildingInstance building) {
-        BlockPos pos = building.corePos();
+        BlockPos pos = TownStructures.coreMarkerPos(building);
         if (level.isLoaded(pos) && level.getBlockState(pos).isAir()) {
             level.setBlockAndUpdate(pos, CivitasRegistry.BLUEPRINT_MARKER.get().defaultBlockState());
         }

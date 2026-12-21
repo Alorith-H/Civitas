@@ -884,7 +884,7 @@ public final class TownStructures {
         for (int y = standY; y <= clearTop; y++) {
             BlockPos pos = new BlockPos(x, y, z);
             BlockState existing = level.getBlockState(pos);
-            if (existing.isAir() || existing.is(CivitasRegistry.TOWN_CORE.get())
+            if (existing.isAir()
                     || existing.is(Blocks.BARREL) || existing.is(Blocks.CHEST)
                     || existing.getBlock() instanceof DoorBlock
                     || existing.getBlock() instanceof BedBlock) {
@@ -951,7 +951,7 @@ public final class TownStructures {
         }
         for (int y = here + 1; y <= target; y++) {
             BlockState state = level.getBlockState(new BlockPos(x, y, z));
-            if (state.is(CivitasRegistry.TOWN_CORE.get()) || state.getBlock() instanceof DoorBlock
+            if (state.getBlock() instanceof DoorBlock
                     || state.getBlock() instanceof BedBlock || state.is(Blocks.CHEST) || state.is(Blocks.BARREL)) {
                 return;
             }
@@ -984,7 +984,7 @@ public final class TownStructures {
     private static void ensureGroundBlock(ServerLevel level, int x, int z, int groundY) {
         BlockPos ground = new BlockPos(x, groundY, z);
         BlockState top = level.getBlockState(ground);
-        if (!top.getFluidState().isEmpty() || top.is(CivitasRegistry.TOWN_CORE.get())
+        if (!top.getFluidState().isEmpty()
                 || top.getBlock() instanceof DoorBlock || top.getBlock() instanceof BedBlock
                 || top.is(Blocks.CHEST) || top.is(Blocks.BARREL)) {
             return;
@@ -1355,8 +1355,7 @@ public final class TownStructures {
                         continue;
                     }
                     BlockState existing = level.getBlockState(pos);
-                    if (existing.is(CivitasRegistry.TOWN_CORE.get())
-                            || existing.is(Blocks.BARREL)
+                    if (existing.is(Blocks.BARREL)
                             || existing.is(Blocks.CHEST)
                             || existing.getBlock() instanceof DoorBlock
                             || existing.getBlock() instanceof BedBlock) {
@@ -1521,7 +1520,7 @@ public final class TownStructures {
         }
         BlockState below = level.getBlockState(ground);
         if (!below.getFluidState().isEmpty() || below.is(Blocks.LAVA)
-                || below.is(Blocks.WATER) || below.is(CivitasRegistry.TOWN_CORE.get())
+                || below.is(Blocks.WATER)
                 || below.getBlock() instanceof DoorBlock || below.getBlock() instanceof BedBlock
                 || below.is(Blocks.BARREL) || below.is(Blocks.CHEST)) {
             return;
@@ -1933,11 +1932,8 @@ public final class TownStructures {
                 continue;
             }
             BlockState existing = level.getBlockState(pos);
-            if (existing.isAir() || existing.canBeReplaced() || existing.is(CivitasRegistry.BLUEPRINT_MARKER.get())
-                    || existing.is(CivitasRegistry.TOWN_CORE.get())) {
-                if (!existing.is(CivitasRegistry.TOWN_CORE.get())) {
-                    level.setBlockAndUpdate(pos, marker);
-                }
+            if (existing.isAir() || existing.canBeReplaced() || existing.is(CivitasRegistry.BLUEPRINT_MARKER.get())) {
+                level.setBlockAndUpdate(pos, marker);
             }
         }
     }
@@ -1982,9 +1978,6 @@ public final class TownStructures {
                         continue;
                     }
                     BlockState state = level.getBlockState(pos);
-                    if (state.is(CivitasRegistry.TOWN_CORE.get())) {
-                        continue;
-                    }
                     // Empty floor cells keep natural grass. An old plank floor becomes grass.
                     if (y == 0 && type.stateAt(view, local[0], 0, local[1]).isAir()) {
                         if (isStructureFloor(state)) {
@@ -2019,11 +2012,6 @@ public final class TownStructures {
         }
         clearDoorPorch(level, building);
         refreshBuildingConnections(level, building);
-        if (!keepPlayerColumn(level, building.corePos().getX(), building.corePos().getZ(),
-                building.originY, 2)) {
-            level.setBlockAndUpdate(building.corePos(),
-                    CivitasRegistry.TOWN_CORE.get().defaultBlockState());
-        }
         building.placedSteps = building.totalSteps = type.buildSteps(building.level).size();
         building.status = BuildingStatus.COMPLETE;
         building.containersReady = false;
@@ -2048,7 +2036,6 @@ public final class TownStructures {
         }
         clearDoorPorch(level, building);
         refreshBuildingConnections(level, building);
-        level.setBlockAndUpdate(building.corePos(), CivitasRegistry.TOWN_CORE.get().defaultBlockState());
         building.placedSteps = building.totalSteps = type.buildSteps(building.level).size();
         building.containersReady = false;
         TownStorage.ensureContainers(level, null, building);
@@ -2083,7 +2070,6 @@ public final class TownStructures {
         building.upgradePlaced = 0;
         building.upgradeTotal = upgradePlan(building, targetLevel).size();
         building.status = BuildingStatus.UPGRADING;
-        // Keep the existing town core usable while the upgrade is under way.
         BlockPos marker = coreMarkerPos(building).above(2);
         if (level.isLoaded(marker) && level.getBlockState(marker).isAir()) {
             level.setBlockAndUpdate(marker, CivitasRegistry.BLUEPRINT_MARKER.get().defaultBlockState());
@@ -2092,7 +2078,11 @@ public final class TownStructures {
     }
 
     public static BlockPos coreMarkerPos(BuildingInstance building) {
-        return building.corePos();
+        BuildingType type = building.type();
+        int[] size = building.footprint();
+        return new BlockPos(building.originX + size[0] / 2,
+                building.originY + (type == null ? 1 : type.sizeY()),
+                building.originZ + size[1] / 2);
     }
 
     public static void finish(ServerLevel level, BuildingInstance building) {
@@ -2114,11 +2104,8 @@ public final class TownStructures {
         building.status = BuildingStatus.COMPLETE;
         building.placedSteps = building.totalSteps;
         building.containersReady = false;
-        level.setBlockAndUpdate(building.corePos(), CivitasRegistry.TOWN_CORE.get().defaultBlockState());
         BlockPos marker = coreMarkerPos(building);
-        if (marker.equals(building.corePos())) {
-            level.setBlockAndUpdate(marker, CivitasRegistry.TOWN_CORE.get().defaultBlockState());
-        } else if (level.getBlockState(marker).is(CivitasRegistry.BLUEPRINT_MARKER.get())) {
+        if (level.getBlockState(marker).is(CivitasRegistry.BLUEPRINT_MARKER.get())) {
             level.setBlockAndUpdate(marker, Blocks.AIR.defaultBlockState());
         }
         TownStorage.ensureContainers(level, null, building);
@@ -2422,8 +2409,7 @@ public final class TownStructures {
     }
 
     public static boolean isProtectedMineBlock(BlockState state) {
-        return state.is(CivitasRegistry.TOWN_CORE.get())
-                || state.is(CivitasRegistry.BLUEPRINT_MARKER.get())
+        return state.is(CivitasRegistry.BLUEPRINT_MARKER.get())
                 || state.getBlock() instanceof DoorBlock
                 || state.is(Blocks.BARREL)
                 || state.is(Blocks.CHEST);

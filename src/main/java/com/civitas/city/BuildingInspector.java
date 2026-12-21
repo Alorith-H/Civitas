@@ -1,7 +1,6 @@
 package com.civitas.city;
 
 import com.civitas.data.BuildingType;
-import com.civitas.registry.CivitasRegistry;
 import com.civitas.town.BuildingInstance;
 import com.civitas.town.BuildingStatus;
 import com.civitas.town.TownStructures;
@@ -45,12 +44,13 @@ public final class BuildingInspector {
         if (type == null) {
             return false;
         }
-        BlockPos core = building.corePos();
-        if (!level.hasChunkAt(core)) {
+        BlockPos anchor = building.anchorPos();
+        if (!level.hasChunkAt(anchor)) {
             return false;
         }
-        BlockState coreState = level.getBlockState(core);
-        if (!coreState.is(CivitasRegistry.TOWN_CORE.get())) {
+        BlockState expected = type.stateAt(building.level, type.anchorX(), type.anchorY(), type.anchorZ());
+        BlockState actual = level.getBlockState(anchor);
+        if (expected.isAir() || !actual.is(expected.getBlock())) {
             return false;
         }
         return doorsHaveAir(level, building);

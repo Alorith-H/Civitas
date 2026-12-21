@@ -20,7 +20,6 @@
     "=": "minecraft:ochre_froglight",
     "?": "minecraft:red_bed",
     "@": "minecraft:grass_block",
-    "C": "minecraft:oak_planks",
     "E": "minecraft:white_terracotta",
     "F": "minecraft:dark_oak_slab",
     "H": "minecraft:white_wool",
@@ -66,7 +65,7 @@
       "@wwwwwwwwwwwwwww@",
       "@wwwwwwwwwwwwwww@",
       "@wwwwwwwwwwwwwww@",
-      "@wwwwwwwCwwwwwww@",
+      "@wwwwwwwwwwwwwww@",
       "@wwwwwwwwwwwwwww@",
       "@wwwwwwwwwwwwwww@",
       "@@@@@@@@@@@@@@@@@"
@@ -290,7 +289,7 @@
         "@wwwwwwwwwwwwwww@",
         "@wwwwwwwwwwwwwww@",
         "@wwwwwwwwwwwwwww@",
-        "@wwwwwwwCwwwwwww@",
+        "@wwwwwwwwwwwwwww@",
         "@wwwwwwwwwwwwwww@",
         "@wwwwwwwwwwwwwww@",
         "@@@@@@@@@@@@@@@@@"
@@ -513,7 +512,7 @@
         "@sssssssssssssss@",
         "@sssssssssssssss@",
         "@sssssssssssssss@",
-        "@sssssssCsssssss@",
+        "@sssssssssssssss@",
         "@sssssssssssssss@",
         "@sssssssssssssss@",
         "@@@@@@@@@@@@@@@@@"
@@ -736,7 +735,7 @@
         "@777777777777777@",
         "@777777777777777@",
         "@777777777777777@",
-        "@7777777C7777777@",
+        "@777777777777777@",
         "@777777777777777@",
         "@777777777777777@",
         "@)@@@)@@@@@)@@@)@"
@@ -959,7 +958,7 @@
         "@777777777777777@",
         "@777777777777777@",
         "@777777777777777@",
-        "@7777777C7777777@",
+        "@777777777777777@",
         "@777777777777777@",
         "@777777777777777@",
         "@@@@@@@@@@@@@@@@@"
@@ -1198,5 +1197,15 @@
   "blueprint_version": 21,
   "historical_value": 15,
   "kind": "inn",
-  "lodging": true
+  "lodging": true,
+  "origin": {
+    "x": 8,
+    "y": 0,
+    "z": 11
+  },
+  "anchor": {
+    "x": 10,
+    "y": 1,
+    "z": 10
+  }
 }

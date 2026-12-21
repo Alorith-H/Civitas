@@ -22,7 +22,6 @@
     "=": "minecraft:ochre_froglight",
     ">": "minecraft:yellow_wool",
     "@": "minecraft:grass_block",
-    "C": "minecraft:oak_planks",
     "E": "minecraft:white_terracotta",
     "G": "minecraft:gold_block",
     "H": "minecraft:white_wool",
@@ -65,7 +64,7 @@
       "@:wwwwwwwwwwwwwwwww:@",
       "@:wwwwwwwwwwwwwwwww:@",
       "@:wwwwwwwwwwwwwwwww:@",
-      "@:wwwwwwwwCwwwwwwww:@",
+      "@:wwwwwwwwwwwwwwwww:@",
       "@:wwwwwwwwwwwwwwwww:@",
       "@:::::::w:::w:::::::@",
       "@:::::::w:::w:::::::@",
@@ -299,7 +298,7 @@
         "@:wwwwwwwwwwwwwwwww:@",
         "@:wwwwwwwwwwwwwwwww:@",
         "@:wwwwwwwwwwwwwwwww:@",
-        "@:wwwwwwwwCwwwwwwww:@",
+        "@:wwwwwwwwwwwwwwwww:@",
         "@:wwwwwwwwwwwwwwwww:@",
         "@:::::::w:::w:::::::@",
         "@:::::::w:::w:::::::@",
@@ -532,7 +531,7 @@
         "@essssssssssssssssse@",
         "@essssssssssssssssse@",
         "@essssssssssssssssse@",
-        "@essssssssCsssssssse@",
+        "@essssssssssssssssse@",
         "@essssssssssssssssse@",
         "@eeeeeeeseeeseeeeeee@",
         "@eeeeeeeseeeseeeeeee@",
@@ -765,7 +764,7 @@
         "@a77777777777777777a@",
         "@a77777777777777777a@",
         "@a777)77777777777)7a@",
-        "@a77777777C77777777a@",
+        "@a77777777777777777a@",
         "@a77777777777777777a@",
         "@aaaaaa)7aaa7)aaaaaa@",
         "@aaaaaaa7aaa7aaaaaaa@",
@@ -998,7 +997,7 @@
         "@7777777777777777777@",
         "@7777777777777777777@",
         "@7777777777777777777@",
-        "@777777777C777777777@",
+        "@7777777777777777777@",
         "@7777777777777777777@",
         "@7777777777777777777@",
         "@777777777V777777777@",
@@ -1255,5 +1254,15 @@
   "era": "primitive",
   "blueprint_version": 22,
   "historical_value": 15,
-  "kind": "market"
+  "kind": "market",
+  "origin": {
+    "x": 10,
+    "y": 0,
+    "z": 6
+  },
+  "anchor": {
+    "x": 10,
+    "y": 1,
+    "z": 4
+  }
 }

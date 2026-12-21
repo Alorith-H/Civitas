@@ -13,7 +13,7 @@ def check_layers(data, layers, label):
     if len(layers) != sy:
         errors.append(prefix + "height")
     palette = set(data["palette"])
-    cores = 0
+    anchor = data.get("anchor")
     doors = []
     for y, layer in enumerate(layers):
         if len(layer) != sz:
@@ -27,14 +27,15 @@ def check_layers(data, layers, label):
                 if ch in ". ":
                     continue
                 if ch == "C":
-                    cores += 1
-                    continue
+                    errors.append(f"{prefix}legacy C character at {x},{y},{z}")
                 if ch not in palette:
                     errors.append(f"{prefix}char {ch} at {x},{y},{z}")
                 if ch == "O":
                     doors.append((x, y, z))
-    if cores != 1:
-        errors.append(f"{prefix}cores={cores}")
+    if not anchor or not all(k in anchor for k in ("x", "y", "z")):
+        errors.append(prefix + "missing functional anchor")
+    elif not (0 <= anchor["x"] < sx and 0 <= anchor["y"] < sy and 0 <= anchor["z"] < sz):
+        errors.append(prefix + "anchor outside blueprint")
     if not doors:
         errors.append(f"{prefix}no door")
     for x, y, z in doors:

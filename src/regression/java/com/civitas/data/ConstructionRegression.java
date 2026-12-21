@@ -183,7 +183,8 @@ public final class ConstructionRegression {
         // New oak at indices 2, 3, 4. The diff starts at index 2 of the full plan.
         var levels = com.google.gson.JsonParser.parseString("""
                 {"palette":{"a":"minecraft:oak_planks","b":"minecraft:stone"},
-                 "level_layers":[[["Caabbbbaa"]],[["Caaaaabaa"]]]}
+                 "origin":{"x":0,"y":0,"z":0},"anchor":{"x":0,"y":0,"z":0},
+                 "level_layers":[[["aaabbbbaa"]],[["aaaaaaabb"]]]}
                 """).getAsJsonObject();
         var upgradeId = ResourceLocation.parse("civitas:upgrade_fixture");
         var staged = BuildingType.decodeLevels(upgradeId, levels, BuildingType::decodeLayerSet);
@@ -194,12 +195,12 @@ public final class ConstructionRegression {
             upgrade.upgradeTarget = 2;
             upgrade.upgradePlaced = 1;
             String oak = "minecraft:oak_planks";
-            assert ConstructionManager.upcomingSameMaterialCount(upgrade, first, oak, 0) == 2;
-            assert ConstructionManager.fetchCount(upgrade, first, oak, 0) == 2;
+            assert ConstructionManager.upcomingSameMaterialCount(upgrade, first, oak, 0) == 3;
+            assert ConstructionManager.fetchCount(upgrade, first, oak, 0) == 3;
             var batch = new BuildTask();
             batch.claim = first;
             batch.claimUntil = 10;
-            batch.steps.addAll(List.of(4, 2, 3, 5));
+            batch.steps.addAll(List.of(0, 1, 2, 7));
             upgrade.buildTasks.add(batch);
             var before = batch.save();
             assert ConstructionManager.upcomingSameMaterialCount(upgrade, first, oak, 0) == 3;
