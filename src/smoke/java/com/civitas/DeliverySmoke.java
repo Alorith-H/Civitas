@@ -81,6 +81,7 @@ public final class DeliverySmoke {
     private static final String DELIVERY_SCENARIO = "delivery";
     private static final String RETURN_SCENARIO = "delivery-return";
     private static final String RECOVERY_SCENARIO = "delivery-recovery";
+    private static final String WAIT_SCENARIO = "delivery-wait";
     private static final String WHEAT = "minecraft:wheat";
     private static final int TICK_RATE = 80;
     private static final int INITIAL_WHEAT = 17;
@@ -95,6 +96,7 @@ public final class DeliverySmoke {
     private final String recoveryMode = System.getProperty("civitas.deliveryRecoveryMode", "");
     private final boolean returnCase = RETURN_SCENARIO.equals(scenario);
     private final boolean recoveryCase = RECOVERY_SCENARIO.equals(scenario);
+    private final boolean waitCase = WAIT_SCENARIO.equals(scenario);
     private final String world = "DeliveryAi-" + (resume == null ? run : resume);
     private final StringBuilder trace = new StringBuilder();
     private final List<String> chat = new CopyOnWriteArrayList<>();
@@ -142,10 +144,16 @@ public final class DeliverySmoke {
     private boolean recoveryFinalChecked;
     private int recoverySettledTicks;
     private String recoverySettledDigest = "";
+    private String waitPhase = "";
+    private String waitDigest = "";
+    private long waitDeliveredTick;
+    private int waitOccupiedSlots;
+    private int waitDirtStacks;
 
     public DeliverySmoke() {
         if (run == null || !(DELIVERY_SCENARIO.equals(scenario)
-                || RETURN_SCENARIO.equals(scenario) || RECOVERY_SCENARIO.equals(scenario))) {
+                || RETURN_SCENARIO.equals(scenario) || RECOVERY_SCENARIO.equals(scenario)
+                || WAIT_SCENARIO.equals(scenario))) {
             return;
         }
         if (!UUID.fromString(run).toString().equals(run)) {
@@ -294,6 +302,8 @@ public final class DeliverySmoke {
                     verifyRecoveryLoad(level, player, server);
                 } else if (returnCase) {
                     verifyReturnRestart(level, player, server);
+                } else if (waitCase) {
+                    verifyWaitRestart(level, player, server);
                 } else {
                     verifyRestart(level, player, server);
                 }
@@ -306,6 +316,8 @@ public final class DeliverySmoke {
                     monitorRecoveryFresh(level, player, server);
                 } else if (returnCase) {
                     monitorReturnFresh(level, player, server);
+                } else if (waitCase) {
+                    monitorWaitFresh(level, player, server);
                 } else {
                     monitorFresh(level, player, server);
                 }
@@ -314,6 +326,8 @@ public final class DeliverySmoke {
                     monitorRecoveryResume(level, player, server);
                 } else if (returnCase) {
                     monitorReturnRestart(level, player, server);
+                } else if (waitCase) {
+                    monitorWaitRestart(level, player, server);
                 } else {
                     monitorRestart(level, player);
                 }
@@ -435,6 +449,12 @@ public final class DeliverySmoke {
             TownManager.sendSnapshot(player, town);
             allowRealOrder1 = true;
             note("RETURN SETUP scenario=" + scenario + " stop=" + returnStop);
+        } else if (waitCase) {
+            setPlayerMain(player, Banknotes.compose(REAL_ORDER_PLAYER_YUAN));
+            check(playerMainYuan(player) == REAL_ORDER_PLAYER_YUAN, "wait fixture player yuan");
+            TownManager.sendSnapshot(player, town);
+            allowRealOrder1 = true;
+            note("WAIT SETUP scenario=" + scenario + " playerYuan=20 marketYuan=20 wheat=17");
         }
     }
 
@@ -652,6 +672,411 @@ public final class DeliverySmoke {
             }
             default -> {
             }
+        }
+    }
+
+    /**
+     * R75 delivery-wait slice. The real buyer orders through the market screen,
+     * the real hauler picks up the wheat, then the buyer stays away from the
+     * destination and finally stands there with a completely full main
+     * inventory. The order must preserve escrow, cargo and cash without
+     * dropping items or spamming chat; freeing one real slot resumes delivery
+     * once. A normal save/reopen then proves the same state is stable.
+     */
+    private void monitorWaitFresh(ServerLevel level, ServerPlayer player, MinecraftServer server) {
+        if (!guiOrder1Requested) return;
+        MarketOrder order = town.marketOrders.isEmpty() ? null : town.marketOrders.getFirst();
+        if (order == null) return;
+        if (order1Id == null) {
+            check(order1RequestId.equals(order.id.toString()), "wait order request identity");
+            check(order.status == MarketOrder.Status.QUEUED
+                            || order.status == MarketOrder.Status.ASSIGNED,
+                    "wait order initial status=" + order.status);
+            check(order.unitPrice == 3 && order.baseFee == 1 && order.distanceFee == 1
+                    && order.total == 5, "wait order locked quote");
+            check(MarketDelivery.reservedGoodsCount(level, town, order) == 1
+                            && MarketDelivery.reservedPaymentYuan(level, town, order) == 5,
+                    "wait order escrow");
+            check(MarketManager.stock(level, town, WHEAT) == 16
+                    && playerMainYuan(player) == 15 && playerWheat(player) == 0,
+                    "wait order creation conservation");
+            order1Id = order.id;
+            allowRealOrder1 = false;
+            note("WAIT ORDER ACCEPTED id=" + order.id + " status=" + order.status
+                    + " stock=17->16 reservedGoods=1 reservedPayment=5 playerYuan=20->15");
+            stage = 1;
+            stageSince = ticks;
+            return;
+        }
+        order = findOrder(town, order1Id);
+        check(order != null, "wait order disappeared");
+        switch (stage) {
+            case 1 -> {
+                if (order.status != MarketOrder.Status.CARRYING) {
+                    if (ticks - stageSince > 1200) {
+                        throw new AssertionError("wait pickup timeout status=" + order.status
+                                + " reason=" + order.reason + " hauler=" + hauler.blockPosition());
+                    }
+                    return;
+                }
+                check(hauler.countItem(WHEAT) == 1, "wait pickup real cargo");
+                check(MarketDelivery.reservedGoodsCount(level, town, order) == 0
+                                && MarketDelivery.reservedPaymentYuan(level, town, order) == 5,
+                        "wait pickup escrow");
+                verifyWaitCarrying(level, player, order);
+                note("WAIT CARRYING PASS id=" + order.id + " hauler=" + hauler.blockPosition()
+                        + " haulerWheat=1 stock=16 price=4 reservedPayment=5 drops=0");
+                teleportWaitAway(level, player);
+                waitPhase = "";
+                stage = 2;
+                stageSince = ticks;
+            }
+            case 2 -> {
+                if (!"far".equals(waitPhase)) {
+                    if (!"等待收货人抵达收货点（8 格内）".equals(order.reason)) {
+                        if (ticks - stageSince > 1600) {
+                            throw new AssertionError("wait buyer-away timeout status=" + order.status
+                                    + " reason=" + order.reason + " hauler=" + hauler.blockPosition()
+                                    + " buyer=" + player.blockPosition());
+                        }
+                        return;
+                    }
+                    check(order.status == MarketOrder.Status.CARRYING
+                                    && hauler.blockPosition().distSqr(destination) <= 36.0D,
+                            "wait far state reached");
+                    note("WAIT BUYER AWAY observed id=" + order.id + " reason=" + order.reason
+                            + " hauler=" + hauler.blockPosition() + " haulerWheat=1"
+                            + " marketCash=25 unreserved=20 reserved=5 drops=0");
+                    waitPhase = "far";
+                    stageSince = ticks;
+                    return;
+                }
+                if (ticks - stageSince < 40) return;
+                verifyWaitCarrying(level, player, order);
+                check("等待收货人抵达收货点（8 格内）".equals(order.reason),
+                        "wait buyer-away reason changed");
+                check(chatCount("市场配送等待：等待收货人抵达收货点（8 格内）") == 1,
+                        "wait buyer-away chat not exactly once");
+                check(orderReason(TownManager.createSnapshot(player, town), order.id)
+                                .equals(order.reason),
+                        "wait buyer-away GUI reason mismatch");
+                check(mainOccupiedSlots(player) < 36, "precondition: player needs free slots");
+                int filled = fillPlayerMain(player);
+                check(filled > 0 && mainOccupiedSlots(player) == 36,
+                        "could not fill player main inventory");
+                check(playerMainYuan(player) == 15 && playerWheat(player) == 0,
+                        "fill inventory changed buyer money/goods");
+                note("WAIT BUYER AWAY HOLD PASS ticks=40 chatOnce=true haulerWheat=1"
+                        + " marketCash=25 reserved=5 drops=0 filledSlots=" + filled);
+                teleportToPoint(player, destination);
+                waitPhase = "";
+                stage = 3;
+                stageSince = ticks;
+            }
+            case 3 -> {
+                if (!"full".equals(waitPhase)) {
+                    if (!"收货人背包已满，等待空间".equals(order.reason)) {
+                        if (ticks - stageSince > 240) {
+                            throw new AssertionError("wait full-bag timeout status=" + order.status
+                                    + " reason=" + order.reason + " occupied="
+                                    + mainOccupiedSlots(player) + " buyer=" + player.blockPosition());
+                        }
+                        return;
+                    }
+                    verifyWaitCarrying(level, player, order);
+                    check(mainOccupiedSlots(player) == 36, "wait full main inventory");
+                    check(playerMainYuan(player) == 15 && playerWheat(player) == 0,
+                            "wait full buyer goods");
+                    note("WAIT FULL BAG observed id=" + order.id + " reason=" + order.reason
+                            + " occupied=36 haulerWheat=1 marketCash=25 reserved=5 drops=0");
+                    waitPhase = "full";
+                    stageSince = ticks;
+                    return;
+                }
+                if (ticks - stageSince < 40) return;
+                verifyWaitCarrying(level, player, order);
+                check("收货人背包已满，等待空间".equals(order.reason),
+                        "wait full-bag reason changed");
+                check(chatCount("市场配送等待：收货人背包已满，等待空间") == 1,
+                        "wait full-bag chat not exactly once");
+                check(orderReason(TownManager.createSnapshot(player, town), order.id)
+                                .equals(order.reason),
+                        "wait full-bag GUI reason mismatch");
+                check(hauler.blockPosition().distSqr(destination) <= 36.0D,
+                        "wait hauler did not reach destination");
+                check(freeOneFillerSlot(player), "could not free real main slot");
+                check(mainOccupiedSlots(player) == 35 && playerMainYuan(player) == 15
+                                && playerWheat(player) == 0,
+                        "free slot changed money/goods");
+                note("WAIT FULL BAG HOLD PASS ticks=40 chatOnce=true occupied=36"
+                        + " marketCash=25 reserved=5 drops=0 freedSlot=true");
+                waitPhase = "";
+                stage = 4;
+                stageSince = ticks;
+            }
+            case 4 -> {
+                if (order.status != MarketOrder.Status.DELIVERED) {
+                    if (ticks - stageSince > 200) {
+                        throw new AssertionError("wait resume delivery timeout status=" + order.status
+                                + " reason=" + order.reason + " occupied="
+                                + mainOccupiedSlots(player) + " hauler=" + hauler.blockPosition());
+                    }
+                    return;
+                }
+                if (!"settled".equals(waitPhase)) {
+                    waitPhase = "settled";
+                    stageSince = ticks;
+                    return;
+                }
+                if (ticks - stageSince < 8) return;
+                check(chatCount("市场配送送达") == 1, "wait delivery chat not exactly once");
+                verifyWaitDelivered(level, player, order);
+                waitPhase = "DELIVERED";
+                waitDigest = digest(level, player);
+                waitDeliveredTick = order.deliveredTick;
+                waitOccupiedSlots = mainOccupiedSlots(player);
+                waitDirtStacks = dirtStacks(player);
+                check(waitOccupiedSlots == 36, "delivered order did not fill freed slot");
+                saveWaitMarker(level, player, order);
+                TownSavedData.saveNow(server);
+                finish("PASS DELIVERY WAIT STOP tick=" + ticks + " world=" + world
+                        + " mode=NEW town=" + town.id + " hauler=" + hauler.getUUID()
+                        + " order=" + order.id + " status=DELIVERED stock=16 price=4"
+                        + " marketYuan=23 treasury=2 playerYuan=15 playerWheat=1"
+                        + " haulerWheat=0 reserved=0 occupied=36 drops=0"
+                        + " buyerAwayWait=true fullBagWait=true resumedOnce=true"
+                        + " chatOnce=true restart fixture ready " + run);
+            }
+            default -> {
+            }
+        }
+    }
+
+    private void verifyWaitCarrying(ServerLevel level, ServerPlayer player, MarketOrder order) {
+        List<Container> containers = TownStorage.marketContainers(level, town);
+        check(order.status == MarketOrder.Status.CARRYING, "wait carrying status");
+        check(order.pickedTick > 0 && order.deliveredTick == 0 && order.cancelledTick == 0,
+                "wait carrying timestamps");
+        check(hauler.countItem(WHEAT) == 1, "wait carrying real wheat");
+        check(MarketManager.stock(level, town, WHEAT) == 16
+                        && MarketManager.price(level, town, WHEAT) == 4,
+                "wait carrying market stock/price");
+        check(MarketDelivery.reservedGoodsCount(level, town, order) == 0,
+                "wait carrying no reserved goods");
+        check(MarketDelivery.reservedPaymentYuan(level, town, order) == 5,
+                "wait carrying reserved payment");
+        check(Banknotes.valueIn(containers) == 25
+                        && Banknotes.unreservedValueIn(containers) == 20,
+                "wait carrying market cash");
+        check(playerMainYuan(player) == 15 && playerWheat(player) == 0,
+                "wait carrying buyer money/goods");
+        check(town.treasuryYuan == 0, "wait carrying treasury");
+        check(drops(level) == dropsAtSetup, "wait carrying drops");
+        check(totalYuan(level, player) == 40, "wait carrying currency conservation");
+        check(waitWheat(level, player) == INITIAL_WHEAT, "wait carrying wheat conservation");
+        check(banknotesReserved(containers) > 0 && reservedStacks(containers) == 1,
+                "wait carrying reserved market stacks");
+    }
+
+    private void verifyWaitDelivered(ServerLevel level, ServerPlayer player, MarketOrder order) {
+        List<Container> containers = TownStorage.marketContainers(level, town);
+        check(order.status == MarketOrder.Status.DELIVERED, "wait delivered status");
+        check(order.pickedTick > 0 && order.deliveredTick >= order.pickedTick
+                        && order.cancelledTick == 0, "wait delivered timestamps");
+        check(hauler.countItem(WHEAT) == 0 && hauler.inventory().isEmpty(),
+                "wait delivered hauler cargo");
+        check(MarketManager.stock(level, town, WHEAT) == 16
+                        && MarketManager.price(level, town, WHEAT) == 4,
+                "wait delivered market stock/price");
+        check(MarketDelivery.reservedGoodsCount(level, town, order) == 0
+                        && MarketDelivery.reservedPaymentYuan(level, town, order) == 0,
+                "wait delivered escrow");
+        check(Banknotes.valueIn(containers) == 23
+                        && Banknotes.unreservedValueIn(containers) == 23,
+                "wait delivered market cash");
+        check(playerMainYuan(player) == 15 && playerWheat(player) == 1,
+                "wait delivered buyer value");
+        check(town.treasuryYuan == 2, "wait delivered fee treasury");
+        check(drops(level) == dropsAtSetup, "wait delivered drops");
+        check(totalYuan(level, player) == 40, "wait delivered currency conservation");
+        check(waitWheat(level, player) == INITIAL_WHEAT, "wait delivered wheat conservation");
+        check(banknotesReserved(containers) == 0 && reservedStacks(containers) == 0,
+                "wait delivered reserved stacks");
+    }
+
+    private void verifyWaitRestart(ServerLevel level, ServerPlayer player, MinecraftServer server) {
+        Properties marker = loadWaitMarker(resume);
+        town = TownSavedData.get(server).findTownOfPlayer(player.getUUID());
+        check(town != null && town.id.toString().equals(marker.getProperty("town")),
+                "wait same town after restart");
+        market = town.buildings.get(UUID.fromString(marker.getProperty("market")));
+        warehouse = town.buildings.get(UUID.fromString(marker.getProperty("warehouse")));
+        check(market != null && warehouse != null, "wait buildings after restart");
+        hauler = findCitizen(level, UUID.fromString(marker.getProperty("hauler")));
+        check(hauler != null && hauler.citizenName().equals(marker.getProperty("haulerName"))
+                && "civitas:hauler".equals(hauler.jobId()), "wait same hauler after restart");
+        marketCore = market.corePos().immutable();
+        check(marketCore.toShortString().equals(marker.getProperty("marketCore")),
+                "wait market origin after restart");
+        destination = parsePos(marker.getProperty("destination"));
+        order1Id = UUID.fromString(marker.getProperty("order"));
+        dropsAtSetup = drops(marker);
+        markerDigest = marker.getProperty("digest");
+        waitPhase = marker.getProperty("phase");
+        waitDeliveredTick = Long.parseLong(marker.getProperty("deliveredTick"));
+        waitOccupiedSlots = Integer.parseInt(marker.getProperty("occupied"));
+        waitDirtStacks = Integer.parseInt(marker.getProperty("dirt"));
+        MarketOrder order = findOrder(town, order1Id);
+        check(order != null, "wait order missing after restart");
+        check("DELIVERED".equals(waitPhase), "wait restart marker phase");
+        verifyWaitDelivered(level, player, order);
+        check(order.deliveredTick == waitDeliveredTick, "wait delivered tick changed across restart");
+        check(markerDigest.equals(digest(level, player)), "wait state drifted across restart");
+        check(mainOccupiedSlots(player) == waitOccupiedSlots
+                        && dirtStacks(player) == waitDirtStacks,
+                "wait inventory layout drifted across restart");
+        check(town.marketOrders.size() == 1, "wait order count after restart");
+        note("WAIT RESTART LOAD PASS sameTown=true sameHauler=" + hauler.getUUID()
+                + " order=" + order.id + " status=DELIVERED stock=16 price=4"
+                + " marketYuan=23 treasury=2 playerYuan=15 playerWheat=1"
+                + " occupied=" + waitOccupiedSlots + " dirt=" + waitDirtStacks
+                + " deliveredTick=" + order.deliveredTick + " reserved=0 drops=0");
+    }
+
+    private void monitorWaitRestart(ServerLevel level, ServerPlayer player, MinecraftServer server) {
+        if (ticks < 100) return;
+        MarketOrder order = findOrder(town, order1Id);
+        check(order != null, "wait restart order missing");
+        verifyWaitDelivered(level, player, order);
+        check(order.deliveredTick == waitDeliveredTick, "wait restart duplicated delivered tick");
+        check(markerDigest.equals(digest(level, player)), "wait restart state changed after load");
+        check(town.marketOrders.size() == 1, "wait restart duplicate order");
+        check(mainOccupiedSlots(player) == waitOccupiedSlots
+                        && dirtStacks(player) == waitDirtStacks,
+                "wait restart inventory layout changed");
+        note("WAIT RESTART STABLE PASS ticks=80 digest=" + markerDigest.substring(0, 12)
+                + " noDuplicateDelivery=true noDuplicateFee=true noNewDrops=true");
+        finish("PASS DELIVERY WAIT RESTART tick=" + ticks + " world=" + world
+                + " mode=NEW sameTown=true sameHauler=" + hauler.getUUID()
+                + " order=" + order.id + " status=DELIVERED deliveredTick=" + order.deliveredTick
+                + " stock=16 price=4 marketYuan=23 treasury=2 playerYuan=15"
+                + " playerWheat=1 occupied=" + waitOccupiedSlots + " reserved=0 drops=0");
+    }
+
+    private void teleportWaitAway(ServerLevel level, ServerPlayer player) {
+        int x = destination.getX() + directionX * 12;
+        int z = destination.getZ() + directionZ * 12;
+        int y = TownStructures.terrainTop(level, x, z) + 1;
+        level.getChunkAt(new BlockPos(x, y, z));
+        player.teleportTo(x + 0.5D, y, z + 0.5D);
+    }
+
+    private static int fillPlayerMain(ServerPlayer player) {
+        int filled = 0;
+        for (int i = 0; i < 36; i++) {
+            if (player.getInventory().getItem(i).isEmpty()) {
+                player.getInventory().setItem(i, new ItemStack(Items.DIRT, 64));
+                filled++;
+            }
+        }
+        player.getInventory().setChanged();
+        return filled;
+    }
+
+    private static boolean freeOneFillerSlot(ServerPlayer player) {
+        for (int i = 0; i < 36; i++) {
+            ItemStack stack = player.getInventory().getItem(i);
+            if (!stack.isEmpty() && stack.is(Items.DIRT)) {
+                player.getInventory().setItem(i, ItemStack.EMPTY);
+                player.getInventory().setChanged();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static int mainOccupiedSlots(ServerPlayer player) {
+        int count = 0;
+        for (int i = 0; i < 36; i++) {
+            if (!player.getInventory().getItem(i).isEmpty()) count++;
+        }
+        return count;
+    }
+
+    private static int dirtStacks(ServerPlayer player) {
+        int count = 0;
+        for (int i = 0; i < 36; i++) {
+            ItemStack stack = player.getInventory().getItem(i);
+            if (!stack.isEmpty() && stack.is(Items.DIRT)) count++;
+        }
+        return count;
+    }
+
+    private static int waitWheat(ServerLevel level, ServerPlayer player) {
+        Town town = townOf(player);
+        return MarketManager.stock(level, town, WHEAT) + playerWheat(player)
+                + (town == null ? 0 : activeHaulerWheat(level, town));
+    }
+
+    private static int activeHaulerWheat(ServerLevel level, Town town) {
+        int count = 0;
+        for (CitizenEntity citizen : level.getEntities(
+                net.minecraft.world.level.entity.EntityTypeTest.forClass(CitizenEntity.class),
+                citizen -> town.id.equals(citizen.townId()) && "civitas:hauler".equals(citizen.jobId()))) {
+            count += citizen.countItem(WHEAT);
+        }
+        return count;
+    }
+
+    private static String orderReason(CompoundTag snapshot, UUID orderId) {
+        for (var element : snapshot.getList("marketOrders", 10)) {
+            CompoundTag order = (CompoundTag) element;
+            if (orderId.toString().equals(order.getString("id"))) {
+                return order.getString("reason");
+            }
+        }
+        return "";
+    }
+
+    private int chatCount(String fragment) {
+        int count = 0;
+        for (String line : chat) {
+            if (line.contains(fragment)) count++;
+        }
+        return count;
+    }
+
+    private void saveWaitMarker(ServerLevel level, ServerPlayer player, MarketOrder order) {
+        Properties marker = new Properties();
+        marker.setProperty("phase", waitPhase);
+        marker.setProperty("worldId", run);
+        marker.setProperty("town", town.id.toString());
+        marker.setProperty("market", market.id.toString());
+        marker.setProperty("warehouse", warehouse.id.toString());
+        marker.setProperty("hauler", hauler.getUUID().toString());
+        marker.setProperty("haulerName", hauler.citizenName());
+        marker.setProperty("marketCore", marketCore.toShortString());
+        marker.setProperty("destination", destination.toShortString());
+        marker.setProperty("order", order.id.toString());
+        marker.setProperty("deliveredTick", Long.toString(order.deliveredTick));
+        marker.setProperty("digest", waitDigest);
+        marker.setProperty("occupied", Integer.toString(waitOccupiedSlots));
+        marker.setProperty("dirt", Integer.toString(waitDirtStacks));
+        marker.setProperty("drops", Integer.toString(dropsAtSetup));
+        try (var out = Files.newOutputStream(Path.of("delivery-wait-" + run + ".txt"))) {
+            marker.store(out, "R75 delivery wait checkpoint");
+        } catch (Exception failure) {
+            throw new AssertionError("could not save delivery wait marker", failure);
+        }
+    }
+
+    private Properties loadWaitMarker(String id) {
+        Properties marker = new Properties();
+        try (var in = Files.newInputStream(Path.of("delivery-wait-" + id + ".txt"))) {
+            marker.load(in);
+            return marker;
+        } catch (Exception failure) {
+            throw new AssertionError("could not read delivery wait marker", failure);
         }
     }
 

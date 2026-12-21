@@ -282,7 +282,7 @@ tasks.register('runClient', JavaExec) {
             if (smokeScenario == 'vault-recovery') prefix = 'VaultRecoveryAi-'
             if (smokeScenario == 'bakery') prefix = 'BakeryAi-'
             if (smokeScenario == 'upgrade') prefix = 'UpgradeAi-'
-            if (smokeScenario in ['delivery', 'delivery-return', 'delivery-recovery']) prefix = 'DeliveryAi-'
+            if (smokeScenario in ['delivery', 'delivery-return', 'delivery-recovery', 'delivery-wait']) prefix = 'DeliveryAi-'
             args('--quickPlaySingleplayer', prefix + previous)
         } else if (project.hasProperty('smokeQuickPlay')) {
             args('--quickPlaySingleplayer', project.property('smokeQuickPlay').toString())

@@ -2127,8 +2127,15 @@ public final class NewTownLive {
             }
             if (order.status == MarketOrder.Status.RETURNED) {
                 ServerPlayer buyer = level.getServer().getPlayerList().getPlayer(order.buyer);
-                if (buyer != null && buyer.serverLevel() == level
-                        && MarketDelivery.refundReturned(buyer, town, order)) {
+                if (buyer == null) {
+                    MarketDelivery.noteWait(level, town, order, "等待收货人上线领取退款");
+                    continue;
+                }
+                if (buyer.serverLevel() != level) {
+                    MarketDelivery.noteWait(level, town, order, "等待收货人进入本维度领取退款");
+                    continue;
+                }
+                if (MarketDelivery.refundReturned(buyer, town, order)) {
                     Civitas.LOGGER.info("R73 delivery refunded id={} buyer={}", order.id, order.buyer);
                 }
                 continue;
@@ -2144,7 +2151,7 @@ public final class NewTownLive {
                     break;
                 }
                 if (courier == null) {
-                    order.reason = "等待空闲搬运工";
+                    MarketDelivery.noteWait(level, town, order, "等待空闲搬运工");
                     continue;
                 }
                 order.courier = courier.citizen.getUUID();
@@ -2154,7 +2161,7 @@ public final class NewTownLive {
                 Civitas.LOGGER.info("R73 delivery assigned id={} courier={} pos={}",
                         order.id, courier.id(), courier.feet());
             } else if (courier == null) {
-                order.reason = "等待原搬运工上线";
+                MarketDelivery.noteWait(level, town, order, "搬运工所在区块未加载，等待原搬运工上线");
                 continue;
             }
             if (courier == null || unavailable.contains(courier.id()) || !busy.add(courier.id())) {
@@ -2174,12 +2181,18 @@ public final class NewTownLive {
     private static void tickAssignedDelivery(ServerLevel level, Town town, MarketOrder order,
                                              LiveBody courier, long now) {
         if (town.marketPending != null) {
+            MarketDelivery.noteWait(level, town, order, "等待市场交易核对");
             courier.activity("等待市场核对");
+            return;
+        }
+        if (TownStorage.marketContainers(level, town).isEmpty()) {
+            MarketDelivery.noteWait(level, town, order, "市场区块未加载，等待取货");
+            courier.activity("等待市场容器加载");
             return;
         }
         BlockPos goodsPos = MarketDelivery.reservedGoodsPos(level, town, order);
         if (goodsPos == null) {
-            order.reason = "订单货物等待核对";
+            MarketDelivery.noteWait(level, town, order, "订单货物等待核对");
             courier.activity("等待订单货物核对");
             return;
         }
@@ -2199,7 +2212,7 @@ public final class NewTownLive {
     private static void tickCarryingDelivery(ServerLevel level, Town town, MarketOrder order,
                                              LiveBody courier, long now) {
         if (courier.count(order.itemId) < order.count) {
-            order.reason = "携货证据缺失，等待核对";
+            MarketDelivery.noteWait(level, town, order, "搬运工携货证据缺失，等待核对");
             courier.activity("等待订单携货核对");
             return;
         }
@@ -2220,9 +2233,18 @@ public final class NewTownLive {
             return;
         }
         ServerPlayer buyer = level.getServer().getPlayerList().getPlayer(order.buyer);
-        if (buyer == null || buyer.serverLevel() != level
-                || buyer.blockPosition().distSqr(destination) > 64.0D) {
-            order.reason = "等待收货人在收货点";
+        if (buyer == null) {
+            MarketDelivery.noteWait(level, town, order, "等待收货人上线");
+            courier.activity("在收货点等待收货人上线");
+            return;
+        }
+        if (buyer.serverLevel() != level) {
+            MarketDelivery.noteWait(level, town, order, "等待收货人进入本维度");
+            courier.activity("在收货点等待收货人进入本维度");
+            return;
+        }
+        if (buyer.blockPosition().distSqr(destination) > 64.0D) {
+            MarketDelivery.noteWait(level, town, order, "等待收货人抵达收货点（8 格内）");
             courier.activity("在收货点等待签收");
             return;
         }
@@ -2236,9 +2258,14 @@ public final class NewTownLive {
 
     private static void tickReturningDelivery(ServerLevel level, Town town, MarketOrder order,
                                               LiveBody courier, long now) {
+        if (TownStorage.marketContainers(level, town).isEmpty()) {
+            MarketDelivery.noteWait(level, town, order, "市场区块未加载，等待退回");
+            courier.activity("等待市场容器加载");
+            return;
+        }
         BlockPos target = MarketDelivery.returnDepositPos(level, town, order);
         if (target == null) {
-            order.reason = "市场满箱，等待退回空位";
+            MarketDelivery.noteWait(level, town, order, "市场没有空位接受退回商品");
             courier.activity("等待市场空位");
             return;
         }

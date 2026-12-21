@@ -3,6 +3,7 @@ package com.civitas.town;
 import com.civitas.Civitas;
 import com.civitas.data.CivitasData;
 import com.civitas.entity.CitizenEntity;
+import com.civitas.network.CivitasNetwork;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -357,8 +358,7 @@ public final class MarketDelivery {
         List<Container> market = TownStorage.marketContainers(level, town);
         if (market.isEmpty()) return false;
         if (!hasReservedGoods(market, order) || reservedPaymentValue(market, order) != order.total) {
-            order.reason = "托管记录不完整，等待核对";
-            TownManager.markDirty(level);
+            noteWait(level, town, order, "托管记录不完整，等待核对");
             return false;
         }
         List<Container> live = DeliveryTransaction.live(market, null, courier);
@@ -368,14 +368,12 @@ public final class MarketDelivery {
         Container courierAfter = afterContainers.getLast();
         ItemStack goods = removeOneMarkedGoods(marketAfter, order);
         if (goods.isEmpty()) {
-            order.reason = "订单货物等待核对";
-            TownManager.markDirty(level);
+            noteWait(level, town, order, "订单货物等待核对");
             return false;
         }
         ItemStack carried = unmarked(goods);
         if (TownStorage.insert(List.of(courierAfter), carried) > 0) {
-            order.reason = "搬运工背包已满，等待取货";
-            TownManager.markDirty(level);
+            noteWait(level, town, order, "搬运工背包已满，等待取货");
             return false;
         }
         MarketOrder after = copyOrder(order);
@@ -385,8 +383,7 @@ public final class MarketDelivery {
         if (!DeliveryTransaction.execute(level, town, "pickup", order, after,
                 market, null, courier, before, MarketImages.images(level, afterContainers),
                 town.treasuryYuan, null)) {
-            order.reason = "取货交易等待恢复";
-            TownManager.markDirty(level);
+            noteWait(level, town, order, "取货交易等待恢复");
             return false;
         }
         Civitas.LOGGER.info("R73 delivery pickup id={} courier={} pos={}",
@@ -398,26 +395,28 @@ public final class MarketDelivery {
                                   ServerPlayer buyer, CitizenEntity courier) {
         if (level == null || town == null || order == null || buyer == null || courier == null
                 || order.status != MarketOrder.Status.CARRYING || town.marketPending != null) {
+            if (order != null && order.status == MarketOrder.Status.CARRYING
+                    && town != null && town.marketPending != null) {
+                noteWait(level, town, order, "等待市场交易核对");
+            }
             return false;
         }
         if (!order.buyer.equals(buyer.getUUID()) || buyer.serverLevel() != level) {
-            order.reason = "等待收货人在收货点";
+            noteWait(level, town, order, "等待收货人进入本维度");
             return false;
         }
         List<Container> market = TownStorage.marketContainers(level, town);
         if (market.isEmpty()) {
-            order.reason = "市场容器不可用，等待核对";
+            noteWait(level, town, order, "市场区块未加载，等待读取托管货款");
             return false;
         }
         List<Container> courierBag = List.of(courier.inventory());
         if (TownStorage.count(courierBag, order.itemId) < order.count) {
-            order.reason = "携货证据缺失，等待核对";
-            TownManager.markDirty(level);
+            noteWait(level, town, order, "搬运工携货证据缺失，等待核对");
             return false;
         }
         if (reservedPaymentValue(market, order) != order.total) {
-            order.reason = "托管货款证据不完整，等待核对";
-            TownManager.markDirty(level);
+            noteWait(level, town, order, "托管货款证据不完整，等待核对");
             return false;
         }
         List<Container> live = DeliveryTransaction.live(market, buyer, courier);
@@ -441,14 +440,15 @@ public final class MarketDelivery {
             moneyOk = false;
         }
         if (!accepted || !moneyOk) {
-            order.reason = !accepted ? "收货人背包已满，等待空间" : "市场无法结清货款，等待空间";
+            noteWait(level, town, order,
+                    !accepted ? "收货人背包已满，等待空间" : "市场无法结清货款，等待空间");
             return false;
         }
         int treasuryAfter;
         try {
             treasuryAfter = Math.addExact(town.treasuryYuan, order.deliveryFee());
         } catch (ArithmeticException overflow) {
-            order.reason = "财政余额无法结算配送费";
+            noteWait(level, town, order, "财政余额无法结算配送费");
             return false;
         }
         MarketOrder after = copyOrder(order);
@@ -458,8 +458,7 @@ public final class MarketDelivery {
         if (!DeliveryTransaction.execute(level, town, "deliver", order, after,
                 market, buyer, courier, before, MarketImages.images(level, afterContainers),
                 treasuryAfter, null)) {
-            order.reason = "送达结算等待恢复";
-            TownManager.markDirty(level);
+            noteWait(level, town, order, "送达结算等待恢复");
             return false;
         }
         TownManager.msg(buyer, "§a市场配送送达：1 × " + itemName(order.itemId)
@@ -488,7 +487,7 @@ public final class MarketDelivery {
         Container courierAfter = afterContainers.getLast();
         ItemStack goods = TownStorage.extract(List.of(courierAfter), order.itemId, order.count);
         if (goods.getCount() != order.count || TownStorage.insertUnreserved(marketAfter, goods) > 0) {
-            order.reason = "市场没有空位接受退回商品";
+            noteWait(level, town, order, "市场没有空位接受退回商品");
             return false;
         }
         MarketOrder after = copyOrder(order);
@@ -497,8 +496,7 @@ public final class MarketDelivery {
         if (!DeliveryTransaction.execute(level, town, "return", order, after,
                 market, null, courier, before, MarketImages.images(level, afterContainers),
                 town.treasuryYuan, null)) {
-            order.reason = "退回商品等待恢复";
-            TownManager.markDirty(level);
+            noteWait(level, town, order, "退回商品等待恢复");
             return false;
         }
         Civitas.LOGGER.info("R73 delivery returned id={} courier={} marketStock={}",
@@ -514,7 +512,7 @@ public final class MarketDelivery {
         ServerLevel level = player.serverLevel();
         List<Container> market = TownStorage.marketContainers(level, town);
         if (market.isEmpty() || reservedPaymentValue(market, order) != order.total) {
-            TownManager.msg(player, "§c托管退款证据不完整，暂不退款；请保留现场等待核对。");
+            noteWait(level, town, order, "市场区块未加载或退款证据不完整，等待核对");
             return false;
         }
         List<Container> live = DeliveryTransaction.live(market, player, null);
@@ -525,7 +523,7 @@ public final class MarketDelivery {
         List<ItemStack> refund = removeMarkedPayments(marketAfter, order);
         if (Banknotes.valueOf(refund) != order.total
                 || !Banknotes.put(List.of(playerAfter), refund).isEmpty()) {
-            TownManager.msg(player, "§c背包空间不足，退回商品已入库；请腾出空间后再取消取回退款。");
+            noteWait(level, town, order, "退款等待背包空间（商品已退回市场）");
             return false;
         }
         MarketOrder after = copyOrder(order);
@@ -535,12 +533,40 @@ public final class MarketDelivery {
         if (!DeliveryTransaction.execute(level, town, "refund", order, after,
                 market, player, null, before, MarketImages.images(level, afterContainers),
                 town.treasuryYuan, null)) {
-            TownManager.msg(player, "§c退款交易等待恢复，请稍后再试。");
+            noteWait(level, town, order, "退款交易等待恢复");
             return false;
         }
         TownManager.msg(player, "§a退款完成：" + order.total + " 元已退回。");
         Civitas.LOGGER.info("R73 delivery refunded after return id={} refunded={}",
                 order.id, order.total);
+        return true;
+    }
+
+    /**
+     * Persist and surface one stable waiting reason. Repeated ticks with the
+     * same reason do not chat-spam the buyer. A changed reason is pushed to an
+     * online buyer's existing TownScreen in-place so an open Orders tab stays
+     * accurate while a delivery waits for the player, the market chunk or bag
+     * space to become available.
+     */
+    public static boolean noteWait(ServerLevel level, Town town, MarketOrder order, String reason) {
+        if (order == null || reason == null || reason.isBlank()
+                || reason.equals(order.reason)) {
+            return false;
+        }
+        order.reason = reason;
+        if (level == null || town == null) {
+            return true;
+        }
+        TownManager.markDirty(level);
+        ServerPlayer buyer = order.buyer == null ? null
+                : level.getServer().getPlayerList().getPlayer(order.buyer);
+        if (buyer != null && buyer.serverLevel() == level) {
+            TownManager.msg(buyer, "§e市场配送等待：" + reason);
+            CompoundTag snapshot = TownManager.createSnapshot(buyer, town);
+            snapshot.putBoolean("passiveUpdate", true);
+            CivitasNetwork.sendSnapshot(buyer, snapshot);
+        }
         return true;
     }
 
