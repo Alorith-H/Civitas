@@ -306,72 +306,9 @@ public final class TownEconomy {
         }
     }
 
-    /**
-     * Owner with spare cash and aspiration funds a housing upgrade from personal savings,
-     * buying materials into the town warehouse for the builder to place.
-     */
+    /** Automatic owner-funded stocking is disabled; upgrades use real warehouse stock. */
     public static boolean tryOwnerFundedUpgrade(ServerLevel level, Town town, BuildingInstance building) {
-        BuildingType type = building.type();
-        if (type == null || !building.canUpgrade() || type.lodging()) {
-            return false;
-        }
-        if (!"housing".equals(type.category())) {
-            return false;
-        }
-        CitizenRecord owner = null;
-        if (building.ownerId != null) {
-            owner = town.citizens.get(building.ownerId);
-        }
-        if (owner == null || !owner.alive) {
-            // Fallback: richest occupant.
-            for (CitizenRecord record : town.aliveCitizens()) {
-                if (building.id.equals(record.homeId) && record.owns()) {
-                    if (owner == null || record.savings > owner.savings) {
-                        owner = record;
-                    }
-                }
-            }
-        }
-        if (owner == null || owner.aspiration < 40) {
-            return false;
-        }
-        int target = building.level + 1;
-        var materials = TownStructures.upgradeMaterials(building, target);
-        int materialCost = estimateMaterialCost(level, town, materials);
-        int spare = spareFunds(owner);
-        if (spare < materialCost || materialCost <= 0) {
-            return false;
-        }
-        // Pay into treasury conceptually, then stock materials in warehouse.
-        owner.savings -= materialCost;
-        CitizenEntity entity = TownManager.getCitizenPublic(level, owner.entityId);
-        if (entity != null) {
-            entity.setSavings(owner.savings);
-            entity.setActivity("出资升级住宅至 " + target + " 级");
-        }
-        owner.activity = "出资升级住宅至 " + target + " 级";
-        owner.aspiration = Math.max(0, owner.aspiration - 25);
-        town.creditTreasury(materialCost);
-        stockUpgradeMaterials(level, town, materials);
-        TownStructures.startUpgrade(level, building, target);
-        return true;
-    }
-
-    private static int estimateMaterialCost(ServerLevel level, Town town,
-                                            java.util.Map<String, Integer> materials) {
-        int total = 0;
-        for (var entry : materials.entrySet()) {
-            int unit = CivitasData.rules().marketGoods().getOrDefault(entry.getKey(), 12);
-            total += unit * entry.getValue();
-        }
-        return Math.max(50, total);
-    }
-
-    private static void stockUpgradeMaterials(ServerLevel level, Town town,
-                                              java.util.Map<String, Integer> materials) {
-        for (var entry : materials.entrySet()) {
-            TownManager.addStockToTown(level, town, entry.getKey(), entry.getValue());
-        }
+        return false;
     }
 
     public static void linkStarterRelations(Town town) {

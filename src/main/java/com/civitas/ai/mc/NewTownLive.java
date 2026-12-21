@@ -45,6 +45,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
@@ -317,9 +318,13 @@ public final class NewTownLive {
             BlockPos origin = town.center != null ? town.center
                     : people.isEmpty() ? BlockPos.ZERO : ((LiveBody) people.get(0)).feet();
             NewTownBrain.Depot depot = null;
-            if (!sites.isEmpty() && sites.getFirst() instanceof LiveSite liveSite && liveSite.building.hasSiteChest
-                    && TownStorage.siteContainer(level, liveSite.building) != null) {
-                depot = new LiveDepot(level, liveSite.building);
+            if (!sites.isEmpty() && sites.getFirst() instanceof LiveSite liveSite) {
+                if (liveSite.building.status == BuildingStatus.UPGRADING) {
+                    depot = new WarehouseDepot(level, town);
+                } else if (liveSite.building.hasSiteChest
+                        && TownStorage.siteContainer(level, liveSite.building) != null) {
+                    depot = new LiveDepot(level, liveSite.building);
+                }
             }
             boolean lumberProduction = hasDedicatedLumberWorkplace(level, town);
             boolean mineProduction = hasDedicatedMineWorkplace(level, town);
@@ -3616,13 +3621,18 @@ public final class NewTownLive {
         @Override
         public boolean complete() {
             boolean wasComplete = building.status == BuildingStatus.COMPLETE;
+            boolean upgrading = building.status == BuildingStatus.UPGRADING;
             TownStructures.Placement placement = TownStructures.placeTargetAt(level, building, stepIndex, target);
             boolean ok = placement != TownStructures.Placement.BLOCKED;
             if (ok && TownStructures.equivalent(level.getBlockState(target.pos()), target.state())) {
                 board.completeStep(stepIndex, placement.name().toLowerCase(java.util.Locale.ROOT),
                         level.getGameTime());
                 if (!wasComplete && placement.finished()) {
-                    TownManager.onBuildingCompleted(level, town, building, null);
+                    if (upgrading) {
+                        TownManager.onBuildingUpgraded(level, town, building);
+                    } else {
+                        TownManager.onBuildingCompleted(level, town, building, null);
+                    }
                 }
             }
             return ok;
@@ -3630,7 +3640,14 @@ public final class NewTownLive {
 
         @Override
         public boolean inReach(NewTownBrain.Body body) {
-            return body instanceof LiveBody live && CitizenBlocks.inReach(live.citizen, target.pos());
+            if (!(body instanceof LiveBody live)) return false;
+            if (TownStructures.isUpgradeReplaceable(building, target.pos(),
+                    level.getBlockState(target.pos()), target.state())) {
+                BlockPos feet = live.feet();
+                return CitizenBlocks.inReach(live.citizen, target.pos())
+                        || CitizenBlocks.couldReach(feet, target.pos(), 0.6D);
+            }
+            return CitizenBlocks.inReach(live.citizen, target.pos());
         }
 
         @Override
@@ -3772,9 +3789,61 @@ public final class NewTownLive {
                 return;
             }
             BlockPos approach = approachStand(work);
+            if (approach == null && !level.getBlockState(work).isAir()) {
+                // An in-place upgrade replaces an existing solid block. The
+                // worker must approach the cell above or beside it instead of
+                // asking navigation to stand inside the old block.
+                approach = approachStand(work.above());
+            }
+            if (approach == null) {
+                // Upper-storey targets have no floor yet. Reach them from a
+                // standable neighbour two blocks away (for example the wall
+                // top), the same true-reach allowance used by Site.inReach.
+                approach = upgradeUpperStand(work);
+            }
             if (approach != null) {
                 moveToStand(approach);
             }
+        }
+
+        /**
+         * Upgrade-only upper-storey reach. Unlike approachStand, the chosen
+         * stand is not required to have line of sight to the target; the real
+         * placement still verifies the world block and charge happens only
+         * after it succeeds.
+         */
+        private BlockPos upgradeUpperStand(BlockPos work) {
+            BlockPos feet = citizen.blockPosition();
+            if (CitizenBlocks.inReach(citizen, work)) {
+                return feet;
+            }
+            List<BlockPos> candidates = new ArrayList<>();
+            for (int dy = -2; dy <= 2; dy++) {
+                for (int dx = -2; dx <= 2; dx++) {
+                    for (int dz = -2; dz <= 2; dz++) {
+                        BlockPos candidate = work.offset(dx, dy, dz);
+                        if (candidate.equals(feet) || candidate.equals(work)
+                                || !McNavPassage.canStand(level, candidate)) {
+                            continue;
+                        }
+                        candidates.add(candidate);
+                    }
+                }
+            }
+            candidates.sort(java.util.Comparator.comparingDouble(candidate -> {
+                double dx = candidate.getX() - feet.getX();
+                double dy = candidate.getY() - feet.getY();
+                double dz = candidate.getZ() - feet.getZ();
+                return dx * dx + dz * dz + 4.0D * dy * dy;
+            }));
+            if (citizen.onGround() || citizen.isInWater() || citizen.isInLava()) {
+                for (BlockPos candidate : candidates) {
+                    if (pathEndsAt(candidate)) {
+                        return candidate;
+                    }
+                }
+            }
+            return candidates.isEmpty() ? null : candidates.getFirst();
         }
 
         // From a raised torch base the fence top is only half a step up.
@@ -4141,6 +4210,89 @@ public final class NewTownLive {
         }
     }
 
+    /** Shared real warehouse supply for an in-place upgrade. */
+    private static final class WarehouseDepot implements NewTownBrain.Depot {
+        private final ServerLevel level;
+        private final Town town;
+        private String activeItem;
+
+        private WarehouseDepot(ServerLevel level, Town town) {
+            this.level = level;
+            this.town = town;
+        }
+
+        private List<Container> containers() {
+            return TownStorage.warehouseContainers(level, town);
+        }
+
+        private Container source(String itemId) {
+            for (Container container : containers()) {
+                if (TownStorage.count(List.of(container), itemId) > 0) return container;
+            }
+            return null;
+        }
+
+        private BlockPos position(Container container) {
+            return container instanceof BlockEntity block ? block.getBlockPos()
+                    : town.center == null ? BlockPos.ZERO : town.center;
+        }
+
+        @Override
+        public int x() { return activePosition().getX(); }
+        @Override
+        public int y() { return activePosition().getY(); }
+        @Override
+        public int z() { return activePosition().getZ(); }
+
+        private BlockPos activePosition() {
+            Container container = activeItem == null ? null : source(activeItem);
+            if (container == null) {
+                List<Container> all = containers();
+                container = all.isEmpty() ? null : all.getFirst();
+            }
+            return position(container);
+        }
+
+        @Override
+        public int count(String itemId) {
+            activeItem = itemId;
+            return TownStorage.count(containers(), itemId);
+        }
+
+        @Override
+        public int deposit(NewTownBrain.Body body, String itemId, int requested) {
+            if (!(body instanceof LiveBody live) || requested <= 0) return 0;
+            ResourceLocation id = ResourceLocation.tryParse(itemId);
+            Item item = id == null ? null : BuiltInRegistries.ITEM.get(id);
+            if (item == null || item == Items.AIR) return 0;
+            int want = Math.min(requested, live.citizen.countItem(itemId));
+            if (want <= 0) return 0;
+            ItemStack removed = live.citizen.removeItem(itemId, want);
+            int taken = removed.getCount();
+            int leftover = TownStorage.insert(containers(), removed);
+            if (leftover > 0) live.give(itemId, leftover);
+            return taken - leftover;
+        }
+
+        @Override
+        public int withdraw(NewTownBrain.Body body, String itemId, int requested) {
+            if (!(body instanceof LiveBody live) || requested <= 0) return 0;
+            Container source = source(itemId);
+            if (source == null || live.roomFor(itemId) <= 0) return 0;
+            int amount = Math.min(requested,
+                    Math.min(TownStorage.count(List.of(source), itemId), live.roomFor(itemId)));
+            ItemStack pulled = TownStorage.extract(List.of(source), itemId, amount);
+            if (pulled.isEmpty()) return 0;
+            int taken = pulled.getCount();
+            int leftover = TownStorage.insertIntoInventory(live.citizen.inventory(), pulled);
+            if (leftover > 0) {
+                int back = TownStorage.insert(List.of(source), pulled.copyWithCount(leftover));
+                if (back > 0) Block.popResource(level, live.feet(), pulled.copyWithCount(back));
+            }
+            return taken - leftover;
+        }
+    }
+
     static final class ScaffoldAccess {
         private static final String SCAFFOLD = "minecraft:scaffolding";
         private enum Phase { FETCH, BUILD, CLIMB, WORKING, RETURN_TO_TOP, DESCEND, GROUND_FETCH, FAILED }
@@ -4200,7 +4352,9 @@ public final class NewTownLive {
             boolean persistentCandidate = target.getY() >= building.originY + 7;
             Set<BlockPos> pending = new HashSet<>();
             if (persistentCandidate && building.type() != null) {
-                for (BuildingType.BuildStep step : building.type().buildSteps(building.level)) {
+                int view = building.status == BuildingStatus.UPGRADING && building.upgradeTarget > 0
+                        ? building.upgradeTarget : building.level;
+                for (BuildingType.BuildStep step : building.type().buildSteps(view)) {
                     TownStructures.BuildTarget planned = TownStructures.targetFor(building, step);
                     if (planned != null && !TownStructures.equivalent(
                             level.getBlockState(planned.pos()), planned.state())) {
@@ -4279,7 +4433,7 @@ public final class NewTownLive {
                             pending, cx, cz, baseY, topY, base, topStand)) {
                         continue;
                     }
-                    return new ScaffoldAccess(target, column, base, baseY, topY, building.placedSteps,
+                    return new ScaffoldAccess(target, column, base, baseY, topY, TownStructures.placedSteps(building),
                             building, live.citizen.getUUID(), level);
                 }
             }
@@ -4305,25 +4459,43 @@ public final class NewTownLive {
                     return true;
                 }
                 case WORKING -> {
-                    if (building.placedSteps > lastPlaced) {
-                        lastPlaced = building.placedSteps;
-                        if (!persistent || building.placedSteps >= building.totalSteps) {
+                    if (TownStructures.placedSteps(building) > lastPlaced) {
+                        lastPlaced = TownStructures.placedSteps(building);
+                        // An upgrade is not complete after this one cell. The
+                        // previous target is replaced in place and the next
+                        // upgrade target may still need this same valid column;
+                        // the scaffold owner decides when to descend/recycle.
+                        if (building.status != BuildingStatus.UPGRADING
+                                && (!persistent || TownStructures.placedSteps(building) >= TownStructures.totalSteps(building))) {
                             beginDescend(building, false);
                             return true;
                         }
                     }
-                    if (!persistent || currentTarget == null || currentMaterial == null
+                    // An upgrade cell is allowed to be a non-persistent (lower)
+                    // target while a valid scaffold column is still owned. Keep
+                    // using the real column until the material actually runs
+                    // out, then descend the same way as a roof worker would.
+                    if ((building.status != BuildingStatus.UPGRADING && !persistent)
+                            || currentTarget == null || currentMaterial == null
                             || currentMaterial.isBlank()) {
                         return false;
                     }
                     if (live.citizen.countItem(currentMaterial) <= 0) {
                         // Never let the roof worker run the ordinary fetch navigation:
                         // return to the same valid column and descend to the ground
-                        // before the real site chest is used.
+                        // before the real site chest is used. The previous target
+                        // has just been replaced in place, so the worker may already
+                        // be standing on this column's base rather than at the top.
                         if (live.citizen.getY() <= baseY + 1.2D) {
+                            if (!live.citizen.blockPosition().equals(baseStand)) {
+                                live.moveToStand(baseStand);
+                                live.activity("返回脚手架下柱取料");
+                                return true;
+                            }
                             phase = Phase.GROUND_FETCH;
                             phaseTicks = 0;
-                            return false;
+                            live.activity("下柱取料");
+                            return true;
                         }
                         phase = Phase.RETURN_TO_TOP;
                         phaseTicks = 0;
@@ -4337,6 +4509,19 @@ public final class NewTownLive {
                         if (!live.citizen.blockPosition().equals(baseStand)) {
                             live.moveToStand(baseStand);
                             live.activity("返回脚手架登顶");
+                            return true;
+                        }
+                        if (building.status == BuildingStatus.UPGRADING && !persistent) {
+                            // The current upgrade cell was deliberately left to
+                            // ordinary ground navigation. Do not keep climbing
+                            // the owned column for a target that never required
+                            // it; descend and recycle this column first.
+                            if (ownedPlaced.isEmpty()) {
+                                finished = true;
+                                return true;
+                            }
+                            live.moveToStand(baseStand);
+                            beginDescend(building, false);
                             return true;
                         }
                         phase = Phase.CLIMB;
@@ -4373,6 +4558,20 @@ public final class NewTownLive {
                     return false;
                 }
                 return citizen.onGround();
+            }
+            // A fallback cleanup can begin while the worker is already back on
+            // the ground, or while it is descending between tower cells. Plain
+            // MoveControl cannot climb a scaffolding column; use the same real
+            // climb input as climb() so it can reach the required stand.
+            if (stand.getY() > citizen.getY() + 0.25D && columnIntact()) {
+                citizen.getNavigation().stop();
+                citizen.setShiftKeyDown(false);
+                citizen.setJumping(true);
+                citizen.getMoveControl().setWantedPosition(centerX,
+                        stand.getY() + 0.45D, centerZ, 0.65D);
+                if (citizen.onClimbable()) citizen.getJumpControl().jump();
+                live.activity("返回原脚手架");
+                return false;
             }
             double hdx = citizen.getX() - centerX;
             double hdz = citizen.getZ() - centerZ;
@@ -4488,7 +4687,7 @@ public final class NewTownLive {
         private void beginDescend(BuildingInstance owner, boolean forFetch) {
             this.descendForFetch = forFetch;
             com.civitas.Civitas.LOGGER.info("SCAFFOLD descend target={} placed={} persistent={} reason={}",
-                    target, owner.placedSteps, persistent, forFetch ? "fetch" : "cleanup");
+                    target, TownStructures.placedSteps(owner), persistent, forFetch ? "fetch" : "cleanup");
             phase = Phase.DESCEND;
             pendingRemoveY = topY;
             phaseTicks = 0;
@@ -4615,22 +4814,18 @@ public final class NewTownLive {
         }
 
         private void descend(LiveBody live) {
-            // Do not pull the first (and highest) cell out from under an
-            // off-centre worker: an adjacent newly placed block can still
-            // support the hitbox, leaving the worker standing at topY+1 while
-            // the next cell waits for feet on topY.
-            if (pendingRemoveY == topY && !settleAt(live, topStand)) {
-                if (phaseTicks > 600) phase = Phase.FAILED;
-                return;
-            }
+            // The worker stands on the column cell above (or reaches the top
+            // from that stand) and breaks it in the same order a player does:
+            // top first, then each cell below from the cell it was supporting.
             if (pendingRemoveY >= baseY) {
                 BlockPos cell = new BlockPos(column.getX(), pendingRemoveY, column.getZ());
                 if (ownedPlaced.contains(cell)) {
                     if (live.level.getBlockState(cell).is(Blocks.SCAFFOLDING)) {
-                        if (!live.citizen.blockPosition().equals(cell.above())
+                        BlockPos expected = pendingRemoveY == topY ? topStand : cell.above();
+                        if (!live.citizen.blockPosition().equals(expected)
                                 || !CitizenBlocks.inReach(live.citizen, cell)) {
-                            settleAt(live, cell.above());
-                            if (phaseTicks > 600) phase = Phase.FAILED;
+                            settleAt(live, expected);
+                            if (phaseTicks > 800) phase = Phase.FAILED;
                             return;
                         }
                         if (cellOccupiedByOther(cell)) {
@@ -4646,9 +4841,13 @@ public final class NewTownLive {
                         ownedPlaced.remove(cell);
                         live.give(SCAFFOLD, 1);
                         live.activity("回收脚手架");
+                        pendingRemoveY--;
+                        return;
                     } else {
                         // Player replaced/removed it: never delete or refund a foreign block.
                         ownedPlaced.remove(cell);
+                        pendingRemoveY--;
+                        return;
                     }
                 }
                 pendingRemoveY--;
@@ -4778,9 +4977,17 @@ public final class NewTownLive {
         }
 
         @Override
+        public boolean allowsPlankCrafting() {
+            return building.status != BuildingStatus.UPGRADING;
+        }
+
+        @Override
         public boolean manageAccess(NewTownBrain.Body body, NewTownBrain.Depot depot) {
             if (!(body instanceof LiveBody live) || target == null) return false;
-            if (TownStructures.equivalent(level.getBlockState(target.pos()), target.state())) return false;
+            // An active access column owns the worker's navigation until it has
+            // been safely descended and dismantled. In particular a high step can
+            // finish and be followed by a low step; returning early for the low
+            // step used to strand the worker on/next to the old column forever.
             Map<String, ScaffoldAccess> towers = ACCESS.computeIfAbsent(level, ignored -> new HashMap<>());
             String key = building.id.toString();
             ScaffoldAccess tower = towers.get(key);
@@ -4792,10 +4999,19 @@ public final class NewTownLive {
                 }
                 return handled;
             }
+            if (TownStructures.equivalent(level.getBlockState(target.pos()), target.state())) return false;
+            // A low upgrade cell can be handled from ordinary ground navigation.
+            // Do not let the high-work scaffold planner starve this path when the
+            // target is below or level with the worker's normal standing course.
+            if (building.status == BuildingStatus.UPGRADING
+                    && target.pos().getY() <= building.originY + 2) {
+                return false;
+            }
             Map<String, ApproachWait> waits = APPROACH_WAIT.computeIfAbsent(level, ignored -> new HashMap<>());
             ApproachWait wait = waits.get(key);
-            if (wait == null || !wait.target.equals(target.pos()) || wait.placed != building.placedSteps) {
-                wait = new ApproachWait(target.pos().immutable(), building.placedSteps);
+            int placed = TownStructures.placedSteps(building);
+            if (wait == null || !wait.target.equals(target.pos()) || wait.placed != placed) {
+                wait = new ApproachWait(target.pos().immutable(), placed);
                 waits.put(key, wait);
             }
             if (CitizenBlocks.inReach(live.citizen, target.pos())) {
@@ -4812,7 +5028,9 @@ public final class NewTownLive {
                 wait.nearTicks = 0;
             }
             boolean approach = live.hasReachableApproach(target.pos());
-            if (approach && wait.nearTicks < 120) return false;
+            if (approach && wait.nearTicks < 120) {
+                return false;
+            }
             String needed = target.itemId();
             if (needed == null || needed.isBlank() || live.citizen.countItem(needed) <= 0) {
                 return false;
@@ -4822,7 +5040,9 @@ public final class NewTownLive {
                 return false;
             }
             ScaffoldAccess planned = ScaffoldAccess.plan(level, live, building, target.pos());
-            if (planned == null) return false;
+            if (planned == null) {
+                return false;
+            }
             com.civitas.Civitas.LOGGER.info("SCAFFOLD start target={} column={} base={} top={} cells={}",
                     target.pos(), planned.column, planned.baseStand, planned.topY, planned.cells.size());
             towers.put(key, planned);
@@ -4831,7 +5051,14 @@ public final class NewTownLive {
 
         @Override
         public boolean inReach(NewTownBrain.Body body) {
-            return body instanceof LiveBody live && CitizenBlocks.inReach(live.citizen, target.pos());
+            if (!(body instanceof LiveBody live)) return false;
+            if (TownStructures.isUpgradeReplaceable(building, target.pos(),
+                    level.getBlockState(target.pos()), target.state())) {
+                BlockPos feet = live.feet();
+                return CitizenBlocks.inReach(live.citizen, target.pos())
+                        || CitizenBlocks.couldReach(feet, target.pos(), 0.6D);
+            }
+            return CitizenBlocks.inReach(live.citizen, target.pos());
         }
 
         @Override
@@ -4839,15 +5066,23 @@ public final class NewTownLive {
             if (!level.hasChunkAt(target.pos())) {
                 return false;
             }
+            boolean upgrading = building.status == BuildingStatus.UPGRADING;
             TownStructures.Placement placement = TownStructures.placeTarget(level, building, target);
             if (placement.finished()) {
-                TownManager.onBuildingCompleted(level, town, building, null);
+                if (upgrading) {
+                    TownManager.onBuildingUpgraded(level, town, building);
+                } else {
+                    TownManager.onBuildingCompleted(level, town, building, null);
+                }
             }
             return placement != TownStructures.Placement.BLOCKED;
         }
 
         @Override
         public boolean needsLeveling() {
+            if (building.status == BuildingStatus.UPGRADING || building.status == BuildingStatus.UNDER_RENOVATION) {
+                return false;
+            }
             String key = building.id.toString();
             if (LEVELLED.contains(key)) {
                 return false;
@@ -4917,7 +5152,8 @@ public final class NewTownLive {
                 return false;
             }
             BlockState state = level.getBlockState(target.pos());
-            return !state.isAir() && !protectedBlock(building, target.pos(), state);
+            return !state.isAir() && !protectedBlock(building, target.pos(), state)
+                    && !TownStructures.isUpgradeReplaceable(building, target.pos(), state, target.state());
         }
 
         @Override
@@ -4940,6 +5176,9 @@ public final class NewTownLive {
                 return false;
             }
             BlockState state = level.getBlockState(target.pos());
+            if (TownStructures.isUpgradeReplaceable(building, target.pos(), state, target.state())) {
+                return false;
+            }
             if (unbreakable(level, target.pos(), state)) {
                 return false;
             }

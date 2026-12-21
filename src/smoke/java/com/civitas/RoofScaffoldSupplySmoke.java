@@ -172,7 +172,7 @@ public final class RoofScaffoldSupplySmoke {
                 .findFirst().orElse(null);
         check(site != null && site.type() != null, "hall site missing");
         List<BuildingType.BuildStep> steps = site.type().buildSteps(site.level);
-        check(steps.size() == 1115, "town hall blueprint denominator changed: " + steps.size());
+        check(steps.size() == 1116, "town hall blueprint denominator changed: " + steps.size());
         for (int i = 0; i < steps.size(); i++) {
             BuildingType.BuildStep step = steps.get(i);
             if (step.x() == 14 && step.y() == 7 && step.z() == 2) firstIndex = i;
@@ -396,7 +396,7 @@ public final class RoofScaffoldSupplySmoke {
 
     private void verifyCompletion(ServerLevel level, String point) {
         check(site.status == BuildingStatus.COMPLETE, "building is not complete at " + point);
-        check(site.placedSteps == site.totalSteps && site.totalSteps == 1115, "completion numerator mismatch");
+        check(site.placedSteps == site.totalSteps && site.totalSteps == 1116, "completion numerator mismatch");
         check(completions() == 1, "completion settlement count is " + completions());
         check(TownStructures.equivalent(level.getBlockState(firstPos), firstState), "first roof target missing");
         check(TownStructures.equivalent(level.getBlockState(secondPos), secondState), "second roof target missing");
@@ -534,7 +534,7 @@ public final class RoofScaffoldSupplySmoke {
         BuildingType type = site.type();
         check(type != null, "building type missing");
         List<BuildingType.BuildStep> steps = type.buildSteps(site.level);
-        check(steps.size() == site.totalSteps && steps.size() == 1115, "blueprint denominator changed");
+        check(steps.size() == site.totalSteps && steps.size() == 1116, "blueprint denominator changed");
         for (BuildingType.BuildStep step : steps) {
             TownStructures.BuildTarget target = TownStructures.targetFor(site, step);
             check(target != null, "missing blueprint target " + step);

@@ -32,7 +32,9 @@ public final class ConstructionManager {
     }
 
     public static void startUpgrade(ServerLevel level, Town town, BuildingInstance building, int targetLevel) {
-        if (level == null || building == null || targetLevel <= building.level) {
+        if (level == null || building == null || building.type() == null || targetLevel <= building.level
+                || !building.canUpgrade() || building.status == BuildingStatus.UPGRADING
+                || TownStructures.upgradePlan(building, targetLevel).isEmpty()) {
             return;
         }
         BuildingLifecycleManager.recordHistory(building, "upgrade_start", "level " + targetLevel);
@@ -51,7 +53,10 @@ public final class ConstructionManager {
         if (type == null) {
             return shortfall;
         }
-        Map<String, Integer> required = new LinkedHashMap<>(type.buildMaterials());
+        Map<String, Integer> required = new LinkedHashMap<>(
+                building.status == BuildingStatus.UPGRADING && building.upgradeTarget > 0
+                        ? TownStructures.upgradeMaterials(building, building.upgradeTarget)
+                        : type.buildMaterials());
         for (Map.Entry<String, Integer> entry : required.entrySet()) {
             String item = entry.getKey();
             int need = entry.getValue();

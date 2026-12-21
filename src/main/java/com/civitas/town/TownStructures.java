@@ -606,7 +606,9 @@ public final class TownStructures {
         BlockState existing = level.getBlockState(pos);
         boolean same = equivalent(existing, target.state());
         if (!same) {
-            if (target.obstructedBy(existing)) return Placement.BLOCKED;
+            if (target.obstructedBy(existing) && !isUpgradeReplaceable(building, pos, existing, target.state())) {
+                return Placement.BLOCKED;
+            }
             if (target.state().is(Blocks.POTTED_POPPY)) {
                 // A second worker or player may have changed the pot during transport.
                 if (!target.forExisting(existing).itemId().equals(target.itemId())) return Placement.BLOCKED;
@@ -671,7 +673,7 @@ public final class TownStructures {
         boolean same = equivalent(existing, target.state());
         boolean placed = false;
         if (!same) {
-            if (target.obstructedBy(existing)) {
+            if (target.obstructedBy(existing) && !isUpgradeReplaceable(building, pos, existing, target.state())) {
                 return Placement.BLOCKED;
             }
             if (target.state().is(Blocks.POTTED_POPPY)) {
@@ -2070,11 +2072,10 @@ public final class TownStructures {
         building.upgradePlaced = 0;
         building.upgradeTotal = upgradePlan(building, targetLevel).size();
         building.status = BuildingStatus.UPGRADING;
-        BlockPos marker = coreMarkerPos(building).above(2);
+        BlockPos marker = coreMarkerPos(building);
         if (level.isLoaded(marker) && level.getBlockState(marker).isAir()) {
             level.setBlockAndUpdate(marker, CivitasRegistry.BLUEPRINT_MARKER.get().defaultBlockState());
         }
-        SitePlots.placeSiteFence(level, building);
     }
 
     public static BlockPos coreMarkerPos(BuildingInstance building) {
@@ -2088,17 +2089,21 @@ public final class TownStructures {
     public static void finish(ServerLevel level, BuildingInstance building) {
         if (building.status == BuildingStatus.UPGRADING && building.upgradeTarget > 0) {
             BuildingType type = building.type();
+            int from = Math.max(1, building.level);
             int cap = type == null ? building.upgradeTarget : type.maxLevel();
             building.level = Math.max(1, Math.min(building.upgradeTarget, cap));
             building.upgradeTarget = 0;
             building.upgradePlaced = 0;
             building.upgradeTotal = 0;
             building.status = BuildingStatus.COMPLETE;
-            applyAuthoredLevel(level, building, building.level);
-            BlockPos hanging = building.corePos().above(2);
-            if (level.isLoaded(hanging) && level.getBlockState(hanging).is(CivitasRegistry.BLUEPRINT_MARKER.get())) {
-                level.setBlockAndUpdate(hanging, Blocks.AIR.defaultBlockState());
+            if (type != null) {
+                removeUpgradeOnlyBlocks(level, building, type, from, building.level);
             }
+            building.placedSteps = building.totalSteps = type == null ? 0 : type.buildSteps(building.level).size();
+            building.containersReady = false;
+            removeConstructionMarker(level, building);
+            TownStorage.ensureContainers(level, null, building);
+            refreshBuildingConnections(level, building);
             return;
         }
         building.status = BuildingStatus.COMPLETE;
@@ -2168,6 +2173,47 @@ public final class TownStructures {
             }
         }
         return result;
+    }
+
+    /** Old authored blocks may be removed only when they are still the old blueprint block. */
+    private static void removeUpgradeOnlyBlocks(ServerLevel level, BuildingInstance building,
+                                                BuildingType type, int from, int to) {
+        int[] size = building.footprint();
+        for (int x = 0; x < size[0]; x++) {
+            for (int z = 0; z < size[1]; z++) {
+                int[] local = type.unrotate(x, z, building.facing);
+                for (int y = 0; y < type.sizeY(); y++) {
+                    BlockState oldState = type.stateAt(from, local[0], y, local[1]);
+                    BlockState newState = type.stateAt(to, local[0], y, local[1]);
+                    if (oldState.isAir() || !newState.isAir()) continue;
+                    BlockPos pos = new BlockPos(building.originX + x, building.originY + y, building.originZ + z);
+                    if (!level.hasChunkAt(pos) || isPlayerFixture(level.getBlockState(pos))) continue;
+                    if (equivalent(level.getBlockState(pos), oldState)) {
+                        level.setBlock(pos, Blocks.AIR.defaultBlockState(), net.minecraft.world.level.block.Block.UPDATE_ALL);
+                    }
+                }
+            }
+        }
+    }
+
+    /** A target may replace only the old blueprint block during an in-place upgrade. */
+    public static boolean isUpgradeReplaceable(BuildingInstance building, BlockPos pos,
+                                               BlockState existing, BlockState wanted) {
+        if (building == null || building.status != BuildingStatus.UPGRADING || building.type() == null
+                || existing == null || wanted == null || existing.isAir() || isPlayerFixture(existing)
+                || pos.equals(building.anchorPos()) || (building.hasSiteChest
+                    && pos.getX() == building.siteChestX && pos.getY() == building.siteChestY
+                    && pos.getZ() == building.siteChestZ)) {
+            return false;
+        }
+        if (!building.contains(pos)) return false;
+        BuildingType type = building.type();
+        int[] local = type.unrotate(pos.getX() - building.originX, pos.getZ() - building.originZ, building.facing);
+        if (local[0] < 0 || local[0] >= type.sizeX() || local[1] < 0 || local[1] >= type.sizeZ()
+                || pos.getY() < building.originY || pos.getY() >= building.originY + type.sizeY()) return false;
+        BlockState old = type.stateAt(building.level, local[0], pos.getY() - building.originY, local[1]);
+        BlockState target = type.stateAt(building.upgradeTarget, local[0], pos.getY() - building.originY, local[1]);
+        return !target.isAir() && !equivalent(old, target) && equivalent(existing, old);
     }
 
     /** Fence-post planter beside the house porch. */

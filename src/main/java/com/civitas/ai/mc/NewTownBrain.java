@@ -92,6 +92,15 @@ public final class NewTownBrain {
             return false;
         }
 
+        /**
+         * Normal construction may turn spare logs into planks. An in-place
+         * upgrade has an exact bill containing both raw logs and planks; the
+         * builder must not consume logs that are still needed as logs.
+         */
+        default boolean allowsPlankCrafting() {
+            return true;
+        }
+
         default boolean waitingOnPlayer() {
             return false;
         }
@@ -216,8 +225,10 @@ public final class NewTownBrain {
             working(ledger, people);
             return;
         }
-        for (Body body : people) {
-            craftPlanks(session, body, site.itemId());
+        if (site.allowsPlankCrafting()) {
+            for (Body body : people) {
+                craftPlanks(session, body, site.itemId());
+            }
         }
         if (depot != null) {
             haulThroughDepot(session, people, builder, site, grove, depot);

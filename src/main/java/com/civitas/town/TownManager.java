@@ -1106,7 +1106,8 @@ public final class TownManager {
                     if (maintenanceTick % 600 == 0) {
                         SitePlots.gentleBorder(level, building);
                     }
-                } else if (building.type() != null) {
+                } else if (building.type() != null && building.status != BuildingStatus.UPGRADING
+                        && building.status != BuildingStatus.UNDER_RENOVATION) {
                     SitePlots.placeSiteFence(level, building);
                     SitePlots.adoptChest(level, building);
                 }
@@ -1569,6 +1570,34 @@ public final class TownManager {
             TownManager.addContribution(town, builder, 25);
         }
         Civitas.LOGGER.info("Building {} completed in town {}", building.typeName(), town.name);
+    }
+
+    /** Finalize an in-place upgrade without rebuilding the house or re-decorating its yard. */
+    public static void onBuildingUpgraded(ServerLevel level, Town town, BuildingInstance building) {
+        if (level == null || town == null || building == null || building.status != BuildingStatus.COMPLETE) {
+            return;
+        }
+        if (building.history.stream().anyMatch(entry -> "upgraded".equals(entry.event)
+                && entry.detail.startsWith("level " + building.level))) {
+            return;
+        }
+        building.workClaimCitizen = null;
+        building.builtEra = com.civitas.city.EraManager.getEra(town);
+        if (building.type() != null) {
+            building.blueprintVersion = building.type().blueprintVersion();
+        }
+        building.recordHistory(level.getGameTime(), "upgraded", "level " + building.level);
+        com.civitas.city.DistrictManager.assignBuilding(town, building);
+        com.civitas.city.BuildingInspector.validateComplete(level, building);
+        if (building.ramp.active() && !building.ramp.retiring()) {
+            building.ramp.retire();
+        }
+        TownStorage.ensureContainers(level, town, building);
+        markDirty(level);
+        notifyTown(level, town, "§a建筑升级完成：" + building.typeName() + " 已达到 " + building.level + " 级。 ");
+        assignJobs(level, town);
+        assignHomes(level, town);
+        Civitas.LOGGER.info("Building {} upgraded to level {} in town {}", building.typeName(), building.level, town.name);
     }
 
     public static void addStockToTown(ServerLevel level, Town town, String itemId, int count) {
