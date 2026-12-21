@@ -445,11 +445,23 @@ public final class MarketManager {
             TownManager.msg(player, "§c背包已满，无法收下货款，交易取消。");
             return false;
         }
+        int rate = Math.max(0, Math.min(30, town.marketTaxPercent));
+        int tax = rate == 0 ? 0 : Math.max(1, (total * rate + 99) / 100);
+        if (tax > 0) {
+            Banknotes.Cash taxCash = Banknotes.take(List.of(main), tax);
+            if (taxCash == null || !Banknotes.put(List.of(main), taxCash.looseChange()).isEmpty()) {
+                snapshot.restore(marketContainers, main);
+                TownManager.msg(player, "§c无法完成税款结算，交易取消。");
+                return false;
+            }
+            town.creditTreasury(tax);
+        }
         if (request.requestId() != null) {
             town.rememberMarketRequest(request.requestId());
         }
         TownManager.msg(player, "§a卖出 " + amount + " × " + goods.getHoverName().getString()
-                + "，得到 " + total + " 元（单价 " + unit + " 元）。");
+                + "，净得 " + (total - tax) + " 元（税 " + tax + " 元，税率 "
+                + town.marketTaxPercent + "%，财政余额 " + town.treasuryYuan + " 元）。");
         TownManager.markDirty(level);
         return true;
     }

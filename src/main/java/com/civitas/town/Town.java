@@ -62,6 +62,8 @@ public final class Town {
      * Citizen savings and this field are the only money of record for the simulation.
      */
     public int treasuryYuan;
+    /** Seller-side market tax in whole percent. Kept per town for mayor configuration. */
+    public int marketTaxPercent = 5;
     /** Current city era (primitive → modern). Never force-replaces existing buildings. */
     public Era cityEra = Era.PRIMITIVE;
     /**
@@ -663,6 +665,7 @@ public final class Town {
         tag.putBoolean("stockMigrated", stockMigrated);
         tag.putInt("innNightlyRate", innNightlyRate);
         tag.putInt("treasuryYuan", Math.max(0, treasuryYuan));
+        tag.putInt("marketTaxPercent", Math.max(0, Math.min(30, marketTaxPercent)));
         tag.putString("colonyStyle", colonyStyle == null ? "" : colonyStyle);
         EraManager.saveTown(tag, this);
         DistrictManager.saveTown(tag, this);
@@ -795,6 +798,8 @@ public final class Town {
                 ? tag.getInt("innNightlyRate")
                 : CivitasData.rules().innNightlyRateDefault();
         town.treasuryYuan = Math.max(0, tag.getInt("treasuryYuan"));
+        town.marketTaxPercent = Math.max(0, Math.min(30,
+                tag.contains("marketTaxPercent") ? tag.getInt("marketTaxPercent") : 5));
         town.colonyStyle = tag.contains("colonyStyle") ? tag.getString("colonyStyle") : CivitasData.defaultStyleId();
         if (town.colonyStyle == null || town.colonyStyle.isBlank()) {
             town.colonyStyle = CivitasData.defaultStyleId();

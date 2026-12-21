@@ -749,7 +749,7 @@ public final class MarketSmoke {
             check(Banknotes.valueIn(List.of(player.getInventory())) == 7, "player money after buy");
             check(MarketManager.price(level, town, WHEAT) == 4, "price after buy");
             check(drops(level).isEmpty(), "buy dropped items");
-            check(goodsTotal(level, player) == INITIAL_WHEAT && yuanTotal(level, player) == TOTAL_YUAN,
+            check(goodsTotal(level, player) == INITIAL_WHEAT && yuanTotal(level, player) + town.treasuryYuan == TOTAL_YUAN,
                     "buy conservation");
             check(town.hasMarketRequest(buyRequestId), "successful GUI request not recorded");
             check(chat.stream().anyMatch(line -> line.contains("买入 1 ×") && line.contains("花费 3 元")),
@@ -887,21 +887,22 @@ public final class MarketSmoke {
             check(MarketManager.stock(level, town, WHEAT) == INITIAL_WHEAT, "sold wheat stock");
             check(player.getInventory().countItem(Items.WHEAT) == 0, "sold wheat removed from player");
             check(Banknotes.valueIn(marketContainers) == 19, "market money after sell");
-            check(Banknotes.valueIn(List.of(player.getInventory())) == 11, "player money after sell");
+            check(Banknotes.valueIn(List.of(player.getInventory())) == 10, "player money after sell");
             check(MarketManager.price(level, town, WHEAT) == 3, "price after sell");
             check(drops(level).isEmpty(), "sell dropped items");
-            check(goodsTotal(level, player) == INITIAL_WHEAT && yuanTotal(level, player) == TOTAL_YUAN,
+            check(goodsTotal(level, player) == INITIAL_WHEAT
+                            && yuanTotal(level, player) + town.treasuryYuan == TOTAL_YUAN,
                     "sell conservation");
             check(town.hasMarketRequest(sellRequestId) && !sellRequestId.equals(buyRequestId),
                     "sell request not recorded");
             // The sell button quoted the live post-buy price (4 yuan), so the
             // sale must settle at that price, not the fixture's old 3 yuan.
-            check(chat.stream().anyMatch(line -> line.contains("卖出 1 ×") && line.contains("得到 4 元")),
+            check(chat.stream().anyMatch(line -> line.contains("卖出 1 ×") && line.contains("净得 3 元") && line.contains("税 1 元")),
                     "sell success chat");
             guiSellDone = true;
             sellSettledDigest = slotDigest(marketContainers, player);
             note("SELL PASS via TownScreen button item=wheat qty=1 price=4 total=4"
-                    + " marketWheat=17 playerWheat=0 marketYuan=19 playerYuan=11 newPrice=3 drops=0"
+                    + " marketWheat=17 playerWheat=0 marketYuan=19 playerYuan=10 treasury=1 newPrice=3 drops=0"
                     + " wheatTotal=17 yuanTotal=30 request=" + sellRequestId);
         }
         if (guiSellDone && !replaySellChecked) {
@@ -919,7 +920,7 @@ public final class MarketSmoke {
             note("SELL IDEMPOTENCY PASS replay rejected without inventory change");
             finish("PASS MARKET RESTART tick=" + ticks + " world=" + world + " mode=NEW"
                     + " buy=wheat*1@3 sell=wheat*1@4 marketWheat=17 playerWheat=0"
-                    + " marketYuan=19 playerYuan=11 price=3 drops=0 wheatTotal=17 yuanTotal=30"
+                    + " marketYuan=19 playerYuan=10 treasury=1 price=3 drops=0 wheatTotal=17 yuanTotal=30"
                     + " guiButtons=2 stationEntry=handled buyRequest=" + buyRequestId
                     + " sellRequest=" + sellRequestId);
         }

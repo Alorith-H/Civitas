@@ -27,8 +27,9 @@ public final class WheatTrade {
         checkpoint = hook;
     }
 
-    private record Order(boolean buy, int amount, int stock, int price, String request) {
+    private record Order(boolean buy, int amount, int stock, int price, String request, int tax) {
         int total() { return Math.multiplyExact(amount, price); }
+        int net() { return total() - tax; }
 
         String simulate(List<Container> market, Container player) {
             List<Container> bag = List.of(player);
@@ -46,7 +47,7 @@ public final class WheatTrade {
             }
             if (goods.getCount() != amount) return "货物不足";
             if (TownStorage.insert(payer, goods) > 0) return buy ? "背包已满，无法装下商品" : "市场容器已满，无法收下货物";
-            if (!Banknotes.put(bag, buy ? cash.looseChange() : cash.paid()).isEmpty()) {
+            if (!Banknotes.put(bag, buy ? cash.looseChange() : Banknotes.compose(net())).isEmpty()) {
                 return buy ? "背包已满，无法找零" : "背包已满，无法收下货款";
             }
             return null;
@@ -67,6 +68,9 @@ public final class WheatTrade {
         tag.putInt("stock", order.stock);
         tag.putInt("price", order.price);
         tag.putInt("total", order.total());
+        tag.putInt("tax", order.tax);
+        tag.putInt("treasuryBefore", town.treasuryYuan);
+        tag.putInt("treasuryAfter", town.treasuryYuan + order.tax);
         MarketImages.addLayout(tag, boxes);
         return tag;
     }
@@ -76,7 +80,10 @@ public final class WheatTrade {
         ServerLevel level = player.serverLevel();
         if (request == null) request = UUID.randomUUID().toString();
         if (request.length() > 128 || boxes.isEmpty() || price > Integer.MAX_VALUE / amount) return false;
-        Order order = new Order(buy, amount, stock, price, request);
+        int gross = Math.multiplyExact(amount, price);
+        int rate = Math.max(0, Math.min(30, town.marketTaxPercent));
+        int tax = buy || rate == 0 ? 0 : Math.max(1, (gross * rate + 99) / 100);
+        Order order = new Order(buy, amount, stock, price, request, tax);
         List<Container> live = new ArrayList<>(boxes);
         live.addFirst(main);
         ListTag before = images(level, live);
@@ -94,7 +101,8 @@ public final class WheatTrade {
         settle(level, town, live, after, order, true);
         TownManager.msg(player, (buy ? "§a买入 " : "§a卖出 ") + amount + " × "
                 + net.minecraft.world.item.Items.WHEAT.getDescription().getString()
-                + (buy ? "，花费 " : "，得到 ") + order.total() + " 元（单价 " + price + " 元）。");
+                + (buy ? "，花费 " : "，净得 ") + (buy ? order.total() : order.net())
+                + " 元（税 " + order.tax + " 元，财政余额 " + town.treasuryYuan + " 元）。");
         return true;
     }
 
@@ -114,6 +122,9 @@ public final class WheatTrade {
         }
         if (fresh && checkpoint != null) checkpoint.accept("both");
         town.wheatReceipts.add(order.request);
+        if (!order.buy) {
+            town.treasuryYuan = Math.max(0, town.marketPending.getInt("treasuryAfter"));
+        }
         town.rememberMarketRequest(order.request);
         flush(level);
         if (fresh && checkpoint != null) checkpoint.accept("committed");
@@ -151,7 +162,7 @@ public final class WheatTrade {
         List<Container> boxes = TownStorage.marketContainers(level, town);
         if (boxes.isEmpty()) return;
         Order order = new Order(tag.getBoolean("buy"), tag.getInt("amount"), tag.getInt("stock"),
-                tag.getInt("price"), tag.getString("request"));
+                tag.getInt("price"), tag.getString("request"), tag.getInt("tax"));
         if (order.amount < 1 || order.amount > 16 || order.request.isBlank() || order.request.length() > 128
                 || order.price != MarketManager.priceForStock(ITEM, order.stock)) return;
         List<Container> live = new ArrayList<>(boxes);
@@ -162,6 +173,9 @@ public final class WheatTrade {
         if (TownStorage.count(market, ITEM) != order.stock || order.simulate(market, after.getFirst()) != null) return;
         ListTag expected = images(level, after);
         CompoundTag verified = header(town, player, boxes, order);
+        verified.putInt("tax", tag.getInt("tax"));
+        verified.putInt("treasuryBefore", tag.getInt("treasuryBefore"));
+        verified.putInt("treasuryAfter", tag.getInt("treasuryAfter"));
         verified.put("before", before);
         verified.put("after", expected);
         if (!verified.equals(tag)) return;
