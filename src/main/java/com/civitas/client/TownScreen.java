@@ -32,6 +32,7 @@ public final class TownScreen extends Screen {
     private int sitePage;
     private int siteScroll;
     private int citizenPage;
+    private int ordersPage;
     private float scale = 1;
     private String marketNotice = "";
     private volatile String lastMarketRequestId = "";
@@ -50,7 +51,7 @@ public final class TownScreen extends Screen {
         this.snapshot = snapshot;
         if (snapshot.contains("openTab")) {
             int open = snapshot.getInt("openTab");
-            if (open >= 0 && open <= 5) {
+            if (open >= 0 && open <= 7) {
                 this.tab = open;
             }
         }
@@ -60,11 +61,12 @@ public final class TownScreen extends Screen {
         this.snapshot = snapshot;
         if (snapshot.contains("openTab")) {
             int open = snapshot.getInt("openTab");
-            if (open >= 0 && open <= 5) {
+            if (open >= 0 && open <= 7) {
                 this.tab = open;
                 this.proposalPage = 0;
                 this.marketPage = 0;
                 siteScroll = sitePage = citizenPage = 0;
+                this.ordersPage = 0;
             }
         }
         this.rebuildWidgets();
@@ -85,6 +87,7 @@ public final class TownScreen extends Screen {
         this.proposalPage = 0;
         this.marketPage = 0;
         siteScroll = sitePage = citizenPage = 0;
+        this.ordersPage = 0;
         this.rebuildWidgets();
     }
 
@@ -98,7 +101,7 @@ public final class TownScreen extends Screen {
         top = Math.round((height / scale - panelHeight) / 2);
 
         int tabY = top + 24;
-        String[] labels = {"总览", "提案", "市民", "工作", "市场", "工地", "补货"};
+        String[] labels = {"总览", "提案", "市民", "工作", "市场", "工地", "补货", "订单"};
         int tabWidth = (panelWidth - 16) / labels.length;
         for (int i = 0; i < labels.length; i++) {
             final int index = i;
@@ -126,6 +129,7 @@ public final class TownScreen extends Screen {
             case 4 -> initMarket();
             case 5 -> initSites();
             case 6 -> initSupplies();
+            case 7 -> initOrders();
             default -> {
             }
         }
@@ -283,6 +287,10 @@ public final class TownScreen extends Screen {
 
     public boolean isMarketTab() {
         return tab == 4;
+    }
+
+    public boolean isOrdersTab() {
+        return tab == 7;
     }
 
     public void setMarketNotice(String notice) {
@@ -471,12 +479,14 @@ public final class TownScreen extends Screen {
         marketPage = Math.max(0, Math.min(marketPage, pages - 1));
         int start = marketPage * perPage;
         int end = Math.min(market.size(), start + perPage);
+        int rowsTop = top + 98;
+        boolean marketOpen = snapshot.getBoolean("marketOpen");
         for (int i = start; i < end; i++) {
             CompoundTag good = market.getCompound(i);
             String item = good.getString("item");
             int row = i - start;
             int x = left + 10 + (row % 2) * (panelWidth / 2);
-            int y = top + 82 + (row / 2) * 48;
+            int y = rowsTop + (row / 2) * 46;
             int stock = good.getInt("stock");
             int price = good.getInt("price");
             addRenderableWidget(new PanelButton(Component.literal("买"), b -> {
@@ -484,13 +494,23 @@ public final class TownScreen extends Screen {
                 lastMarketRequestId = requestId;
                 sendAction("market_buy", "", item + "|" + stock + "|" + price + "|" + requestId);
             })
-                    .bounds(x + 108, y + 10, 40, 18));
+                    .bounds(x + 96, y + 4, 30, 18)).active = marketOpen;
             addRenderableWidget(new PanelButton(Component.literal("卖"), b -> {
                 String requestId = UUID.randomUUID().toString();
                 lastMarketRequestId = requestId;
                 sendAction("market_sell", "", item + "|" + stock + "|" + price + "|" + requestId);
             })
-                    .bounds(x + 152, y + 10, 40, 18));
+                    .bounds(x + 128, y + 4, 30, 18)).active = marketOpen;
+            addRenderableWidget(new PanelButton(Component.literal("订"), b -> {
+                String requestId = UUID.randomUUID().toString();
+                lastMarketRequestId = requestId;
+                int deliveryFee = good.getInt("deliveryFee");
+                int total = good.getInt("deliveryTotal");
+                sendAction("market_order", "", item + "|" + stock + "|" + price + "|"
+                        + requestId + "|" + snapshot.getInt("deliveryX") + "|"
+                        + snapshot.getInt("deliveryY") + "|" + snapshot.getInt("deliveryZ")
+                        + "|" + deliveryFee + "|" + total);
+            }).bounds(x + 160, y + 4, 30, 18)).active = marketOpen;
         }
         if (pages > 1) {
             int pageY = top + panelHeight - 30;
@@ -505,6 +525,30 @@ public final class TownScreen extends Screen {
         }
     }
 
+    private void initOrders() {
+        ListTag orders = snapshot.getList("marketOrders", 10);
+        int perPage = 6;
+        int pages = Math.max(1, (orders.size() + perPage - 1) / perPage);
+        ordersPage = Math.max(0, Math.min(ordersPage, pages - 1));
+        int start = ordersPage * perPage;
+        int end = Math.min(orders.size(), start + perPage);
+        for (int i = start; i < end; i++) {
+            CompoundTag order = orders.getCompound(i);
+            if (!order.getBoolean("cancellable")) continue;
+            String id = order.getString("id");
+            String label = "RETURNED".equals(order.getString("status")) ? "退款" : "取消";
+            int row = i - start;
+            int y = top + 82 + row * 36;
+            addRenderableWidget(new PanelButton(Component.literal(label), b -> {
+                lastMarketRequestId = id;
+                sendAction("market_order_cancel", "", id);
+            }).bounds(left + panelWidth - 74, y + 3, 56, 18));
+        }
+        if (pages > 1) {
+            pager(ordersPage, pages, page -> ordersPage = page);
+        }
+    }
+
     private void sendAction(String action, String target, String arg) {
         CompoundTag tag = new CompoundTag();
         tag.putString("action", action);
@@ -515,7 +559,7 @@ public final class TownScreen extends Screen {
 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-        if (keyCode >= GLFW.GLFW_KEY_1 && keyCode <= GLFW.GLFW_KEY_7) {
+        if (keyCode >= GLFW.GLFW_KEY_1 && keyCode <= GLFW.GLFW_KEY_8) {
             setTab(keyCode - GLFW.GLFW_KEY_1);
             return true;
         }
@@ -554,6 +598,7 @@ public final class TownScreen extends Screen {
             case 4 -> renderMarket(graphics, mouseX, mouseY);
             case 5 -> renderSites(graphics);
             case 6 -> renderSupplies(graphics, mouseX, mouseY);
+            case 7 -> renderOrders(graphics, mouseX, mouseY);
             default -> {
             }
         }
@@ -795,13 +840,22 @@ public final class TownScreen extends Screen {
     private void renderMarket(GuiGraphics graphics, int mouseX, int mouseY) {
         int x = left + 10;
         int y = top + 64;
-        graphics.drawString(font, "§6市场 §7（商品来自市场木桶，价格随库存浮动）"
+        graphics.drawString(font, "§6市场 §7（真实库存与货款；订=配送到当前位置）"
                 + (snapshot.getBoolean("marketOpen") ? "" : " §c未完工"), x, y, 0xFFFFFF, false);
         y += 11;
         graphics.drawString(font, "§a你的货币 §f" + snapshot.getInt("playerCurrency") + " "
                 + snapshot.getString("currencyName")
-                + "   §7左键买/卖各 1 个，货币为真实物品", x, y, 0xFFFFFF, false);
-        y += 15;
+                + "   §7左键买/卖/订各 1 个，货币为真实物品", x, y, 0xFFFFFF, false);
+        y += 11;
+        if (snapshot.getBoolean("deliveryInRange")) {
+            graphics.drawString(font, fit("§b配送至当前位置 " + MarketDeliveryText.format(snapshot.getDouble("deliveryDistance"))
+                    + " 格：距离附加 " + snapshot.getInt("deliveryDistanceFee")
+                    + " 元；基础费按商品 3% 向上取整（最低 1 元）", 426),
+                    x, y, MINT, false);
+        } else {
+            graphics.drawString(font, fit("§c配送不可用：当前不在城镇配送范围内（市场 "
+                    + snapshot.getInt("deliveryRange") + " 格内）", 426), x, y, 0xFFFF8080, false);
+        }
         if (!marketNotice.isEmpty()) {
             graphics.drawString(font, fit(marketNotice, 420), x, top + panelHeight - 105, 0xFFEDC27D, false);
         }
@@ -811,18 +865,77 @@ public final class TownScreen extends Screen {
         marketPage = Math.max(0, Math.min(marketPage, pages - 1));
         int start = marketPage * perPage;
         int end = Math.min(market.size(), start + perPage);
+        int rowsTop = top + 98;
         for (int i = start; i < end; i++) {
             CompoundTag good = market.getCompound(i);
             String item = good.getString("item");
             int row = i - start;
             int gx = x + (row % 2) * (panelWidth / 2);
-            int gy = y + (row / 2) * 48 + 6;
+            int gy = rowsTop + (row / 2) * 46;
             drawItemSlot(graphics, item, good.getInt("stock"), gx, gy, mouseX, mouseY);
-            graphics.drawString(font, "§f" + fit(itemName(item), 80), gx + 22, gy + 1, 0xFFFFFF, false);
-            graphics.drawString(font, "§e" + good.getInt("price") + " " + snapshot.getString("currencyName")
-                    + " §7库存 " + good.getInt("stock"), gx + 22, gy + 11, 0xDDDDDD, false);
+            graphics.drawString(font, "§f" + fit(itemName(item), 72), gx + 22, gy + 1, 0xFFFFFF, false);
+            graphics.drawString(font, "§e" + good.getInt("price") + " "
+                    + snapshot.getString("currencyName") + " §7库存 " + good.getInt("stock"),
+                    gx + 22, gy + 11, 0xDDDDDD, false);
+            if (!snapshot.getBoolean("deliveryInRange")) {
+                graphics.drawString(font, "§c超出配送范围", gx + 22, gy + 21, 0xFFFF8080, false);
+            } else {
+                graphics.drawString(font, "§b订到手 " + good.getInt("deliveryTotal") + " 元§7(配送"
+                        + good.getInt("deliveryFee") + ")", gx + 22, gy + 21, 0xCCE8FF, false);
+            }
         }
         drawPlayerInventory(graphics, x, top + panelHeight - 88, mouseX, mouseY);
+    }
+
+    private void renderOrders(GuiGraphics graphics, int mouseX, int mouseY) {
+        int x = left + 14;
+        int y = top + 64;
+        graphics.drawString(font, "§6线上市场订单 §7（真实商品/货款托管，搬运工配送到收货点）",
+                x, y, 0xFFFFFF, false);
+        graphics.drawString(font, "§7配送费 = 商品小计 3% 向上取整（最低 1）+ 首 32 格免费后每开始 32 格 1 元",
+                x, y + 12, MUTED, false);
+        ListTag orders = snapshot.getList("marketOrders", 10);
+        if (orders.isEmpty()) {
+            graphics.drawCenteredString(font, "暂无线上订单", left + panelWidth / 2, top + 160, MUTED);
+            return;
+        }
+        int perPage = 6;
+        int pages = Math.max(1, (orders.size() + perPage - 1) / perPage);
+        ordersPage = Math.max(0, Math.min(ordersPage, pages - 1));
+        int start = ordersPage * perPage;
+        int end = Math.min(orders.size(), start + perPage);
+        for (int i = start; i < end; i++) {
+            CompoundTag order = orders.getCompound(i);
+            int row = i - start;
+            int rowY = top + 82 + row * 36;
+            drawItemSlot(graphics, order.getString("item"), order.getInt("count"), x, rowY, mouseX, mouseY);
+            String status = order.getString("statusLabel");
+            int statusColor = switch (order.getString("status")) {
+                case "DELIVERED" -> 0xFF8BE28B;
+                case "CANCELLED" -> 0xFFB8C2CC;
+                case "RETURNING", "RETURNED" -> 0xFFFFCC77;
+                default -> 0xFFE6EDE8;
+            };
+            graphics.drawString(font, "§f" + status + " §7· " + fit(itemLabel(order.getString("item")), 120)
+                    + " ×" + order.getInt("count"), x + 24, rowY, statusColor, false);
+            String quote = "送到 (" + order.getInt("x") + "," + order.getInt("y") + "," + order.getInt("z")
+                    + ") 距离 " + MarketDeliveryText.format(order.getDouble("distance"))
+                    + " 格 · 商品 " + order.getInt("subtotal") + " + 配送 " + order.getInt("deliveryFee")
+                    + "（基础 " + order.getInt("baseFee") + " / 距离 " + order.getInt("distanceFee")
+                    + "）= " + order.getInt("total") + " 元";
+            graphics.drawString(font, "§7" + fit(quote, 390), x + 24, rowY + 10, 0xCCD6D6, false);
+            String reason = order.getString("reason");
+            if (!reason.isBlank()) {
+                graphics.drawString(font, "§8" + fit(reason, 340), x + 24, rowY + 20, 0x99AAAA, false);
+            }
+        }
+    }
+
+    /** Small indirection so the screen does not depend on the town package's formatting helper. */
+    private static final class MarketDeliveryText {
+        private static String format(double distance) {
+            return String.format(java.util.Locale.ROOT, "%.1f", distance);
+        }
     }
 
     private void drawItemSlot(GuiGraphics graphics, String itemId, int count, int x, int y, int mouseX, int mouseY) {

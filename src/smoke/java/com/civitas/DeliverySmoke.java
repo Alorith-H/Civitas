@@ -1,0 +1,1038 @@
+package com.civitas;
+
+import com.civitas.ai.core.ControlMode;
+import com.civitas.ai.mc.CivitasAiRuntime;
+import com.civitas.ai.mc.CivitasAiSavedData;
+import com.civitas.block.StationBlock;
+import com.civitas.client.TownScreen;
+import com.civitas.data.BuildingType;
+import com.civitas.data.CivitasData;
+import com.civitas.entity.CitizenEntity;
+import com.civitas.registry.CivitasRegistry;
+import com.civitas.town.Banknotes;
+import com.civitas.town.BuildingInstance;
+import com.civitas.town.BuildingStatus;
+import com.civitas.town.CitizenRecord;
+import com.civitas.town.MarketDelivery;
+import com.civitas.town.MarketManager;
+import com.civitas.town.MarketOrder;
+import com.civitas.town.SitePlots;
+import com.civitas.town.Town;
+import com.civitas.town.TownManager;
+import com.civitas.town.TownSavedData;
+import com.civitas.town.TownStorage;
+import com.civitas.town.TownStructures;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Properties;
+import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.Container;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.LevelSettings;
+import net.minecraft.world.level.WorldDataConfiguration;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.levelgen.WorldOptions;
+import net.minecraft.world.level.levelgen.presets.WorldPresets;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.client.event.ClientChatReceivedEvent;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
+
+/**
+ * R73 real-client online-market order slice. One fresh isolated NEW world
+ * places a completed real market and warehouse, a real hauler, and real
+ * wheat/banknotes in the market containers. The player checks 32/33/64/65
+ * distance quotes, fails an unaffordable order, orders wheat to a 40-block
+ * destination through TownScreen, lets the real hauler pick up and deliver
+ * it, then orders a second item and cancels it through the real Orders tab.
+ * Normal save/restart keeps the same town, hauler, goods, cash, fee and
+ * settled order status.
+ */
+@Mod(value = Civitas.MODID, dist = Dist.CLIENT)
+public final class DeliverySmoke {
+    private static final String WHEAT = "minecraft:wheat";
+    private static final int TICK_RATE = 80;
+    private static final int INITIAL_WHEAT = 17;
+    private static final int INITIAL_MARKET_YUAN = 20;
+    private static final int INITIAL_PLAYER_YUAN = 4;
+    private static final int REAL_ORDER_PLAYER_YUAN = 20;
+
+    private final String run = System.getProperty("civitas.smoke");
+    private final String resume = System.getProperty("civitas.resume");
+    private final String scenario = System.getProperty("civitas.smokeScenario", "");
+    private final String world = "DeliveryAi-" + (resume == null ? run : resume);
+    private final StringBuilder trace = new StringBuilder();
+    private final List<String> chat = new CopyOnWriteArrayList<>();
+    private volatile boolean started;
+    private volatile boolean finished;
+    private volatile boolean setup;
+    private volatile boolean resumeChecked;
+    private volatile boolean allowInsufficientAttempt;
+    private volatile boolean allowRealOrder1;
+    private volatile boolean allowRealOrder2;
+    private volatile boolean allowCancelOrder2;
+    private volatile boolean guiInsufficientRequested;
+    private volatile boolean guiOrder1Requested;
+    private volatile boolean guiOrder2Requested;
+    private volatile boolean guiCancelRequested;
+    private volatile String insufficientRequestId = "";
+    private volatile String order1RequestId = "";
+    private volatile String order2RequestId = "";
+    private volatile String cancelRequestId = "";
+    private int ticks;
+    private int stage;
+    private int stageSince;
+    private int dropsAtSetup;
+    private Town town;
+    private BuildingInstance market;
+    private BuildingInstance warehouse;
+    private CitizenEntity hauler;
+    private BlockPos marketStation;
+    private BlockPos marketCore;
+    private BlockPos destination;
+    private BlockPos haulerStart;
+    private int directionX;
+    private int directionZ;
+    private UUID order1Id;
+    private UUID order2Id;
+    private String markerDigest = "";
+
+    public DeliverySmoke() {
+        if (run == null || !"delivery".equals(scenario)) {
+            return;
+        }
+        if (!UUID.fromString(run).toString().equals(run)) {
+            return;
+        }
+        NeoForge.EVENT_BUS.addListener(this::client);
+        NeoForge.EVENT_BUS.addListener(this::clientChat);
+        NeoForge.EVENT_BUS.addListener(this::server);
+    }
+
+    private void note(String message) {
+        trace.append(ticks).append(' ').append(message).append('\n');
+        Civitas.LOGGER.info("R73 DELIVERY {}", message);
+    }
+
+    private void clientChat(ClientChatReceivedEvent event) {
+        String text = event.getMessage().getString();
+        chat.add(text);
+        note("CLIENT CHAT " + text);
+    }
+
+    private void client(ClientTickEvent.Post event) {
+        Minecraft mc = Minecraft.getInstance();
+        mc.options.pauseOnLostFocus = false;
+        if (mc.screen instanceof net.minecraft.client.gui.screens.PauseScreen) {
+            mc.setScreen(null);
+        }
+        if (finished) {
+            mc.stop();
+            return;
+        }
+        if (mc.getOverlay() != null) {
+            return;
+        }
+        if (!started && resume == null && mc.screen instanceof TitleScreen title) {
+            started = true;
+            var settings = new LevelSettings(world, GameType.SURVIVAL, false, Difficulty.PEACEFUL,
+                    true, new GameRules(), WorldDataConfiguration.DEFAULT);
+            mc.createWorldOpenFlows().createFreshLevel(world, settings,
+                    new WorldOptions(42L, false, false), access -> access.registryOrThrow(Registries.WORLD_PRESET)
+                            .getOrThrow(WorldPresets.FLAT).createWorldDimensions(), title);
+        }
+        if (resume == null && mc.screen instanceof TownScreen screen) {
+            try {
+                driveScreen(screen);
+            } catch (ReflectiveOperationException | AssertionError failure) {
+                finish("FAIL delivery screen " + failure);
+            }
+        }
+    }
+
+    private void driveScreen(TownScreen screen) throws ReflectiveOperationException {
+        var snapshotField = TownScreen.class.getDeclaredField("snapshot");
+        snapshotField.setAccessible(true);
+        CompoundTag snapshot = (CompoundTag) snapshotField.get(screen);
+        if (allowInsufficientAttempt && !guiInsufficientRequested
+                && snapshot.getBoolean("deliveryInRange")
+                && snapshot.getInt("playerCurrency") == INITIAL_PLAYER_YUAN
+                && snapshot.getInt("deliveryDistanceFee") == 1
+                && wheatRow(snapshot).getInt("stock") == INITIAL_WHEAT
+                && wheatRow(snapshot).getInt("price") == 3
+                && wheatRow(snapshot).getInt("deliveryTotal") == 5) {
+            pressItemButton(screen, "订", WHEAT, MarketManager.goods().indexOf(WHEAT));
+            insufficientRequestId = screen.lastMarketRequestId();
+            guiInsufficientRequested = true;
+            note("CLIENT clicked delivery order with 4 yuan request=" + insufficientRequestId);
+        } else if (allowRealOrder1 && !guiOrder1Requested && !screen.isOrdersTab()
+                && snapshot.getBoolean("deliveryInRange")
+                && snapshot.getInt("playerCurrency") == REAL_ORDER_PLAYER_YUAN
+                && snapshot.getInt("deliveryDistanceFee") == 1
+                && wheatRow(snapshot).getInt("stock") == INITIAL_WHEAT
+                && wheatRow(snapshot).getInt("price") == 3
+                && wheatRow(snapshot).getInt("deliveryFee") == 2
+                && wheatRow(snapshot).getInt("deliveryTotal") == 5) {
+            pressItemButton(screen, "订", WHEAT, MarketManager.goods().indexOf(WHEAT));
+            order1RequestId = screen.lastMarketRequestId();
+            guiOrder1Requested = true;
+            note("CLIENT clicked real delivery order request=" + order1RequestId
+                    + " distance=" + snapshot.getDouble("deliveryDistance"));
+        } else if (allowRealOrder2 && !guiOrder2Requested && !screen.isOrdersTab()
+                && snapshot.getBoolean("deliveryInRange")
+                && snapshot.getInt("playerCurrency") == 15
+                && wheatRow(snapshot).getInt("stock") == 16
+                && wheatRow(snapshot).getInt("price") == 4
+                && wheatRow(snapshot).getInt("deliveryFee") == 2
+                && wheatRow(snapshot).getInt("deliveryTotal") == 6
+                && hasOrderStatus(snapshot, "DELIVERED")) {
+            pressItemButton(screen, "订", WHEAT, MarketManager.goods().indexOf(WHEAT));
+            order2RequestId = screen.lastMarketRequestId();
+            guiOrder2Requested = true;
+            note("CLIENT clicked second delivery order request=" + order2RequestId
+                    + " stock=16 price=4 deliveryFee=2");
+        } else if (allowCancelOrder2 && !guiCancelRequested) {
+            if (!screen.isOrdersTab()) {
+                press(screen, "订单");
+                note("CLIENT opened orders tab");
+            } else {
+                boolean pressed = pressFirst(screen, "取消");
+                if (pressed) {
+                    cancelRequestId = screen.lastMarketRequestId();
+                    guiCancelRequested = true;
+                    note("CLIENT clicked cancel for order=" + cancelRequestId);
+                }
+            }
+        }
+    }
+
+    private void server(ServerTickEvent.Post event) {
+        MinecraftServer server = event.getServer();
+        if (finished || !world.equals(server.getWorldData().getLevelName())
+                || server.getPlayerList().getPlayers().isEmpty()) {
+            return;
+        }
+        ticks++;
+        if (ticks > 5000) {
+            finish("FAIL delivery timeout ticks=" + ticks + " stage=" + stage);
+            return;
+        }
+        ServerLevel level = server.overworld();
+        ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+        try {
+            if (resume == null && !setup) {
+                if (ticks < 20) return;
+                setup(level, player, server);
+                setup = true;
+                server.tickRateManager().setTickRate(TICK_RATE);
+                return;
+            }
+            if (resume != null && !resumeChecked) {
+                if (ticks < 20) return;
+                verifyRestart(level, player, server);
+                resumeChecked = true;
+                server.tickRateManager().setTickRate(TICK_RATE);
+                return;
+            }
+            if (resume == null) {
+                monitorFresh(level, player, server);
+            } else {
+                monitorRestart(level, player);
+            }
+        } catch (Throwable failure) {
+            Civitas.LOGGER.error("R73 delivery fixture failed", failure);
+            finish("FAIL " + failure);
+        }
+    }
+
+    private void setup(ServerLevel level, ServerPlayer player, MinecraftServer server) {
+        level.getGameRules().getRule(GameRules.RULE_RANDOMTICKING).set(0, server);
+        int surface = TownStructures.terrainTop(level, player.blockPosition().getX(), player.blockPosition().getZ());
+        player.teleportTo(player.getX(), surface + 1.0D, player.getZ());
+        check(TownManager.foundTown(player, player.blockPosition(), "DeliverySmoke", "medieval_oak"),
+                "could not found isolated town");
+        town = TownSavedData.get(server).findTownOfPlayer(player.getUUID());
+        check(town != null, "founded town missing");
+        var modes = CivitasAiSavedData.getIfPresent(server);
+        check(modes != null && modes.defaultMode() == ControlMode.NEW && modes.townMode(town.id) == ControlMode.NEW
+                && CivitasAiRuntime.get(level).drivesThisLevel(), "delivery fixture requires default NEW");
+        hauler = null;
+        for (var record : new ArrayList<>(town.citizens.values())) {
+            var entity = level.getEntity(record.entityId);
+            if (hauler == null && entity instanceof CitizenEntity citizen
+                    && "civitas:hauler".equals(citizen.jobId())) {
+                hauler = citizen;
+            } else if (entity != null) {
+                entity.discard();
+            }
+        }
+        check(hauler != null, "no real hauler");
+        town.citizens.values().removeIf(record -> !record.entityId.equals(hauler.getUUID()));
+        CitizenRecord record = town.citizens.get(hauler.getUUID());
+        check(record != null && "civitas:hauler".equals(record.jobId), "hauler record/job");
+        hauler.inventory().clearContent();
+        hauler.setMainHandItem(ItemStack.EMPTY);
+        hauler.setSavings(0);
+        record.savings = 0;
+        record.openingGranted = true;
+        record.hunger = 80;
+        hauler.setHunger(80);
+        BuildingInstance hall = town.townHall();
+        if (hall == null) {
+            hall = town.buildingList().stream().filter(b -> b.typeId != null
+                    && BuildingType.isKind(b.typeId, "town_hall")).findFirst().orElse(null);
+        }
+        check(hall != null, "founded hall site missing");
+        SitePlots.removeSiteFence(level, hall);
+        for (BuildingInstance existing : new ArrayList<>(town.buildings.values())) {
+            if (existing.type() != null) {
+                TownStructures.clearSite(level, existing, false);
+            }
+        }
+        town.buildings.clear();
+        town.proposals.clear();
+        town.stock.clear();
+        town.stockMigrated = true;
+        warehouse = placeCompleted(level, town, "warehouse",
+                town.center.getX() - 42, town.center.getZ() - 8);
+        // Put the market's physical core at the town centre so the 32/33/64/65
+        // quote checks are governed only by market-to-destination distance
+        // and the town's 64-block territory radius.
+        market = placeCompleted(level, town, "market",
+                town.center.getX() - 10, town.center.getZ() - 6);
+        TownStorage.ensureContainers(level, town, warehouse);
+        TownStorage.ensureContainers(level, town, market);
+        warehouse.containersReady = true;
+        market.containersReady = true;
+        marketCore = market.corePos().immutable();
+        // The market is placed around the town centre after founding, so move
+        // the real hauler to a clear initial stand outside the yard before the
+        // job starts. From there the test observes normal NEW pathfinding in
+        // through the gate, pickup, and normal carrying navigation back out.
+        var outward = TownStructures.doorFacing(market.facing);
+        BlockPos outside = SitePlots.outsideEntrance(market);
+        int haulerX = outside.getX() + outward.getStepX() * 4;
+        int haulerZ = outside.getZ() + outward.getStepZ() * 4;
+        int haulerY = TownStructures.terrainTop(level, haulerX, haulerZ) + 1;
+        level.getChunkAt(new BlockPos(haulerX, haulerY, haulerZ));
+        hauler.teleportTo(haulerX + 0.5D, haulerY, haulerZ + 0.5D);
+        haulerStart = hauler.blockPosition().immutable();
+        List<Container> marketContainers = TownStorage.marketContainers(level, town);
+        check(!marketContainers.isEmpty(), "market has no physical containers");
+        check(TownStorage.insert(marketContainers, new ItemStack(Items.WHEAT, INITIAL_WHEAT)) == 0,
+                "seed market wheat");
+        check(Banknotes.put(marketContainers, Banknotes.compose(INITIAL_MARKET_YUAN)).isEmpty(),
+                "seed market cash");
+        check(MarketManager.stock(level, town, WHEAT) == INITIAL_WHEAT, "initial market wheat");
+        check(Banknotes.valueIn(marketContainers) == INITIAL_MARKET_YUAN, "initial market yuan");
+        marketStation = findMarketStation(level, market);
+        check(marketStation != null, "market station missing");
+        setPlayerMain(player, Banknotes.compose(INITIAL_PLAYER_YUAN));
+        check(playerMainYuan(player) == INITIAL_PLAYER_YUAN, "initial player yuan");
+        destination = findDeliveryPoint(level, town, market, 40);
+        directionX = Integer.signum(destination.getX() - marketCore.getX());
+        directionZ = Integer.signum(destination.getZ() - marketCore.getZ());
+        check(Math.abs(directionX) + Math.abs(directionZ) == 1, "delivery direction is not cardinal");
+        teleportToPoint(player, destination);
+        check(level.getBlockState(marketStation).getBlock() instanceof StationBlock, "market station block");
+        var stationResult = level.getBlockState(marketStation).useWithoutItem(level, player,
+                new BlockHitResult(Vec3.atCenterOf(marketStation), Direction.UP, marketStation, false));
+        check(stationResult.consumesAction(), "market station did not open the town screen");
+        note("ENTRY market station right-click result=" + stationResult + " station=" + marketStation);
+        TownManager.openNearest(player, 4);
+        dropsAtSetup = drops(level);
+        stage = 0;
+        stageSince = ticks;
+        note("SETUP world=" + world + " mode=NEW town=" + town.id + " market=" + market.id
+                + " marketCore=" + marketCore + " warehouse=" + warehouse.id
+                + " hauler=" + hauler.getUUID() + " haulerStart=" + haulerStart
+                + " destination=" + destination + " direction=" + directionX + "," + directionZ
+                + " marketWheat=" + INITIAL_WHEAT + " marketYuan=" + INITIAL_MARKET_YUAN
+                + " playerYuan=" + INITIAL_PLAYER_YUAN + " drops=" + dropsAtSetup
+                + " deliveryRange=" + town.radius);
+    }
+
+    private void monitorFresh(ServerLevel level, ServerPlayer player, MinecraftServer server) {
+        List<Container> marketContainers = TownStorage.marketContainers(level, town);
+        switch (stage) {
+            case 0 -> {
+                if (ticks - stageSince < 12) return;
+                CompoundTag snapshot = TownManager.createSnapshot(player, town);
+                checkQuote(level, town, snapshot, 40, true, 2, 5);
+                check(MarketManager.stock(level, town, WHEAT) == INITIAL_WHEAT
+                        && Banknotes.valueIn(marketContainers) == INITIAL_MARKET_YUAN
+                        && playerMainYuan(player) == INITIAL_PLAYER_YUAN, "initial market/player conservation");
+                note("QUOTE PASS distance=40 base=1 distanceFee=1 totalFee=2 wheatPrice=3 orderTotal=5");
+                teleportQuote(level, player, 32);
+                TownManager.sendSnapshot(player, town);
+                stage = 1;
+                stageSince = ticks;
+            }
+            case 1 -> {
+                if (ticks - stageSince < 8) return;
+                checkQuote(level, town, TownManager.createSnapshot(player, town), 32, true, 1, 4);
+                note("QUOTE BOUNDARY PASS distance=32 distanceFee=0 fee=1 total=4");
+                teleportQuote(level, player, 33);
+                TownManager.sendSnapshot(player, town);
+                stage = 2;
+                stageSince = ticks;
+            }
+            case 2 -> {
+                if (ticks - stageSince < 8) return;
+                checkQuote(level, town, TownManager.createSnapshot(player, town), 33, true, 2, 5);
+                note("QUOTE BOUNDARY PASS distance=33 distanceFee=1 fee=2 total=5");
+                teleportQuote(level, player, 64);
+                TownManager.sendSnapshot(player, town);
+                stage = 3;
+                stageSince = ticks;
+            }
+            case 3 -> {
+                if (ticks - stageSince < 8) return;
+                checkQuote(level, town, TownManager.createSnapshot(player, town), 64, true, 2, 5);
+                note("QUOTE BOUNDARY PASS distance=64 distanceFee=1 fee=2 total=5");
+                teleportQuote(level, player, 65);
+                TownManager.sendSnapshot(player, town);
+                stage = 4;
+                stageSince = ticks;
+            }
+            case 4 -> {
+                if (ticks - stageSince < 8) return;
+                CompoundTag snapshot = TownManager.createSnapshot(player, town);
+                check(!snapshot.getBoolean("deliveryInRange"), "distance 65 should be out of range");
+                check(snapshot.getInt("deliveryDistanceFee") == 2, "distance 65 surcharge");
+                BlockPos pos = player.blockPosition();
+                String badRequest = "market-order-out-of-range-" + run;
+                String arg = WHEAT + "|" + INITIAL_WHEAT + "|3|" + badRequest + "|"
+                        + pos.getX() + "|" + pos.getY() + "|" + pos.getZ() + "|3|6";
+                TownManager.handleAction(player, action("market_order", arg));
+                check(town.marketOrders.isEmpty(), "out-of-range order was accepted");
+                check(MarketManager.stock(level, town, WHEAT) == INITIAL_WHEAT
+                        && Banknotes.valueIn(marketContainers) == INITIAL_MARKET_YUAN
+                        && playerMainYuan(player) == INITIAL_PLAYER_YUAN && drops(level) == dropsAtSetup,
+                        "out-of-range rejection conservation");
+                note("REJECT PASS out-of-range distance=65 orders=0 stock=17 cash=20 playerYuan=4 drops=0");
+                teleportToPoint(player, destination);
+                TownManager.sendSnapshot(player, town);
+                allowInsufficientAttempt = true;
+                stage = 5;
+                stageSince = ticks;
+            }
+            case 5 -> {
+                if (!guiInsufficientRequested) return;
+                if (ticks - stageSince < 12) return;
+                check(town.marketOrders.isEmpty(), "unaffordable order was accepted");
+                check(MarketManager.stock(level, town, WHEAT) == INITIAL_WHEAT
+                        && Banknotes.valueIn(marketContainers) == INITIAL_MARKET_YUAN
+                        && playerMainYuan(player) == INITIAL_PLAYER_YUAN && drops(level) == dropsAtSetup,
+                        "unaffordable rejection conservation");
+                check(chatContains("需要 5 元"), "unaffordable warning missing from client chat");
+                note("REJECT PASS insufficient funds request=" + insufficientRequestId
+                        + " chat=需要5元 orders=0 stock=17 cash=20 playerYuan=4 drops=0");
+                setPlayerMain(player, Banknotes.compose(REAL_ORDER_PLAYER_YUAN));
+                check(playerMainYuan(player) == REAL_ORDER_PLAYER_YUAN, "refilled player yuan");
+                allowInsufficientAttempt = false;
+                allowRealOrder1 = true;
+                TownManager.sendSnapshot(player, town);
+                stage = 6;
+                stageSince = ticks;
+            }
+            case 6 -> {
+                if (!guiOrder1Requested || town.marketOrders.size() < 1) return;
+                MarketOrder order = town.marketOrders.getFirst();
+                check(order1RequestId.equals(order.id.toString()), "order1 request identity");
+                check(order.status == MarketOrder.Status.QUEUED || order.status == MarketOrder.Status.ASSIGNED,
+                        "order1 advanced too far before inspection: " + order.status);
+                check(order.unitPrice == 3 && order.baseFee == 1 && order.distanceFee == 1
+                        && order.total == 5, "order1 locked quote");
+                check(MarketDelivery.reservedGoodsCount(level, town, order) == 1,
+                        "order1 reserved goods");
+                check(MarketDelivery.reservedPaymentYuan(level, town, order) == 5,
+                        "order1 reserved payment");
+                check(MarketManager.stock(level, town, WHEAT) == INITIAL_WHEAT - 1,
+                        "order1 market unreserved stock");
+                check(playerMainYuan(player) == 15 && playerWheat(player) == 0 && playerHas(player, WHEAT, 0),
+                        "order1 buyer payment/change");
+                order1Id = order.id;
+                allowRealOrder1 = false;
+                note("ORDER ACCEPTED id=" + order.id + " status=" + order.status
+                        + " stock=17->16 reservedGoods=1 reservedPayment=5 playerYuan=20->15");
+                stage = 7;
+                stageSince = ticks;
+            }
+            case 7 -> {
+                if (ticks - stageSince > 1600) {
+                    MarketOrder order = findOrder(town, order1Id);
+                    throw new AssertionError("order1 delivery timeout status="
+                            + (order == null ? "missing" : order.status + " reason=" + order.reason)
+                            + " hauler=" + hauler.blockPosition() + " activity=" + hauler.activity());
+                }
+                MarketOrder order = findOrder(town, order1Id);
+                if (order == null || order.status != MarketOrder.Status.DELIVERED) return;
+                check(MarketDelivery.reservedGoodsCount(level, town, order) == 0
+                        && MarketDelivery.reservedPaymentYuan(level, town, order) == 0,
+                        "order1 escrow left behind");
+                check(MarketManager.stock(level, town, WHEAT) == 16
+                        && MarketManager.price(level, town, WHEAT) == 4,
+                        "order1 market stock/price");
+                check(Banknotes.valueIn(marketContainers) == 23 && banknotesUnreserved(marketContainers) == 23,
+                        "order1 market cash float");
+                check(town.treasuryYuan == 2, "order1 delivery fee treasury");
+                check(playerMainYuan(player) == 15 && playerWheat(player) == 1,
+                        "order1 buyer goods/currency");
+                check(hauler.countItem(WHEAT) == 0 && hauler.inventory().isEmpty(),
+                        "order1 hauler cargo after delivery");
+                check(drops(level) == dropsAtSetup, "order1 item drop");
+                check(totalYuan(level, player) == INITIAL_MARKET_YUAN + REAL_ORDER_PLAYER_YUAN,
+                        "order1 currency conservation");
+                note("DELIVERED PASS id=" + order.id + " status=DELIVERED stock=16 price=4 "
+                        + "marketYuan=20->23 treasury=0->2 playerYuan=15 playerWheat=1 "
+                        + "hauler=" + hauler.blockPosition() + " drops=0");
+                TownManager.sendSnapshot(player, town);
+                allowRealOrder2 = true;
+                stage = 8;
+                stageSince = ticks;
+            }
+            case 8 -> {
+                if (!guiOrder2Requested || town.marketOrders.size() < 2) return;
+                MarketOrder order = findNewOrder(town, order1Id);
+                if (order == null) return;
+                check(order2RequestId.equals(order.id.toString()), "order2 request identity");
+                check(order.status == MarketOrder.Status.QUEUED
+                        || order.status == MarketOrder.Status.ASSIGNED, "order2 status");
+                check(order != null && order.unitPrice == 4 && order.baseFee == 1 && order.distanceFee == 1
+                        && order.total == 6, "order2 locked quote");
+                check(order != null && MarketDelivery.reservedGoodsCount(level, town, order) == 1,
+                        "order2 reserved goods");
+                check(order != null && MarketDelivery.reservedPaymentYuan(level, town, order) == 6,
+                        "order2 reserved payment");
+                check(MarketManager.stock(level, town, WHEAT) == 15,
+                        "order2 market stock");
+                check(playerMainYuan(player) == 9 && playerWheat(player) == 1,
+                        "order2 buyer payment");
+                MarketOrder delivered = findOrder(town, order1Id);
+                check(delivered != null && delivered.status == MarketOrder.Status.DELIVERED,
+                        "order1 status changed when order2 accepted");
+                order2Id = order.id;
+                allowRealOrder2 = false;
+                allowCancelOrder2 = true;
+                TownManager.sendSnapshot(player, town);
+                note("ORDER 2 ACCEPTED id=" + order.id + " status=" + order.status
+                        + " stock=16->15 reservedGoods=1 reservedPayment=6 playerYuan=15->9");
+                stage = 9;
+                stageSince = ticks;
+            }
+            case 9 -> {
+                if (ticks - stageSince > 1800) {
+                    MarketOrder order = findOrder(town, order2Id);
+                    throw new AssertionError("order2 cancel/refund timeout status="
+                            + (order == null ? "missing" : order.status + " reason=" + order.reason)
+                            + " hauler=" + hauler.blockPosition() + " cargo=" + hauler.countItem(WHEAT));
+                }
+                if (!guiCancelRequested) return;
+                MarketOrder order = findOrder(town, order2Id);
+                if (order == null || order.status != MarketOrder.Status.CANCELLED) return;
+                check(order2Id.equals(order.id)
+                        && cancelRequestId.equals(order2Id.toString()), "order2 cancel identity");
+                check(order.cancelledTick >= order.createdTick, "order2 cancel tick");
+                check(town.marketOrders.size() == 2, "order count after cancel");
+                check(MarketDelivery.reservedGoodsCount(level, town, order) == 0
+                        && MarketDelivery.reservedPaymentYuan(level, town, order) == 0,
+                        "order2 escrow left after cancel");
+                check(MarketManager.stock(level, town, WHEAT) == 16
+                        && MarketManager.price(level, town, WHEAT) == 4,
+                        "order2 market stock/price after cancel");
+                check(Banknotes.valueIn(marketContainers) == 23 && banknotesUnreserved(marketContainers) == 23,
+                        "order2 market cash after cancel");
+                check(town.treasuryYuan == 2, "order2 treasury after cancel");
+                check(playerMainYuan(player) == 15 && playerWheat(player) == 1,
+                        "order2 buyer currency/goods after cancel");
+                check(hauler.countItem(WHEAT) == 0, "order2 hauler cargo after cancel");
+                check(drops(level) == dropsAtSetup, "order2 item drop");
+                check(totalYuan(level, player) == INITIAL_MARKET_YUAN + REAL_ORDER_PLAYER_YUAN,
+                        "order2 currency conservation");
+                check(totalWheat(level, player) == INITIAL_WHEAT, "order2 wheat conservation");
+                check(banknotesReserved(marketContainers) == 0, "market contains leftover reserved banknotes");
+                check(reservedStacks(marketContainers) == 0, "market contains leftover reserved stacks");
+                note("CANCEL PASS id=" + order.id + " status=CANCELLED stock=16 price=4 "
+                        + "marketYuan=23 treasury=2 playerYuan=15 playerWheat=1 reserved=0 drops=0");
+                markerDigest = digest(level, player);
+                saveMarker(level, player, order);
+                TownSavedData.saveNow(server);
+                finish("PASS DELIVERY STOP tick=" + ticks + " world=" + world + " mode=NEW"
+                        + " distance=40 baseFee=1 distanceFee=1 totalFee=2 order1=" + order1Id
+                        + " order2=" + order2Id + " playerYuan=15 marketYuan=23 treasury=2"
+                        + " playerWheat=1 marketWheat=16 reserved=0 drops=0"
+                        + " restart fixture ready " + run);
+            }
+            default -> {
+            }
+        }
+    }
+
+    private void verifyRestart(ServerLevel level, ServerPlayer player, MinecraftServer server) {
+        Properties marker = loadMarker(resume);
+        town = TownSavedData.get(server).findTownOfPlayer(player.getUUID());
+        check(town != null && town.id.toString().equals(marker.getProperty("town")), "same town after restart");
+        market = town.buildings.get(UUID.fromString(marker.getProperty("market")));
+        warehouse = town.buildings.get(UUID.fromString(marker.getProperty("warehouse")));
+        check(market != null && warehouse != null, "buildings after restart");
+        hauler = findCitizen(level, UUID.fromString(marker.getProperty("hauler")));
+        check(hauler != null && hauler.citizenName().equals(marker.getProperty("haulerName"))
+                && "civitas:hauler".equals(hauler.jobId()), "same hauler after restart");
+        marketCore = market.corePos().immutable();
+        destination = parsePos(marker.getProperty("destination"));
+        order1Id = UUID.fromString(marker.getProperty("order1"));
+        order2Id = UUID.fromString(marker.getProperty("order2"));
+        markerDigest = marker.getProperty("digest");
+        MarketOrder order1 = findOrder(town, order1Id);
+        MarketOrder order2 = findOrder(town, order2Id);
+        check(order1 != null && order1.status == MarketOrder.Status.DELIVERED, "order1 persisted delivered");
+        check(order2 != null && order2.status == MarketOrder.Status.CANCELLED, "order2 persisted cancelled");
+        check(MarketManager.stock(level, town, WHEAT) == 16 && MarketManager.price(level, town, WHEAT) == 4,
+                "restart market stock/price");
+        check(Banknotes.valueIn(TownStorage.marketContainers(level, town)) == 23,
+                "restart market cash");
+        check(town.treasuryYuan == 2, "restart treasury");
+        check(playerMainYuan(player) == 15 && playerWheat(player) == 1,
+                "restart player goods/currency");
+        check(hauler.countItem(WHEAT) == 0 && drops(level) == drops(marker),
+                "restart hauler/drops");
+        note("RESTART LOAD PASS sameTown=true sameHauler=" + hauler.getUUID()
+                + " order1=DELIVERED order2=CANCELLED stock=16 price=4 marketYuan=23"
+                + " treasury=2 playerYuan=15 playerWheat=1 reserved=0 drops=0");
+    }
+
+    private void monitorRestart(ServerLevel level, ServerPlayer player) {
+        if (ticks < 80) return;
+        check(markerDigest.equals(digest(level, player)), "restart state drifted");
+        check(town.marketOrders.size() == 2, "restart order count");
+        check(MarketDelivery.reservedGoodsCount(level, town, findOrder(town, order1Id)) == 0
+                && MarketDelivery.reservedGoodsCount(level, town, findOrder(town, order2Id)) == 0,
+                "restart reserved goods");
+        note("RESTART STABLE PASS ticks=60 digest=" + markerDigest.substring(0, 12)
+                + " noDuplicateDelivery=true noDuplicateRefund=true");
+        finish("PASS DELIVERY RESTART tick=" + ticks + " world=" + world + " mode=NEW"
+                + " sameTown=true sameHauler=" + hauler.getUUID()
+                + " order1=DELIVERED order2=CANCELLED stock=16 price=4 marketYuan=23"
+                + " treasury=2 playerYuan=15 playerWheat=1 reserved=0 drops=0");
+    }
+
+    private void checkQuote(ServerLevel level, Town town, CompoundTag snapshot, int expectedDistance,
+                            boolean inRange, int expectedFee, int expectedTotal) {
+        check(snapshot.getBoolean("deliveryInRange") == inRange, "delivery range at " + expectedDistance);
+        check(Math.abs(snapshot.getDouble("deliveryDistance") - expectedDistance) < 0.01D,
+                "delivery distance at " + expectedDistance + " got " + snapshot.getDouble("deliveryDistance"));
+        check(snapshot.getInt("deliveryDistanceFee") == expectedFee - 1,
+                "delivery surcharge at " + expectedDistance);
+        CompoundTag wheat = wheatRow(snapshot);
+        check(wheat.getInt("stock") == INITIAL_WHEAT && wheat.getInt("price") == 3,
+                "wheat quote stock/price at " + expectedDistance);
+        check(wheat.getInt("deliveryFee") == expectedFee && wheat.getInt("deliveryTotal") == expectedTotal,
+                "wheat total fee at " + expectedDistance);
+    }
+
+    private void teleportQuote(ServerLevel level, ServerPlayer player, int distance) {
+        int x = marketCore.getX() + directionX * distance;
+        int z = marketCore.getZ() + directionZ * distance;
+        int y = TownStructures.terrainTop(level, x, z) + 1;
+        player.teleportTo(x + 0.5D, y, z + 0.5D);
+        level.getChunkAt(new BlockPos(x, y, z));
+    }
+
+    private static void teleportToPoint(ServerPlayer player, BlockPos pos) {
+        player.teleportTo(pos.getX() + 0.5D, pos.getY(), pos.getZ() + 0.5D);
+    }
+
+    private static CompoundTag wheatRow(CompoundTag snapshot) {
+        for (var element : snapshot.getList("market", 10)) {
+            CompoundTag row = (CompoundTag) element;
+            if (WHEAT.equals(row.getString("item"))) return row;
+        }
+        throw new AssertionError("market snapshot missing wheat");
+    }
+
+    private static boolean hasOrderStatus(CompoundTag snapshot, String status) {
+        for (var element : snapshot.getList("marketOrders", 10)) {
+            if (status.equals(((CompoundTag) element).getString("status"))) return true;
+        }
+        return false;
+    }
+
+    private static void press(TownScreen screen, String label) {
+        for (var child : screen.children()) {
+            if (child instanceof Button button && button.active
+                    && label.equals(button.getMessage().getString())) {
+                button.onPress();
+                return;
+            }
+        }
+        throw new AssertionError("missing button " + label);
+    }
+
+    private static boolean pressFirst(TownScreen screen, String label) {
+        for (var child : screen.children()) {
+            if (child instanceof Button button && button.active
+                    && label.equals(button.getMessage().getString())) {
+                button.onPress();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void pressItemButton(TownScreen screen, String label, String item, int itemIndex) {
+        List<Button> buttons = new ArrayList<>();
+        for (var child : screen.children()) {
+            if (child instanceof Button button && label.equals(button.getMessage().getString())) {
+                buttons.add(button);
+            }
+        }
+        check(buttons.size() > itemIndex, "missing market button " + label + " for " + item);
+        buttons.get(itemIndex).onPress();
+    }
+
+    private static CompoundTag action(String action, String arg) {
+        CompoundTag tag = new CompoundTag();
+        tag.putString("action", action);
+        tag.putString("target", "");
+        tag.putString("arg", arg == null ? "" : arg);
+        return tag;
+    }
+
+    private BuildingInstance placeCompleted(ServerLevel level, Town town, String kind, int originX, int originZ) {
+        BuildingType type = CivitasData.resolveBuilding(town, kind);
+        check(type != null, kind + " blueprint missing");
+        int facing = 0;
+        int[] size = type.rotateSize(facing);
+        int originY = TownStructures.medianTerrain(level, originX, originZ,
+                originX + size[0] - 1, originZ + size[1] - 1);
+        level.getChunkAt(new BlockPos(originX, originY, originZ));
+        level.getChunkAt(new BlockPos(originX + size[0] - 1, originY, originZ + size[1] - 1));
+        BuildingInstance building = new BuildingInstance(UUID.randomUUID(), type.id(), originX, originY, originZ,
+                facing, BuildingStatus.COMPLETE);
+        building.level = 1;
+        building.totalSteps = type.buildSteps(1).size();
+        building.placedSteps = building.totalSteps;
+        building.createdTick = level.getGameTime();
+        building.landPaid = true;
+        town.buildings.put(building.id, building);
+        TownStructures.placeInstant(level, building);
+        check(building.status == BuildingStatus.COMPLETE, kind + " did not complete in fixture");
+        return building;
+    }
+
+    private BlockPos findMarketStation(ServerLevel level, BuildingInstance building) {
+        int[] size = building.footprint();
+        for (int x = 0; x < size[0]; x++) {
+            for (int z = 0; z < size[1]; z++) {
+                for (int y = 0; y < building.type().sizeY(); y++) {
+                    BlockPos pos = new BlockPos(building.originX + x, building.originY + y, building.originZ + z);
+                    if (level.getBlockState(pos).getBlock() instanceof StationBlock station
+                            && "market".equals(station.kind())) {
+                        return pos.immutable();
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private BlockPos findDeliveryPoint(ServerLevel level, Town town, BuildingInstance market, int distance) {
+        BlockPos core = market.corePos();
+        for (Direction direction : List.of(Direction.WEST, Direction.EAST, Direction.SOUTH, Direction.NORTH)) {
+            int x = core.getX() + direction.getStepX() * distance;
+            int z = core.getZ() + direction.getStepZ() * distance;
+            int y = TownStructures.terrainTop(level, x, z) + 1;
+            BlockPos candidate = new BlockPos(x, y, z);
+            double centerDistance = Math.hypot(x + 0.5D - (town.center.getX() + 0.5D),
+                    z + 0.5D - (town.center.getZ() + 0.5D));
+            if (centerDistance > town.radius - 2.0D || !level.getBlockState(candidate).isAir()) {
+                continue;
+            }
+            boolean occupied = town.buildings.values().stream().anyMatch(building -> building.contains(candidate)
+                    || building.contains(candidate.below()));
+            if (!occupied && level.getBlockState(candidate.below()).isSolid()) {
+                level.getChunkAt(candidate);
+                return candidate;
+            }
+        }
+        throw new AssertionError("no clear 40-block delivery point");
+    }
+
+    private static void setPlayerMain(ServerPlayer player, List<ItemStack> stacks) {
+        clearPlayerMain(player);
+        for (ItemStack stack : stacks) putPlayerMain(player, stack);
+    }
+
+    private static void clearPlayerMain(ServerPlayer player) {
+        for (int i = 0; i < 36; i++) {
+            player.getInventory().setItem(i, ItemStack.EMPTY);
+        }
+        player.getInventory().setChanged();
+    }
+
+    private static void putPlayerMain(ServerPlayer player, ItemStack stack) {
+        if (stack.isEmpty()) return;
+        for (int i = 0; i < 36; i++) {
+            ItemStack slot = player.getInventory().getItem(i);
+            if (slot.isEmpty()) {
+                player.getInventory().setItem(i, stack.copy());
+                player.getInventory().setChanged();
+                return;
+            }
+            if (ItemStack.isSameItemSameComponents(slot, stack)) {
+                int room = Math.min(slot.getMaxStackSize(), stack.getMaxStackSize()) - slot.getCount();
+                if (room > 0) {
+                    int move = Math.min(room, stack.getCount());
+                    slot.grow(move);
+                    stack.shrink(move);
+                    if (stack.isEmpty()) {
+                        player.getInventory().setChanged();
+                        return;
+                    }
+                }
+            }
+        }
+        throw new AssertionError("player main inventory full");
+    }
+
+    private static int playerMainYuan(ServerPlayer player) {
+        int total = 0;
+        for (int i = 0; i < 36; i++) {
+            total += Banknotes.valueOf(player.getInventory().getItem(i));
+        }
+        return total;
+    }
+
+    private static boolean playerHas(ServerPlayer player, String itemId, int atLeast) {
+        ResourceLocation id = ResourceLocation.tryParse(itemId);
+        if (id == null) return false;
+        var item = BuiltInRegistries.ITEM.get(id);
+        int count = 0;
+        for (int i = 0; i < 36; i++) {
+            ItemStack stack = player.getInventory().getItem(i);
+            if (!stack.isEmpty() && stack.is(item)) count += stack.getCount();
+        }
+        return count >= atLeast;
+    }
+
+    private static int playerWheat(ServerPlayer player) {
+        int count = 0;
+        for (int i = 0; i < 36; i++) {
+            ItemStack stack = player.getInventory().getItem(i);
+            if (!stack.isEmpty() && stack.is(Items.WHEAT)) count += stack.getCount();
+        }
+        return count;
+    }
+
+    private static int totalWheat(ServerLevel level, ServerPlayer player) {
+        return MarketManager.stock(level, townOf(player), WHEAT) + playerWheat(player);
+    }
+
+    private static Town townOf(ServerPlayer player) {
+        return TownSavedData.get(player.server).findTownOfPlayer(player.getUUID());
+    }
+
+    private static int drops(ServerLevel level) {
+        return level.getEntities(net.minecraft.world.level.entity.EntityTypeTest.forClass(ItemEntity.class),
+                entity -> entity.isAlive()).size();
+    }
+
+    private static int drops(Properties marker) {
+        try {
+            return Integer.parseInt(marker.getProperty("drops", "0"));
+        } catch (NumberFormatException invalid) {
+            return 0;
+        }
+    }
+
+    private static int totalYuan(ServerLevel level, ServerPlayer player) {
+        Town town = townOf(player);
+        return playerMainYuan(player) + Banknotes.valueIn(TownStorage.marketContainers(level, town))
+                + Math.max(0, town.treasuryYuan);
+    }
+
+    private static int banknotesReserved(List<Container> containers) {
+        int count = 0;
+        for (Container container : containers) {
+            for (int i = 0; i < container.getContainerSize(); i++) {
+                ItemStack stack = container.getItem(i);
+                if (Banknotes.isMoney(stack) && TownStorage.isReserved(stack)) count += stack.getCount();
+            }
+        }
+        return count;
+    }
+
+    private static int banknotesUnreserved(List<Container> containers) {
+        return Banknotes.unreservedValueIn(containers);
+    }
+
+    private static int reservedStacks(List<Container> containers) {
+        int count = 0;
+        for (Container container : containers) {
+            for (int i = 0; i < container.getContainerSize(); i++) {
+                if (TownStorage.isReserved(container.getItem(i))) count++;
+            }
+        }
+        return count;
+    }
+
+    private MarketOrder findOrder(Town town, UUID id) {
+        for (MarketOrder order : town.marketOrders) {
+            if (order.id.equals(id)) return order;
+        }
+        return null;
+    }
+
+    private MarketOrder findNewOrder(Town town, UUID except) {
+        for (MarketOrder order : town.marketOrders) {
+            if (!order.id.equals(except)) return order;
+        }
+        return null;
+    }
+
+    private static CitizenEntity findCitizen(ServerLevel level, UUID id) {
+        var entity = level.getEntity(id);
+        return entity instanceof CitizenEntity citizen ? citizen : null;
+    }
+
+    private boolean chatContains(String fragment) {
+        for (String line : chat) {
+            if (line.contains(fragment)) return true;
+        }
+        return false;
+    }
+
+    private void saveMarker(ServerLevel level, ServerPlayer player, MarketOrder order2) {
+        Properties marker = new Properties();
+        marker.setProperty("worldId", run);
+        marker.setProperty("town", town.id.toString());
+        marker.setProperty("market", market.id.toString());
+        marker.setProperty("warehouse", warehouse.id.toString());
+        marker.setProperty("hauler", hauler.getUUID().toString());
+        marker.setProperty("haulerName", hauler.citizenName());
+        marker.setProperty("marketCore", marketCore.toShortString());
+        marker.setProperty("destination", destination.toShortString());
+        marker.setProperty("order1", order1Id.toString());
+        marker.setProperty("order2", order2Id.toString());
+        marker.setProperty("stock", Integer.toString(MarketManager.stock(level, town, WHEAT)));
+        marker.setProperty("price", Integer.toString(MarketManager.price(level, town, WHEAT)));
+        marker.setProperty("marketYuan", Integer.toString(Banknotes.valueIn(TownStorage.marketContainers(level, town))));
+        marker.setProperty("treasury", Integer.toString(town.treasuryYuan));
+        marker.setProperty("playerYuan", Integer.toString(playerMainYuan(player)));
+        marker.setProperty("playerWheat", Integer.toString(playerWheat(player)));
+        marker.setProperty("drops", Integer.toString(drops(level)));
+        marker.setProperty("digest", markerDigest);
+        marker.setProperty("order2Status", order2.status.name());
+        try (var out = Files.newOutputStream(Path.of("delivery-" + run + ".txt"))) {
+            marker.store(out, "R73 delivery real-client restart checkpoint");
+        } catch (Exception failure) {
+            throw new AssertionError("could not save delivery marker", failure);
+        }
+    }
+
+    private Properties loadMarker(String id) {
+        Properties marker = new Properties();
+        try (var in = Files.newInputStream(Path.of("delivery-" + id + ".txt"))) {
+            marker.load(in);
+            return marker;
+        } catch (Exception failure) {
+            throw new AssertionError("could not read delivery marker", failure);
+        }
+    }
+
+    private String digest(ServerLevel level, ServerPlayer player) {
+        StringBuilder raw = new StringBuilder();
+        raw.append(stateSummary(level, player));
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256")
+                    .digest(raw.toString().getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(hash);
+        } catch (Exception impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    private String stateSummary(ServerLevel level, ServerPlayer player) {
+        Town current = TownSavedData.get(level.getServer()).findTownOfPlayer(player.getUUID());
+        List<Container> containers = TownStorage.marketContainers(level, current);
+        StringBuilder raw = new StringBuilder();
+        raw.append("stock=").append(MarketManager.stock(level, current, WHEAT))
+                .append(";price=").append(MarketManager.price(level, current, WHEAT))
+                .append(";marketYuan=").append(Banknotes.valueIn(containers))
+                .append(";marketUnreserved=").append(Banknotes.unreservedValueIn(containers))
+                .append(";treasury=").append(current.treasuryYuan)
+                .append(";playerYuan=").append(playerMainYuan(player))
+                .append(";playerWheat=").append(playerWheat(player))
+                .append(";haulerWheat=").append(hauler == null ? -1 : hauler.countItem(WHEAT))
+                .append(";drops=").append(drops(level))
+                .append(";orders=");
+        for (MarketOrder order : current.marketOrders) {
+            raw.append(order.id).append(':').append(order.status).append(',');
+        }
+        raw.append(";market=");
+        for (Container container : containers) {
+            for (int i = 0; i < container.getContainerSize(); i++) {
+                ItemStack stack = container.getItem(i);
+                if (stack.isEmpty()) continue;
+                ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+                raw.append(id).append('*').append(stack.getCount())
+                        .append(TownStorage.isReserved(stack) ? "R" : "").append(';');
+            }
+        }
+        raw.append(";bag=");
+        for (int i = 0; i < hauler.inventory().getContainerSize(); i++) {
+            ItemStack stack = hauler.inventory().getItem(i);
+            if (stack.isEmpty()) continue;
+            ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+            raw.append(id).append('*').append(stack.getCount()).append(';');
+        }
+        return raw.toString();
+    }
+
+    private static BlockPos parsePos(String raw) {
+        String[] parts = raw.replace("(", "").replace(")", "").split(",");
+        return new BlockPos(Integer.parseInt(parts[0].trim()), Integer.parseInt(parts[1].trim()),
+                Integer.parseInt(parts[2].trim()));
+    }
+
+    private void finish(String outcome) {
+        try {
+            Files.writeString(Path.of("result-" + run + ".txt"), outcome + "\n" + trace, StandardCharsets.UTF_8);
+        } catch (Exception failure) {
+            Civitas.LOGGER.error("Could not write delivery fixture report", failure);
+        }
+        finished = true;
+    }
+
+    private static void check(boolean ok, String message) {
+        if (!ok) throw new AssertionError(message);
+    }
+}

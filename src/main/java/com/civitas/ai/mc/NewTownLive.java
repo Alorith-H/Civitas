@@ -24,7 +24,9 @@ import com.civitas.town.BuildingStatus;
 import com.civitas.town.BakeryProduction;
 import com.civitas.town.Banknotes;
 import com.civitas.town.CitizenRecord;
+import com.civitas.town.MarketDelivery;
 import com.civitas.town.MarketManager;
+import com.civitas.town.MarketOrder;
 import com.civitas.town.SitePlots;
 import com.civitas.town.Town;
 import com.civitas.town.TownManager;
@@ -48,6 +50,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.Container;
 import net.minecraft.world.entity.EquipmentSlot;
@@ -291,10 +294,13 @@ public final class NewTownLive {
             }
             BakeryProduction.tick(level, town, now);
             Set<String> bakeryBusy = tickBakeryLogistics(level, town, people, foodBusy, now);
+            Set<String> deliveryUnavailable = new HashSet<>(foodBusy);
+            deliveryUnavailable.addAll(bakeryBusy);
+            Set<String> deliveryBusy = tickMarketDeliveries(level, town, people, deliveryUnavailable, now);
             List<NewTownBrain.Body> workPeople = new ArrayList<>(people.size());
             for (NewTownBrain.Body raw : people) {
                 if (!(raw instanceof LiveBody body) || (!foodBusy.contains(body.id())
-                        && !bakeryBusy.contains(body.id()))) {
+                        && !bakeryBusy.contains(body.id()) && !deliveryBusy.contains(body.id()))) {
                     workPeople.add(raw);
                 }
             }
@@ -2091,6 +2097,164 @@ public final class NewTownLive {
                 hauler.id(), targetPos.toShortString(), TownStorage.count(marketContainers, BakeryProduction.BREAD));
     }
 
+    /**
+     * Run real hauler deliveries for player-visible online market orders.
+     * The courier only moves through the same LiveBody navigation and
+     * container reach checks as other NEW jobs; goods and payment stay in the
+     * market's real containers until the order machine commits a transition.
+     */
+    private static Set<String> tickMarketDeliveries(ServerLevel level, Town town,
+                                                     List<NewTownBrain.Body> people,
+                                                     Set<String> unavailable, long now) {
+        Set<String> busy = new HashSet<>();
+        if (level == null || town == null || town.marketOrders.isEmpty()
+                || !town.dimension.equals(level.dimension())) {
+            return busy;
+        }
+        List<LiveBody> allHaulers = new ArrayList<>();
+        Map<UUID, LiveBody> byId = new HashMap<>();
+        for (NewTownBrain.Body raw : people) {
+            if (raw instanceof LiveBody body && "civitas:hauler".equals(body.job())) {
+                allHaulers.add(body);
+                byId.put(body.citizen.getUUID(), body);
+            }
+        }
+        allHaulers.sort(Comparator.comparing(LiveBody::id));
+        for (MarketOrder order : new ArrayList<>(town.marketOrders)) {
+            if (order == null || order.status == MarketOrder.Status.DELIVERED
+                    || order.status == MarketOrder.Status.CANCELLED) {
+                continue;
+            }
+            if (order.status == MarketOrder.Status.RETURNED) {
+                ServerPlayer buyer = level.getServer().getPlayerList().getPlayer(order.buyer);
+                if (buyer != null && buyer.serverLevel() == level
+                        && MarketDelivery.refundReturned(buyer, town, order)) {
+                    Civitas.LOGGER.info("R73 delivery refunded id={} buyer={}", order.id, order.buyer);
+                }
+                continue;
+            }
+            LiveBody courier = order.courier == null ? null : byId.get(order.courier);
+            if (courier == null && order.status == MarketOrder.Status.QUEUED) {
+                for (LiveBody candidate : allHaulers) {
+                    if (unavailable.contains(candidate.id()) || busy.contains(candidate.id())
+                            || !candidate.citizen.isAlive() || !candidate.citizen.inventory().isEmpty()) {
+                        continue;
+                    }
+                    courier = candidate;
+                    break;
+                }
+                if (courier == null) {
+                    order.reason = "等待空闲搬运工";
+                    continue;
+                }
+                order.courier = courier.citizen.getUUID();
+                order.status = MarketOrder.Status.ASSIGNED;
+                order.reason = "搬运工前往市场取货";
+                TownManager.markDirty(level);
+                Civitas.LOGGER.info("R73 delivery assigned id={} courier={} pos={}",
+                        order.id, courier.id(), courier.feet());
+            } else if (courier == null) {
+                order.reason = "等待原搬运工上线";
+                continue;
+            }
+            if (courier == null || unavailable.contains(courier.id()) || !busy.add(courier.id())) {
+                continue;
+            }
+            switch (order.status) {
+                case ASSIGNED -> tickAssignedDelivery(level, town, order, courier, now);
+                case CARRYING -> tickCarryingDelivery(level, town, order, courier, now);
+                case RETURNING -> tickReturningDelivery(level, town, order, courier, now);
+                default -> {
+                }
+            }
+        }
+        return busy;
+    }
+
+    private static void tickAssignedDelivery(ServerLevel level, Town town, MarketOrder order,
+                                             LiveBody courier, long now) {
+        if (town.marketPending != null) {
+            courier.activity("等待市场核对");
+            return;
+        }
+        BlockPos goodsPos = MarketDelivery.reservedGoodsPos(level, town, order);
+        if (goodsPos == null) {
+            order.reason = "订单货物等待核对";
+            courier.activity("等待订单货物核对");
+            return;
+        }
+        if (!CitizenBlocks.inReach(courier.citizen, goodsPos)) {
+            approachBakeryContainer(courier, goodsPos, now);
+            courier.activity("去市场取配送订单");
+            return;
+        }
+        if (MarketDelivery.pickup(level, town, order, courier.citizen)) {
+            courier.activity("配送订单：" + MarketDelivery.itemName(order.itemId));
+        } else {
+            courier.activity(order.reason == null || order.reason.isBlank()
+                    ? "订单取货失败，等待重试" : order.reason);
+        }
+    }
+
+    private static void tickCarryingDelivery(ServerLevel level, Town town, MarketOrder order,
+                                             LiveBody courier, long now) {
+        if (courier.count(order.itemId) < order.count) {
+            order.reason = "携货证据缺失，等待核对";
+            courier.activity("等待订单携货核对");
+            return;
+        }
+        BlockPos destination = order.destination;
+        BuildingInstance market = town.market();
+        if (market != null && market.contains(courier.feet()) && !market.contains(destination)) {
+            // Pickup happens beside a real market container, often inside the
+            // fenced plot. Leave through the same legal two-cell entrance as
+            // other NEW jobs before asking vanilla navigation for the open
+            // destination; a direct target on the far side wedges at the fence.
+            courier.activity("携订单货物经市场院门出发");
+            courier.routeThroughGate(market, false);
+            return;
+        }
+        if (courier.feet().distSqr(destination) > 36.0D || !courier.citizen.onGround()) {
+            courier.moveTo(destination.getX(), destination.getY(), destination.getZ());
+            courier.activity("配送订单：" + MarketDelivery.itemName(order.itemId));
+            return;
+        }
+        ServerPlayer buyer = level.getServer().getPlayerList().getPlayer(order.buyer);
+        if (buyer == null || buyer.serverLevel() != level
+                || buyer.blockPosition().distSqr(destination) > 64.0D) {
+            order.reason = "等待收货人在收货点";
+            courier.activity("在收货点等待签收");
+            return;
+        }
+        if (MarketDelivery.deliver(level, town, order, buyer, courier.citizen)) {
+            courier.activity("配送完成：" + MarketDelivery.itemName(order.itemId));
+        } else {
+            courier.activity(order.reason == null || order.reason.isBlank()
+                    ? "等待订单结算" : order.reason);
+        }
+    }
+
+    private static void tickReturningDelivery(ServerLevel level, Town town, MarketOrder order,
+                                              LiveBody courier, long now) {
+        BlockPos target = MarketDelivery.returnDepositPos(level, town, order);
+        if (target == null) {
+            order.reason = "市场满箱，等待退回空位";
+            courier.activity("等待市场空位");
+            return;
+        }
+        if (!CitizenBlocks.inReach(courier.citizen, target)) {
+            approachBakeryContainer(courier, target, now);
+            courier.activity("退回配送货物");
+            return;
+        }
+        if (MarketDelivery.depositReturn(level, town, order, courier.citizen)) {
+            courier.activity("订单货物已退回");
+        } else {
+            courier.activity(order.reason == null || order.reason.isBlank()
+                    ? "等待订单退回" : order.reason);
+        }
+    }
+
     private static final long BAKERY_APPROACH_STALL_TICKS = 80L;
 
     /**
@@ -3864,20 +4028,33 @@ public final class NewTownLive {
             }
             var outward = TownStructures.doorFacing(camp.facing);
             var travel = entering ? outward.getOpposite() : outward;
-            BlockPos gap = SitePlots.perimeterEntrance(camp).above();
-            BlockPos side = gap.relative(outward.getClockWise());
+            BlockPos gapBase = SitePlots.perimeterEntrance(camp);
+            BlockPos sideBase = gapBase.relative(outward.getClockWise());
+            List<BlockPos[]> openings = new ArrayList<>();
+            // Building floors and the surrounding terrain can differ by one
+            // layer after site levelling. Try the established +1 opening
+            // first, then nearby walk levels so a legal fence gap is not
+            // rejected just because its feet Y differs from the door block.
+            for (int dy : new int[]{1, 2, 0, 3, -1}) {
+                for (BlockPos base : List.of(gapBase, sideBase)) {
+                    BlockPos opening = base.above(dy);
+                    openings.add(new BlockPos[]{opening, opening.relative(travel)});
+                }
+            }
             var navigation = citizen.getNavigation();
             if (!navigation.isDone()) {
                 BlockPos active = navigation.getPath().getTarget();
-                BlockPos opening = active.relative(travel.getOpposite());
-                if ((gap.equals(opening) || side.equals(opening)) && McNavPassage.canStand(level, opening)
-                        && McNavPassage.canStand(level, active)) {
-                    return true;
+                for (BlockPos[] pair : openings) {
+                    if (pair[1].equals(active) && McNavPassage.canStand(level, pair[0])
+                            && McNavPassage.canStand(level, pair[1])) {
+                        return true;
+                    }
                 }
                 navigation.stop();
             }
-            for (BlockPos opening : List.of(gap, side)) {
-                BlockPos beyond = opening.relative(travel);
+            for (BlockPos[] pair : openings) {
+                BlockPos opening = pair[0];
+                BlockPos beyond = pair[1];
                 if (McNavPassage.canStand(level, opening) && canReachStand(beyond)) {
                     moveToStand(beyond);
                     break;

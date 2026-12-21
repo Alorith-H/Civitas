@@ -92,6 +92,20 @@ public final class Banknotes {
         return total;
     }
 
+    /** Yuan that ordinary market/treasury automation may actually remove. */
+    public static int unreservedValueIn(List<Container> containers) {
+        int total = 0;
+        for (Container container : containers) {
+            for (int i = 0; i < container.getContainerSize(); i++) {
+                ItemStack stack = container.getItem(i);
+                if (!stack.isEmpty() && !TownStorage.isReserved(stack)) {
+                    total += valueOf(stack);
+                }
+            }
+        }
+        return total;
+    }
+
     /** Replace leftover civitas:coin stacks with 1 yuan notes of the same count. */
     public static void migrate(Container container) {
         Item one = item("civitas:note_1");
@@ -148,7 +162,7 @@ public final class Banknotes {
             return null;
         }
         migrateAll(containers);
-        if (valueIn(containers) < yuan) {
+        if (unreservedValueIn(containers) < yuan) {
             return null;
         }
         List<ItemStack> removed = new ArrayList<>();
@@ -220,7 +234,7 @@ public final class Banknotes {
         for (Container container : from) {
             for (int i = 0; i < container.getContainerSize() && stacks < maxStacks; i++) {
                 ItemStack stack = container.getItem(i);
-                if (!isMoney(stack)) {
+                if (!isMoney(stack) || TownStorage.isReserved(stack)) {
                     continue;
                 }
                 ItemStack removed = container.removeItem(i, stack.getCount());

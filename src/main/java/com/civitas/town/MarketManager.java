@@ -408,7 +408,7 @@ public final class MarketManager {
         }
         int total = unit * amount;
         List<Container> marketContainers = TownStorage.marketContainers(level, town);
-        int marketMoney = Banknotes.valueIn(marketContainers);
+        int marketMoney = Banknotes.unreservedValueIn(marketContainers);
         if (marketMoney < total) {
             TownManager.msg(player, "§c市场没有足够的钞票支付货款（需要 " + total + " 元，市场只有 " + marketMoney + " 元）。");
             return false;

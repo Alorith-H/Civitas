@@ -73,7 +73,7 @@ public final class TownManager {
             msg(player, "§e附近没有 Civitas 城镇。请使用奠基契约或 /civitas found <名称>。");
             return;
         }
-        town.guiTab = Math.max(0, Math.min(5, tab));
+        town.guiTab = Math.max(0, Math.min(7, tab));
         openOverview(player, town);
     }
 
@@ -1722,6 +1722,8 @@ public final class TownManager {
             case "work" -> playerWork(player, town, level);
             case "market_buy" -> MarketManager.playerBuy(player, town, arg, 1);
             case "market_sell" -> MarketManager.playerSell(player, town, arg, 1);
+            case "market_order" -> MarketDelivery.create(player, town, arg);
+            case "market_order_cancel" -> MarketDelivery.cancel(player, town, arg);
             case "upgrade" -> upgradeNearest(player, town, level);
             case "innrate" -> {
                 int rate = 40;
@@ -2731,7 +2733,7 @@ public final class TownManager {
         tag.putString("townId", town.id.toString());
         tag.putString("townName", town.name);
         if (town.guiTab >= 0) {
-            tag.putInt("openTab", Math.min(5, town.guiTab));
+            tag.putInt("openTab", Math.min(7, town.guiTab));
         }
         town.guiTab = -1;
         tag.putBoolean("member", member != null);
@@ -2943,15 +2945,31 @@ public final class TownManager {
         tag.putString("playerJobId", member == null ? "" : member.jobId);
 
         ListTag marketList = new ListTag();
+        BlockPos deliveryDestination = player.blockPosition();
+        boolean deliveryInRange = MarketDelivery.quote(level, town, deliveryDestination, 1).inRange();
+        double deliveryDistance = MarketDelivery.quote(level, town, deliveryDestination, 1).distance();
+        tag.putBoolean("deliveryInRange", deliveryInRange);
+        tag.putDouble("deliveryDistance", deliveryDistance);
+        tag.putInt("deliveryDistanceFee", MarketDelivery.distanceFeeFor(deliveryDistance));
+        tag.putInt("deliveryX", deliveryDestination.getX());
+        tag.putInt("deliveryY", deliveryDestination.getY());
+        tag.putInt("deliveryZ", deliveryDestination.getZ());
+        tag.putInt("deliveryRange", town.radius);
         for (String item : MarketManager.goods()) {
             CompoundTag entry = new CompoundTag();
             entry.putString("item", item);
             entry.putInt("stock", MarketManager.stock(level, town, item));
-            entry.putInt("price", MarketManager.price(level, town, item));
+            int unitPrice = MarketManager.price(level, town, item);
+            MarketDelivery.Quote quote = MarketDelivery.quote(level, town, deliveryDestination, unitPrice);
+            entry.putInt("price", unitPrice);
+            entry.putInt("baseFee", quote.baseFee());
+            entry.putInt("deliveryFee", quote.fee());
+            entry.putInt("deliveryTotal", unitPrice + quote.fee());
             marketList.add(entry);
         }
         tag.put("market", marketList);
         tag.putBoolean("marketOpen", town.market() != null && town.market().status == BuildingStatus.COMPLETE);
+        tag.put("marketOrders", MarketDelivery.snapshot(level, town));
 
         tag.put("playerInventory", containerList(player.getInventory()));
         return tag;

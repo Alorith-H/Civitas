@@ -81,6 +81,8 @@ public final class Town {
     final LinkedHashSet<String> mealReceipts = new LinkedHashSet<>();
     final LinkedHashSet<String> wheatReceipts = new LinkedHashSet<>();
     private static final int MAX_MARKET_REQUESTS = 256;
+    /** Persistent real-goods/real-money online market delivery orders. */
+    public final List<MarketOrder> marketOrders = new ArrayList<>();
     /**
      * Personal vault accounts, backed by real banknotes in the town's single
      * physical vault. These are deliberately separate from {@link #treasuryYuan}
@@ -708,6 +710,11 @@ public final class Town {
         ListTag meals = new ListTag();
         for (String key : mealReceipts) meals.add(StringTag.valueOf(key));
         tag.put("mealReceipts", meals);
+        ListTag marketOrderList = new ListTag();
+        for (MarketOrder order : marketOrders) {
+            marketOrderList.add(order.save());
+        }
+        tag.put("marketOrders", marketOrderList);
         CompoundTag vaultAccountsTag = new CompoundTag();
         vaultAccounts.forEach((accountId, balance) -> vaultAccountsTag.putInt(accountId.toString(), Math.max(0, balance)));
         tag.put("vaultAccounts", vaultAccountsTag);
@@ -828,6 +835,12 @@ public final class Town {
         for (var element : tag.getList("wheatReceipts", 8)) town.wheatReceipts.add(element.getAsString());
         for (var element : tag.getList("marketRequests", 8)) {
             town.rememberMarketRequest(element.getAsString());
+        }
+        for (var element : tag.getList("marketOrders", 10)) {
+            MarketOrder order = MarketOrder.load((CompoundTag) element);
+            if (order != null) {
+                town.marketOrders.add(order);
+            }
         }
         CompoundTag vaultAccountsTag = tag.getCompound("vaultAccounts");
         for (String key : vaultAccountsTag.getAllKeys()) {
