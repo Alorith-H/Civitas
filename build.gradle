@@ -246,12 +246,19 @@ tasks.register('runClient', JavaExec) {
         if (project.hasProperty('lumberStop')) {
             systemProperty 'civitas.lumberStop', project.property('lumberStop').toString()
         }
-        if (smokeScenario in ['market-recovery', 'meal-recovery']) {
+        if (project.hasProperty('deliveryReturnStop')) {
+            systemProperty 'civitas.deliveryReturnStop', project.property('deliveryReturnStop').toString()
+        }
+        if (smokeScenario in ['market-recovery', 'meal-recovery', 'delivery-recovery']) {
             if (!isolatedGameDir || !gameDir.toPath().normalize().startsWith(layout.buildDirectory.get().asFile.toPath()) ||
                     (!project.hasProperty('smokeResume') && project.findProperty('smokeExpectCrash') != 'true')) {
                 throw new GradleException('Market recovery requires a dedicated build directory and explicit crash or resume')
             }
-            systemProperty 'civitas.marketRecoveryMode', project.property('marketRecoveryMode').toString()
+            if (smokeScenario == 'delivery-recovery') {
+                systemProperty 'civitas.deliveryRecoveryMode', project.property('deliveryRecoveryMode').toString()
+            } else {
+                systemProperty 'civitas.marketRecoveryMode', project.property('marketRecoveryMode').toString()
+            }
         }
         if (project.hasProperty('vaultRecoveryMode')) {
             systemProperty 'civitas.vaultRecoveryMode', project.property('vaultRecoveryMode').toString()
@@ -259,7 +266,7 @@ tasks.register('runClient', JavaExec) {
         if (project.hasProperty('smokeResume')) {
             def previous = UUID.fromString(project.property('smokeResume').toString()).toString()
             def previousReport = new File(gameDir, "result-${previous}.txt")
-            def recoveryCrash = smokeScenario in ['vault-recovery', 'market-recovery', 'meal-recovery'] && previousReport.isFile() &&
+            def recoveryCrash = smokeScenario in ['vault-recovery', 'market-recovery', 'meal-recovery', 'delivery-recovery'] && previousReport.isFile() &&
                     previousReport.text.startsWith('CRASH')
             if (!previousReport.isFile() || (!previousReport.text.startsWith('PASS') && !recoveryCrash) ||
                     !previousReport.text.contains('restart fixture ready')) {
@@ -275,7 +282,7 @@ tasks.register('runClient', JavaExec) {
             if (smokeScenario == 'vault-recovery') prefix = 'VaultRecoveryAi-'
             if (smokeScenario == 'bakery') prefix = 'BakeryAi-'
             if (smokeScenario == 'upgrade') prefix = 'UpgradeAi-'
-            if (smokeScenario == 'delivery') prefix = 'DeliveryAi-'
+            if (smokeScenario in ['delivery', 'delivery-return', 'delivery-recovery']) prefix = 'DeliveryAi-'
             args('--quickPlaySingleplayer', prefix + previous)
         } else if (project.hasProperty('smokeQuickPlay')) {
             args('--quickPlaySingleplayer', project.property('smokeQuickPlay').toString())
@@ -287,13 +294,13 @@ tasks.register('runClient', JavaExec) {
             }
             ignoreExitValue = project.hasProperty('smokeExpectCrash') &&
                     project.property('smokeExpectCrash').toString() == 'true' &&
-                    smokeScenario in ['vault-recovery', 'market-recovery', 'meal-recovery']
+                    smokeScenario in ['vault-recovery', 'market-recovery', 'meal-recovery', 'delivery-recovery']
         }
         doLast {
             def report = new File(gameDir, "result-${systemProperties['civitas.smoke']}.txt")
             def expectCrash = project.hasProperty('smokeExpectCrash') &&
                     project.property('smokeExpectCrash').toString() == 'true'
-            def acceptedCrash = expectCrash && smokeScenario in ['vault-recovery', 'market-recovery', 'meal-recovery'] && report.exists() &&
+            def acceptedCrash = expectCrash && smokeScenario in ['vault-recovery', 'market-recovery', 'meal-recovery', 'delivery-recovery'] && report.exists() &&
                     report.text.startsWith('CRASH')
             if (!report.exists() || (!report.text.startsWith('PASS') && !acceptedCrash)) {
                 throw new GradleException("Construction smoke failed. See ${report} and the client log.")

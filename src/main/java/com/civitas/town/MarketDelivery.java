@@ -186,31 +186,33 @@ public final class MarketDelivery {
             TownManager.msg(player, "§c市场的实体容器不可用。");
             return false;
         }
-        List<Container> live = new ArrayList<>(marketContainers);
-        live.add(main);
-        List<List<ItemStack>> before = snapshot(live);
+        List<Container> live = DeliveryTransaction.live(marketContainers, player, null);
+        ListTag before = MarketImages.images(level, live);
+        List<Container> after = MarketImages.decode(level, before, live);
+        List<Container> marketAfter = after.subList(0, marketContainers.size());
+        Container mainAfter = after.getLast();
         String error = null;
         try {
-            ItemStack goods = TownStorage.extract(marketContainers, itemId, 1);
+            ItemStack goods = TownStorage.extract(marketAfter, itemId, 1);
             if (goods.isEmpty() || goods.getCount() != 1) {
                 error = "市场货物刚刚被买走了";
             } else {
-                Banknotes.Cash cash = Banknotes.take(List.of(main), total);
+                Banknotes.Cash cash = Banknotes.take(List.of(mainAfter), total);
                 if (cash == null || cash.paidYuan() != total) {
                     error = "背包里的钞票不足";
                 } else if (!cash.looseChange().isEmpty()
-                        && !Banknotes.put(List.of(main), cash.looseChange()).isEmpty()) {
+                        && !Banknotes.put(List.of(mainAfter), cash.looseChange()).isEmpty()) {
                     error = "背包已满，无法收下找零";
                 } else {
                     ItemStack reservedGoods = marked(goods, orderId);
-                    if (TownStorage.insert(marketContainers, reservedGoods) > 0) {
+                    if (TownStorage.insert(marketAfter, reservedGoods) > 0) {
                         error = "市场容器已满，无法托管商品";
                     } else {
                         List<ItemStack> reservedMoney = new ArrayList<>();
                         for (ItemStack stack : cash.paid()) {
                             reservedMoney.add(marked(stack, orderId));
                         }
-                        if (!Banknotes.put(marketContainers, reservedMoney).isEmpty()) {
+                        if (!Banknotes.put(marketAfter, reservedMoney).isEmpty()) {
                             error = "市场容器已满，无法托管货款";
                         }
                     }
@@ -221,18 +223,21 @@ public final class MarketDelivery {
             Civitas.LOGGER.warn("Market delivery order {} failed safely", orderId, failure);
         }
         if (error != null) {
-            restore(live, before);
             TownManager.msg(player, "§c" + error + "，订单未创建。");
             return false;
         }
+        ListTag afterImages = MarketImages.images(level, after);
         MarketOrder order = new MarketOrder(orderId, player.getUUID(), itemId, 1, unit,
                 quote.baseFee(), quote.distanceFee(), quote.distance(), destination);
         order.createdTick = level.getGameTime();
         order.reason = "等待搬运工";
-        town.marketOrders.add(order);
-        town.rememberMarketRequest(requestId);
+        if (!DeliveryTransaction.execute(level, town, "create", null, order,
+                marketContainers, player, null, before, afterImages,
+                town.treasuryYuan, requestId)) {
+            TownManager.msg(player, "§c托管交易未能持久化，订单未创建。");
+            return false;
+        }
         trimFinished(town);
-        TownManager.markDirty(level);
         TownManager.msg(player, "§a线上订单已受理：1 × " + itemName(itemId)
                 + "，送至 " + destination.toShortString() + "；距离 " + formatDistance(quote.distance())
                 + " 格，商品 " + unit + " + 配送费 " + quote.fee() + "（基础 "
@@ -308,28 +313,35 @@ public final class MarketDelivery {
             TownManager.msg(player, "§c市场实体容器不可用，无法退款。");
             return false;
         }
-        MarketManager.PlayerMainContainer main = new MarketManager.PlayerMainContainer(player);
         if (!hasReservedGoods(market, order) || reservedPaymentValue(market, order) != order.total) {
             TownManager.msg(player, "§c托管记录不完整，暂不退款或取消；请保留现场等待核对。");
             return false;
         }
-        List<Container> live = new ArrayList<>(market);
-        live.add(main);
-        List<List<ItemStack>> before = snapshot(live);
-        boolean goodsUnreserved = unreserveGoods(market, order);
-        List<ItemStack> refund = removeMarkedPayments(market, order);
+        List<Container> live = DeliveryTransaction.live(market, player, null);
+        ListTag before = MarketImages.images(level, live);
+        List<Container> afterContainers = MarketImages.decode(level, before, live);
+        List<Container> marketAfter = afterContainers.subList(0, market.size());
+        Container mainAfter = afterContainers.getLast();
+        boolean goodsUnreserved = unreserveGoods(marketAfter, order);
+        List<ItemStack> refund = removeMarkedPayments(marketAfter, order);
         int refunded = Banknotes.valueOf(refund);
         List<ItemStack> leftovers = refunded == order.total
-                ? Banknotes.put(List.of(main), refund) : List.of(new ItemStack(net.minecraft.world.item.Items.STONE));
+                ? Banknotes.put(List.of(mainAfter), refund)
+                : List.of(new ItemStack(net.minecraft.world.item.Items.STONE));
         if (!goodsUnreserved || refunded != order.total || !leftovers.isEmpty()) {
-            restore(live, before);
             TownManager.msg(player, "§c无法退回订单款项（背包可能已满），订单保持有效。");
             return false;
         }
-        order.status = MarketOrder.Status.CANCELLED;
-        order.cancelledTick = level.getGameTime();
-        order.reason = "已取消，真实货款已退回";
-        TownManager.markDirty(level);
+        MarketOrder after = copyOrder(order);
+        after.status = MarketOrder.Status.CANCELLED;
+        after.cancelledTick = level.getGameTime();
+        after.reason = "已取消，真实货款已退回";
+        if (!DeliveryTransaction.execute(level, town, "cancel", order, after,
+                market, player, null, before, MarketImages.images(level, afterContainers),
+                town.treasuryYuan, null)) {
+            TownManager.msg(player, "§c取消失败：托管交易尚未完成恢复，请稍后重试。");
+            return false;
+        }
         TownManager.msg(player, "§a订单已取消：托管商品已释放，货款和配送费共 "
                 + order.total + " 元已退回。");
         Civitas.LOGGER.info("R73 delivery cancelled unpicked id={} refunded={} marketStockRestored=1",
@@ -344,33 +356,39 @@ public final class MarketDelivery {
         }
         List<Container> market = TownStorage.marketContainers(level, town);
         if (market.isEmpty()) return false;
-        List<Container> bag = List.of(courier.inventory());
         if (!hasReservedGoods(market, order) || reservedPaymentValue(market, order) != order.total) {
             order.reason = "托管记录不完整，等待核对";
             TownManager.markDirty(level);
             return false;
         }
-        List<Container> live = new ArrayList<>(market);
-        live.addAll(bag);
-        List<List<ItemStack>> before = snapshot(live);
-        ItemStack goods = removeOneMarkedGoods(market, order);
+        List<Container> live = DeliveryTransaction.live(market, null, courier);
+        ListTag before = MarketImages.images(level, live);
+        List<Container> afterContainers = MarketImages.decode(level, before, live);
+        List<Container> marketAfter = afterContainers.subList(0, market.size());
+        Container courierAfter = afterContainers.getLast();
+        ItemStack goods = removeOneMarkedGoods(marketAfter, order);
         if (goods.isEmpty()) {
-            restore(live, before);
             order.reason = "订单货物等待核对";
             TownManager.markDirty(level);
             return false;
         }
         ItemStack carried = unmarked(goods);
-        if (TownStorage.insert(List.of(courier.inventory()), carried) > 0) {
-            restore(live, before);
+        if (TownStorage.insert(List.of(courierAfter), carried) > 0) {
             order.reason = "搬运工背包已满，等待取货";
             TownManager.markDirty(level);
             return false;
         }
-        order.status = MarketOrder.Status.CARRYING;
-        order.pickedTick = level.getGameTime();
-        order.reason = "搬运工已取货，正在配送";
-        TownManager.markDirty(level);
+        MarketOrder after = copyOrder(order);
+        after.status = MarketOrder.Status.CARRYING;
+        after.pickedTick = level.getGameTime();
+        after.reason = "搬运工已取货，正在配送";
+        if (!DeliveryTransaction.execute(level, town, "pickup", order, after,
+                market, null, courier, before, MarketImages.images(level, afterContainers),
+                town.treasuryYuan, null)) {
+            order.reason = "取货交易等待恢复";
+            TownManager.markDirty(level);
+            return false;
+        }
         Civitas.LOGGER.info("R73 delivery pickup id={} courier={} pos={}",
                 order.id, courier.getUUID(), courier.blockPosition());
         return true;
@@ -391,7 +409,6 @@ public final class MarketDelivery {
             order.reason = "市场容器不可用，等待核对";
             return false;
         }
-        MarketManager.PlayerMainContainer main = new MarketManager.PlayerMainContainer(buyer);
         List<Container> courierBag = List.of(courier.inventory());
         if (TownStorage.count(courierBag, order.itemId) < order.count) {
             order.reason = "携货证据缺失，等待核对";
@@ -403,34 +420,48 @@ public final class MarketDelivery {
             TownManager.markDirty(level);
             return false;
         }
-        List<Container> live = new ArrayList<>(market);
-        live.add(courier.inventory());
-        live.add(main);
-        List<List<ItemStack>> before = snapshot(live);
-        ItemStack goods = TownStorage.extract(courierBag, order.itemId, order.count);
+        List<Container> live = DeliveryTransaction.live(market, buyer, courier);
+        ListTag before = MarketImages.images(level, live);
+        List<Container> afterContainers = MarketImages.decode(level, before, live);
+        List<Container> marketAfter = afterContainers.subList(0, market.size());
+        Container playerAfter = afterContainers.get(market.size());
+        Container courierAfter = afterContainers.getLast();
+        ItemStack goods = TownStorage.extract(List.of(courierAfter), order.itemId, order.count);
         boolean accepted = goods.getCount() == order.count
-                && TownStorage.insert(List.of(main), goods.copy()) == 0;
-        List<ItemStack> paid = removeMarkedPayments(market, order);
+                && TownStorage.insert(List.of(playerAfter), goods.copy()) == 0;
+        List<ItemStack> paid = removeMarkedPayments(marketAfter, order);
         boolean moneyOk = paid.isEmpty() ? order.total == 0
                 : Banknotes.valueOf(paid) == order.total;
         if (accepted && moneyOk) {
             List<ItemStack> settlement = Banknotes.compose(order.subtotal);
-            if (!Banknotes.put(market, settlement).isEmpty()) {
+            if (!Banknotes.put(marketAfter, settlement).isEmpty()) {
                 moneyOk = false;
             }
         } else {
             moneyOk = false;
         }
         if (!accepted || !moneyOk) {
-            restore(live, before);
             order.reason = !accepted ? "收货人背包已满，等待空间" : "市场无法结清货款，等待空间";
             return false;
         }
-        town.creditTreasury(order.deliveryFee());
-        order.status = MarketOrder.Status.DELIVERED;
-        order.deliveredTick = level.getGameTime();
-        order.reason = "已送达并完成结算";
-        TownManager.markDirty(level);
+        int treasuryAfter;
+        try {
+            treasuryAfter = Math.addExact(town.treasuryYuan, order.deliveryFee());
+        } catch (ArithmeticException overflow) {
+            order.reason = "财政余额无法结算配送费";
+            return false;
+        }
+        MarketOrder after = copyOrder(order);
+        after.status = MarketOrder.Status.DELIVERED;
+        after.deliveredTick = level.getGameTime();
+        after.reason = "已送达并完成结算";
+        if (!DeliveryTransaction.execute(level, town, "deliver", order, after,
+                market, buyer, courier, before, MarketImages.images(level, afterContainers),
+                treasuryAfter, null)) {
+            order.reason = "送达结算等待恢复";
+            TownManager.markDirty(level);
+            return false;
+        }
         TownManager.msg(buyer, "§a市场配送送达：1 × " + itemName(order.itemId)
                 + "，已签收。商品货款 " + order.subtotal + " 元入市场，配送费 "
                 + order.deliveryFee() + " 元入城镇财政。");
@@ -450,19 +481,26 @@ public final class MarketDelivery {
         }
         List<Container> market = TownStorage.marketContainers(level, town);
         if (market.isEmpty()) return false;
-        List<Container> bag = List.of(courier.inventory());
-        List<Container> live = new ArrayList<>(market);
-        live.add(courier.inventory());
-        List<List<ItemStack>> before = snapshot(live);
-        ItemStack goods = TownStorage.extract(bag, order.itemId, order.count);
-        if (goods.getCount() != order.count || TownStorage.insertUnreserved(market, goods) > 0) {
-            restore(live, before);
+        List<Container> live = DeliveryTransaction.live(market, null, courier);
+        ListTag before = MarketImages.images(level, live);
+        List<Container> afterContainers = MarketImages.decode(level, before, live);
+        List<Container> marketAfter = afterContainers.subList(0, market.size());
+        Container courierAfter = afterContainers.getLast();
+        ItemStack goods = TownStorage.extract(List.of(courierAfter), order.itemId, order.count);
+        if (goods.getCount() != order.count || TownStorage.insertUnreserved(marketAfter, goods) > 0) {
             order.reason = "市场没有空位接受退回商品";
             return false;
         }
-        order.status = MarketOrder.Status.RETURNED;
-        order.reason = "商品已退回市场，等待退款";
-        TownManager.markDirty(level);
+        MarketOrder after = copyOrder(order);
+        after.status = MarketOrder.Status.RETURNED;
+        after.reason = "商品已退回市场，等待退款";
+        if (!DeliveryTransaction.execute(level, town, "return", order, after,
+                market, null, courier, before, MarketImages.images(level, afterContainers),
+                town.treasuryYuan, null)) {
+            order.reason = "退回商品等待恢复";
+            TownManager.markDirty(level);
+            return false;
+        }
         Civitas.LOGGER.info("R73 delivery returned id={} courier={} marketStock={}",
                 order.id, courier.getUUID(), MarketManager.stock(level, town, order.itemId));
         return true;
@@ -470,7 +508,7 @@ public final class MarketDelivery {
 
     public static boolean refundReturned(ServerPlayer player, Town town, MarketOrder order) {
         if (player == null || town == null || order == null
-                || order.status != MarketOrder.Status.RETURNED) {
+                || order.status != MarketOrder.Status.RETURNED || town.marketPending != null) {
             return false;
         }
         ServerLevel level = player.serverLevel();
@@ -479,21 +517,27 @@ public final class MarketDelivery {
             TownManager.msg(player, "§c托管退款证据不完整，暂不退款；请保留现场等待核对。");
             return false;
         }
-        MarketManager.PlayerMainContainer main = new MarketManager.PlayerMainContainer(player);
-        List<Container> live = new ArrayList<>(market);
-        live.add(main);
-        List<List<ItemStack>> before = snapshot(live);
-        List<ItemStack> refund = removeMarkedPayments(market, order);
+        List<Container> live = DeliveryTransaction.live(market, player, null);
+        ListTag before = MarketImages.images(level, live);
+        List<Container> afterContainers = MarketImages.decode(level, before, live);
+        List<Container> marketAfter = afterContainers.subList(0, market.size());
+        Container playerAfter = afterContainers.getLast();
+        List<ItemStack> refund = removeMarkedPayments(marketAfter, order);
         if (Banknotes.valueOf(refund) != order.total
-                || !Banknotes.put(List.of(main), refund).isEmpty()) {
-            restore(live, before);
+                || !Banknotes.put(List.of(playerAfter), refund).isEmpty()) {
             TownManager.msg(player, "§c背包空间不足，退回商品已入库；请腾出空间后再取消取回退款。");
             return false;
         }
-        order.status = MarketOrder.Status.CANCELLED;
-        order.cancelledTick = level.getGameTime();
-        order.reason = "商品退回后已原路退款";
-        TownManager.markDirty(level);
+        MarketOrder after = copyOrder(order);
+        after.status = MarketOrder.Status.CANCELLED;
+        after.cancelledTick = level.getGameTime();
+        after.reason = "商品退回后已原路退款";
+        if (!DeliveryTransaction.execute(level, town, "refund", order, after,
+                market, player, null, before, MarketImages.images(level, afterContainers),
+                town.treasuryYuan, null)) {
+            TownManager.msg(player, "§c退款交易等待恢复，请稍后再试。");
+            return false;
+        }
         TownManager.msg(player, "§a退款完成：" + order.total + " 元已退回。");
         Civitas.LOGGER.info("R73 delivery refunded after return id={} refunded={}",
                 order.id, order.total);
@@ -714,26 +758,11 @@ public final class MarketDelivery {
         return String.format(java.util.Locale.ROOT, "%.1f", distance);
     }
 
-    private static List<List<ItemStack>> snapshot(List<Container> containers) {
-        List<List<ItemStack>> result = new ArrayList<>();
-        for (Container container : containers) {
-            List<ItemStack> slots = new ArrayList<>();
-            for (int i = 0; i < container.getContainerSize(); i++) {
-                slots.add(container.getItem(i).copy());
-            }
-            result.add(slots);
+    private static MarketOrder copyOrder(MarketOrder order) {
+        MarketOrder copy = MarketOrder.load(order.save());
+        if (copy == null) {
+            throw new IllegalStateException("invalid delivery order snapshot");
         }
-        return result;
-    }
-
-    private static void restore(List<Container> containers, List<List<ItemStack>> snapshot) {
-        for (int c = 0; c < containers.size() && c < snapshot.size(); c++) {
-            Container container = containers.get(c);
-            List<ItemStack> slots = snapshot.get(c);
-            for (int i = 0; i < container.getContainerSize() && i < slots.size(); i++) {
-                container.setItem(i, slots.get(i).copy());
-            }
-            container.setChanged();
-        }
+        return copy;
     }
 }

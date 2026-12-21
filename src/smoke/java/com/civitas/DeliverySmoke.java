@@ -13,6 +13,7 @@ import com.civitas.town.Banknotes;
 import com.civitas.town.BuildingInstance;
 import com.civitas.town.BuildingStatus;
 import com.civitas.town.CitizenRecord;
+import com.civitas.town.DeliveryTransaction;
 import com.civitas.town.MarketDelivery;
 import com.civitas.town.MarketManager;
 import com.civitas.town.MarketOrder;
@@ -77,6 +78,9 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
  */
 @Mod(value = Civitas.MODID, dist = Dist.CLIENT)
 public final class DeliverySmoke {
+    private static final String DELIVERY_SCENARIO = "delivery";
+    private static final String RETURN_SCENARIO = "delivery-return";
+    private static final String RECOVERY_SCENARIO = "delivery-recovery";
     private static final String WHEAT = "minecraft:wheat";
     private static final int TICK_RATE = 80;
     private static final int INITIAL_WHEAT = 17;
@@ -87,6 +91,10 @@ public final class DeliverySmoke {
     private final String run = System.getProperty("civitas.smoke");
     private final String resume = System.getProperty("civitas.resume");
     private final String scenario = System.getProperty("civitas.smokeScenario", "");
+    private final String returnStop = System.getProperty("civitas.deliveryReturnStop", "returning");
+    private final String recoveryMode = System.getProperty("civitas.deliveryRecoveryMode", "");
+    private final boolean returnCase = RETURN_SCENARIO.equals(scenario);
+    private final boolean recoveryCase = RECOVERY_SCENARIO.equals(scenario);
     private final String world = "DeliveryAi-" + (resume == null ? run : resume);
     private final StringBuilder trace = new StringBuilder();
     private final List<String> chat = new CopyOnWriteArrayList<>();
@@ -98,6 +106,7 @@ public final class DeliverySmoke {
     private volatile boolean allowRealOrder1;
     private volatile boolean allowRealOrder2;
     private volatile boolean allowCancelOrder2;
+    private volatile boolean allowCancelCarried;
     private volatile boolean guiInsufficientRequested;
     private volatile boolean guiOrder1Requested;
     private volatile boolean guiOrder2Requested;
@@ -123,9 +132,20 @@ public final class DeliverySmoke {
     private UUID order1Id;
     private UUID order2Id;
     private String markerDigest = "";
+    private String returnResumePhase = "";
+    private String returnSettledDigest = "";
+    private boolean returnSawReturned;
+    private int returnSettledTicks;
+    private String recoveryOrderId = "";
+    private boolean recoveryCancelSent;
+    private boolean recoveryPendingSeen;
+    private boolean recoveryFinalChecked;
+    private int recoverySettledTicks;
+    private String recoverySettledDigest = "";
 
     public DeliverySmoke() {
-        if (run == null || !"delivery".equals(scenario)) {
+        if (run == null || !(DELIVERY_SCENARIO.equals(scenario)
+                || RETURN_SCENARIO.equals(scenario) || RECOVERY_SCENARIO.equals(scenario))) {
             return;
         }
         if (!UUID.fromString(run).toString().equals(run)) {
@@ -168,7 +188,7 @@ public final class DeliverySmoke {
                     new WorldOptions(42L, false, false), access -> access.registryOrThrow(Registries.WORLD_PRESET)
                             .getOrThrow(WorldPresets.FLAT).createWorldDimensions(), title);
         }
-        if (resume == null && mc.screen instanceof TownScreen screen) {
+        if (!recoveryCase && resume == null && mc.screen instanceof TownScreen screen) {
             try {
                 driveScreen(screen);
             } catch (ReflectiveOperationException | AssertionError failure) {
@@ -181,6 +201,20 @@ public final class DeliverySmoke {
         var snapshotField = TownScreen.class.getDeclaredField("snapshot");
         snapshotField.setAccessible(true);
         CompoundTag snapshot = (CompoundTag) snapshotField.get(screen);
+        if (returnCase && allowCancelCarried && !guiCancelRequested) {
+            if (!screen.isOrdersTab()) {
+                press(screen, "订单");
+                note("RETURN CLIENT opened carried order tab");
+                return;
+            }
+            boolean pressed = pressFirst(screen, "取消");
+            if (pressed) {
+                cancelRequestId = screen.lastMarketRequestId();
+                guiCancelRequested = true;
+                note("RETURN CLIENT clicked carried cancel order=" + cancelRequestId);
+            }
+            return;
+        }
         if (allowInsufficientAttempt && !guiInsufficientRequested
                 && snapshot.getBoolean("deliveryInRange")
                 && snapshot.getInt("playerCurrency") == INITIAL_PLAYER_YUAN
@@ -256,15 +290,33 @@ public final class DeliverySmoke {
             }
             if (resume != null && !resumeChecked) {
                 if (ticks < 20) return;
-                verifyRestart(level, player, server);
+                if (recoveryCase) {
+                    verifyRecoveryLoad(level, player, server);
+                } else if (returnCase) {
+                    verifyReturnRestart(level, player, server);
+                } else {
+                    verifyRestart(level, player, server);
+                }
                 resumeChecked = true;
                 server.tickRateManager().setTickRate(TICK_RATE);
                 return;
             }
             if (resume == null) {
-                monitorFresh(level, player, server);
+                if (recoveryCase) {
+                    monitorRecoveryFresh(level, player, server);
+                } else if (returnCase) {
+                    monitorReturnFresh(level, player, server);
+                } else {
+                    monitorFresh(level, player, server);
+                }
             } else {
-                monitorRestart(level, player);
+                if (recoveryCase) {
+                    monitorRecoveryResume(level, player, server);
+                } else if (returnCase) {
+                    monitorReturnRestart(level, player, server);
+                } else {
+                    monitorRestart(level, player);
+                }
             }
         } catch (Throwable failure) {
             Civitas.LOGGER.error("R73 delivery fixture failed", failure);
@@ -377,6 +429,13 @@ public final class DeliverySmoke {
                 + " marketWheat=" + INITIAL_WHEAT + " marketYuan=" + INITIAL_MARKET_YUAN
                 + " playerYuan=" + INITIAL_PLAYER_YUAN + " drops=" + dropsAtSetup
                 + " deliveryRange=" + town.radius);
+        if (returnCase) {
+            setPlayerMain(player, Banknotes.compose(REAL_ORDER_PLAYER_YUAN));
+            check(playerMainYuan(player) == REAL_ORDER_PLAYER_YUAN, "return fixture player yuan");
+            TownManager.sendSnapshot(player, town);
+            allowRealOrder1 = true;
+            note("RETURN SETUP scenario=" + scenario + " stop=" + returnStop);
+        }
     }
 
     private void monitorFresh(ServerLevel level, ServerPlayer player, MinecraftServer server) {
@@ -594,6 +653,451 @@ public final class DeliverySmoke {
             default -> {
             }
         }
+    }
+
+    /**
+     * R74 carried-return slice. The same real order is picked up by the real
+     * hauler, then cancelled through the player's Orders page after the
+     * courier has left the yard. The default stop point is RETURNING with the
+     * real wheat in the hauler's inventory and the five-yuan payment still
+     * reserved in the market. A second stop mode lets the same run settle and
+     * re-open with the order already CANCELLED.
+     */
+    private void monitorReturnFresh(ServerLevel level, ServerPlayer player, MinecraftServer server) {
+        if (!guiOrder1Requested) return;
+        MarketOrder order = order1Id == null
+                ? (town.marketOrders.isEmpty() ? null : town.marketOrders.getFirst())
+                : findOrder(town, order1Id);
+        if (order == null) return;
+        if (order1Id == null) {
+            check(order1RequestId.equals(order.id.toString()), "return order request identity");
+            check(order.unitPrice == 3 && order.baseFee == 1 && order.distanceFee == 1
+                    && order.total == 5, "return order locked quote");
+            check(MarketDelivery.reservedGoodsCount(level, town, order) == 1,
+                    "return order reserved goods");
+            check(MarketDelivery.reservedPaymentYuan(level, town, order) == 5,
+                    "return order reserved payment");
+            order1Id = order.id;
+            note("RETURN ORDER ACCEPTED id=" + order.id + " status=" + order.status
+                    + " stock=17->16 reservedGoods=1 reservedPayment=5 playerYuan=20->15");
+        }
+        if (!allowCancelCarried && order.status == MarketOrder.Status.CARRYING) {
+            double marketDistanceSq = hauler.blockPosition().distSqr(market.corePos());
+            if (!market.contains(hauler.blockPosition()) && marketDistanceSq >= 625.0D) {
+                check(hauler.countItem(WHEAT) == 1, "carried hauler missing real wheat");
+                allowCancelCarried = true;
+                TownManager.sendSnapshot(player, town);
+                note("RETURN CARRYING observed id=" + order.id + " hauler=" + hauler.blockPosition()
+                        + " distanceSq=" + String.format(java.util.Locale.ROOT, "%.1f", marketDistanceSq)
+                        + " haulerWheat=1 reservedPayment=5");
+            }
+            return;
+        }
+        if (!guiCancelRequested) return;
+        if (order.status == MarketOrder.Status.RETURNING) {
+            check(allowCancelCarried, "RETURNING before carried cancel");
+            check(cancelRequestId.equals(order.id.toString()), "return cancel request identity");
+            check(order.courier != null && order.courier.equals(hauler.getUUID()),
+                    "returning order courier identity");
+            verifyReturningState(level, player, order);
+            note("RETURNING PASS id=" + order.id + " status=RETURNING haulerWheat=1 stock=16 price=4 "
+                    + "marketYuan=25 unreservedYuan=20 reservedPayment=5 playerYuan=15 treasury=0 drops=0");
+            if ("returning".equals(returnStop)) {
+                markerDigest = digest(level, player);
+                saveReturnMarker(level, player, order, "RETURNING");
+                TownSavedData.saveNow(server);
+                finish("PASS DELIVERY RETURN STOP tick=" + ticks + " world=" + world + " mode=NEW"
+                        + " order=" + order.id + " status=RETURNING hauler=" + hauler.getUUID()
+                        + " haulerWheat=1 stock=16 price=4 marketYuan=25 unreservedYuan=20"
+                        + " reservedPayment=5 playerYuan=15 treasury=0 drops=0"
+                        + " restart fixture ready " + run);
+            }
+            return;
+        }
+        if (order.status == MarketOrder.Status.RETURNED) {
+            if (!returnSawReturned) {
+                returnSawReturned = true;
+                note("RETURNED observed id=" + order.id + " stock=17 price=3 haulerWheat=0"
+                        + " reservedPayment=5 treasury=0");
+            }
+            return;
+        }
+        if (order.status == MarketOrder.Status.CANCELLED) {
+            check(returnSawReturned, "order cancelled without returning goods first");
+            verifyReturnSettled(level, player, order);
+            String currentDigest = digest(level, player);
+            if (returnSettledDigest.isEmpty()) {
+                returnSettledDigest = currentDigest;
+            }
+            check(returnSettledDigest.equals(currentDigest), "refund state changed after settlement");
+            returnSettledTicks++;
+            if (!"settled".equals(returnStop)) {
+                throw new AssertionError("return order settled before RETURNING checkpoint");
+            }
+            if (returnSettledTicks < 6) return;
+            markerDigest = currentDigest;
+            saveReturnMarker(level, player, order, "CANCELLED");
+            TownSavedData.saveNow(server);
+            finish("PASS DELIVERY RETURN SETTLED STOP tick=" + ticks + " world=" + world + " mode=NEW"
+                    + " order=" + order.id + " status=CANCELLED stock=17 price=3 marketYuan=20"
+                    + " playerYuan=20 playerWheat=0 haulerWheat=0 treasury=0 reserved=0 drops=0"
+                    + " restart fixture ready " + run);
+        }
+    }
+
+    private void verifyReturnRestart(ServerLevel level, ServerPlayer player, MinecraftServer server) {
+        Properties marker = loadReturnMarker(resume);
+        town = TownSavedData.get(server).findTownOfPlayer(player.getUUID());
+        check(town != null && town.id.toString().equals(marker.getProperty("town")),
+                "same return town after restart");
+        market = town.buildings.get(UUID.fromString(marker.getProperty("market")));
+        warehouse = town.buildings.get(UUID.fromString(marker.getProperty("warehouse")));
+        check(market != null && warehouse != null, "return buildings after restart");
+        hauler = findCitizen(level, UUID.fromString(marker.getProperty("hauler")));
+        check(hauler != null && hauler.citizenName().equals(marker.getProperty("haulerName"))
+                && "civitas:hauler".equals(hauler.jobId()), "same return hauler after restart");
+        marketCore = market.corePos().immutable();
+        check(marketCore.toShortString().equals(marker.getProperty("marketCore")),
+                "market origin after return restart");
+        destination = parsePos(marker.getProperty("destination"));
+        order1Id = UUID.fromString(marker.getProperty("order"));
+        markerDigest = marker.getProperty("digest");
+        returnResumePhase = marker.getProperty("phase");
+        dropsAtSetup = drops(marker);
+        MarketOrder order = findOrder(town, order1Id);
+        check(order != null, "return order missing after restart");
+        check(markerDigest.equals(digest(level, player)), "return state drifted across restart");
+        if ("RETURNING".equals(returnResumePhase)) {
+            check(order.status == MarketOrder.Status.RETURNING, "returning status persisted");
+            verifyReturningState(level, player, order);
+            note("RETURN RESTART LOAD PASS phase=RETURNING sameTown=true sameHauler="
+                    + hauler.getUUID() + " order=" + order.id + " status=RETURNING haulerWheat=1"
+                    + " stock=16 price=4 marketYuan=25 unreservedYuan=20 reservedPayment=5"
+                    + " playerYuan=15 treasury=0 reservedGoods=0 drops=0");
+        } else {
+            check("CANCELLED".equals(returnResumePhase), "unknown return restart phase");
+            check(order.status == MarketOrder.Status.CANCELLED, "cancelled status persisted");
+            verifyReturnSettled(level, player, order);
+            note("RETURN RESTART LOAD PASS phase=CANCELLED sameTown=true sameHauler="
+                    + hauler.getUUID() + " order=" + order.id + " status=CANCELLED stock=17"
+                    + " price=3 marketYuan=20 playerYuan=20 haulerWheat=0 treasury=0 reserved=0 drops=0");
+        }
+        returnSettledTicks = 0;
+        returnSettledDigest = "";
+        returnSawReturned = false;
+    }
+
+    private void monitorReturnRestart(ServerLevel level, ServerPlayer player, MinecraftServer server) {
+        MarketOrder order = findOrder(town, order1Id);
+        if (order == null) throw new AssertionError("return order disappeared after restart");
+        if ("RETURNING".equals(returnResumePhase)) {
+            if (order.status == MarketOrder.Status.RETURNED) {
+                if (!returnSawReturned) {
+                    returnSawReturned = true;
+                    note("RETURN RESTART observed RETURNED id=" + order.id
+                            + " stock=17 price=3 haulerWheat=0 reservedPayment=5 treasury=0");
+                }
+                return;
+            }
+            if (order.status != MarketOrder.Status.CANCELLED) return;
+            check(returnSawReturned, "restarted return skipped RETURNED state");
+            verifyReturnSettled(level, player, order);
+            String currentDigest = digest(level, player);
+            if (returnSettledDigest.isEmpty()) returnSettledDigest = currentDigest;
+            check(returnSettledDigest.equals(currentDigest), "restarted refund changed after settlement");
+            returnSettledTicks++;
+            if (returnSettledTicks < 8) return;
+            note("RETURN RESTART SETTLED PASS id=" + order.id + " status=CANCELLED"
+                    + " stock=17 price=3 marketYuan=20 playerYuan=20 treasury=0"
+                    + " refundedOnce=true feeSettled=false drops=0");
+            finish("PASS DELIVERY RETURN RESTART tick=" + ticks + " world=" + world + " mode=NEW"
+                    + " sameTown=true sameHauler=" + hauler.getUUID()
+                    + " order=" + order.id + " status=CANCELLED stock=17 price=3"
+                    + " marketYuan=20 playerYuan=20 playerWheat=0 haulerWheat=0"
+                    + " treasury=0 reserved=0 drops=0");
+        } else {
+            if (ticks < 80) return;
+            check(order.status == MarketOrder.Status.CANCELLED, "cancelled order changed on restart");
+            verifyReturnSettled(level, player, order);
+            check(markerDigest.equals(digest(level, player)), "cancelled order state changed after restart");
+            note("RETURN RESTART STABLE PASS ticks=60 digest=" + markerDigest.substring(0, 12)
+                    + " noDuplicateRefund=true noFeeSettlement=true");
+            finish("PASS DELIVERY RETURN RESTART tick=" + ticks + " world=" + world + " mode=NEW"
+                    + " sameTown=true sameHauler=" + hauler.getUUID()
+                    + " order=" + order.id + " status=CANCELLED stock=17 price=3"
+                    + " marketYuan=20 playerYuan=20 playerWheat=0 haulerWheat=0"
+                    + " treasury=0 reserved=0 drops=0");
+        }
+    }
+
+    /**
+     * R74 controlled-interruption recovery: a real online delivery or a real
+     * carried-cancel refund reaches DeliveryTransaction's pre-flush hook. That
+     * hook persists only the player inventory, writes CRASH, and halts this
+     * dedicated test JVM. The market chunks and town intent remain at the
+     * durable pre-transition image, which recovery must complete exactly once.
+     */
+    private void monitorRecoveryFresh(ServerLevel level, ServerPlayer player, MinecraftServer server) {
+        if (!"deliver".equals(recoveryMode) && !"refund".equals(recoveryMode)) {
+            throw new AssertionError("unknown delivery recovery mode " + recoveryMode);
+        }
+        if (ticks < 22) return;
+        if (recoveryOrderId.isEmpty()) {
+            check(town.marketPending == null, "fresh recovery fixture has pending transaction");
+            setPlayerMain(player, Banknotes.compose(REAL_ORDER_PLAYER_YUAN));
+            check(playerMainYuan(player) == REAL_ORDER_PLAYER_YUAN, "recovery player yuan");
+            dropsAtSetup = drops(level);
+            DeliveryTransaction.setTestHook(point -> {
+                if (!(recoveryMode + ":preflush").equals(point)) return;
+                try {
+                    // Deliberately persist only the player image. The chunk
+                    // containers and town order remain at the durable intent
+                    // snapshot written before the transition began.
+                    server.getPlayerList().saveAll();
+                    saveRecoveryMarker(level, player);
+                    String crash = "CRASH DELIVERY RECOVERY mode=" + recoveryMode
+                            + " point=" + point + " world=" + world
+                            + " town=" + town.id + " market=" + market.id
+                            + " hauler=" + hauler.getUUID() + " order=" + recoveryOrderId
+                            + " destination=" + destination.toShortString()
+                            + " persisted=playerOnly restart fixture ready " + run;
+                    Files.writeString(Path.of("result-" + run + ".txt"),
+                            crash + "\n" + trace, StandardCharsets.UTF_8);
+                } catch (Exception failure) {
+                    Civitas.LOGGER.error("Could not write delivery recovery crash report", failure);
+                }
+                Runtime.getRuntime().halt(74);
+            });
+            UUID orderId = UUID.randomUUID();
+            recoveryOrderId = orderId.toString();
+            check(placeRecoveryOrder(level, player, orderId), "recovery order was not accepted");
+            check(town.marketPending == null && town.marketOrders.size() == 1,
+                    "recovery order escrow commit");
+            note("RECOVERY ORDER CREATED mode=" + recoveryMode + " id=" + orderId
+                    + " stock=" + MarketManager.stock(level, town, WHEAT)
+                    + " price=" + MarketManager.price(level, town, WHEAT));
+            return;
+        }
+        MarketOrder order = findOrder(town, order1Id == null
+                ? UUID.fromString(recoveryOrderId) : order1Id);
+        if (order == null) throw new AssertionError("recovery order missing");
+        if (order1Id == null) order1Id = order.id;
+        if ("refund".equals(recoveryMode) && !recoveryCancelSent
+                && order.status == MarketOrder.Status.CARRYING) {
+            check(hauler.countItem(WHEAT) == 1, "recovery cancel requires real carried wheat");
+            TownManager.handleAction(player, action("market_order_cancel", order.id.toString()));
+            recoveryCancelSent = true;
+            note("RECOVERY CANCEL SENT id=" + order.id + " carrying=true haulerWheat=1");
+        }
+        if ("deliver".equals(recoveryMode) && order.status == MarketOrder.Status.DELIVERED) {
+            throw new AssertionError("delivery reached DELIVERED without controlled interruption");
+        }
+        if ("refund".equals(recoveryMode) && order.status == MarketOrder.Status.CANCELLED) {
+            throw new AssertionError("refund reached CANCELLED without controlled interruption");
+        }
+    }
+
+    private void verifyRecoveryLoad(ServerLevel level, ServerPlayer player, MinecraftServer server) {
+        Properties marker = loadRecoveryMarker(resume);
+        check(recoveryMode.equals(marker.getProperty("mode")), "recovery mode marker");
+        town = TownSavedData.get(server).findTownOfPlayer(player.getUUID());
+        check(town != null && town.id.toString().equals(marker.getProperty("town")),
+                "recovery same town");
+        market = town.buildings.get(UUID.fromString(marker.getProperty("market")));
+        warehouse = town.buildings.get(UUID.fromString(marker.getProperty("warehouse")));
+        check(market != null && warehouse != null, "recovery buildings");
+        hauler = findCitizen(level, UUID.fromString(marker.getProperty("hauler")));
+        check(hauler != null && "civitas:hauler".equals(hauler.jobId()), "recovery hauler");
+        marketCore = market.corePos().immutable();
+        destination = parsePos(marker.getProperty("destination"));
+        order1Id = UUID.fromString(marker.getProperty("order"));
+        recoveryOrderId = order1Id.toString();
+        dropsAtSetup = drops(marker);
+        recoverySettledDigest = "";
+        recoverySettledTicks = 0;
+        recoveryFinalChecked = false;
+        note("RECOVERY LOAD mode=" + recoveryMode + " order=" + order1Id
+                + " sameTown=true sameHauler=" + hauler.getUUID()
+                + " pending=" + (town.marketPending != null));
+    }
+
+    private void monitorRecoveryResume(ServerLevel level, ServerPlayer player, MinecraftServer server) {
+        if (recoveryFinalChecked) return;
+        MarketOrder order = findOrder(town, order1Id);
+        check(order != null, "recovery order missing after restart");
+        if (town.marketPending != null) {
+            check(!town.marketPending.getBoolean("conflict"),
+                    "delivery recovery blocked by conflicting evidence");
+            recoveryPendingSeen = true;
+            if (ticks > 600) {
+                throw new AssertionError("delivery recovery still pending ticks=" + ticks
+                        + " op=" + town.marketPending.getString("op"));
+            }
+            return;
+        }
+        verifyRecoveryFinalState(level, player, order);
+        String current = digest(level, player);
+        if (recoverySettledDigest.isEmpty()) {
+            recoverySettledDigest = current;
+        }
+        check(recoverySettledDigest.equals(current), "recovered delivery drifted");
+        recoverySettledTicks++;
+        if (ticks < 50 || recoverySettledTicks < 8) return;
+        verifyRecoveryContinuation(level, player);
+        recoveryFinalChecked = true;
+        verifyRecoveryFinalState(level, player, findOrder(town, order1Id));
+        note("RECOVERY CONTINUATION PASS mode=" + recoveryMode
+                + " replayRejected=true incompleteEvidenceBlocked=true newOrderCancelled=true"
+                + " pendingSeen=" + recoveryPendingSeen);
+        finish("PASS DELIVERY RECOVERY mode=" + recoveryMode + " tick=" + ticks
+                + " world=" + world + " mode=NEW town=" + town.id + " hauler=" + hauler.getUUID()
+                + " order=" + order1Id + " status=" + order.status
+                + " stock=" + MarketManager.stock(level, town, WHEAT)
+                + " price=" + MarketManager.price(level, town, WHEAT)
+                + " playerYuan=" + playerMainYuan(player) + " playerWheat=" + playerWheat(player)
+                + " marketYuan=" + Banknotes.valueIn(TownStorage.marketContainers(level, town))
+                + " treasury=" + town.treasuryYuan + " reserved=0 drops=0"
+                + " replayRejected=true incompleteEvidenceBlocked=true continued=true");
+    }
+
+    private boolean placeRecoveryOrder(ServerLevel level, ServerPlayer player, UUID id) {
+        int stock = MarketManager.stock(level, town, WHEAT);
+        int price = MarketManager.price(level, town, WHEAT);
+        MarketDelivery.Quote quote = MarketDelivery.quote(level, town, destination, price);
+        if (!quote.inRange()) return false;
+        String arg = WHEAT + "|" + stock + "|" + price + "|" + id + "|"
+                + destination.getX() + "|" + destination.getY() + "|" + destination.getZ()
+                + "|" + quote.fee() + "|" + (price + quote.fee());
+        TownManager.handleAction(player, action("market_order", arg));
+        return findOrder(town, id) != null;
+    }
+
+    private void verifyRecoveryFinalState(ServerLevel level, ServerPlayer player, MarketOrder order) {
+        List<Container> containers = TownStorage.marketContainers(level, town);
+        check(order != null && town.marketPending == null, "recovery final pending/order");
+        check(drops(level) == dropsAtSetup, "recovery drops");
+        check(hauler.countItem(WHEAT) == 0, "recovery hauler cargo");
+        if ("deliver".equals(recoveryMode)) {
+            check(order.status == MarketOrder.Status.DELIVERED
+                            && order.deliveredTick > 0 && order.pickedTick > 0
+                            && order.cancelledTick == 0, "delivered recovery order state");
+            check(MarketManager.stock(level, town, WHEAT) == 16
+                            && MarketManager.price(level, town, WHEAT) == 4,
+                    "delivered recovery stock/price");
+            check(MarketDelivery.reservedGoodsCount(level, town, order) == 0
+                            && MarketDelivery.reservedPaymentYuan(level, town, order) == 0,
+                    "delivered recovery escrow");
+            check(Banknotes.valueIn(containers) == 23
+                            && Banknotes.unreservedValueIn(containers) == 23,
+                    "delivered recovery market cash");
+            check(playerMainYuan(player) == 15 && playerWheat(player) == 1,
+                    "delivered recovery buyer value");
+            check(town.treasuryYuan == 2, "delivered recovery fee");
+        } else {
+            check(order.status == MarketOrder.Status.CANCELLED
+                            && order.pickedTick > 0 && order.cancelledTick >= order.pickedTick
+                            && order.deliveredTick == 0, "refund recovery order state");
+            check(MarketManager.stock(level, town, WHEAT) == 17
+                            && MarketManager.price(level, town, WHEAT) == 3,
+                    "refund recovery stock/price");
+            check(MarketDelivery.reservedGoodsCount(level, town, order) == 0
+                            && MarketDelivery.reservedPaymentYuan(level, town, order) == 0,
+                    "refund recovery escrow");
+            check(Banknotes.valueIn(containers) == 20
+                            && Banknotes.unreservedValueIn(containers) == 20,
+                    "refund recovery market cash");
+            check(playerMainYuan(player) == 20 && playerWheat(player) == 0,
+                    "refund recovery buyer value");
+            check(town.treasuryYuan == 0, "refund recovery treasury");
+        }
+        check(banknotesReserved(containers) == 0 && reservedStacks(containers) == 0,
+                "recovery reserved stacks");
+        check(totalYuan(level, player) == INITIAL_MARKET_YUAN + REAL_ORDER_PLAYER_YUAN,
+                "recovery currency conservation");
+        check(MarketManager.stock(level, town, WHEAT) + playerWheat(player)
+                + hauler.countItem(WHEAT) == INITIAL_WHEAT, "recovery wheat conservation");
+    }
+
+    private void verifyRecoveryContinuation(ServerLevel level, ServerPlayer player) {
+        String before = digest(level, player);
+        placeRecoveryOrder(level, player, order1Id);
+        check(before.equals(digest(level, player)) && town.marketOrders.size() == 1,
+                "recovery replay changed state");
+        town.marketPending = new CompoundTag();
+        try {
+            placeRecoveryOrder(level, player, UUID.randomUUID());
+            check(before.equals(digest(level, player)) && town.marketOrders.size() == 1
+                            && town.marketPending != null,
+                    "incomplete evidence allowed delivery write");
+        } finally {
+            town.marketPending = null;
+        }
+        UUID nextId = UUID.randomUUID();
+        check(placeRecoveryOrder(level, player, nextId), "new delivery after recovery rejected");
+        MarketOrder next = findOrder(town, nextId);
+        check(next != null && (next.status == MarketOrder.Status.QUEUED
+                        || next.status == MarketOrder.Status.ASSIGNED)
+                        && MarketDelivery.reservedGoodsCount(level, town, next) == 1,
+                "new delivery escrow after recovery");
+        TownManager.handleAction(player, action("market_order_cancel", nextId.toString()));
+        check(findOrder(town, nextId).status == MarketOrder.Status.CANCELLED
+                        && town.marketPending == null && town.marketOrders.size() == 2,
+                "new delivery cancel after recovery");
+    }
+
+    private void verifyReturningState(ServerLevel level, ServerPlayer player, MarketOrder order) {
+        List<Container> containers = TownStorage.marketContainers(level, town);
+        check(order.status == MarketOrder.Status.RETURNING, "status must still be RETURNING");
+        check(order.pickedTick > 0 && order.deliveredTick == 0 && order.cancelledTick == 0,
+                "returning order timestamps");
+        check(order.total == 5 && order.subtotal == 3 && order.deliveryFee() == 2,
+                "returning quote");
+        check(hauler.countItem(WHEAT) == 1, "returning hauler must carry real wheat");
+        check(MarketManager.stock(level, town, WHEAT) == 16 && MarketManager.price(level, town, WHEAT) == 4,
+                "returning market stock/price");
+        check(MarketDelivery.reservedGoodsCount(level, town, order) == 0,
+                "no goods remain reserved in market");
+        check(MarketDelivery.reservedPaymentYuan(level, town, order) == 5,
+                "returning reserved payment");
+        check(Banknotes.valueIn(containers) == 25 && Banknotes.unreservedValueIn(containers) == 20,
+                "returning market cash/reserve");
+        check(playerMainYuan(player) == 15 && playerWheat(player) == 0,
+                "returning buyer value");
+        check(town.treasuryYuan == 0, "no delivery fee may settle during return");
+        check(drops(level) == dropsAtSetup, "returning drops");
+        check(totalYuan(level, player) == INITIAL_MARKET_YUAN + REAL_ORDER_PLAYER_YUAN,
+                "returning currency conservation");
+        check(MarketManager.stock(level, town, WHEAT) + playerWheat(player)
+                + hauler.countItem(WHEAT) == INITIAL_WHEAT, "returning wheat conservation");
+    }
+
+    private void verifyReturnSettled(ServerLevel level, ServerPlayer player, MarketOrder order) {
+        List<Container> containers = TownStorage.marketContainers(level, town);
+        check(order.status == MarketOrder.Status.CANCELLED, "status must be CANCELLED");
+        check(order.pickedTick > 0 && order.cancelledTick >= order.pickedTick && order.deliveredTick == 0,
+                "carried cancel timestamps");
+        check(order.total == 5 && order.subtotal == 3 && order.deliveryFee() == 2,
+                "cancelled quote remains locked");
+        check(hauler.countItem(WHEAT) == 0, "cancelled hauler cargo");
+        check(MarketDelivery.reservedGoodsCount(level, town, order) == 0
+                        && MarketDelivery.reservedPaymentYuan(level, town, order) == 0,
+                "cancel escrow leftovers");
+        check(MarketManager.stock(level, town, WHEAT) == INITIAL_WHEAT
+                        && MarketManager.price(level, town, WHEAT) == 3,
+                "cancel restored market stock/price");
+        check(Banknotes.valueIn(containers) == INITIAL_MARKET_YUAN
+                        && Banknotes.unreservedValueIn(containers) == INITIAL_MARKET_YUAN,
+                "cancel refunded market cash");
+        check(playerMainYuan(player) == REAL_ORDER_PLAYER_YUAN && playerWheat(player) == 0,
+                "cancel restored buyer cash and no goods");
+        check(town.treasuryYuan == 0, "cancel must not settle delivery fee");
+        check(banknotesReserved(containers) == 0 && reservedStacks(containers) == 0,
+                "cancel reserved stacks");
+        check(drops(level) == dropsAtSetup, "cancel drops");
+        check(totalYuan(level, player) == INITIAL_MARKET_YUAN + REAL_ORDER_PLAYER_YUAN,
+                "cancel currency conservation");
+        check(MarketManager.stock(level, town, WHEAT) + playerWheat(player)
+                + hauler.countItem(WHEAT) == INITIAL_WHEAT, "cancel wheat conservation");
     }
 
     private void verifyRestart(ServerLevel level, ServerPlayer player, MinecraftServer server) {
@@ -955,6 +1459,81 @@ public final class DeliverySmoke {
             marker.store(out, "R73 delivery real-client restart checkpoint");
         } catch (Exception failure) {
             throw new AssertionError("could not save delivery marker", failure);
+        }
+    }
+
+    private void saveReturnMarker(ServerLevel level, ServerPlayer player, MarketOrder order, String phase) {
+        Properties marker = new Properties();
+        List<Container> containers = TownStorage.marketContainers(level, town);
+        marker.setProperty("phase", phase);
+        marker.setProperty("worldId", run);
+        marker.setProperty("town", town.id.toString());
+        marker.setProperty("market", market.id.toString());
+        marker.setProperty("warehouse", warehouse.id.toString());
+        marker.setProperty("hauler", hauler.getUUID().toString());
+        marker.setProperty("haulerName", hauler.citizenName());
+        marker.setProperty("marketCore", marketCore.toShortString());
+        marker.setProperty("destination", destination.toShortString());
+        marker.setProperty("order", order.id.toString());
+        marker.setProperty("status", order.status.name());
+        marker.setProperty("stock", Integer.toString(MarketManager.stock(level, town, WHEAT)));
+        marker.setProperty("price", Integer.toString(MarketManager.price(level, town, WHEAT)));
+        marker.setProperty("marketYuan", Integer.toString(Banknotes.valueIn(containers)));
+        marker.setProperty("marketUnreserved",
+                Integer.toString(Banknotes.unreservedValueIn(containers)));
+        marker.setProperty("reservedPayment",
+                Integer.toString(MarketDelivery.reservedPaymentYuan(level, town, order)));
+        marker.setProperty("haulerWheat", Integer.toString(hauler.countItem(WHEAT)));
+        marker.setProperty("playerYuan", Integer.toString(playerMainYuan(player)));
+        marker.setProperty("playerWheat", Integer.toString(playerWheat(player)));
+        marker.setProperty("treasury", Integer.toString(town.treasuryYuan));
+        marker.setProperty("drops", Integer.toString(drops(level)));
+        marker.setProperty("digest", markerDigest);
+        try (var out = Files.newOutputStream(Path.of("delivery-return-" + run + ".txt"))) {
+            marker.store(out, "R74 carried delivery return checkpoint");
+        } catch (Exception failure) {
+            throw new AssertionError("could not save return delivery marker", failure);
+        }
+    }
+
+    private Properties loadReturnMarker(String id) {
+        Properties marker = new Properties();
+        try (var in = Files.newInputStream(Path.of("delivery-return-" + id + ".txt"))) {
+            marker.load(in);
+            return marker;
+        } catch (Exception failure) {
+            throw new AssertionError("could not read return delivery marker", failure);
+        }
+    }
+
+    private void saveRecoveryMarker(ServerLevel level, ServerPlayer player) {
+        Properties marker = new Properties();
+        marker.setProperty("mode", recoveryMode);
+        marker.setProperty("worldId", run);
+        marker.setProperty("town", town.id.toString());
+        marker.setProperty("market", market.id.toString());
+        marker.setProperty("warehouse", warehouse.id.toString());
+        marker.setProperty("hauler", hauler.getUUID().toString());
+        marker.setProperty("haulerName", hauler.citizenName());
+        marker.setProperty("marketCore", marketCore.toShortString());
+        marker.setProperty("destination", destination.toShortString());
+        marker.setProperty("order", recoveryOrderId);
+        marker.setProperty("drops", Integer.toString(dropsAtSetup));
+        marker.setProperty("player", player.getUUID().toString());
+        try (var out = Files.newOutputStream(Path.of("delivery-recovery-" + run + ".txt"))) {
+            marker.store(out, "R74 delivery controlled interruption fixture");
+        } catch (Exception failure) {
+            throw new AssertionError("could not save delivery recovery marker", failure);
+        }
+    }
+
+    private Properties loadRecoveryMarker(String id) {
+        Properties marker = new Properties();
+        try (var in = Files.newInputStream(Path.of("delivery-recovery-" + id + ".txt"))) {
+            marker.load(in);
+            return marker;
+        } catch (Exception failure) {
+            throw new AssertionError("could not read delivery recovery marker", failure);
         }
     }
 

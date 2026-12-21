@@ -128,6 +128,10 @@ public final class WheatTrade {
             CompoundTag tag = town.marketPending;
             if (tag == null || tag.getBoolean("conflict") || server.getTickCount() % 10 != 0) continue;
             try {
+                if (DeliveryTransaction.isDelivery(tag)) {
+                    DeliveryTransaction.recover(server, town, tag);
+                    continue;
+                }
                 if (BreadMeal.pending(town)) {
                     BreadMeal.recover(server, town, tag);
                     continue;
