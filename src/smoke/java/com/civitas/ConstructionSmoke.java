@@ -25,6 +25,7 @@ import net.minecraft.world.level.*;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
 import net.neoforged.api.distmarker.Dist;
@@ -45,6 +46,7 @@ public final class ConstructionSmoke {
     private final String run = System.getProperty("civitas.smoke");
     private final String resume = System.getProperty("civitas.resume");
     private final String world = "Construction-" + (resume == null ? run : resume);
+    private final boolean financeScenario = "finance".equals(System.getProperty("civitas.smokeScenario", "legacy"));
     private boolean started;
     private volatile boolean finished;
     private final StringBuilder trace = new StringBuilder();
@@ -70,6 +72,7 @@ public final class ConstructionSmoke {
 
     public ConstructionSmoke() {
         if (run == null || !UUID.fromString(run).toString().equals(run)) return;
+        if (!"legacy".equals(System.getProperty("civitas.smokeScenario", "legacy")) && !financeScenario) return;
         NeoForge.EVENT_BUS.addListener(this::client);
         NeoForge.EVENT_BUS.addListener(this::server);
         deadline = System.nanoTime() + 420_000_000_000L;
@@ -101,6 +104,31 @@ public final class ConstructionSmoke {
         var player = server.getPlayerList().getPlayers().getFirst();
         try {
             ticks++;
+            if (financeScenario) {
+                if (ticks == 20 && resume == null) {
+                    TownManager.foundTown(player, player.blockPosition(), "FinanceSmoke");
+                }
+                if (ticks == 40) {
+                    Town current = TownSavedData.get(server).findTownOfPlayer(player.getUUID());
+                    check(current != null, "finance town missing");
+                    CompoundTag action = new CompoundTag();
+                    action.putString("action", "finance");
+                    TownManager.handleAction(player, action);
+                    check(current.marketTaxPercent == 5, "finance tax rate");
+                    check(current.treasuryYuan >= 0 && current.taxCollected >= 0 && current.wageExpense >= 0,
+                            "finance non-negative ledger");
+                    trace.append("FINANCE PASS tick=").append(ticks).append(" taxRate=")
+                            .append(current.marketTaxPercent).append(" treasury=").append(current.treasuryYuan)
+                            .append(" taxCollected=").append(current.taxCollected).append(" wages=")
+                            .append(current.wagesPaid).append(" wageExpense=").append(current.wageExpense).append('\n');
+                    finish("PASS FINANCE " + (resume == null ? "STOP" : "RESTART") + " tick=" + ticks
+                            + " taxRate=" + current.marketTaxPercent + " treasury=" + current.treasuryYuan
+                            + " taxCollected=" + current.taxCollected + " wages=" + current.wagesPaid
+                            + " wageExpense=" + current.wageExpense
+                            + (resume == null ? " restart fixture ready " + run : ""));
+                }
+                return;
+            }
             if (resume != null) {
                 if (ticks < 20) return;
                 var marker = Files.readString(Path.of("restart-" + resume + ".txt")).trim().split(" ");

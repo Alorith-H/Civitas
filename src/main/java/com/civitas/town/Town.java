@@ -44,6 +44,10 @@ public final class Town {
     public long lastMigrationTick;
     public long lastWageDay = -1;
     public long wagesPaid;
+    /** Cumulative seller-side market tax collected by this town. */
+    public long taxCollected;
+    /** Cumulative wage expenditure from the town treasury. */
+    public long wageExpense;
     public long totalContribution;
     public int nextCitizenVariant;
     public final Map<UUID, Member> members = new LinkedHashMap<>();
@@ -660,6 +664,8 @@ public final class Town {
         tag.putLong("lastMigration", lastMigrationTick);
         tag.putLong("lastWageDay", lastWageDay);
         tag.putLong("wagesPaid", wagesPaid);
+        tag.putLong("taxCollected", Math.max(0, taxCollected));
+        tag.putLong("wageExpense", Math.max(0, wageExpense));
         tag.putLong("totalContribution", totalContribution);
         tag.putInt("nextVariant", nextCitizenVariant);
         tag.putBoolean("stockMigrated", stockMigrated);
@@ -791,6 +797,8 @@ public final class Town {
         town.lastMigrationTick = tag.getLong("lastMigration");
         town.lastWageDay = tag.getLong("lastWageDay");
         town.wagesPaid = tag.getLong("wagesPaid");
+        town.taxCollected = Math.max(0, tag.getLong("taxCollected"));
+        town.wageExpense = Math.max(0, tag.getLong("wageExpense"));
         town.totalContribution = tag.getLong("totalContribution");
         town.nextCitizenVariant = tag.getInt("nextVariant");
         town.stockMigrated = tag.getBoolean("stockMigrated");

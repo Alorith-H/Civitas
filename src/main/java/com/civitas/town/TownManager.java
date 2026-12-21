@@ -1291,6 +1291,7 @@ public final class TownManager {
             due++;
             CitizenEntity citizen = getCitizen(level, record.entityId);
             if (town.debitTreasury(wage)) {
+                town.wageExpense += wage;
                 if (citizen != null) {
                     citizen.addSavings(wage);
                     record.savings = citizen.savings();
@@ -1319,6 +1320,7 @@ public final class TownManager {
                 continue;
             }
             if (town.debitTreasury(wage)) {
+                town.wageExpense += wage;
                 // Credit as abstract message; optional notes only if player already holds them.
                 player.sendSystemMessage(net.minecraft.network.chat.Component.literal(
                         "§a已从城镇金库领取工资 §f" + wage + " §a元（记入城镇账目）。"));
@@ -1724,6 +1726,7 @@ public final class TownManager {
             case "market_sell" -> MarketManager.playerSell(player, town, arg, 1);
             case "market_order" -> MarketDelivery.create(player, town, arg);
             case "market_order_cancel" -> MarketDelivery.cancel(player, town, arg);
+            case "finance" -> showFinance(player, town);
             case "upgrade" -> upgradeNearest(player, town, level);
             case "innrate" -> {
                 int rate = 40;
@@ -1743,6 +1746,12 @@ public final class TownManager {
         } else {
             rejectProposal(town, id, actor, level);
         }
+    }
+
+    private static void showFinance(ServerPlayer player, Town town) {
+        msg(player, "§6财政概览 §f税率 " + town.marketTaxPercent + "% §f财政余额 "
+                + town.treasuryYuan + " 元 §f累计税收 " + town.taxCollected + " 元 §f累计工资 "
+                + town.wagesPaid + " 元 §f工资支出 " + town.wageExpense + " 元");
     }
 
     private static void joinTown(ServerPlayer player, Town town, ServerLevel level) {
