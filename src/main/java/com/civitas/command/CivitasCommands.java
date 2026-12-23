@@ -593,7 +593,7 @@ public final class CivitasCommands {
                             player.sendSystemMessage(Component.literal("§f/civitas gui [页] §7打开界面；页 0 总览 1 提案 2 市民 3 工作 4 市场 5 工地 6 补货 7 订单"));
                             player.sendSystemMessage(Component.literal("§f/civitas status §7查看城镇状态和提案"));
                             player.sendSystemMessage(Component.literal("§f/civitas auto on|off §7开关自动审批"));
-                            player.sendSystemMessage(Component.literal("§f/civitas decree [名称 值] §7查看法令；镇长可修改聚集、宵禁、救济、税率、移民与自动审批"));
+                            player.sendSystemMessage(Component.literal("§f/civitas decree [名称 值] §7查看法令；镇长可修改聚集、宵禁、救济、税率、移民、自动审批与采购/救济预算"));
                             player.sendSystemMessage(Component.literal("§f/civitas plan §7立即刷新规划（权限 2）"));
                             player.sendSystemMessage(Component.literal("§f/civitas shortages §7镇长查看共享调拨工地当前一步的补货清单"));
                             player.sendSystemMessage(Component.literal("§f/civitas supplies §7发放调试物资（权限 2）"));
@@ -891,7 +891,7 @@ public final class CivitasCommands {
             }
             return 0;
         }
-        if (!town.isMember(player.getUUID())) {
+        if (!com.civitas.town.TownDecrees.canView(town, player.getUUID())) {
             TownManager.msg(player, "§c你不是该城镇成员，无法查看法令。");
             return 0;
         }

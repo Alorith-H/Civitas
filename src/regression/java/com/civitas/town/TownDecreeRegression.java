@@ -18,6 +18,7 @@ public final class TownDecreeRegression {
 
     public static void run() {
         Town town = newTown();
+        town.members.put(MAYOR, new Member(MAYOR, "镇长", Member.Role.FOUNDER));
         assert town.gatheringEnabled == TownDecrees.DEFAULT_GATHERING;
         assert !town.curfewEnabled && TownDecrees.DEFAULT_CURFEW == false;
         assert town.reliefEnabled == TownDecrees.DEFAULT_RELIEF;
@@ -27,15 +28,25 @@ public final class TownDecreeRegression {
         assert TownDecrees.gatheringAllowed(town, 1000L);
         assert TownDecrees.gatheringAllowed(town, 14000L);
         assert TownDecrees.reliefEnabled(town);
-        assert TownDecrees.listLines(town).size() == 6;
+        assert TownDecrees.listLines(town).size() == 8;
         assert TownDecrees.listLines(town).get(0).contains("税率 5");
         assert TownDecrees.listLines(town).get(3).contains("聚集 开");
         assert TownDecrees.listLines(town).get(4).contains("宵禁 关");
         assert TownDecrees.listLines(town).get(5).contains("救济 开");
+        assert TownDecrees.listLines(town).get(6).contains("采购预算 不限");
+        assert TownDecrees.listLines(town).get(7).contains("救济预算 不限");
+        assert town.procurementBudget == -1 && town.reliefBudget == -1;
+        assert TownDecrees.canView(town, MAYOR);
+        assert !TownDecrees.canView(town, MEMBER);
+        town.members.put(MEMBER, new Member(MEMBER, "成员", Member.Role.CITIZEN));
+        assert TownDecrees.canView(town, MEMBER);
+        assert !TownDecrees.isMayor(town, MEMBER);
 
         TownDecrees.Outcome denied = TownDecrees.apply(town, MEMBER, "gathering", "off", 10L);
         assert !denied.ok && !denied.changed;
         assert town.gatheringEnabled;
+        TownDecrees.Outcome deniedBudget = TownDecrees.apply(town, MEMBER, "procurement_budget", "40", 10L);
+        assert !deniedBudget.ok && town.procurementBudget == -1;
         TownDecrees.Outcome unknown = TownDecrees.apply(town, MAYOR, "hours", "off", 11L);
         assert !unknown.ok && town.gatheringEnabled;
         TownDecrees.Outcome badToggle = TownDecrees.apply(town, MAYOR, "gathering", "maybe", 12L);
@@ -77,6 +88,20 @@ public final class TownDecreeRegression {
         assert !TownDecrees.gatheringAllowed(town, 14000L);
         assert !TownDecrees.night(1000L);
         assert TownDecrees.night(14000L);
+        assert TownDecrees.night(23000L);
+        assert !TownDecrees.night(23001L);
+
+        TownDecrees.Outcome procurement = TownDecrees.apply(town, MAYOR, "procurement_budget", "40", 27L);
+        assert procurement.ok && town.procurementBudget == 40;
+        assert "法令 采购预算 40".equals(procurement.chronicleText);
+        TownDecrees.Outcome reliefBudget = TownDecrees.apply(town, MAYOR, "relief_budget", "25", 28L);
+        assert reliefBudget.ok && town.reliefBudget == 25;
+        TownDecrees.Outcome badBudget = TownDecrees.apply(town, MAYOR, "procurement_budget", "-1", 29L);
+        assert !badBudget.ok && town.procurementBudget == 40;
+        TownDecrees.Outcome clearBudget = TownDecrees.apply(town, MAYOR, "procurement_budget", "off", 30L);
+        assert clearBudget.ok && town.procurementBudget == -1;
+        assert "法令 采购预算 不限".equals(clearBudget.chronicleText);
+        town.procurementBudget = 40;
 
         CompoundTag saved = town.save();
         Town restored = Town.load(saved);
@@ -86,6 +111,8 @@ public final class TownDecreeRegression {
         assert restored.marketTaxPercent == 10;
         assert !restored.immigrationEnabled;
         assert restored.autoApprove;
+        assert restored.procurementBudget == 40;
+        assert restored.reliefBudget == 25;
         assert restored.chronicle.size() == town.chronicle.size();
 
         CompoundTag missing = town.save();
