@@ -1,0 +1,9 @@
+{
+  "name": "警察",
+  "description": "在已完工并启用的警察局任职；在值班台旁待命，并沿警察局门前巡逻。警察局缺失、未完工或停用时停职。",
+  "building": "civitas:police_station",
+  "action": "POLICE",
+  "work_interval": 40,
+  "produces": {},
+  "daily_wage": 180
+}

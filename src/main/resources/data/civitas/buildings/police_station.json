@@ -1246,15 +1246,15 @@
   "storage": false,
   "food_source": false,
   "jobs": {
-    "civitas:merchant": 1
+    "civitas:police": 1
   },
   "job_bonus_per_level": {
-    "civitas:merchant": 1
+    "civitas:police": 1
   },
   "era": "primitive",
   "blueprint_version": 22,
   "historical_value": 15,
-  "kind": "market",
+  "kind": "police_station",
   "origin": {
     "x": 10,
     "y": 0,

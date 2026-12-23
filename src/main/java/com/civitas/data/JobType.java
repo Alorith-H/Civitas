@@ -17,7 +17,8 @@ public final class JobType {
         MINE,
         LUMBER,
         MERCHANT,
-        SMELT
+        SMELT,
+        POLICE
     }
 
     private final ResourceLocation id;

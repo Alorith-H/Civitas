@@ -637,6 +637,10 @@ public final class CivitasCommands {
             TownManager.msg(player, "§8状态=" + activity + " §8工资存款=" + record.savings
                     + " 元 §8饥饿=" + record.hunger + " §8最近消费="
                     + (activity.contains("买") || activity.contains("吃") ? activity : "暂无记录"));
+            String police = com.civitas.town.PoliceDuty.overviewLine(player.serverLevel(), town, record);
+            if (!police.isEmpty()) {
+                TownManager.msg(player, police);
+            }
         }
         return 1;
     }

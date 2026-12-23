@@ -136,6 +136,11 @@ public final class StationBlock extends HorizontalDirectionalBlock {
         if (building.status != null && building.status.underWorks()) {
             serverPlayer.sendSystemMessage(Component.literal("§7施工进度 " + Math.round(building.progress() * 100) + "%"));
         }
+        if (BuildingType.isKind(building.typeId, "police_station") && serverLevel != null) {
+            com.civitas.town.PoliceDuty.reconcile(serverLevel, town, serverLevel.getGameTime());
+            serverPlayer.sendSystemMessage(Component.literal(
+                    com.civitas.town.PoliceDuty.stationStatus(serverLevel, town, building)));
+        }
         if (BuildingType.isKind(building.typeId, "bakery") && serverLevel != null) {
             String status = BakeryProduction.status(serverLevel, building);
             if (!status.isBlank()) {

@@ -853,10 +853,15 @@ public final class TownManager {
                 case LUMBER -> 3;
                 case SMELT -> 3;
                 case MERCHANT -> 4;
+                case POLICE -> 9;
             };
             return base;
         }));
         for (JobType job : jobs) {
+            // Police posts are filled only by PoliceDuty from an enabled real police station.
+            if (job.action() == JobType.Action.POLICE) {
+                continue;
+            }
             if (town.jobSlots(job.id()) > town.workers(job.id().toString())) {
                 return Optional.of(job);
             }
@@ -1162,6 +1167,7 @@ public final class TownManager {
         tryOwnerUpgrades(level, town);
         assignHomes(level, town);
         assignJobs(level, town);
+        PoliceDuty.reconcile(level, town, now);
         tryMigration(level, town, now);
     }
 

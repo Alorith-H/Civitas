@@ -293,6 +293,21 @@ public final class NewTownLive {
                 }
             }
             BakeryProduction.tick(level, town, now);
+            // R85: police officers (on duty or suspended) are never town labour.
+            Set<String> policeBusy = new HashSet<>();
+            com.civitas.town.PoliceDuty.reconcile(level, town, now);
+            for (NewTownBrain.Body raw : people) {
+                if (raw instanceof LiveBody body
+                        && com.civitas.town.PoliceDuty.POLICE_JOB.equals(body.job())) {
+                    policeBusy.add(body.id());
+                    if (!foodBusy.contains(body.id())) {
+                        com.civitas.town.CitizenRecord record = town.citizens.get(body.citizen.getUUID());
+                        if (record != null) {
+                            com.civitas.town.PoliceDuty.drive(level, town, body.citizen, now);
+                        }
+                    }
+                }
+            }
             Set<String> bakeryBusy = tickBakeryLogistics(level, town, people, foodBusy, now);
             Set<String> deliveryUnavailable = new HashSet<>(foodBusy);
             deliveryUnavailable.addAll(bakeryBusy);
@@ -300,7 +315,8 @@ public final class NewTownLive {
             List<NewTownBrain.Body> workPeople = new ArrayList<>(people.size());
             for (NewTownBrain.Body raw : people) {
                 if (!(raw instanceof LiveBody body) || (!foodBusy.contains(body.id())
-                        && !bakeryBusy.contains(body.id()) && !deliveryBusy.contains(body.id()))) {
+                        && !bakeryBusy.contains(body.id()) && !deliveryBusy.contains(body.id())
+                        && !policeBusy.contains(body.id()))) {
                     workPeople.add(raw);
                 }
             }

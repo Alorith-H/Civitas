@@ -1,0 +1,410 @@
+package com.civitas.town;
+
+import com.civitas.Civitas;
+import com.civitas.block.StationBlock;
+import com.civitas.data.BuildingType;
+import com.civitas.entity.CitizenEntity;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.state.BlockState;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * R85 police career loop. A police post only exists while a real police station
+ * building is complete/operational, not abandoned or destroyed, and its real
+ * {@code civitas:police_station} anchor block is still in the world. Only then
+ * are real registered citizens assigned the {@code civitas:police} job, bound to
+ * that station and put on standby (inside, next to the station desk) or patrol
+ * (walking the real station front). Otherwise every police officer is suspended
+ * and no police activity is produced.
+ *
+ * <p>The job, station binding, duty state and patrol index live on the persisted
+ * {@link CitizenRecord}; {@link #reconcile} re-derives them from the real world
+ * after a reload, so a stale saved duty can never outlive its station.</p>
+ */
+public final class PoliceDuty {
+    public static final String POLICE_JOB = "civitas:police";
+    public static final String DUTY_PATROL = "patrol";
+    public static final String DUTY_STANDBY = "standby";
+    public static final String DUTY_SUSPENDED = "suspended";
+
+    /** Local blueprint cells: standby spot inside next to the desk, patrol loop in front of the doors. */
+    private static final int[] STANDBY_CELL = {10, 1, 5};
+    private static final int[][] PATROL_CELLS = {{4, 1, 8}, {16, 1, 8}, {16, 1, 9}, {4, 1, 9}};
+    private static final long STANDBY_TICKS = 160L;
+    private static final long PATROL_TICKS = 600L;
+    private static final long PATROL_STEP_TICKS = 30L;
+    private static final double ARRIVE_DISTANCE_SQR = 2.25D;
+
+    private static final Map<UUID, Long> LAST_MOVE = new HashMap<>();
+
+    private PoliceDuty() {
+    }
+
+    public static boolean isPolice(CitizenRecord record) {
+        return record != null && POLICE_JOB.equals(record.jobId);
+    }
+
+    /** Why a police station does not provide posts; {@code null} when it is enabled. */
+    public static String disabledReason(ServerLevel level, BuildingInstance building) {
+        if (building == null || !BuildingType.isKind(building.typeId, "police_station")) {
+            return "不是警察局";
+        }
+        if (building.status == BuildingStatus.ABANDONED || building.status == BuildingStatus.DESTROYED) {
+            return "警察局已停用";
+        }
+        if (!building.isOperational()) {
+            return "警察局未完工";
+        }
+        BlockPos anchor = building.anchorPos();
+        if (!level.isLoaded(anchor)) {
+            return null; // Not observable right now; keep the saved state instead of guessing.
+        }
+        BlockState state = level.getBlockState(anchor);
+        if (!(state.getBlock() instanceof StationBlock station) || !"police".equals(station.kind())) {
+            return "警察局值班台缺失";
+        }
+        return null;
+    }
+
+    public static boolean isEnabled(ServerLevel level, BuildingInstance building) {
+        return building != null && BuildingType.isKind(building.typeId, "police_station")
+                && disabledReason(level, building) == null;
+    }
+
+    public static int capacity(BuildingInstance building) {
+        BuildingType type = building == null ? null : building.type();
+        if (type == null) {
+            return 1;
+        }
+        var jobs = type.effectiveJobs(building.level);
+        for (var entry : jobs.entrySet()) {
+            if (POLICE_JOB.equals(entry.getKey().toString())) {
+                return Math.max(0, entry.getValue());
+            }
+        }
+        return 1;
+    }
+
+    public static BlockPos standbyPos(BuildingInstance station) {
+        return TownStructures.worldPos(station, STANDBY_CELL[0], STANDBY_CELL[1], STANDBY_CELL[2]);
+    }
+
+    public static BlockPos patrolPos(BuildingInstance station, int index) {
+        int[] cell = PATROL_CELLS[Math.floorMod(index, PATROL_CELLS.length)];
+        return TownStructures.worldPos(station, cell[0], cell[1], cell[2]);
+    }
+
+    public static int patrolPointCount() {
+        return PATROL_CELLS.length;
+    }
+
+    private static List<BuildingInstance> stations(Town town) {
+        List<BuildingInstance> result = new ArrayList<>();
+        for (BuildingInstance building : town.buildings.values()) {
+            if (building != null && BuildingType.isKind(building.typeId, "police_station")) {
+                result.add(building);
+            }
+        }
+        result.sort(Comparator.comparing(b -> b.id.toString()));
+        return result;
+    }
+
+    private static void suspend(CitizenRecord record, String reason) {
+        if (!DUTY_SUSPENDED.equals(record.policeDuty) || !reason.equals(record.policeNote)) {
+            record.policeDuty = DUTY_SUSPENDED;
+            record.policeNote = reason;
+        }
+        record.policeSince = -1L;
+        record.activity = "警察停职：" + reason;
+    }
+
+    private static void setDuty(CitizenRecord record, String duty, long now) {
+        record.policeDuty = duty;
+        record.policeSince = now;
+        record.policeNote = "";
+    }
+
+    /**
+     * Re-derives assignments and duty states from real buildings, anchor blocks
+     * and citizen records. Safe to call every tick and right after loading.
+     */
+    public static void reconcile(ServerLevel level, Town town, long now) {
+        if (level == null || town == null) {
+            return;
+        }
+        boolean changed = false;
+        List<BuildingInstance> stations = stations(town);
+        Map<UUID, BuildingInstance> enabled = new LinkedHashMap<>();
+        for (BuildingInstance station : stations) {
+            if (isEnabled(level, station)) {
+                enabled.put(station.id, station);
+            }
+        }
+
+        List<CitizenRecord> officers = new ArrayList<>();
+        for (CitizenRecord record : town.aliveCitizens()) {
+            if (isPolice(record)) {
+                officers.add(record);
+            }
+        }
+        officers.sort(Comparator.comparing(r -> r.entityId.toString()));
+
+        // 1. Validate existing officers against their real station.
+        Map<UUID, Integer> assigned = new HashMap<>();
+        List<CitizenRecord> unbound = new ArrayList<>();
+        for (CitizenRecord record : officers) {
+            BuildingInstance station = record.policeStationId == null ? null : town.buildings.get(record.policeStationId);
+            String reason;
+            if (enabled.isEmpty()) {
+                reason = stations.isEmpty() ? "城镇没有警察局" : disabledReasonOfAny(level, stations);
+            } else if (station == null || !BuildingType.isKind(station.typeId, "police_station")) {
+                reason = null; // rebind below
+                unbound.add(record);
+                continue;
+            } else if (!enabled.containsKey(station.id)) {
+                unbound.add(record); // own station disabled: move to another enabled station if any
+                continue;
+            } else {
+                int used = assigned.getOrDefault(station.id, 0);
+                if (used < capacity(station)) {
+                    assigned.put(station.id, used + 1);
+                    if (!DUTY_PATROL.equals(record.policeDuty) && !DUTY_STANDBY.equals(record.policeDuty)) {
+                        setDuty(record, DUTY_STANDBY, now);
+                        changed = true;
+                    }
+                    continue;
+                }
+                unbound.add(record); // over capacity: try another enabled station
+                continue;
+            }
+            if (!DUTY_SUSPENDED.equals(record.policeDuty) || !reason.equals(record.policeNote)) {
+                changed = true;
+            }
+            suspend(record, reason);
+        }
+
+        // 2. Bind unbound officers to an enabled station with a free post.
+        for (CitizenRecord record : unbound) {
+            BuildingInstance target = freeStation(enabled, assigned);
+            if (target == null) {
+                String reason = enabled.isEmpty() ? disabledReasonOfAny(level, stations) : "警察局岗位已满";
+                if (!DUTY_SUSPENDED.equals(record.policeDuty) || !reason.equals(record.policeNote)) {
+                    changed = true;
+                }
+                suspend(record, reason);
+                continue;
+            }
+            record.policeStationId = target.id;
+            assigned.put(target.id, assigned.getOrDefault(target.id, 0) + 1);
+            setDuty(record, DUTY_STANDBY, now);
+            record.policePatrolIndex = 0;
+            changed = true;
+            Civitas.LOGGER.info("POLICE bind officer={} station={}", record.name, target.id);
+        }
+
+        // 3. Hire real unemployed citizens only while an enabled station has a free post.
+        for (CitizenRecord record : town.aliveCitizens()) {
+            if (record.jobId != null && !record.jobId.isBlank()) {
+                continue;
+            }
+            BuildingInstance target = freeStation(enabled, assigned);
+            if (target == null) {
+                break;
+            }
+            record.jobId = POLICE_JOB;
+            record.policeStationId = target.id;
+            record.policePatrolIndex = 0;
+            setDuty(record, DUTY_STANDBY, now);
+            record.activity = "接取工作：警察";
+            assigned.put(target.id, assigned.getOrDefault(target.id, 0) + 1);
+            CitizenEntity entity = entity(level, record);
+            if (entity != null) {
+                entity.setJobId(POLICE_JOB);
+                entity.setActivity(record.activity);
+            }
+            changed = true;
+            Civitas.LOGGER.info("POLICE assign officer={} station={} capacity={}",
+                    record.name, target.id, capacity(target));
+        }
+
+        // 4. Keep the loaded entity job in sync with the persisted record.
+        for (CitizenRecord record : town.aliveCitizens()) {
+            if (!isPolice(record)) {
+                if (record.policeStationId != null || (record.policeDuty != null && !record.policeDuty.isEmpty())) {
+                    record.policeStationId = null;
+                    record.policeDuty = "";
+                    record.policeNote = "";
+                    record.policeSince = -1L;
+                    changed = true;
+                }
+                continue;
+            }
+            CitizenEntity entity = entity(level, record);
+            if (entity != null && !POLICE_JOB.equals(entity.jobId())) {
+                entity.setJobId(POLICE_JOB);
+            }
+        }
+        if (changed) {
+            TownManager.markDirty(level);
+        }
+    }
+
+    private static String disabledReasonOfAny(ServerLevel level, List<BuildingInstance> stations) {
+        String reason = "城镇没有警察局";
+        for (BuildingInstance station : stations) {
+            String r = disabledReason(level, station);
+            if (r != null) {
+                reason = r;
+            }
+        }
+        return reason;
+    }
+
+    private static BuildingInstance freeStation(Map<UUID, BuildingInstance> enabled, Map<UUID, Integer> assigned) {
+        for (BuildingInstance station : enabled.values()) {
+            if (assigned.getOrDefault(station.id, 0) < capacity(station)) {
+                return station;
+            }
+        }
+        return null;
+    }
+
+    private static CitizenEntity entity(ServerLevel level, CitizenRecord record) {
+        return level.getEntity(record.entityId) instanceof CitizenEntity citizen ? citizen : null;
+    }
+
+    public static boolean onDuty(CitizenRecord record) {
+        return isPolice(record) && (DUTY_PATROL.equals(record.policeDuty) || DUTY_STANDBY.equals(record.policeDuty));
+    }
+
+    /**
+     * Drives one police officer for this tick: standby officers stay inside next
+     * to the station desk, patrol officers walk the station front loop. Duty
+     * alternates on persisted game-time stamps so a reload keeps the same duty.
+     */
+    public static void drive(ServerLevel level, Town town, CitizenEntity citizen, long now) {
+        CitizenRecord record = town.citizens.get(citizen.getUUID());
+        if (record == null || !isPolice(record)) {
+            return;
+        }
+        if (!onDuty(record)) {
+            String note = record.policeNote == null || record.policeNote.isBlank() ? "没有启用的警察局" : record.policeNote;
+            citizen.setActivity("警察停职：" + note);
+            citizen.getNavigation().stop();
+            return;
+        }
+        BuildingInstance station = record.policeStationId == null ? null : town.buildings.get(record.policeStationId);
+        if (station == null || !isEnabled(level, station)) {
+            return; // reconcile will suspend on its next pass
+        }
+        if (record.policeSince < 0L || record.policeSince > now) {
+            record.policeSince = now;
+        }
+        long elapsed = now - record.policeSince;
+        if (DUTY_STANDBY.equals(record.policeDuty) && elapsed >= STANDBY_TICKS) {
+            setDuty(record, DUTY_PATROL, now);
+            record.policePatrolIndex = 0;
+            TownManager.markDirty(level);
+            Civitas.LOGGER.info("POLICE duty officer={} standby->patrol station={}", record.name, station.id);
+        } else if (DUTY_PATROL.equals(record.policeDuty) && elapsed >= PATROL_TICKS) {
+            setDuty(record, DUTY_STANDBY, now);
+            TownManager.markDirty(level);
+            Civitas.LOGGER.info("POLICE duty officer={} patrol->standby station={}", record.name, station.id);
+        }
+        String stationName = stationLabel(station);
+        if (DUTY_STANDBY.equals(record.policeDuty)) {
+            BlockPos spot = standbyPos(station);
+            citizen.setActivity("警察局待命（" + stationName + "）");
+            walk(citizen, spot, now, false);
+        } else {
+            BlockPos point = patrolPos(station, record.policePatrolIndex);
+            citizen.setActivity("巡逻中（" + stationName + "）");
+            boolean arrived = citizen.distanceToSqr(point.getX() + 0.5D, point.getY(), point.getZ() + 0.5D)
+                    <= ARRIVE_DISTANCE_SQR;
+            if (arrived) {
+                record.policePatrolIndex = Math.floorMod(record.policePatrolIndex + 1, PATROL_CELLS.length);
+                point = patrolPos(station, record.policePatrolIndex);
+                TownManager.markDirty(level);
+                Civitas.LOGGER.info("POLICE patrol officer={} reached point -> next {} {}",
+                        record.name, record.policePatrolIndex, point.toShortString());
+            }
+            walk(citizen, point, now, true);
+        }
+    }
+
+    private static void walk(CitizenEntity citizen, BlockPos target, long now, boolean patrol) {
+        double dist = citizen.distanceToSqr(target.getX() + 0.5D, target.getY(), target.getZ() + 0.5D);
+        if (dist <= ARRIVE_DISTANCE_SQR) {
+            if (!patrol) {
+                citizen.getNavigation().stop();
+            }
+            return;
+        }
+        long last = LAST_MOVE.getOrDefault(citizen.getUUID(), Long.MIN_VALUE);
+        if (last != Long.MIN_VALUE && now - last < (patrol ? 5L : 20L) && !citizen.getNavigation().isDone()) {
+            return;
+        }
+        LAST_MOVE.put(citizen.getUUID(), now);
+        citizen.getNavigation().moveTo(target.getX() + 0.5D, target.getY(), target.getZ() + 0.5D, 0.6D);
+    }
+
+    public static String stationLabel(BuildingInstance station) {
+        String name = station.customName != null && !station.customName.isBlank()
+                ? station.customName : station.typeName();
+        return name + " Lv." + station.level + " @" + station.anchorPos().toShortString();
+    }
+
+    /** Player-facing line for {@code /civitas citizens}; empty for non-police citizens. */
+    public static String overviewLine(ServerLevel level, Town town, CitizenRecord record) {
+        if (!isPolice(record)) {
+            return "";
+        }
+        BuildingInstance station = record.policeStationId == null ? null : town.buildings.get(record.policeStationId);
+        String duty = switch (record.policeDuty == null ? "" : record.policeDuty) {
+            case DUTY_PATROL -> "巡逻";
+            case DUTY_STANDBY -> "待命";
+            case DUTY_SUSPENDED -> "停职";
+            default -> "待分配";
+        };
+        String stationText;
+        if (station == null) {
+            stationText = "无";
+        } else {
+            String reason = level == null ? null : disabledReason(level, station);
+            stationText = stationLabel(station) + (reason == null ? "" : "（" + reason + "）");
+        }
+        String line = "§9警察岗位=" + duty + " §9所属警察局=" + stationText;
+        if (DUTY_SUSPENDED.equals(record.policeDuty) && record.policeNote != null && !record.policeNote.isBlank()) {
+            line += " §9原因=" + record.policeNote;
+        }
+        return line;
+    }
+
+    /** Station block right-click summary. */
+    public static String stationStatus(ServerLevel level, Town town, BuildingInstance station) {
+        String reason = disabledReason(level, station);
+        int officers = 0;
+        int patrol = 0;
+        int standby = 0;
+        for (CitizenRecord record : town.aliveCitizens()) {
+            if (isPolice(record) && station.id.equals(record.policeStationId)) {
+                officers++;
+                if (DUTY_PATROL.equals(record.policeDuty)) patrol++;
+                if (DUTY_STANDBY.equals(record.policeDuty)) standby++;
+            }
+        }
+        if (reason != null) {
+            return "§7警察局：未启用（" + reason + "），不提供警察岗位";
+        }
+        return "§9警察局：运营中，岗位 " + officers + "/" + capacity(station)
+                + "，巡逻 " + patrol + "，待命 " + standby;
+    }
+}
