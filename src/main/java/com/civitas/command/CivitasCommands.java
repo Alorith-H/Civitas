@@ -114,7 +114,10 @@ public final class CivitasCommands {
                             return 1;
                         }))
                 .then(Commands.literal("citizens")
-                        .executes(ctx -> citizens(ctx.getSource().getPlayerOrException())))
+                        .executes(ctx -> citizens(ctx.getSource().getPlayerOrException(), 1))
+                        .then(Commands.argument("page", IntegerArgumentType.integer(1))
+                                .executes(ctx -> citizens(ctx.getSource().getPlayerOrException(),
+                                        IntegerArgumentType.getInteger(ctx, "page")))))
                 .then(Commands.literal("status")
                         .executes(ctx -> {
                             ServerPlayer player = ctx.getSource().getPlayerOrException();
@@ -608,19 +611,24 @@ public final class CivitasCommands {
         return 1;
     }
 
-    private static int citizens(ServerPlayer player) {
+    private static int citizens(ServerPlayer player, int page) {
         Town town = ownedTown(player);
         if (town == null) {
             TownManager.msg(player, "§c你还没有城镇，无法查看市民。");
             return 0;
         }
         var records = town.citizenList();
-        TownManager.msg(player, "§6=== 市民与就业（" + records.size() + "）===");
+        int pageSize = 5;
+        int pages = Math.max(1, (records.size() + pageSize - 1) / pageSize);
+        page = Math.min(page, pages);
+        TownManager.msg(player, "§6=== 市民与就业（" + records.size() + "）第 " + page + "/" + pages + " 页 ===");
         if (records.isEmpty()) {
             TownManager.msg(player, "§e当前没有已登记市民。");
             return 1;
         }
-        for (var record : records) {
+        int from = (page - 1) * pageSize;
+        int to = Math.min(records.size(), from + pageSize);
+        for (var record : records.subList(from, to)) {
             var job = record.jobId == null || record.jobId.isBlank() ? "待业" : record.jobId;
             var activity = record.activity == null || record.activity.isBlank() ? "等待状态未知" : record.activity;
             var entity = player.serverLevel().getEntity(record.entityId);

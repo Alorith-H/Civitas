@@ -115,6 +115,8 @@ public final class ConstructionSmoke {
                             server.createCommandSourceStack().withEntity(player), "civitas finance");
                     server.getCommands().performPrefixedCommand(
                             server.createCommandSourceStack().withEntity(player), "civitas citizens");
+                    server.getCommands().performPrefixedCommand(
+                            server.createCommandSourceStack().withEntity(player), "civitas citizens 2");
                     check(current.marketTaxPercent == 5, "finance tax rate");
                     check(current.treasuryYuan >= 0 && current.taxCollected >= 0 && current.wageExpense >= 0,
                             "finance non-negative ledger");
