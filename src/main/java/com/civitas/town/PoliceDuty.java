@@ -6,7 +6,11 @@ import com.civitas.data.BuildingType;
 import com.civitas.entity.CitizenEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -31,6 +35,12 @@ import java.util.UUID;
  * resetting officers already on duty. Removing, disabling or demolishing the
  * station suspends its officers; a later operational station can take them back.</p>
  *
+ * <p>R87: an on-duty officer detects a nearby hostile {@link Enemy} inside a
+ * bounded radius around the station and town, switches to an explicit response
+ * duty, walks to the threat and deals real melee damage until the threat is
+ * dead or leaves the leash. Suspended officers never intercept. After a reload
+ * a missing or dead target returns the officer to patrol/standby.</p>
+ *
  * <p>The job, station binding, duty state and patrol index live on the persisted
  * {@link CitizenRecord}; {@link #reconcile} re-derives them from the real world
  * after a reload, so a stale saved duty can never outlive its station.</p>
@@ -39,7 +49,14 @@ public final class PoliceDuty {
     public static final String POLICE_JOB = "civitas:police";
     public static final String DUTY_PATROL = "patrol";
     public static final String DUTY_STANDBY = "standby";
+    public static final String DUTY_RESPONSE = "response";
     public static final String DUTY_SUSPENDED = "suspended";
+    /** Detection radius around the station anchor, in blocks. */
+    public static final double DETECT_RADIUS = 20.0D;
+    /** Chase leash around the station anchor; officers do not pursue beyond this. */
+    public static final double LEASH_RADIUS = 28.0D;
+    private static final double MELEE_REACH_SQR = 9.0D;
+    private static final long ATTACK_COOLDOWN_TICKS = 20L;
 
     /** Local blueprint cells: standby spots inside next to the desk, patrol loop in front of the doors. */
     private static final int[][] STANDBY_CELLS = {{10, 1, 5}, {9, 1, 5}, {11, 1, 5}, {10, 1, 6}};
@@ -50,6 +67,7 @@ public final class PoliceDuty {
     private static final double ARRIVE_DISTANCE_SQR = 2.25D;
 
     private static final Map<UUID, Long> LAST_MOVE = new HashMap<>();
+    private static final Map<UUID, Long> LAST_ATTACK = new HashMap<>();
 
     private PoliceDuty() {
     }
@@ -138,6 +156,7 @@ public final class PoliceDuty {
             record.policeNote = reason;
         }
         record.policeSince = -1L;
+        clearResponse(record);
         record.activity = "警察停职：" + reason;
     }
 
@@ -145,6 +164,18 @@ public final class PoliceDuty {
         record.policeDuty = duty;
         record.policeSince = now;
         record.policeNote = "";
+        if (!DUTY_RESPONSE.equals(duty)) {
+            clearResponse(record);
+        }
+    }
+
+    private static void clearResponse(CitizenRecord record) {
+        record.policeTargetId = null;
+        record.policeResumeDuty = "";
+    }
+
+    private static boolean activeDuty(String duty) {
+        return DUTY_PATROL.equals(duty) || DUTY_STANDBY.equals(duty) || DUTY_RESPONSE.equals(duty);
     }
 
     /**
@@ -191,8 +222,12 @@ public final class PoliceDuty {
                 int used = assigned.getOrDefault(station.id, 0);
                 if (used < capacity(station)) {
                     assigned.put(station.id, used + 1);
-                    if (!DUTY_PATROL.equals(record.policeDuty) && !DUTY_STANDBY.equals(record.policeDuty)) {
+                    if (!activeDuty(record.policeDuty)) {
                         setDuty(record, DUTY_STANDBY, now);
+                        changed = true;
+                    } else if (DUTY_RESPONSE.equals(record.policeDuty)
+                            && (record.policeResumeDuty == null || record.policeResumeDuty.isBlank())) {
+                        record.policeResumeDuty = DUTY_STANDBY;
                         changed = true;
                     }
                     continue;
@@ -254,11 +289,13 @@ public final class PoliceDuty {
         // 4. Keep the loaded entity job in sync with the persisted record.
         for (CitizenRecord record : town.aliveCitizens()) {
             if (!isPolice(record)) {
-                if (record.policeStationId != null || (record.policeDuty != null && !record.policeDuty.isEmpty())) {
+                if (record.policeStationId != null || (record.policeDuty != null && !record.policeDuty.isEmpty())
+                        || record.policeTargetId != null) {
                     record.policeStationId = null;
                     record.policeDuty = "";
                     record.policeNote = "";
                     record.policeSince = -1L;
+                    clearResponse(record);
                     changed = true;
                 }
                 continue;
@@ -298,7 +335,7 @@ public final class PoliceDuty {
     }
 
     public static boolean onDuty(CitizenRecord record) {
-        return isPolice(record) && (DUTY_PATROL.equals(record.policeDuty) || DUTY_STANDBY.equals(record.policeDuty));
+        return isPolice(record) && activeDuty(record.policeDuty);
     }
 
     /**
@@ -314,6 +351,7 @@ public final class PoliceDuty {
         if (!onDuty(record)) {
             String note = record.policeNote == null || record.policeNote.isBlank() ? "没有启用的警察局" : record.policeNote;
             citizen.setActivity("警察停职：" + note);
+            record.activity = citizen.activity();
             citizen.getNavigation().stop();
             return;
         }
@@ -323,6 +361,22 @@ public final class PoliceDuty {
         }
         if (record.policeSince < 0L || record.policeSince > now) {
             record.policeSince = now;
+        }
+        recoverResponse(level, town, record, station, now);
+        if (!DUTY_RESPONSE.equals(record.policeDuty)) {
+            LivingEntity threat = findThreat(level, town, station, citizen);
+            if (threat != null) {
+                beginResponse(record, threat, now);
+                TownManager.markDirty(level);
+                Civitas.LOGGER.info("POLICE response officer={} station={} target={} {}",
+                        record.name, station.id, threat.getType().toShortString(), threat.getUUID());
+            }
+        }
+        if (DUTY_RESPONSE.equals(record.policeDuty)) {
+            intercept(level, town, citizen, record, station, now);
+            if (DUTY_RESPONSE.equals(record.policeDuty)) {
+                return;
+            }
         }
         long elapsed = now - record.policeSince;
         int slot = officerSlot(town, station, record);
@@ -341,10 +395,12 @@ public final class PoliceDuty {
         if (DUTY_STANDBY.equals(record.policeDuty)) {
             BlockPos spot = standbyPos(station, slot);
             citizen.setActivity("警察局待命（" + stationName + "）");
+            record.activity = citizen.activity();
             walk(citizen, spot, now, false);
         } else {
             BlockPos point = patrolPos(station, record.policePatrolIndex);
             citizen.setActivity("巡逻中（" + stationName + "）");
+            record.activity = citizen.activity();
             boolean arrived = citizen.distanceToSqr(point.getX() + 0.5D, point.getY(), point.getZ() + 0.5D)
                     <= ARRIVE_DISTANCE_SQR;
             if (arrived) {
@@ -389,6 +445,7 @@ public final class PoliceDuty {
         String duty = switch (record.policeDuty == null ? "" : record.policeDuty) {
             case DUTY_PATROL -> "巡逻";
             case DUTY_STANDBY -> "待命";
+            case DUTY_RESPONSE -> "拦截";
             case DUTY_SUSPENDED -> "停职";
             default -> "待分配";
         };
@@ -403,6 +460,9 @@ public final class PoliceDuty {
         if (DUTY_PATROL.equals(record.policeDuty)) {
             line += " §9巡逻点=" + record.policePatrolIndex;
         }
+        if (DUTY_RESPONSE.equals(record.policeDuty) && record.policeTargetId != null) {
+            line += " §9目标=" + record.policeTargetId.toString().substring(0, 8);
+        }
         if (DUTY_SUSPENDED.equals(record.policeDuty) && record.policeNote != null && !record.policeNote.isBlank()) {
             line += " §9原因=" + record.policeNote;
         }
@@ -415,18 +475,171 @@ public final class PoliceDuty {
         int officers = 0;
         int patrol = 0;
         int standby = 0;
+        int response = 0;
         for (CitizenRecord record : town.aliveCitizens()) {
             if (isPolice(record) && station.id.equals(record.policeStationId)) {
                 officers++;
                 if (DUTY_PATROL.equals(record.policeDuty)) patrol++;
                 if (DUTY_STANDBY.equals(record.policeDuty)) standby++;
+                if (DUTY_RESPONSE.equals(record.policeDuty)) response++;
             }
         }
         if (reason != null) {
             return "§7警察局：未启用（" + reason + "），不提供警察岗位";
         }
         return "§9警察局：运营中，岗位 " + officers + "/" + capacity(station)
-                + "，巡逻 " + patrol + "，待命 " + standby;
+                + "，巡逻 " + patrol + "，待命 " + standby + "，拦截 " + response;
+    }
+
+    /**
+     * After a reload, a saved response is kept only while the original threat is
+     * still alive and inside the station/town leash. Otherwise the officer
+     * returns to the duty they held before intercepting.
+     */
+    private static void recoverResponse(ServerLevel level, Town town, CitizenRecord record,
+                                        BuildingInstance station, long now) {
+        if (!DUTY_RESPONSE.equals(record.policeDuty)) {
+            return;
+        }
+        LivingEntity target = resolveTarget(level, record);
+        if (target != null && stillThreatening(level, town, station, target)) {
+            return;
+        }
+        endResponse(record, now);
+        TownManager.markDirty(level);
+        Civitas.LOGGER.info("POLICE response-end officer={} reason=target-gone resume={}",
+                record.name, record.policeDuty);
+    }
+
+    private static void beginResponse(CitizenRecord record, LivingEntity threat, long now) {
+        String resume = DUTY_PATROL.equals(record.policeDuty) ? DUTY_PATROL : DUTY_STANDBY;
+        record.policeResumeDuty = resume;
+        record.policeTargetId = threat.getUUID();
+        setDuty(record, DUTY_RESPONSE, now);
+        record.policeTargetId = threat.getUUID();
+        record.policeResumeDuty = resume;
+    }
+
+    private static void endResponse(CitizenRecord record, long now) {
+        String resume = DUTY_PATROL.equals(record.policeResumeDuty) ? DUTY_PATROL : DUTY_STANDBY;
+        clearResponse(record);
+        setDuty(record, resume, now);
+    }
+
+    private static void intercept(ServerLevel level, Town town, CitizenEntity citizen,
+                                  CitizenRecord record, BuildingInstance station, long now) {
+        LivingEntity target = resolveTarget(level, record);
+        if (target == null || !stillThreatening(level, town, station, target)) {
+            endResponse(record, now);
+            TownManager.markDirty(level);
+            Civitas.LOGGER.info("POLICE response-end officer={} reason=cleared-or-left resume={}",
+                    record.name, record.policeDuty);
+            return;
+        }
+        String stationName = stationLabel(station);
+        citizen.setActivity("拦截威胁（" + stationName + "）");
+        record.activity = citizen.activity();
+        citizen.getLookControl().setLookAt(target, 30.0F, 30.0F);
+        BlockPos stationPos = station.anchorPos();
+        double officerLeash = citizen.distanceToSqr(stationPos.getX() + 0.5D, citizen.getY(), stationPos.getZ() + 0.5D);
+        if (officerLeash > LEASH_RADIUS * LEASH_RADIUS) {
+            walk(citizen, stationPos, now, true);
+            return;
+        }
+        if (citizen.distanceToSqr(target) <= MELEE_REACH_SQR && citizen.hasLineOfSight(target)) {
+            citizen.getNavigation().stop();
+            long last = LAST_ATTACK.getOrDefault(citizen.getUUID(), Long.MIN_VALUE);
+            if (last == Long.MIN_VALUE || now - last >= ATTACK_COOLDOWN_TICKS) {
+                LAST_ATTACK.put(citizen.getUUID(), now);
+                boolean hit = citizen.doHurtTarget(target);
+                citizen.swing(InteractionHand.MAIN_HAND);
+                Civitas.LOGGER.info("POLICE melee officer={} target={} hit={} health={}",
+                        record.name, target.getUUID(), hit, target.getHealth());
+            }
+            return;
+        }
+        walkToward(citizen, target, now);
+    }
+
+    private static LivingEntity resolveTarget(ServerLevel level, CitizenRecord record) {
+        if (record.policeTargetId == null) {
+            return null;
+        }
+        return level.getEntity(record.policeTargetId) instanceof LivingEntity living ? living : null;
+    }
+
+    private static LivingEntity findThreat(ServerLevel level, Town town, BuildingInstance station, CitizenEntity officer) {
+        BlockPos anchor = station.anchorPos();
+        AABB box = new AABB(anchor).inflate(DETECT_RADIUS);
+        LivingEntity best = null;
+        double bestDist = Double.MAX_VALUE;
+        for (LivingEntity candidate : level.getEntitiesOfClass(LivingEntity.class, box, e -> isHostileThreat(e))) {
+            if (!inDetectRange(town, station, candidate)) {
+                continue;
+            }
+            double dist = officer.distanceToSqr(candidate);
+            if (dist < bestDist) {
+                bestDist = dist;
+                best = candidate;
+            }
+        }
+        return best;
+    }
+
+    public static boolean isHostileThreat(LivingEntity entity) {
+        return entity != null && entity.isAlive() && !entity.isRemoved()
+                && entity instanceof Enemy
+                && !(entity instanceof CitizenEntity);
+    }
+
+    public static boolean inDetectRange(Town town, BuildingInstance station, LivingEntity threat) {
+        if (town == null || station == null || threat == null) {
+            return false;
+        }
+        BlockPos anchor = station.anchorPos();
+        double stationDist = threat.distanceToSqr(anchor.getX() + 0.5D, threat.getY(), anchor.getZ() + 0.5D);
+        if (stationDist > DETECT_RADIUS * DETECT_RADIUS) {
+            return false;
+        }
+        if (town.center != null) {
+            double townDist = threat.distanceToSqr(town.center.getX() + 0.5D, threat.getY(), town.center.getZ() + 0.5D);
+            double radius = Math.max(town.radius, DETECT_RADIUS);
+            if (townDist > radius * radius) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    public static boolean stillThreatening(ServerLevel level, Town town, BuildingInstance station, LivingEntity threat) {
+        if (!isHostileThreat(threat) || station == null) {
+            return false;
+        }
+        if (level != null && threat.level() != level) {
+            return false;
+        }
+        BlockPos anchor = station.anchorPos();
+        double stationDist = threat.distanceToSqr(anchor.getX() + 0.5D, threat.getY(), anchor.getZ() + 0.5D);
+        if (stationDist > LEASH_RADIUS * LEASH_RADIUS) {
+            return false;
+        }
+        if (town != null && town.center != null) {
+            double townDist = threat.distanceToSqr(town.center.getX() + 0.5D, threat.getY(), town.center.getZ() + 0.5D);
+            double radius = Math.max(town.radius, LEASH_RADIUS);
+            if (townDist > radius * radius) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static void walkToward(CitizenEntity citizen, LivingEntity target, long now) {
+        long last = LAST_MOVE.getOrDefault(citizen.getUUID(), Long.MIN_VALUE);
+        if (last != Long.MIN_VALUE && now - last < 5L && !citizen.getNavigation().isDone()) {
+            return;
+        }
+        LAST_MOVE.put(citizen.getUUID(), now);
+        citizen.getNavigation().moveTo(target, 1.0D);
     }
 
     /**

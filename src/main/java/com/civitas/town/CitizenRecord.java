@@ -32,7 +32,7 @@ public final class CitizenRecord {
     public long lastRentDay = -1;
     /** R85 police post: the police station building this officer is bound to. */
     public UUID policeStationId;
-    /** R85 police duty: patrol | standby | suspended | empty. */
+    /** R85/R87 police duty: patrol | standby | response | suspended | empty. */
     public String policeDuty = "";
     /** R85 reason while suspended. */
     public String policeNote = "";
@@ -40,6 +40,10 @@ public final class CitizenRecord {
     public long policeSince = -1L;
     /** R85 current patrol waypoint index. */
     public int policePatrolIndex;
+    /** R87 hostile entity this officer is intercepting; null when not responding. */
+    public UUID policeTargetId;
+    /** R87 duty to restore after a response ends: patrol | standby. */
+    public String policeResumeDuty = "";
 
     public CitizenRecord(UUID entityId, String name, int variant) {
         this.entityId = entityId;
@@ -90,6 +94,12 @@ public final class CitizenRecord {
         }
         tag.putLong("policeSince", policeSince);
         tag.putInt("policePatrolIndex", Math.max(0, policePatrolIndex));
+        if (policeTargetId != null) {
+            tag.putUUID("policeTarget", policeTargetId);
+        }
+        if (policeResumeDuty != null && !policeResumeDuty.isEmpty()) {
+            tag.putString("policeResumeDuty", policeResumeDuty);
+        }
         return tag;
     }
 
@@ -128,6 +138,8 @@ public final class CitizenRecord {
         record.policeNote = tag.contains("policeNote") ? tag.getString("policeNote") : "";
         record.policeSince = tag.contains("policeSince") ? tag.getLong("policeSince") : -1L;
         record.policePatrolIndex = tag.contains("policePatrolIndex") ? tag.getInt("policePatrolIndex") : 0;
+        record.policeTargetId = tag.contains("policeTarget") ? tag.getUUID("policeTarget") : null;
+        record.policeResumeDuty = tag.contains("policeResumeDuty") ? tag.getString("policeResumeDuty") : "";
         return record;
     }
 }
