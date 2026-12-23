@@ -99,6 +99,20 @@ public final class CivitasCommands {
                                 })))
                 .then(Commands.literal("shortages")
                         .executes(ctx -> shortages(ctx.getSource().getPlayerOrException())))
+                .then(Commands.literal("finance")
+                        .executes(ctx -> {
+                            ServerPlayer player = ctx.getSource().getPlayerOrException();
+                            Town town = ownedTown(player);
+                            if (town == null) {
+                                TownManager.msg(player, "§c你还没有城镇，无法查看财政。");
+                                return 0;
+                            }
+                            TownManager.msg(player, "§6财政概览 §f税率 " + town.marketTaxPercent
+                                    + "% §f财政余额 " + town.treasuryYuan + " 元 §f累计税收 "
+                                    + town.taxCollected + " 元 §f累计工资 " + town.wagesPaid
+                                    + " 元 §f工资支出 " + town.wageExpense + " 元");
+                            return 1;
+                        }))
                 .then(Commands.literal("status")
                         .executes(ctx -> {
                             ServerPlayer player = ctx.getSource().getPlayerOrException();
