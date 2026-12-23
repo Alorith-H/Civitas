@@ -206,6 +206,13 @@ public final class CivitasCommands {
                         .then(Commands.argument("page", IntegerArgumentType.integer(1))
                                 .executes(ctx -> chronicle(ctx.getSource().getPlayerOrException(),
                                         IntegerArgumentType.getInteger(ctx, "page")))))
+                .then(Commands.literal("decree")
+                        .executes(ctx -> decreeList(ctx.getSource().getPlayerOrException()))
+                        .then(Commands.argument("name", StringArgumentType.word())
+                                .then(Commands.argument("value", StringArgumentType.word())
+                                        .executes(ctx -> decreeSet(ctx.getSource().getPlayerOrException(),
+                                                StringArgumentType.getString(ctx, "name"),
+                                                StringArgumentType.getString(ctx, "value"))))))
                 .then(Commands.literal("status")
                         .executes(ctx -> {
                             ServerPlayer player = ctx.getSource().getPlayerOrException();
@@ -586,6 +593,7 @@ public final class CivitasCommands {
                             player.sendSystemMessage(Component.literal("§f/civitas gui [页] §7打开界面；页 0 总览 1 提案 2 市民 3 工作 4 市场 5 工地 6 补货 7 订单"));
                             player.sendSystemMessage(Component.literal("§f/civitas status §7查看城镇状态和提案"));
                             player.sendSystemMessage(Component.literal("§f/civitas auto on|off §7开关自动审批"));
+                            player.sendSystemMessage(Component.literal("§f/civitas decree [名称 值] §7查看法令；镇长可修改聚集、宵禁、救济、税率、移民与自动审批"));
                             player.sendSystemMessage(Component.literal("§f/civitas plan §7立即刷新规划（权限 2）"));
                             player.sendSystemMessage(Component.literal("§f/civitas shortages §7镇长查看共享调拨工地当前一步的补货清单"));
                             player.sendSystemMessage(Component.literal("§f/civitas supplies §7发放调试物资（权限 2）"));
@@ -868,6 +876,52 @@ public final class CivitasCommands {
         for (var entry : entries) {
             TownManager.msg(player, "§7" + entry.line());
         }
+        return 1;
+    }
+
+    private static int decreeList(ServerPlayer player) {
+        TownSavedData data = TownSavedData.get(player.server);
+        Town town = data.findTownOfPlayer(player.getUUID());
+        if (town == null) {
+            Town nearby = data.findNear(player.serverLevel().dimension(), player.getX(), player.getZ(), 96.0D);
+            if (nearby != null) {
+                TownManager.msg(player, "§c你不是该城镇成员，无法查看法令。");
+            } else {
+                TownManager.msg(player, "§c你还没有城镇，无法查看法令。");
+            }
+            return 0;
+        }
+        if (!town.isMember(player.getUUID())) {
+            TownManager.msg(player, "§c你不是该城镇成员，无法查看法令。");
+            return 0;
+        }
+        TownManager.msg(player, "§6=== " + town.name + " 法令 ===");
+        for (String line : com.civitas.town.TownDecrees.listLines(town)) {
+            TownManager.msg(player, "§7" + line);
+        }
+        TownManager.msg(player, "§8镇长可用 /civitas decree <名称> <值> 修改。成员只能查看。");
+        return 1;
+    }
+
+    private static int decreeSet(ServerPlayer player, String name, String value) {
+        TownSavedData data = TownSavedData.get(player.server);
+        Town town = data.findTownOfPlayer(player.getUUID());
+        if (town == null) {
+            TownManager.msg(player, "§c你还没有城镇，无法修改法令。");
+            return 0;
+        }
+        var outcome = com.civitas.town.TownDecrees.apply(town, player.getUUID(), name, value,
+                player.serverLevel().getGameTime());
+        if (!outcome.ok) {
+            TownManager.msg(player, "§c" + outcome.message);
+            return 0;
+        }
+        if (outcome.changed) {
+            com.civitas.town.TownChronicle.record(player.serverLevel(), town, "decree",
+                    outcome.chronicleKey, outcome.chronicleText);
+            TownManager.markDirty(player.serverLevel());
+        }
+        TownManager.msg(player, "§a" + outcome.message);
         return 1;
     }
 

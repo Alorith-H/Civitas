@@ -36,7 +36,8 @@ public final class Regression {
         com.civitas.town.TownChronicleRegression.run();
         com.civitas.town.CitizenRelationsRegression.run();
         com.civitas.town.CitizenGatheringRegression.run();
-        System.out.println("Civitas regression passed: travel, crafting, smelting, skins, construction, storage, ramps, cadence, ai bridge, nav, settle, supply, build, need, new town, economy balance, citizen happiness, citizen migration, town chronicle, citizen relations, citizen gathering");
+        com.civitas.town.TownDecreeRegression.run();
+        System.out.println("Civitas regression passed: travel, crafting, smelting, skins, construction, storage, ramps, cadence, ai bridge, nav, settle, supply, build, need, new town, economy balance, citizen happiness, citizen migration, town chronicle, citizen relations, citizen gathering, town decrees");
     }
 
     private static void cadence() {

@@ -170,10 +170,14 @@ public final class CitizenGathering {
             return;
         }
         boolean changed = false;
+        boolean allowed = TownDecrees.gatheringAllowed(town, level == null ? 0L : level.getDayTime());
         for (CitizenRecord record : town.aliveCitizens()) {
             UUID before = record.gatherPlaceId;
-            if (busy(town, record, level)) {
+            if (!allowed || busy(town, record, level)) {
                 record.gatherPlaceId = null;
+                if (!allowed) {
+                    releaseIdle(level, record);
+                }
             } else {
                 CitizenEntity entity = level == null ? null : TownManager.getCitizenPublic(level, record.entityId);
                 BlockPos from = entity != null ? entity.blockPosition()
@@ -251,6 +255,25 @@ public final class CitizenGathering {
                 && level.getBlockState(pos).isAir()
                 && level.getBlockState(pos.above()).isAir()
                 && !level.getBlockState(pos.below()).isAir();
+    }
+
+    private static void releaseIdle(ServerLevel level, CitizenRecord record) {
+        if (record == null) {
+            return;
+        }
+        String activity = record.activity == null ? "" : record.activity;
+        if (!(activity.contains("聚会") || activity.contains("集会"))) {
+            return;
+        }
+        record.activity = "在城镇内闲逛";
+        if (level == null) {
+            return;
+        }
+        CitizenEntity entity = TownManager.getCitizenPublic(level, record.entityId);
+        if (entity != null) {
+            entity.getNavigation().stop();
+            entity.setActivity("在城镇内闲逛");
+        }
     }
 
     private static void drive(ServerLevel level, CitizenEntity entity, CitizenRecord record, BuildingInstance place) {

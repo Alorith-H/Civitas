@@ -1,0 +1,474 @@
+package com.civitas;
+
+import com.civitas.data.BuildingType;
+import com.civitas.data.CivitasData;
+import com.civitas.entity.CitizenEntity;
+import com.civitas.town.BuildingInstance;
+import com.civitas.town.BuildingStatus;
+import com.civitas.town.CitizenGathering;
+import com.civitas.town.CitizenHappiness;
+import com.civitas.town.CitizenRecord;
+import com.civitas.town.Town;
+import com.civitas.town.TownChronicle;
+import com.civitas.town.TownManager;
+import com.civitas.town.TownSavedData;
+import com.civitas.town.TownStorage;
+import com.civitas.town.TownStructures;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.monster.Enemy;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.LevelSettings;
+import net.minecraft.world.level.WorldDataConfiguration;
+import net.minecraft.world.level.levelgen.WorldOptions;
+import net.minecraft.world.level.levelgen.presets.WorldPresets;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.client.event.ClientChatReceivedEvent;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+/**
+ * R105 isolated NEW smoke: mayor lists and changes decrees, gathering/relief
+ * behavior follows the decrees, invalid values mutate nothing, and save/reload
+ * keeps values, behavior and chronicle keys.
+ */
+@Mod(value = Civitas.MODID, dist = Dist.CLIENT)
+public final class TownDecreeSmoke {
+    private static final String NEEDY = "救济对象";
+    private static final int TREASURY = 200;
+    private static final int GRANT = 40;
+    private final String run = System.getProperty("civitas.smoke");
+    private final String resume = System.getProperty("civitas.resume");
+    private final String world = "TownDecreesAi-" + (resume == null ? run : resume);
+    private boolean started;
+    private boolean finished;
+    private int ticks;
+    private int phase;
+    private int phaseTick;
+    private final StringBuilder trace = new StringBuilder();
+    private final List<String> chat = new CopyOnWriteArrayList<>();
+    private Town town;
+    private BuildingInstance house;
+    private BuildingInstance market;
+    private BuildingInstance warehouse;
+    private UUID leftId;
+    private UUID rightId;
+    private UUID needyId;
+    private boolean restartCommandsSent;
+    private boolean restartReliefChecked;
+
+    public TownDecreeSmoke() {
+        if (run == null || !UUID.fromString(run).toString().equals(run)
+                || !"town-decrees".equals(System.getProperty("civitas.smokeScenario", ""))) {
+            return;
+        }
+        NeoForge.EVENT_BUS.addListener(this::client);
+        NeoForge.EVENT_BUS.addListener(this::clientChat);
+        NeoForge.EVENT_BUS.addListener(this::server);
+    }
+
+    private void clientChat(ClientChatReceivedEvent event) {
+        chat.add(strip(event.getMessage().getString()));
+    }
+
+    private static String strip(String text) {
+        return text == null ? "" : text.replaceAll("§.", "");
+    }
+
+    private boolean chatHas(String fragment) {
+        return chat.stream().anyMatch(line -> strip(line).contains(fragment));
+    }
+
+    private void client(ClientTickEvent.Post event) {
+        Minecraft mc = Minecraft.getInstance();
+        mc.options.pauseOnLostFocus = false;
+        if (finished) {
+            mc.stop();
+            return;
+        }
+        if (resume == null && !started && mc.screen instanceof TitleScreen title) {
+            started = true;
+            var settings = new LevelSettings(world, GameType.CREATIVE, false, Difficulty.PEACEFUL,
+                    true, new GameRules(), WorldDataConfiguration.DEFAULT);
+            mc.createWorldOpenFlows().createFreshLevel(world, settings, new WorldOptions(42L, false, false),
+                    access -> access.registryOrThrow(net.minecraft.core.registries.Registries.WORLD_PRESET)
+                            .getOrThrow(WorldPresets.FLAT).createWorldDimensions(), title);
+        }
+    }
+
+    private void server(ServerTickEvent.Post event) {
+        var server = event.getServer();
+        if (finished || !world.equals(server.getWorldData().getLevelName())
+                || server.getPlayerList().getPlayers().isEmpty()) {
+            return;
+        }
+        try {
+            ticks++;
+            ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+            ServerLevel level = server.overworld();
+            town = TownSavedData.get(server).findTownOfPlayer(player.getUUID());
+            if (resume != null) {
+                restart(server, level, player);
+                return;
+            }
+            prepareWorld(server, level);
+            clearHostiles(level);
+            pinRoles(level);
+            phaseTick++;
+            switch (phase) {
+                case 0 -> {
+                    if (ticks < 20) return;
+                    if (town == null) {
+                        TownManager.foundTown(player, player.blockPosition(), "TownDecreeSmoke");
+                        town = TownSavedData.get(server).findTownOfPlayer(player.getUUID());
+                    }
+                    check(town != null, "town missing");
+                    town.immigrationEnabled = false;
+                    check(town.gatheringEnabled && !town.curfewEnabled && town.reliefEnabled, "decree defaults");
+                    next();
+                }
+                case 1 -> {
+                    if (phaseTick < 20) return;
+                    house = place(level, "house_family", town.center.getX() - 20, town.center.getZ());
+                    market = place(level, "market", town.center.getX() + 12, town.center.getZ());
+                    warehouse = place(level, "house", town.center.getX() - 20, town.center.getZ() + 16);
+                    TownStorage.ensureContainers(level, town, market);
+                    check(TownStorage.insert(TownStorage.marketContainers(level, town),
+                            new ItemStack(Items.BREAD, 32)) == 0, "bread insert");
+                    spawnExtra(level, "法令甲", 4, 80);
+                    spawnExtra(level, "法令乙", 6, 80);
+                    spawnExtra(level, NEEDY, 8, 0);
+                    pickCitizens();
+                    pinRoles(level);
+                    next();
+                }
+                case 2 -> {
+                    pinRoles(level);
+                    int gathered = CitizenGathering.gatheredCount(level, town, market);
+                    if (gathered < 2 && phaseTick < 700) return;
+                    check(gathered >= 2, "default gathering " + gathered
+                            + " left=" + town.citizens.get(leftId).activity
+                            + " right=" + town.citizens.get(rightId).activity);
+                    next();
+                }
+                case 3 -> {
+                    chat.clear();
+                    command(server, player, "civitas decree");
+                    next();
+                }
+                case 4 -> {
+                    if (phaseTick < 8) return;
+                    check(chatHas("法令"), "decree list header missing, chat=" + chat);
+                    check(chatHas("聚集 开"), "default gathering listing missing, chat=" + chat);
+                    check(chatHas("宵禁 关"), "default curfew listing missing, chat=" + chat);
+                    check(chatHas("救济 开"), "default relief listing missing, chat=" + chat);
+                    check(chatHas("税率 5"), "delegated tax listing missing, chat=" + chat);
+                    check(chatHas("移民"), "delegated immigration listing missing, chat=" + chat);
+                    next();
+                }
+                case 5 -> {
+                    boolean gathering = town.gatheringEnabled;
+                    int tax = town.marketTaxPercent;
+                    int chronicle = town.chronicle.size();
+                    command(server, player, "civitas decree gathering maybe");
+                    command(server, player, "civitas decree tax 99");
+                    command(server, player, "civitas decree hours off");
+                    check(town.gatheringEnabled == gathering, "invalid gathering mutated");
+                    check(town.marketTaxPercent == tax, "invalid tax mutated");
+                    check(town.chronicle.size() == chronicle, "invalid decree wrote chronicle");
+                    next();
+                }
+                case 6 -> {
+                    command(server, player, "civitas decree curfew on");
+                    check(town.curfewEnabled, "curfew not enabled");
+                    level.setDayTime(14000L);
+                    next();
+                }
+                case 7 -> {
+                    pinRoles(level);
+                    if (phaseTick < 40) return;
+                    check(town.citizens.get(leftId).gatherPlaceId == null, "curfew left still gathering");
+                    check(town.citizens.get(rightId).gatherPlaceId == null, "curfew right still gathering");
+                    check(CitizenGathering.gatheredCount(level, town, market) == 0, "curfew gathered count");
+                    command(server, player, "civitas decree curfew off");
+                    check(!town.curfewEnabled, "curfew not disabled");
+                    level.setDayTime(1000L);
+                    next();
+                }
+                case 8 -> {
+                    pinRoles(level);
+                    int gathered = CitizenGathering.gatheredCount(level, town, market);
+                    if (gathered < 2 && phaseTick < 700) return;
+                    check(gathered >= 2, "gathering did not resume after curfew off, gathered=" + gathered);
+                    next();
+                }
+                case 9 -> {
+                    command(server, player, "civitas decree gathering off");
+                    check(!town.gatheringEnabled, "gathering not disabled");
+                    next();
+                }
+                case 10 -> {
+                    pinRoles(level);
+                    if (phaseTick < 40) return;
+                    check(town.citizens.get(leftId).gatherPlaceId == null, "gathering off left still gathering");
+                    check(town.citizens.get(rightId).gatherPlaceId == null, "gathering off right still gathering");
+                    check(CitizenGathering.gatheredCount(level, town, market) == 0, "gathering off count");
+                    next();
+                }
+                case 11 -> {
+                    CitizenRecord needy = town.citizens.get(needyId);
+                    needy.savings = 0;
+                    needy.lastReliefTick = -1L;
+                    CitizenEntity entity = TownManager.getCitizenPublic(level, needyId);
+                    if (entity != null) {
+                        entity.setSavings(0);
+                    }
+                    town.treasuryYuan = TREASURY;
+                    town.reliefExpense = 0;
+                    command(server, player, "civitas decree relief off");
+                    check(!town.reliefEnabled, "relief not disabled");
+                    int treasury = town.treasuryYuan;
+                    int savings = needy.savings;
+                    long expense = town.reliefExpense;
+                    command(server, player, "civitas finance relief \"" + NEEDY + "\" " + GRANT);
+                    check(town.treasuryYuan == treasury, "relief off mutated treasury");
+                    check(needy.savings == savings, "relief off mutated savings");
+                    check(town.reliefExpense == expense, "relief off mutated expense");
+                    check(needy.lastReliefTick < 0, "relief off wrote cooldown");
+                    next();
+                }
+                case 12 -> {
+                    check(countText("法令 聚集 关闭") == 1, "gathering chronicle " + countText("法令 聚集 关闭"));
+                    check(countText("法令 救济 关闭") == 1, "relief chronicle " + countText("法令 救济 关闭"));
+                    check(countText("法令 宵禁 开启") == 1, "curfew on chronicle");
+                    check(countText("法令 宵禁 关闭") == 1, "curfew off chronicle");
+                    chat.clear();
+                    command(server, player, "civitas chronicle");
+                    next();
+                }
+                case 13 -> {
+                    if (phaseTick < 8) return;
+                    check(chatHas("法令 聚集 关闭"), "chronicle command missing gathering, chat=" + chat);
+                    check(chatHas("法令 救济 关闭"), "chronicle command missing relief, chat=" + chat);
+                    String saved = town.id + "\n" + leftId + "\n" + rightId + "\n" + needyId + "\n"
+                            + market.id + "\n" + town.chronicle.size() + "\n"
+                            + town.treasuryYuan + "\n" + town.citizens.get(needyId).savings + "\n";
+                    Files.writeString(Path.of("towndecrees-" + run + ".txt"), saved);
+                    TownSavedData.saveNow(server);
+                    finish("PASS TOWN-DECREES STOP tick=" + ticks
+                            + " gathering=off relief=off chronicle=" + town.chronicle.size()
+                            + " restart fixture ready " + run + "\n" + trace);
+                }
+                default -> { }
+            }
+        } catch (Throwable t) {
+            Civitas.LOGGER.error("Town decree smoke failed", t);
+            finish("FAIL TOWN-DECREES phase=" + phase + " " + t + "\n" + trace);
+        }
+    }
+
+    private void restart(net.minecraft.server.MinecraftServer server, ServerLevel level, ServerPlayer player)
+            throws Exception {
+        if (ticks < 5) return;
+        List<String> lines = Files.readAllLines(Path.of("towndecrees-" + resume + ".txt"));
+        Town restored = TownSavedData.get(server).byId(UUID.fromString(lines.get(0).trim()));
+        check(restored != null, "town missing after restart");
+        town = restored;
+        leftId = UUID.fromString(lines.get(1).trim());
+        rightId = UUID.fromString(lines.get(2).trim());
+        needyId = UUID.fromString(lines.get(3).trim());
+        UUID marketId = UUID.fromString(lines.get(4).trim());
+        int savedChronicle = Integer.parseInt(lines.get(5).trim());
+        int savedTreasury = Integer.parseInt(lines.get(6).trim());
+        int savedSavings = Integer.parseInt(lines.get(7).trim());
+        market = town.buildings.get(marketId);
+        prepareWorld(server, level);
+        town.immigrationEnabled = false;
+        pinRoles(level);
+        if (ticks < 20) return;
+        check(!town.gatheringEnabled, "reload gathering drifted");
+        check(!town.reliefEnabled, "reload relief drifted");
+        check(!town.curfewEnabled, "reload curfew drifted");
+        check(town.chronicle.size() == savedChronicle, "reload chronicle size "
+                + savedChronicle + " -> " + town.chronicle.size());
+        check(countText("法令 聚集 关闭") == 1, "reload duplicated gathering chronicle");
+        check(countText("法令 救济 关闭") == 1, "reload duplicated relief chronicle");
+        if (ticks < 40) return;
+        check(town.citizens.get(leftId).gatherPlaceId == null, "reload left gathering");
+        check(town.citizens.get(rightId).gatherPlaceId == null, "reload right gathering");
+        CitizenRecord needy = town.citizens.get(needyId);
+        if (!restartReliefChecked) {
+            command(server, player, "civitas finance relief \"" + NEEDY + "\" " + GRANT);
+            check(town.treasuryYuan == savedTreasury, "reload relief mutated treasury");
+            check(needy.savings == savedSavings, "reload relief mutated savings");
+            restartReliefChecked = true;
+        }
+        if (!restartCommandsSent) {
+            chat.clear();
+            command(server, player, "civitas decree");
+            restartCommandsSent = true;
+            return;
+        }
+        if (ticks < 48) return;
+        check(chatHas("聚集 关"), "reload decree listing missing gathering off, chat=" + chat);
+        check(chatHas("救济 关"), "reload decree listing missing relief off, chat=" + chat);
+        check(town.chronicle.size() == savedChronicle, "reload commands duplicated chronicle");
+        finish("PASS TOWN-DECREES RESTART tick=" + ticks
+                + " gathering=off relief=off chronicle=" + town.chronicle.size() + "\n" + trace);
+    }
+
+    private int countText(String text) {
+        int count = 0;
+        for (TownChronicle.Entry entry : town.chronicle) {
+            if (text.equals(entry.text)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private void pickCitizens() {
+        leftId = findNamed("法令甲");
+        rightId = findNamed("法令乙");
+        needyId = findNamed(NEEDY);
+        check(leftId != null && rightId != null && needyId != null, "spawned citizens missing");
+    }
+
+    private UUID findNamed(String name) {
+        for (CitizenRecord record : town.citizenList()) {
+            if (name.equals(record.name)) {
+                return record.entityId;
+            }
+        }
+        return null;
+    }
+
+    private void pinRoles(ServerLevel level) {
+        if (town == null || leftId == null || market == null) {
+            return;
+        }
+        town.immigrationEnabled = false;
+        bindIdle(level, leftId, house);
+        bindIdle(level, rightId, warehouse);
+        bindIdle(level, needyId, house);
+        CitizenHappiness.refreshTown(level, town);
+    }
+
+    private void bindIdle(ServerLevel level, UUID id, BuildingInstance home) {
+        CitizenRecord record = town.citizens.get(id);
+        if (record == null) {
+            return;
+        }
+        record.homeId = home == null ? record.homeId : home.id;
+        record.tenure = "OWN";
+        record.jobId = "";
+        record.hunger = 80;
+        record.wageArrears = 0;
+        if (record.activity == null || CitizenGathering.working(record.activity)
+                || CitizenGathering.sleeping(record.activity)) {
+            record.activity = "在城镇内闲逛";
+        }
+        CitizenEntity entity = TownManager.getCitizenPublic(level, id);
+        if (entity != null) {
+            entity.setHomeId(record.homeId);
+            entity.setJobId("");
+            entity.setHunger(80);
+        }
+    }
+
+    private void spawnExtra(ServerLevel level, String name, int dz, int savings) {
+        CitizenEntity citizen = CitizenEntity.create(level, town.id, name, town.citizenCount() + 8, "", null);
+        check(citizen != null, "citizen create");
+        citizen.moveTo(town.center.getX() + 4.5, town.center.getY(), town.center.getZ() + dz + 0.5, 0, 0);
+        CitizenRecord record = new CitizenRecord(citizen.getUUID(), name, town.citizenCount() + 8);
+        record.jobId = "";
+        record.hunger = 80;
+        record.savings = savings;
+        record.openingGranted = true;
+        citizen.setSavings(savings);
+        town.citizens.put(record.entityId, record);
+        check(level.addFreshEntity(citizen), "spawn");
+    }
+
+    private void prepareWorld(net.minecraft.server.MinecraftServer server, ServerLevel level) {
+        server.setDifficulty(Difficulty.PEACEFUL, true);
+        level.getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
+        level.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(false, server);
+        if (phase < 6 || resume != null) {
+            if (level.getDayTime() % 24000L >= 13000L) {
+                level.setDayTime(1000L);
+            }
+        }
+    }
+
+    private void clearHostiles(ServerLevel level) {
+        List<Entity> drop = new ArrayList<>();
+        for (Entity entity : level.getAllEntities()) {
+            if (entity instanceof Enemy && entity.isAlive() && !(entity instanceof CitizenEntity)) {
+                drop.add(entity);
+            }
+        }
+        for (Entity entity : drop) {
+            entity.discard();
+        }
+    }
+
+    private BuildingInstance place(ServerLevel level, String kind, int x, int z) {
+        BuildingType type = CivitasData.resolveBuilding(town, kind);
+        check(type != null, kind + " blueprint missing");
+        BuildingInstance building = new BuildingInstance(UUID.randomUUID(), type.id(), x, town.center.getY(), z,
+                0, BuildingStatus.COMPLETE);
+        building.level = 1;
+        building.totalSteps = type.buildSteps(1).size();
+        TownStructures.placeInstant(level, building);
+        building.status = BuildingStatus.COMPLETE;
+        town.buildings.put(building.id, building);
+        return building;
+    }
+
+    private void command(net.minecraft.server.MinecraftServer server, ServerPlayer player, String command) {
+        server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withEntity(player), command);
+        note("CMD /" + command);
+    }
+
+    private void next() {
+        phase++;
+        phaseTick = 0;
+    }
+
+    private void note(String message) {
+        trace.append(ticks).append(" [p").append(phase).append("] ").append(message).append("\n");
+        Civitas.LOGGER.info("SMOKE {} {}", ticks, message);
+    }
+
+    private void check(boolean ok, String message) {
+        if (!ok) {
+            throw new AssertionError(message);
+        }
+    }
+
+    private void finish(String result) {
+        try {
+            Files.writeString(Path.of("result-" + run + ".txt"), result + "\n");
+        } catch (Exception ignored) {
+        }
+        finished = true;
+    }
+}

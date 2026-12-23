@@ -1936,6 +1936,10 @@ public final class TownManager {
             msg(player, "§c只有镇长可以发放救济。");
             return false;
         }
+        if (!TownDecrees.reliefEnabled(town)) {
+            msg(player, "§c本镇法令关闭了救济。");
+            return false;
+        }
         if (citizenName == null || citizenName.isBlank()) {
             msg(player, "§c请指定要救济的市民名字。");
             return false;

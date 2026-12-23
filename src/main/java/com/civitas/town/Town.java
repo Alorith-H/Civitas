@@ -46,6 +46,12 @@ public final class Town {
     public long lastImmigrationDay = -1L;
     /** R100 mayor toggle. Default on so older saves keep attracting citizens. */
     public boolean immigrationEnabled = true;
+    /** R105 idle citizens gather at public places. Default on so older saves keep R104 behavior. */
+    public boolean gatheringEnabled = true;
+    /** R105 night gathering curfew. Default off so older saves keep R104 behavior. */
+    public boolean curfewEnabled = false;
+    /** R105 mayor relief grants. Default on so older saves keep R92 behavior. */
+    public boolean reliefEnabled = true;
     /** R101 persisted social chronicle, oldest first, capped at {@link TownChronicle#CAP}. */
     public final List<TownChronicle.Entry> chronicle = new ArrayList<>();
     /** R101 stable event keys kept even after chronicle cap eviction. */
@@ -743,6 +749,9 @@ public final class Town {
         tag.putLong("lastMigration", lastMigrationTick);
         tag.putLong("lastImmigrationDay", lastImmigrationDay);
         tag.putBoolean("immigrationEnabled", immigrationEnabled);
+        tag.putBoolean("gatheringEnabled", gatheringEnabled);
+        tag.putBoolean("curfewEnabled", curfewEnabled);
+        tag.putBoolean("reliefEnabled", reliefEnabled);
         tag.putLong("lastWageDay", lastWageDay);
         tag.putLong("wagesPaid", wagesPaid);
         tag.putLong("taxCollected", Math.max(0, taxCollected));
@@ -898,6 +907,9 @@ public final class Town {
         town.lastMigrationTick = tag.getLong("lastMigration");
         town.lastImmigrationDay = tag.contains("lastImmigrationDay") ? tag.getLong("lastImmigrationDay") : -1L;
         town.immigrationEnabled = !tag.contains("immigrationEnabled") || tag.getBoolean("immigrationEnabled");
+        town.gatheringEnabled = !tag.contains("gatheringEnabled") || tag.getBoolean("gatheringEnabled");
+        town.curfewEnabled = tag.contains("curfewEnabled") && tag.getBoolean("curfewEnabled");
+        town.reliefEnabled = !tag.contains("reliefEnabled") || tag.getBoolean("reliefEnabled");
         town.lastWageDay = tag.getLong("lastWageDay");
         town.wagesPaid = tag.getLong("wagesPaid");
         town.taxCollected = Math.max(0, tag.getLong("taxCollected"));
