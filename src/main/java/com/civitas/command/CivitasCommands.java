@@ -195,6 +195,8 @@ public final class CivitasCommands {
                         .then(Commands.argument("page", IntegerArgumentType.integer(1))
                                 .executes(ctx -> citizens(ctx.getSource().getPlayerOrException(),
                                         IntegerArgumentType.getInteger(ctx, "page")))))
+                .then(Commands.literal("social")
+                        .executes(ctx -> social(ctx.getSource().getPlayerOrException())))
                 .then(Commands.literal("status")
                         .executes(ctx -> {
                             ServerPlayer player = ctx.getSource().getPlayerOrException();
@@ -697,6 +699,7 @@ public final class CivitasCommands {
             TownManager.msg(player, "§c你还没有城镇，无法查看市民。");
             return 0;
         }
+        com.civitas.town.CitizenHappiness.refreshTown(player.serverLevel(), town);
         var records = town.citizenList();
         int pageSize = 5;
         int pages = Math.max(1, (records.size() + pageSize - 1) / pageSize);
@@ -716,7 +719,8 @@ public final class CivitasCommands {
             TownManager.msg(player, "§f" + record.name + " §7职业=" + job + " §7位置=" + position);
             String arrears = record.wageArrears > 0 ? " §8欠薪 " + record.wageArrears : "";
             TownManager.msg(player, "§8状态=" + activity + " §8工资存款=" + record.savings
-                    + " 元" + arrears + " §8饥饿=" + record.hunger + " §8最近消费="
+                    + " 元" + arrears + " §8饥饿=" + record.hunger + " §8满意度 " + record.satisfaction
+                    + " §8最近消费="
                     + (activity.contains("买") || activity.contains("吃") ? activity : "暂无记录"));
             String police = com.civitas.town.PoliceDuty.overviewLine(player.serverLevel(), town, record);
             if (!police.isEmpty()) {
@@ -750,6 +754,43 @@ public final class CivitasCommands {
             return 0;
         }
         return com.civitas.town.MarketDelivery.list(player, town) ? 1 : 0;
+    }
+
+    private static int social(ServerPlayer player) {
+        TownSavedData data = TownSavedData.get(player.server);
+        Town town = data.findTownOfPlayer(player.getUUID());
+        if (town == null) {
+            Town nearby = data.findNear(player.serverLevel().dimension(), player.getX(), player.getZ(), 96.0D);
+            if (nearby != null) {
+                TownManager.msg(player, "§c你不是该城镇成员，无法查看社会状况。");
+            } else {
+                TownManager.msg(player, "§c你还没有城镇，无法查看社会状况。");
+            }
+            return 0;
+        }
+        if (!town.isMember(player.getUUID())) {
+            TownManager.msg(player, "§c你不是该城镇成员，无法查看社会状况。");
+            return 0;
+        }
+        com.civitas.town.CitizenHappiness.refreshTown(player.serverLevel(), town);
+        var snap = com.civitas.town.CitizenHappiness.snapshot(town);
+        boolean safety = com.civitas.town.CitizenHappiness.policeSafetyActive(player.serverLevel(), town);
+        int officers = 0;
+        for (var record : town.aliveCitizens()) {
+            if (com.civitas.town.PoliceDuty.onDuty(record)) {
+                officers++;
+            }
+        }
+        TownManager.msg(player, "§6=== " + town.name + " 社会状况 ===");
+        TownManager.msg(player, "§7城镇平均满意度：§f" + snap.average
+                + " §7市民人数：§f" + snap.citizens
+                + " §7幸福档位：§f" + snap.band);
+        TownManager.msg(player, "§7住房：有房 " + snap.housed + " / 无房 " + snap.homeless);
+        TownManager.msg(player, "§7食物：温饱 " + snap.wellFed + " / 饥饿 " + snap.hungry);
+        TownManager.msg(player, "§7就业：在职 " + snap.employed + " / 待业 " + snap.unemployed
+                + " / 欠薪 " + snap.arrears);
+        TownManager.msg(player, "§7治安：" + (safety ? "运营中（在岗警察 " + officers + "）" : "未形成执勤"));
+        return 1;
     }
 
     private static Town ownedTown(ServerPlayer player) {

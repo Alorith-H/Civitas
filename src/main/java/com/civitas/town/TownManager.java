@@ -1010,34 +1010,12 @@ public final class TownManager {
         record.hunger = citizen.hunger();
         record.energy = citizen.energy();
         record.activity = citizen.activity();
-        int satisfaction = 35;
-        BuildingInstance home = record.homeId == null ? null : town.findBuilding(record.homeId);
-        if (home != null && home.status == BuildingStatus.COMPLETE) {
-            satisfaction += 20;
-        }
-        if (record.jobId != null && !record.jobId.isBlank()) {
-            satisfaction += 15;
-        } else {
-            satisfaction -= 10;
-        }
-        if (foodCount(citizen.level() instanceof ServerLevel serverLevel ? serverLevel : null, town) > 0) {
-            satisfaction += 10;
-        } else {
-            satisfaction -= 20;
-        }
-        if (record.hunger >= 60) {
-            satisfaction += 10;
-        } else if (record.hunger < 30) {
-            satisfaction -= 15;
-        }
-        if (record.activity.contains("受阻") || record.activity.contains("饥饿")) {
-            satisfaction -= 10;
-        }
-        satisfaction = Math.max(0, Math.min(100, satisfaction));
-        if (record.satisfaction != satisfaction) {
+        int beforeHappiness = record.satisfaction;
+        int satisfaction = CitizenHappiness.apply(
+                citizen.level() instanceof ServerLevel serverLevel ? serverLevel : null, town, record);
+        if (beforeHappiness != satisfaction) {
             changed = true;
         }
-        record.satisfaction = satisfaction;
         citizen.setSatisfaction(satisfaction);
         if (changed) {
             if (citizen.level() instanceof ServerLevel serverLevel) {
@@ -1171,6 +1149,7 @@ public final class TownManager {
         assignHomes(level, town);
         assignJobs(level, town);
         PoliceDuty.reconcile(level, town, now);
+        CitizenHappiness.refreshTown(level, town);
         updateFiscalCrisisWarning(level, town);
         tryMigration(level, town, now);
     }
@@ -1308,12 +1287,10 @@ public final class TownManager {
             if (town.debitTreasury(wage)) {
                 town.wageExpense += wage;
                 creditCitizenSavings(level, record, wage);
-                record.satisfaction = Math.min(100, record.satisfaction + 2);
                 record.activity = "领到工资 " + wage + " 元，已存入存款";
                 paid++;
             } else {
                 accrueWageArrears(record, wage);
-                record.satisfaction = Math.max(0, record.satisfaction - 8);
                 record.activity = "欠薪 " + record.wageArrears + " 元";
             }
         }

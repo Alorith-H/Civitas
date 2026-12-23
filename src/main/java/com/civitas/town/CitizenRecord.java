@@ -12,6 +12,7 @@ public final class CitizenRecord {
     public UUID homeId;
     public int hunger = 80;
     public int energy = 80;
+    /** R99 happiness 0–100. Persisted under the existing satisfaction NBT key. */
     public int satisfaction = 60;
     public String activity = "刚迁入";
     public long contribution;

@@ -245,7 +245,6 @@ public final class TownEconomy {
                 }
                 record.activity = "支付旅馆房费 " + rate + " 元";
             } else {
-                record.satisfaction = Math.max(0, record.satisfaction - 6);
                 record.activity = "付不起旅馆房费（" + rate + " 元/晚）";
                 // Soft eviction: clear home so they re-seek next tick.
                 record.homeId = null;
