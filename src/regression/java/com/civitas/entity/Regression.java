@@ -30,7 +30,8 @@ public final class Regression {
         com.civitas.ai.mc.build.McBuildRegression.run();
         com.civitas.ai.mc.need.McNeedRegression.run();
         com.civitas.ai.mc.NewTownRegression.run();
-        System.out.println("Civitas regression passed: travel, crafting, smelting, skins, construction, storage, ramps, cadence, ai bridge, nav, settle, supply, build, need, new town");
+        com.civitas.town.EconomyBalanceRegression.run();
+        System.out.println("Civitas regression passed: travel, crafting, smelting, skins, construction, storage, ramps, cadence, ai bridge, nav, settle, supply, build, need, new town, economy balance");
     }
 
     private static void cadence() {
