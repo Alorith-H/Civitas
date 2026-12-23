@@ -66,6 +66,11 @@ public final class Town {
      * {@code -1} means uncapped so older saves keep R92 behavior.
      */
     public int reliefBudget = -1;
+    /**
+     * Per-player civic reputation earned only from successful real banknote
+     * donations. Missing saves load as empty; unknown players read as 0.
+     */
+    public final Map<UUID, Long> playerReputation = new LinkedHashMap<>();
     public long totalContribution;
     public int nextCitizenVariant;
     public final Map<UUID, Member> members = new LinkedHashMap<>();
@@ -151,6 +156,20 @@ public final class Town {
         this.innNightlyRate = CivitasData.rules().innNightlyRateDefault();
         this.cityEra = Era.PRIMITIVE;
         this.colonyStyle = CivitasData.defaultStyleId();
+    }
+
+    public long reputationOf(UUID playerId) {
+        if (playerId == null) {
+            return 0L;
+        }
+        return Math.max(0L, playerReputation.getOrDefault(playerId, 0L));
+    }
+
+    public void addReputation(UUID playerId, long delta) {
+        if (playerId == null || delta <= 0L) {
+            return;
+        }
+        playerReputation.merge(playerId, delta, Long::sum);
     }
 
     public void creditTreasury(int yuan) {
@@ -722,6 +741,17 @@ public final class Town {
         tag.putLong("procurementExpense", Math.max(0, procurementExpense));
         tag.putInt("procurementBudget", procurementBudget < 0 ? -1 : procurementBudget);
         tag.putInt("reliefBudget", reliefBudget < 0 ? -1 : reliefBudget);
+        ListTag reputationList = new ListTag();
+        playerReputation.forEach((playerId, value) -> {
+            if (playerId == null || value == null || value <= 0L) {
+                return;
+            }
+            CompoundTag one = new CompoundTag();
+            one.putUUID("player", playerId);
+            one.putLong("value", value);
+            reputationList.add(one);
+        });
+        tag.put("playerReputation", reputationList);
         tag.putLong("totalContribution", totalContribution);
         tag.putInt("nextVariant", nextCitizenVariant);
         tag.putBoolean("stockMigrated", stockMigrated);
@@ -867,6 +897,19 @@ public final class Town {
         town.reliefBudget = tag.contains("reliefBudget") ? tag.getInt("reliefBudget") : -1;
         if (town.reliefBudget < 0) {
             town.reliefBudget = -1;
+        }
+        town.playerReputation.clear();
+        if (tag.contains("playerReputation")) {
+            for (var element : tag.getList("playerReputation", 10)) {
+                CompoundTag one = (CompoundTag) element;
+                if (!one.hasUUID("player")) {
+                    continue;
+                }
+                long value = Math.max(0L, one.getLong("value"));
+                if (value > 0L) {
+                    town.playerReputation.put(one.getUUID("player"), value);
+                }
+            }
         }
         town.totalContribution = tag.getLong("totalContribution");
         town.nextCitizenVariant = tag.getInt("nextVariant");

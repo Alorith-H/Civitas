@@ -108,7 +108,7 @@ public final class CivitasCommands {
                                 TownManager.msg(player, "§c你还没有城镇，无法查看财政。");
                                 return 0;
                             }
-                            TownManager.msg(player, TownManager.financeSummary(player.serverLevel(), town));
+                            TownManager.msg(player, TownManager.financeSummary(player.serverLevel(), town, player.getUUID()));
                             return 1;
                         })
                         .then(Commands.literal("donate")

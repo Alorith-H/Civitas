@@ -1825,10 +1825,14 @@ public final class TownManager {
     }
 
     private static void showFinance(ServerPlayer player, Town town) {
-        msg(player, financeSummary(player.serverLevel(), town));
+        msg(player, financeSummary(player.serverLevel(), town, player.getUUID()));
     }
 
     public static String financeSummary(ServerLevel level, Town town) {
+        return financeSummary(level, town, null);
+    }
+
+    public static String financeSummary(ServerLevel level, Town town, UUID viewer) {
         int obligations = activeDailyWageObligations(level, town);
         return "§6财政概览 §f税率 " + town.marketTaxPercent + "% §f财政余额 "
                 + town.treasuryYuan + " 元 §f累计税收 " + town.taxCollected + " 元 §f累计工资 "
@@ -1838,6 +1842,7 @@ public final class TownManager {
                 + " 元 §f累计采购 " + town.procurementExpense
                 + " 元 §f采购预算 " + budgetLabel(town.procurementBudget)
                 + " §f救济预算 " + budgetLabel(town.reliefBudget)
+                + (viewer == null ? "" : " §f我的声望 " + town.reputationOf(viewer))
                 + " §f财政状态 " + town.fiscalStatus(obligations);
     }
 
@@ -1921,9 +1926,11 @@ public final class TownManager {
         }
         town.creditTreasury(amount);
         town.donationIncome += amount;
+        long reputationGain = amount / 10L;
+        town.addReputation(player.getUUID(), reputationGain);
         markDirty(player.serverLevel());
         msg(player, "§a已向城镇金库捐赠 " + amount + " 元。财政余额 " + town.treasuryYuan
-                + " 元，累计捐赠 " + town.donationIncome + " 元。");
+                + " 元，累计捐赠 " + town.donationIncome + " 元，声望 +" + reputationGain + "。");
         return true;
     }
 
