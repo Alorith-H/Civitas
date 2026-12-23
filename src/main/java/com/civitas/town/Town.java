@@ -48,6 +48,10 @@ public final class Town {
     public long taxCollected;
     /** Cumulative wage expenditure from the town treasury. */
     public long wageExpense;
+    /** Cumulative player donations of real banknotes into the abstract treasury. */
+    public long donationIncome;
+    /** True after the mayor has already received the current crisis warning. */
+    public boolean fiscalCrisisWarned;
     public long totalContribution;
     public int nextCitizenVariant;
     public final Map<UUID, Member> members = new LinkedHashMap<>();
@@ -624,6 +628,25 @@ public final class Town {
         return list;
     }
 
+    /**
+     * Deterministic fiscal health from real treasury, one cycle of active wage
+     * obligations, and current arrears.
+     */
+    public String fiscalStatus(int activeDailyWageObligations) {
+        int obligations = Math.max(0, activeDailyWageObligations);
+        long arrears = totalWageArrears();
+        if (arrears <= 0 && (obligations <= 0 || treasuryYuan >= obligations)) {
+            return "健康";
+        }
+        if (treasuryYuan <= 0 && (obligations > 0 || arrears > 0)) {
+            return "危机";
+        }
+        if (treasuryYuan > 0 && (arrears > 0 || treasuryYuan < obligations)) {
+            return "预警";
+        }
+        return "健康";
+    }
+
     /** Live total of persisted citizen wage arrears. Dead records are ignored. */
     public long totalWageArrears() {
         long total = 0L;
@@ -677,6 +700,8 @@ public final class Town {
         tag.putLong("wagesPaid", wagesPaid);
         tag.putLong("taxCollected", Math.max(0, taxCollected));
         tag.putLong("wageExpense", Math.max(0, wageExpense));
+        tag.putLong("donationIncome", Math.max(0, donationIncome));
+        tag.putBoolean("fiscalCrisisWarned", fiscalCrisisWarned);
         tag.putLong("totalContribution", totalContribution);
         tag.putInt("nextVariant", nextCitizenVariant);
         tag.putBoolean("stockMigrated", stockMigrated);
@@ -810,6 +835,8 @@ public final class Town {
         town.wagesPaid = tag.getLong("wagesPaid");
         town.taxCollected = Math.max(0, tag.getLong("taxCollected"));
         town.wageExpense = Math.max(0, tag.getLong("wageExpense"));
+        town.donationIncome = tag.contains("donationIncome") ? Math.max(0, tag.getLong("donationIncome")) : 0L;
+        town.fiscalCrisisWarned = tag.contains("fiscalCrisisWarned") && tag.getBoolean("fiscalCrisisWarned");
         town.totalContribution = tag.getLong("totalContribution");
         town.nextCitizenVariant = tag.getInt("nextVariant");
         town.stockMigrated = tag.getBoolean("stockMigrated");

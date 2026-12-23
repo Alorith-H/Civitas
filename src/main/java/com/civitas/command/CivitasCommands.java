@@ -107,13 +107,21 @@ public final class CivitasCommands {
                                 TownManager.msg(player, "§c你还没有城镇，无法查看财政。");
                                 return 0;
                             }
-                            TownManager.msg(player, "§6财政概览 §f税率 " + town.marketTaxPercent
-                                    + "% §f财政余额 " + town.treasuryYuan + " 元 §f累计税收 "
-                                    + town.taxCollected + " 元 §f累计工资 " + town.wagesPaid
-                                    + " 元 §f工资支出 " + town.wageExpense + " 元 §f当前欠薪 "
-                                    + town.totalWageArrears() + " 元");
+                            TownManager.msg(player, TownManager.financeSummary(player.serverLevel(), town));
                             return 1;
-                        }))
+                        })
+                        .then(Commands.literal("donate")
+                                .then(Commands.argument("amount", IntegerArgumentType.integer())
+                                        .executes(ctx -> {
+                                            ServerPlayer player = ctx.getSource().getPlayerOrException();
+                                            Town town = ownedTown(player);
+                                            if (town == null) {
+                                                TownManager.msg(player, "§c你还没有城镇，无法向金库捐赠。");
+                                                return 0;
+                                            }
+                                            int amount = IntegerArgumentType.getInteger(ctx, "amount");
+                                            return TownManager.donateToTreasury(player, town, amount) ? 1 : 0;
+                                        }))))
                 .then(Commands.literal("citizens")
                         .executes(ctx -> citizens(ctx.getSource().getPlayerOrException(), 1))
                         .then(Commands.argument("page", IntegerArgumentType.integer(1))

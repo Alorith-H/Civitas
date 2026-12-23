@@ -289,6 +289,7 @@ tasks.register('runClient', JavaExec) {
             if (smokeScenario == 'police-tactics') prefix = 'PoliceTacticsAi-'
             if (smokeScenario == 'police-payroll') prefix = 'PolicePayrollAi-'
             if (smokeScenario == 'wage-arrears') prefix = 'WageArrearsAi-'
+            if (smokeScenario == 'finance-donation') prefix = 'FinanceDonationAi-'
             if (smokeScenario in ['delivery', 'delivery-return', 'delivery-recovery', 'delivery-wait']) prefix = 'DeliveryAi-'
             args('--quickPlaySingleplayer', prefix + previous)
         } else if (project.hasProperty('smokeQuickPlay')) {

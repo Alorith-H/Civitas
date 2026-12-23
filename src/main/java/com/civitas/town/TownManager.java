@@ -1171,6 +1171,7 @@ public final class TownManager {
         assignHomes(level, town);
         assignJobs(level, town);
         PoliceDuty.reconcile(level, town, now);
+        updateFiscalCrisisWarning(level, town);
         tryMigration(level, town, now);
     }
 
@@ -1824,10 +1825,126 @@ public final class TownManager {
     }
 
     private static void showFinance(ServerPlayer player, Town town) {
-        msg(player, "§6财政概览 §f税率 " + town.marketTaxPercent + "% §f财政余额 "
+        msg(player, financeSummary(player.serverLevel(), town));
+    }
+
+    public static String financeSummary(ServerLevel level, Town town) {
+        int obligations = activeDailyWageObligations(level, town);
+        return "§6财政概览 §f税率 " + town.marketTaxPercent + "% §f财政余额 "
                 + town.treasuryYuan + " 元 §f累计税收 " + town.taxCollected + " 元 §f累计工资 "
                 + town.wagesPaid + " 元 §f工资支出 " + town.wageExpense + " 元 §f当前欠薪 "
-                + town.totalWageArrears() + " 元");
+                + town.totalWageArrears() + " 元 §f累计捐赠 " + town.donationIncome
+                + " 元 §f财政状态 " + town.fiscalStatus(obligations);
+    }
+
+    public static int activeDailyWageObligations(ServerLevel level, Town town) {
+        int due = 0;
+        for (CitizenRecord record : town.aliveCitizens()) {
+            if (record.jobId == null || record.jobId.isBlank()) {
+                continue;
+            }
+            int wage = TownEconomy.jobWage(record.jobId);
+            if (wage <= 0) {
+                continue;
+            }
+            if (PoliceDuty.isPolice(record) && (level == null || !PoliceDuty.eligibleForWage(level, town, record))) {
+                continue;
+            }
+            due += wage;
+        }
+        for (Member member : town.members.values()) {
+            if (member.jobId == null || member.jobId.isBlank()) {
+                continue;
+            }
+            int wage = TownEconomy.jobWage(member.jobId);
+            if (wage > 0) {
+                due += wage;
+            }
+        }
+        return due;
+    }
+
+    /**
+     * Convert real player banknotes into the abstract town treasury. Physical
+     * notes leave the inventory; the treasury ledger increases by the same yuan.
+     */
+    public static boolean donateToTreasury(ServerPlayer player, Town town, int amount) {
+        if (player == null || town == null) {
+            return false;
+        }
+        if (amount <= 0) {
+            msg(player, "§c捐赠金额必须是正整数。");
+            return false;
+        }
+        if (!town.isMember(player.getUUID())) {
+            msg(player, "§c只有本城镇成员可以向金库捐赠。");
+            return false;
+        }
+        if (town.treasuryYuan > Integer.MAX_VALUE - amount) {
+            msg(player, "§c金库余额将溢出，捐赠取消。");
+            return false;
+        }
+        var inventory = player.getInventory();
+        int available = Banknotes.valueIn(List.of(inventory));
+        if (available < amount) {
+            msg(player, "§c背包纸币不足：需要 " + amount + " 元，现有 " + available + " 元。");
+            return false;
+        }
+        ItemStack[] snapshot = new ItemStack[inventory.getContainerSize()];
+        for (int i = 0; i < snapshot.length; i++) {
+            snapshot[i] = inventory.getItem(i).copy();
+        }
+        Banknotes.Cash cash = Banknotes.take(List.of(inventory), amount);
+        if (cash == null || cash.paidYuan() != amount) {
+            restoreInventory(inventory, snapshot);
+            msg(player, "§c无法从背包中准确取出 " + amount + " 元纸币，捐赠取消。");
+            return false;
+        }
+        if (!Banknotes.put(List.of(inventory), cash.looseChange()).isEmpty()) {
+            restoreInventory(inventory, snapshot);
+            msg(player, "§c背包空间不足，无法找零，捐赠取消。");
+            return false;
+        }
+        int after = Banknotes.valueIn(List.of(inventory));
+        if (after != available - amount) {
+            restoreInventory(inventory, snapshot);
+            msg(player, "§c纸币扣款与捐赠金额不一致，捐赠取消。");
+            return false;
+        }
+        town.creditTreasury(amount);
+        town.donationIncome += amount;
+        markDirty(player.serverLevel());
+        msg(player, "§a已向城镇金库捐赠 " + amount + " 元。财政余额 " + town.treasuryYuan
+                + " 元，累计捐赠 " + town.donationIncome + " 元。");
+        return true;
+    }
+
+    private static void restoreInventory(net.minecraft.world.entity.player.Inventory inventory, ItemStack[] snapshot) {
+        for (int i = 0; i < snapshot.length; i++) {
+            inventory.setItem(i, snapshot[i]);
+        }
+        inventory.setChanged();
+    }
+
+    private static void updateFiscalCrisisWarning(ServerLevel level, Town town) {
+        String status = town.fiscalStatus(activeDailyWageObligations(level, town));
+        if (!"危机".equals(status)) {
+            if (town.fiscalCrisisWarned) {
+                town.fiscalCrisisWarned = false;
+                markDirty(level);
+            }
+            return;
+        }
+        if (town.fiscalCrisisWarned || town.founder == null) {
+            return;
+        }
+        ServerPlayer mayor = level.getServer().getPlayerList().getPlayer(town.founder);
+        if (mayor == null) {
+            return;
+        }
+        town.fiscalCrisisWarned = true;
+        markDirty(level);
+        msg(mayor, "§c财政危机：城镇金库为 0，仍有在职工资义务或欠薪。请补充金库资金或使用 /civitas finance donate <金额>。");
     }
 
     private static void joinTown(ServerPlayer player, Town town, ServerLevel level) {
