@@ -110,7 +110,8 @@ public final class CivitasCommands {
                             TownManager.msg(player, "§6财政概览 §f税率 " + town.marketTaxPercent
                                     + "% §f财政余额 " + town.treasuryYuan + " 元 §f累计税收 "
                                     + town.taxCollected + " 元 §f累计工资 " + town.wagesPaid
-                                    + " 元 §f工资支出 " + town.wageExpense + " 元");
+                                    + " 元 §f工资支出 " + town.wageExpense + " 元 §f当前欠薪 "
+                                    + town.totalWageArrears() + " 元");
                             return 1;
                         }))
                 .then(Commands.literal("citizens")
@@ -634,8 +635,9 @@ public final class CivitasCommands {
             var entity = player.serverLevel().getEntity(record.entityId);
             String position = entity == null ? "区块未加载" : entity.blockPosition().toShortString();
             TownManager.msg(player, "§f" + record.name + " §7职业=" + job + " §7位置=" + position);
+            String arrears = record.wageArrears > 0 ? " §8欠薪 " + record.wageArrears : "";
             TownManager.msg(player, "§8状态=" + activity + " §8工资存款=" + record.savings
-                    + " 元 §8饥饿=" + record.hunger + " §8最近消费="
+                    + " 元" + arrears + " §8饥饿=" + record.hunger + " §8最近消费="
                     + (activity.contains("买") || activity.contains("吃") ? activity : "暂无记录"));
             String police = com.civitas.town.PoliceDuty.overviewLine(player.serverLevel(), town, record);
             if (!police.isEmpty()) {

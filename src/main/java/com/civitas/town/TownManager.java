@@ -1163,6 +1163,7 @@ public final class TownManager {
         }
         // Reconcile police duty before payroll so suspended officers are not paid.
         PoliceDuty.reconcile(level, town, now);
+        settleWageArrears(level, town);
         distributeWages(level, town);
         TownEconomy.collectInnRent(level, town);
         TownEconomy.radiateAspiration(town);
@@ -1277,7 +1278,8 @@ public final class TownManager {
 
     /**
      * Daily wage is drawn from the abstract town treasury into personal savings.
-     * No physical note items are created or destroyed.
+     * No physical note items are created or destroyed. Unpaid eligible wages
+     * accrue on the citizen arrears ledger and are settled later from real funds.
      */
     private static void distributeWages(ServerLevel level, Town town) {
         long day = Banknotes.wageSlot(level.getDayTime());
@@ -1286,6 +1288,7 @@ public final class TownManager {
         }
         town.lastWageDay = day;
         TownStorage.absorbNotesIntoTreasury(level, town);
+        settleWageArrears(level, town);
         int paid = 0;
         int due = 0;
         for (CitizenRecord record : town.aliveCitizens()) {
@@ -1296,26 +1299,21 @@ public final class TownManager {
             if (wage <= 0) {
                 continue;
             }
-            // Suspended police keep the job id but receive no wage.
+            // Suspended police keep the job id but receive no wage and accrue no arrears.
             if (PoliceDuty.isPolice(record) && !PoliceDuty.eligibleForWage(level, town, record)) {
                 continue;
             }
             due++;
-            CitizenEntity citizen = getCitizen(level, record.entityId);
             if (town.debitTreasury(wage)) {
                 town.wageExpense += wage;
-                if (citizen != null) {
-                    citizen.addSavings(wage);
-                    record.savings = citizen.savings();
-                } else {
-                    record.savings = Math.max(0, record.savings) + wage;
-                }
+                creditCitizenSavings(level, record, wage);
                 record.satisfaction = Math.min(100, record.satisfaction + 2);
                 record.activity = "领到工资 " + wage + " 元，已存入存款";
                 paid++;
             } else {
+                accrueWageArrears(record, wage);
                 record.satisfaction = Math.max(0, record.satisfaction - 8);
-                record.activity = "未领到工资：城镇金库不足";
+                record.activity = "欠薪 " + record.wageArrears + " 元";
             }
         }
         for (Member member : town.members.values()) {
@@ -1341,9 +1339,74 @@ public final class TownManager {
         }
         town.wagesPaid += paid;
         if (due > 0) {
-            Civitas.LOGGER.info("Town {} daily wages: {}/{} workers paid", town.name, paid, due);
+            Civitas.LOGGER.info("Town {} daily wages: {}/{} workers paid, arrears={}",
+                    town.name, paid, due, town.totalWageArrears());
         }
         markDirty(level);
+    }
+
+    /**
+     * Pay down persisted wage arrears from the real town treasury. Partial
+     * settlement is allowed; the treasury never goes negative and no money is
+     * created. Suspended or unemployed citizens keep previously accrued arrears
+     * and can still be repaid, but they do not accrue new amounts here.
+     */
+    private static void settleWageArrears(ServerLevel level, Town town) {
+        if (town.treasuryYuan <= 0) {
+            return;
+        }
+        boolean changed = false;
+        for (CitizenRecord record : town.aliveCitizens()) {
+            int owed = Math.max(0, record.wageArrears);
+            if (owed <= 0) {
+                continue;
+            }
+            int available = Math.max(0, town.treasuryYuan);
+            if (available <= 0) {
+                break;
+            }
+            int pay = Math.min(owed, available);
+            if (pay <= 0 || !town.debitTreasury(pay)) {
+                break;
+            }
+            town.wageExpense += pay;
+            creditCitizenSavings(level, record, pay);
+            record.wageArrears = owed - pay;
+            if (record.wageArrears <= 0) {
+                record.wageArrears = 0;
+                record.activity = "补发欠薪 " + pay + " 元，已存入存款";
+            } else {
+                record.activity = "补发欠薪 " + pay + " 元，仍欠 " + record.wageArrears + " 元";
+            }
+            town.wagesPaid++;
+            changed = true;
+            Civitas.LOGGER.info("Town {} back-paid {} yuan wage arrears to {}, remaining={}",
+                    town.name, pay, record.name, record.wageArrears);
+        }
+        if (changed) {
+            markDirty(level);
+        }
+    }
+
+    private static void accrueWageArrears(CitizenRecord record, int wage) {
+        if (record == null || wage <= 0) {
+            return;
+        }
+        long next = (long) Math.max(0, record.wageArrears) + wage;
+        record.wageArrears = next > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) next;
+    }
+
+    private static void creditCitizenSavings(ServerLevel level, CitizenRecord record, int amount) {
+        if (record == null || amount <= 0) {
+            return;
+        }
+        CitizenEntity citizen = getCitizen(level, record.entityId);
+        if (citizen != null) {
+            citizen.addSavings(amount);
+            record.savings = citizen.savings();
+        } else {
+            record.savings = Math.max(0, record.savings) + amount;
+        }
     }
 
     private static void assignHomes(ServerLevel level, Town town) {
@@ -1763,7 +1826,8 @@ public final class TownManager {
     private static void showFinance(ServerPlayer player, Town town) {
         msg(player, "§6财政概览 §f税率 " + town.marketTaxPercent + "% §f财政余额 "
                 + town.treasuryYuan + " 元 §f累计税收 " + town.taxCollected + " 元 §f累计工资 "
-                + town.wagesPaid + " 元 §f工资支出 " + town.wageExpense + " 元");
+                + town.wagesPaid + " 元 §f工资支出 " + town.wageExpense + " 元 §f当前欠薪 "
+                + town.totalWageArrears() + " 元");
     }
 
     private static void joinTown(ServerPlayer player, Town town, ServerLevel level) {

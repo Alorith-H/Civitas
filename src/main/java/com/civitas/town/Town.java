@@ -624,6 +624,17 @@ public final class Town {
         return list;
     }
 
+    /** Live total of persisted citizen wage arrears. Dead records are ignored. */
+    public long totalWageArrears() {
+        long total = 0L;
+        for (CitizenRecord record : citizens.values()) {
+            if (record != null && record.alive) {
+                total += Math.max(0, record.wageArrears);
+            }
+        }
+        return total;
+    }
+
     public int stockTotal() {
         int total = 0;
         for (int value : stock.values()) {
