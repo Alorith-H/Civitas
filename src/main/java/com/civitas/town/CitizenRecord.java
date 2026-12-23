@@ -32,7 +32,7 @@ public final class CitizenRecord {
     public long lastRentDay = -1;
     /** R85 police post: the police station building this officer is bound to. */
     public UUID policeStationId;
-    /** R85/R87 police duty: patrol | standby | response | suspended | empty. */
+    /** R85/R87/R88 police duty: patrol | standby | response | retreat | suspended | empty. */
     public String policeDuty = "";
     /** R85 reason while suspended. */
     public String policeNote = "";
