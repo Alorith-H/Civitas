@@ -152,7 +152,44 @@ public final class CivitasCommands {
                                                             int count = IntegerArgumentType.getInteger(ctx, "count");
                                                             int unitPrice = IntegerArgumentType.getInteger(ctx, "unitPrice");
                                                             return TownManager.procureGoods(player, town, itemId, count, unitPrice) ? 1 : 0;
-                                                        }))))))
+                                                        })))))
+                        .then(Commands.literal("tax")
+                                .then(Commands.argument("percent", IntegerArgumentType.integer())
+                                        .executes(ctx -> {
+                                            ServerPlayer player = ctx.getSource().getPlayerOrException();
+                                            Town town = ownedTown(player);
+                                            if (town == null) {
+                                                TownManager.msg(player, "§c你还没有城镇，无法调整税率。");
+                                                return 0;
+                                            }
+                                            int percent = IntegerArgumentType.getInteger(ctx, "percent");
+                                            return TownManager.setMarketTax(player, town, percent) ? 1 : 0;
+                                        })))
+                        .then(Commands.literal("budget")
+                                .then(Commands.argument("category", StringArgumentType.word())
+                                        .then(Commands.literal("off")
+                                                .executes(ctx -> {
+                                                    ServerPlayer player = ctx.getSource().getPlayerOrException();
+                                                    Town town = ownedTown(player);
+                                                    if (town == null) {
+                                                        TownManager.msg(player, "§c你还没有城镇，无法调整财政预算。");
+                                                        return 0;
+                                                    }
+                                                    String category = StringArgumentType.getString(ctx, "category");
+                                                    return TownManager.setFinanceBudget(player, town, category, null, true) ? 1 : 0;
+                                                }))
+                                        .then(Commands.argument("amount", IntegerArgumentType.integer())
+                                                .executes(ctx -> {
+                                                    ServerPlayer player = ctx.getSource().getPlayerOrException();
+                                                    Town town = ownedTown(player);
+                                                    if (town == null) {
+                                                        TownManager.msg(player, "§c你还没有城镇，无法调整财政预算。");
+                                                        return 0;
+                                                    }
+                                                    String category = StringArgumentType.getString(ctx, "category");
+                                                    int amount = IntegerArgumentType.getInteger(ctx, "amount");
+                                                    return TownManager.setFinanceBudget(player, town, category, amount, false) ? 1 : 0;
+                                                })))))
                 .then(Commands.literal("citizens")
                         .executes(ctx -> citizens(ctx.getSource().getPlayerOrException(), 1))
                         .then(Commands.argument("page", IntegerArgumentType.integer(1))

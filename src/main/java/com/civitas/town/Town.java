@@ -56,6 +56,16 @@ public final class Town {
     public long reliefExpense;
     /** Cumulative mayor-authorized public procurement paid from the town treasury. */
     public long procurementExpense;
+    /**
+     * Remaining discretionary procurement allowance in yuan.
+     * {@code -1} means uncapped so older saves keep R93 behavior.
+     */
+    public int procurementBudget = -1;
+    /**
+     * Remaining discretionary relief allowance in yuan.
+     * {@code -1} means uncapped so older saves keep R92 behavior.
+     */
+    public int reliefBudget = -1;
     public long totalContribution;
     public int nextCitizenVariant;
     public final Map<UUID, Member> members = new LinkedHashMap<>();
@@ -76,6 +86,8 @@ public final class Town {
     public int treasuryYuan;
     /** Seller-side market tax in whole percent. Kept per town for mayor configuration. */
     public int marketTaxPercent = 5;
+    public static final int MIN_MARKET_TAX_PERCENT = 0;
+    public static final int MAX_MARKET_TAX_PERCENT = 25;
     /** Current city era (primitive → modern). Never force-replaces existing buildings. */
     public Era cityEra = Era.PRIMITIVE;
     /**
@@ -708,12 +720,15 @@ public final class Town {
         tag.putBoolean("fiscalCrisisWarned", fiscalCrisisWarned);
         tag.putLong("reliefExpense", Math.max(0, reliefExpense));
         tag.putLong("procurementExpense", Math.max(0, procurementExpense));
+        tag.putInt("procurementBudget", procurementBudget < 0 ? -1 : procurementBudget);
+        tag.putInt("reliefBudget", reliefBudget < 0 ? -1 : reliefBudget);
         tag.putLong("totalContribution", totalContribution);
         tag.putInt("nextVariant", nextCitizenVariant);
         tag.putBoolean("stockMigrated", stockMigrated);
         tag.putInt("innNightlyRate", innNightlyRate);
         tag.putInt("treasuryYuan", Math.max(0, treasuryYuan));
-        tag.putInt("marketTaxPercent", Math.max(0, Math.min(30, marketTaxPercent)));
+        tag.putInt("marketTaxPercent", Math.max(MIN_MARKET_TAX_PERCENT,
+                Math.min(MAX_MARKET_TAX_PERCENT, marketTaxPercent)));
         tag.putString("colonyStyle", colonyStyle == null ? "" : colonyStyle);
         EraManager.saveTown(tag, this);
         DistrictManager.saveTown(tag, this);
@@ -845,6 +860,14 @@ public final class Town {
         town.fiscalCrisisWarned = tag.contains("fiscalCrisisWarned") && tag.getBoolean("fiscalCrisisWarned");
         town.reliefExpense = tag.contains("reliefExpense") ? Math.max(0, tag.getLong("reliefExpense")) : 0L;
         town.procurementExpense = tag.contains("procurementExpense") ? Math.max(0, tag.getLong("procurementExpense")) : 0L;
+        town.procurementBudget = tag.contains("procurementBudget") ? tag.getInt("procurementBudget") : -1;
+        if (town.procurementBudget < 0) {
+            town.procurementBudget = -1;
+        }
+        town.reliefBudget = tag.contains("reliefBudget") ? tag.getInt("reliefBudget") : -1;
+        if (town.reliefBudget < 0) {
+            town.reliefBudget = -1;
+        }
         town.totalContribution = tag.getLong("totalContribution");
         town.nextCitizenVariant = tag.getInt("nextVariant");
         town.stockMigrated = tag.getBoolean("stockMigrated");
@@ -852,7 +875,7 @@ public final class Town {
                 ? tag.getInt("innNightlyRate")
                 : CivitasData.rules().innNightlyRateDefault();
         town.treasuryYuan = Math.max(0, tag.getInt("treasuryYuan"));
-        town.marketTaxPercent = Math.max(0, Math.min(30,
+        town.marketTaxPercent = Math.max(MIN_MARKET_TAX_PERCENT, Math.min(MAX_MARKET_TAX_PERCENT,
                 tag.contains("marketTaxPercent") ? tag.getInt("marketTaxPercent") : 5));
         town.colonyStyle = tag.contains("colonyStyle") ? tag.getString("colonyStyle") : CivitasData.defaultStyleId();
         if (town.colonyStyle == null || town.colonyStyle.isBlank()) {

@@ -1836,7 +1836,13 @@ public final class TownManager {
                 + town.totalWageArrears() + " 元 §f累计捐赠 " + town.donationIncome
                 + " 元 §f累计救济 " + town.reliefExpense
                 + " 元 §f累计采购 " + town.procurementExpense
-                + " 元 §f财政状态 " + town.fiscalStatus(obligations);
+                + " 元 §f采购预算 " + budgetLabel(town.procurementBudget)
+                + " §f救济预算 " + budgetLabel(town.reliefBudget)
+                + " §f财政状态 " + town.fiscalStatus(obligations);
+    }
+
+    private static String budgetLabel(int budget) {
+        return budget < 0 ? "不限" : budget + " 元";
     }
 
     public static int activeDailyWageObligations(ServerLevel level, Town town) {
@@ -1921,7 +1927,6 @@ public final class TownManager {
         return true;
     }
 
-
     /** Per-grant relief cap in yuan. Documented R92 test value. */
     public static final int MAX_RELIEF_PER_GRANT = 100;
     /** Citizens at or above this savings balance are not eligible for relief. */
@@ -1976,6 +1981,10 @@ public final class TownManager {
             msg(player, "§c城镇金库不足：需要 " + amount + " 元，现有 " + town.treasuryYuan + " 元。");
             return false;
         }
+        if (town.reliefBudget >= 0 && amount > town.reliefBudget) {
+            msg(player, "§c救济预算不足：需要 " + amount + " 元，剩余 " + town.reliefBudget + " 元。");
+            return false;
+        }
         if (target.savings > Integer.MAX_VALUE - amount) {
             msg(player, "§c市民存款将溢出，救济取消。");
             return false;
@@ -1986,6 +1995,9 @@ public final class TownManager {
         }
         creditCitizenSavings(player.serverLevel(), target, amount);
         town.reliefExpense += amount;
+        if (town.reliefBudget >= 0) {
+            town.reliefBudget -= amount;
+        }
         target.lastReliefTick = now;
         target.activity = "领到救济 " + amount + " 元，已存入存款";
         markDirty(player.serverLevel());
@@ -2030,6 +2042,10 @@ public final class TownManager {
             msg(player, "§c累计采购将溢出，采购取消。");
             return false;
         }
+        if (town.procurementBudget >= 0 && total > town.procurementBudget) {
+            msg(player, "§c采购预算不足：需要 " + total + " 元，剩余 " + town.procurementBudget + " 元。");
+            return false;
+        }
         String itemId = normalizeProcureItem(rawItemId);
         ResourceLocation key = ResourceLocation.tryParse(itemId);
         Item item = key == null ? null : BuiltInRegistries.ITEM.getOptional(key).orElse(null);
@@ -2067,6 +2083,7 @@ public final class TownManager {
         List<ItemStack[]> warehouseSnapshot = snapshotContainers(warehouse);
         int treasuryBefore = town.treasuryYuan;
         long expenseBefore = town.procurementExpense;
+        int budgetBefore = town.procurementBudget;
         int warehouseBefore = TownStorage.count(warehouse, itemId);
         int notesBefore = Banknotes.valueIn(List.of(inventory));
         try {
@@ -2074,25 +2091,25 @@ public final class TownManager {
             if (goods.isEmpty() || goods.getCount() != count
                     || !ItemStack.isSameItemSameComponents(goods, prototype)) {
                 restoreProcurement(inventory, inventorySnapshot, warehouse, warehouseSnapshot,
-                        town, treasuryBefore, expenseBefore);
+                        town, treasuryBefore, expenseBefore, budgetBefore);
                 msg(player, "§c无法从背包准确取出货物，采购取消。");
                 return false;
             }
             if (TownStorage.insertUnreserved(warehouse, goods.copy()) > 0) {
                 restoreProcurement(inventory, inventorySnapshot, warehouse, warehouseSnapshot,
-                        town, treasuryBefore, expenseBefore);
+                        town, treasuryBefore, expenseBefore, budgetBefore);
                 msg(player, "§c仓库无法完整收下货物，采购取消。");
                 return false;
             }
             if (!town.debitTreasury(total)) {
                 restoreProcurement(inventory, inventorySnapshot, warehouse, warehouseSnapshot,
-                        town, treasuryBefore, expenseBefore);
+                        town, treasuryBefore, expenseBefore, budgetBefore);
                 msg(player, "§c城镇金库扣款失败，采购取消。");
                 return false;
             }
             if (!Banknotes.put(List.of(inventory), Banknotes.compose(total)).isEmpty()) {
                 restoreProcurement(inventory, inventorySnapshot, warehouse, warehouseSnapshot,
-                        town, treasuryBefore, expenseBefore);
+                        town, treasuryBefore, expenseBefore, budgetBefore);
                 msg(player, "§c背包无法收下采购货款，采购取消。");
                 return false;
             }
@@ -2101,11 +2118,14 @@ public final class TownManager {
                     || Banknotes.valueIn(List.of(inventory)) != notesBefore + total
                     || town.treasuryYuan != treasuryBefore - total) {
                 restoreProcurement(inventory, inventorySnapshot, warehouse, warehouseSnapshot,
-                        town, treasuryBefore, expenseBefore);
+                        town, treasuryBefore, expenseBefore, budgetBefore);
                 msg(player, "§c采购结算核对失败，已回滚。");
                 return false;
             }
             town.procurementExpense = expenseBefore + total;
+            if (town.procurementBudget >= 0) {
+                town.procurementBudget -= total;
+            }
             markDirty(level);
             msg(player, "§a已采购 " + count + " × " + itemId + "，单价 " + unitPrice
                     + " 元，合计 " + total + " 元。财政余额 " + town.treasuryYuan
@@ -2113,7 +2133,7 @@ public final class TownManager {
             return true;
         } catch (RuntimeException failed) {
             restoreProcurement(inventory, inventorySnapshot, warehouse, warehouseSnapshot,
-                    town, treasuryBefore, expenseBefore);
+                    town, treasuryBefore, expenseBefore, budgetBefore);
             msg(player, "§c采购过程异常，已回滚。");
             return false;
         }
@@ -2261,7 +2281,7 @@ public final class TownManager {
 
     private static void restoreProcurement(Container inventory, ItemStack[] inventorySnapshot,
                                            List<Container> warehouse, List<ItemStack[]> warehouseSnapshot,
-                                           Town town, int treasuryBefore, long expenseBefore) {
+                                           Town town, int treasuryBefore, long expenseBefore, int budgetBefore) {
         for (int i = 0; i < inventorySnapshot.length; i++) {
             inventory.setItem(i, inventorySnapshot[i].copy());
         }
@@ -2269,6 +2289,62 @@ public final class TownManager {
         restoreContainers(warehouse, warehouseSnapshot);
         town.treasuryYuan = treasuryBefore;
         town.procurementExpense = expenseBefore;
+        town.procurementBudget = budgetBefore;
+    }
+
+    public static boolean setMarketTax(ServerPlayer player, Town town, int percent) {
+        if (player == null || town == null) {
+            return false;
+        }
+        if (town.founder == null || !town.founder.equals(player.getUUID())) {
+            msg(player, "§c只有镇长可以调整税率。");
+            return false;
+        }
+        if (percent < Town.MIN_MARKET_TAX_PERCENT || percent > Town.MAX_MARKET_TAX_PERCENT) {
+            msg(player, "§c税率必须是 " + Town.MIN_MARKET_TAX_PERCENT + " 到 "
+                    + Town.MAX_MARKET_TAX_PERCENT + " 之间的整数。");
+            return false;
+        }
+        town.marketTaxPercent = percent;
+        markDirty(player.serverLevel());
+        msg(player, "§a市场税率已设为 " + town.marketTaxPercent + "%。");
+        return true;
+    }
+
+    public static boolean setFinanceBudget(ServerPlayer player, Town town, String category, Integer amount, boolean clear) {
+        if (player == null || town == null) {
+            return false;
+        }
+        if (town.founder == null || !town.founder.equals(player.getUUID())) {
+            msg(player, "§c只有镇长可以调整财政预算。");
+            return false;
+        }
+        if (category == null || category.isBlank()) {
+            msg(player, "§c请指定预算类别：procurement 或 relief。");
+            return false;
+        }
+        boolean procurement = "procurement".equals(category);
+        boolean relief = "relief".equals(category);
+        if (!procurement && !relief) {
+            msg(player, "§c未知预算类别：" + category + "。可用 procurement 或 relief。");
+            return false;
+        }
+        if (!clear) {
+            if (amount == null || amount < 0) {
+                msg(player, "§c预算金额必须是大于等于 0 的整数，或使用 off 取消上限。");
+                return false;
+            }
+        }
+        int value = clear ? -1 : amount;
+        if (procurement) {
+            town.procurementBudget = value;
+        } else {
+            town.reliefBudget = value;
+        }
+        markDirty(player.serverLevel());
+        String label = procurement ? "采购预算" : "救济预算";
+        msg(player, "§a" + label + "已设为 " + budgetLabel(value) + "。");
+        return true;
     }
 
     private static CitizenRecord findCitizenByName(Town town, String citizenName) {
