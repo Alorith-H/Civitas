@@ -21,8 +21,8 @@ import java.util.UUID;
  *   <li>shared assigned house {@code +2}</li>
  *   <li>same workplace building, or the same job when neither has a workplace yet {@code +2}</li>
  *   <li>both idle/social within {@link #IDLE_RADIUS} {@code +1}</li>
- *   <li>overcrowded shared house {@code -2} (documented rival source)</li>
- *   <li>overstaffed shared workplace {@code -2} (documented rival source)</li>
+ *   <li>overcrowded shared house {@code -2} instead of the housing gain (rival source)</li>
+ *   <li>overstaffed shared workplace {@code -2} instead of the workplace gain (rival source)</li>
  * </ul>
  * Daily gain/loss caps keep scores from exploding. Pairs with no interaction
  * decay 1 toward 0 each evaluation.
@@ -299,17 +299,19 @@ public final class CitizenRelations {
         int delta = 0;
         boolean interacted = false;
         if (sharedHouse(left, right)) {
-            delta += HOUSE_GAIN;
             interacted = true;
             if (overcrowded(town, left.homeId)) {
                 delta -= CROWD_LOSS;
+            } else {
+                delta += HOUSE_GAIN;
             }
         }
         if (sharedWorkplace(town, left, right)) {
-            delta += WORK_GAIN;
             interacted = true;
             if (overstaffed(town, left, right)) {
                 delta -= OVERSTAFF_LOSS;
+            } else {
+                delta += WORK_GAIN;
             }
         }
         if (idleNearby(level, left, right)) {

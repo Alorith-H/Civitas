@@ -121,6 +121,26 @@ public final class CitizenRelationsRegression {
         assert CitizenRelations.idleSocial("在城镇内闲逛");
         assert CitizenRelations.idleSocial("回家休息");
         assert !CitizenRelations.idleSocial("去市场买食物");
+
+        Town crowd = newTown();
+        crowd.citizens.put(a, alive(a, "甲"));
+        crowd.citizens.put(b, alive(b, "乙"));
+        com.civitas.data.BuildingType houseType = com.civitas.data.CivitasData.resolveBuilding(crowd, "house");
+        assert houseType != null;
+        BuildingInstance tiny = new BuildingInstance(UUID.fromString("00000000-0000-4000-8000-0000000000d4"),
+                houseType.id(), 0, 0, 0, 0, BuildingStatus.COMPLETE);
+        tiny.level = 1;
+        crowd.buildings.put(tiny.id, tiny);
+        crowd.citizens.get(a).homeId = tiny.id;
+        crowd.citizens.get(b).homeId = tiny.id;
+        crowd.citizens.get(a).jobId = "";
+        crowd.citizens.get(b).jobId = "";
+        assert crowd.occupants(tiny.id) == 2;
+        assert houseType.effectiveHousing(1) == 1;
+        int crowdDelta = CitizenRelations.interactionDelta(null, crowd, crowd.citizens.get(a), crowd.citizens.get(b));
+        assert crowdDelta == -CitizenRelations.CROWD_LOSS : "overcrowd delta " + crowdDelta;
+        CitizenRelations.evaluatePair(null, crowd, crowd.citizens.get(a), crowd.citizens.get(b), 1L);
+        assert CitizenRelations.score(crowd, a, b) == -2;
     }
 
     private static Town newTown() {
