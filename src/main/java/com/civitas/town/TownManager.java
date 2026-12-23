@@ -798,6 +798,11 @@ public final class TownManager {
     }
 
     private static CitizenEntity spawnCitizen(ServerLevel level, Town town, String preferredJob, String reason) {
+        return spawnCitizen(level, town, preferredJob, reason, true);
+    }
+
+    private static CitizenEntity spawnCitizen(ServerLevel level, Town town, String preferredJob, String reason,
+                                              boolean grantOpening) {
         String name = nextName(town);
         String job = preferredJob;
         if (job == null || job.isBlank()) {
@@ -821,18 +826,24 @@ public final class TownManager {
         CitizenRecord record = new CitizenRecord(entity.getUUID(), name, town.nextCitizenVariant);
         record.jobId = job;
         record.satisfaction = 60;
-        int openingYuan = TownEconomy.rollOpeningFunds();
+        int openingYuan = grantOpening ? TownEconomy.rollOpeningFunds() : 0;
         record.savings = openingYuan;
         record.openingGranted = true;
         entity.setSavings(openingYuan);
         town.citizens.put(record.entityId, record);
         TownEconomy.assignHomeSmart(level, town, record);
         if (record.rents()) {
-            record.activity = "刚迁入，暂住旅馆（启动资金 " + openingYuan + " 元）";
+            record.activity = grantOpening
+                    ? "刚迁入，暂住旅馆（启动资金 " + openingYuan + " 元）"
+                    : "刚迁入，暂住旅馆";
         } else if (record.homeId != null) {
-            record.activity = "刚迁入，入住住宅（启动资金 " + openingYuan + " 元）";
+            record.activity = grantOpening
+                    ? "刚迁入，入住住宅（启动资金 " + openingYuan + " 元）"
+                    : "刚迁入，入住住宅";
         } else {
-            record.activity = "刚迁入，暂无床位（启动资金 " + openingYuan + " 元）";
+            record.activity = grantOpening
+                    ? "刚迁入，暂无床位（启动资金 " + openingYuan + " 元）"
+                    : "刚迁入，暂无床位";
         }
         entity.setActivity(record.activity);
         markDirty(level);
@@ -1151,7 +1162,7 @@ public final class TownManager {
         PoliceDuty.reconcile(level, town, now);
         CitizenHappiness.refreshTown(level, town);
         updateFiscalCrisisWarning(level, town);
-        tryMigration(level, town, now);
+        CitizenMigration.tick(level, town, now);
     }
 
     private static void maintainProductionSites(ServerLevel level, Town town) {
@@ -1443,37 +1454,13 @@ public final class TownManager {
         return null;
     }
 
-    private static void tryMigration(ServerLevel level, Town town, long now) {
-        if (now - town.lastMigrationTick < 1200L) {
-            return;
-        }
-        if (town.citizenCount() >= 24) {
-            return;
-        }
-        if (town.freeBeds() <= 0) {
-            return;
-        }
-        int food = foodCount(level, town);
-        if (food < Math.max(4, town.citizenCount() * 2)) {
-            return;
-        }
-        double averageSatisfaction = 0;
-        int count = 0;
-        for (CitizenRecord record : town.aliveCitizens()) {
-            averageSatisfaction += record.satisfaction;
-            count++;
-        }
-        if (count > 0) {
-            averageSatisfaction /= count;
-        }
-        if (averageSatisfaction < 40.0D) {
-            return;
-        }
-        CitizenEntity citizen = spawnCitizen(level, town, "", "住房与食物吸引了新市民");
-        if (citizen != null) {
-            town.lastMigrationTick = now;
-            notifyTown(level, town, "§a新市民 " + citizen.citizenName() + " 迁入了城镇。");
-        }
+    /** R100 immigrant: registered citizen with no printed opening funds. */
+    public static CitizenEntity spawnImmigrant(ServerLevel level, Town town) {
+        return spawnCitizen(level, town, "", "住房与食物吸引了新市民", false);
+    }
+
+    public static void notifyTownPublic(ServerLevel level, Town town, String message) {
+        notifyTown(level, town, message);
     }
 
     // ------------------------------------------------------------------

@@ -49,6 +49,8 @@ public final class CitizenRecord {
     public UUID policeTargetId;
     /** R87 duty to restore after a response ends: patrol | standby. */
     public String policeResumeDuty = "";
+    /** R100 day-time when satisfaction first stayed at or below 25; -1 if recovered. */
+    public long lowSatisfactionSince = -1L;
 
     public CitizenRecord(UUID entityId, String name, int variant) {
         this.entityId = entityId;
@@ -107,6 +109,7 @@ public final class CitizenRecord {
         if (policeResumeDuty != null && !policeResumeDuty.isEmpty()) {
             tag.putString("policeResumeDuty", policeResumeDuty);
         }
+        tag.putLong("lowSatisfactionSince", lowSatisfactionSince);
         return tag;
     }
 
@@ -149,6 +152,7 @@ public final class CitizenRecord {
         record.policePatrolIndex = tag.contains("policePatrolIndex") ? tag.getInt("policePatrolIndex") : 0;
         record.policeTargetId = tag.contains("policeTarget") ? tag.getUUID("policeTarget") : null;
         record.policeResumeDuty = tag.contains("policeResumeDuty") ? tag.getString("policeResumeDuty") : "";
+        record.lowSatisfactionSince = tag.contains("lowSatisfactionSince") ? tag.getLong("lowSatisfactionSince") : -1L;
         return record;
     }
 }

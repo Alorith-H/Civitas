@@ -42,6 +42,10 @@ public final class Town {
     public String plannerStatus = "尚未规划";
     public long lastPlanTick;
     public long lastMigrationTick;
+    /** R100 last Minecraft day that admitted an immigrant; -1 if none. */
+    public long lastImmigrationDay = -1L;
+    /** R100 mayor toggle. Default on so older saves keep attracting citizens. */
+    public boolean immigrationEnabled = true;
     public long lastWageDay = -1;
     public long wagesPaid;
     /** Cumulative seller-side market tax collected by this town. */
@@ -731,6 +735,8 @@ public final class Town {
         tag.putString("planner", plannerStatus);
         tag.putLong("lastPlan", lastPlanTick);
         tag.putLong("lastMigration", lastMigrationTick);
+        tag.putLong("lastImmigrationDay", lastImmigrationDay);
+        tag.putBoolean("immigrationEnabled", immigrationEnabled);
         tag.putLong("lastWageDay", lastWageDay);
         tag.putLong("wagesPaid", wagesPaid);
         tag.putLong("taxCollected", Math.max(0, taxCollected));
@@ -882,6 +888,8 @@ public final class Town {
         town.plannerStatus = tag.getString("planner");
         town.lastPlanTick = tag.getLong("lastPlan");
         town.lastMigrationTick = tag.getLong("lastMigration");
+        town.lastImmigrationDay = tag.contains("lastImmigrationDay") ? tag.getLong("lastImmigrationDay") : -1L;
+        town.immigrationEnabled = !tag.contains("immigrationEnabled") || tag.getBoolean("immigrationEnabled");
         town.lastWageDay = tag.getLong("lastWageDay");
         town.wagesPaid = tag.getLong("wagesPaid");
         town.taxCollected = Math.max(0, tag.getLong("taxCollected"));

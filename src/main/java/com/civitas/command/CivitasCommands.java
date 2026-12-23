@@ -196,7 +196,11 @@ public final class CivitasCommands {
                                 .executes(ctx -> citizens(ctx.getSource().getPlayerOrException(),
                                         IntegerArgumentType.getInteger(ctx, "page")))))
                 .then(Commands.literal("social")
-                        .executes(ctx -> social(ctx.getSource().getPlayerOrException())))
+                        .executes(ctx -> social(ctx.getSource().getPlayerOrException()))
+                        .then(Commands.literal("immigration")
+                                .then(Commands.argument("toggle", StringArgumentType.word())
+                                        .executes(ctx -> socialImmigration(ctx.getSource().getPlayerOrException(),
+                                                StringArgumentType.getString(ctx, "toggle"))))))
                 .then(Commands.literal("status")
                         .executes(ctx -> {
                             ServerPlayer player = ctx.getSource().getPlayerOrException();
@@ -790,6 +794,47 @@ public final class CivitasCommands {
         TownManager.msg(player, "§7就业：在职 " + snap.employed + " / 待业 " + snap.unemployed
                 + " / 欠薪 " + snap.arrears);
         TownManager.msg(player, "§7治安：" + (safety ? "运营中（在岗警察 " + officers + "）" : "未形成执勤"));
+        int spare = Math.max(0, town.housingCapacity() - town.citizenCount());
+        boolean eligible = com.civitas.town.CitizenMigration.immigrationEligible(player.serverLevel(), town);
+        TownManager.msg(player, "§7空余住房：" + spare
+                + " §7移民：" + (town.immigrationEnabled ? "开" : "关")
+                + " §7今日可迁入：" + (eligible ? "是" : "否")
+                + " §7上次移民日：" + town.lastImmigrationDay);
+        var grace = com.civitas.town.CitizenMigration.graceLines(town, player.serverLevel().getDayTime());
+        if (grace.isEmpty()) {
+            TownManager.msg(player, "§7低满意度观察：无");
+        } else {
+            TownManager.msg(player, "§7低满意度观察：");
+            for (String line : grace) {
+                TownManager.msg(player, "§8- " + line);
+            }
+        }
+        return 1;
+    }
+
+    private static int socialImmigration(ServerPlayer player, String toggle) {
+        TownSavedData data = TownSavedData.get(player.server);
+        Town town = data.findTownOfPlayer(player.getUUID());
+        if (town == null) {
+            TownManager.msg(player, "§c你还没有城镇，无法调整移民。");
+            return 0;
+        }
+        if (!town.isManager(player.getUUID())) {
+            TownManager.msg(player, "§c只有镇长或官员可以调整移民。");
+            return 0;
+        }
+        boolean enable;
+        if ("on".equalsIgnoreCase(toggle) || "开".equals(toggle)) {
+            enable = true;
+        } else if ("off".equalsIgnoreCase(toggle) || "关".equals(toggle)) {
+            enable = false;
+        } else {
+            TownManager.msg(player, "§c用法：/civitas social immigration <on|off>");
+            return 0;
+        }
+        town.immigrationEnabled = enable;
+        TownManager.markDirty(player.serverLevel());
+        TownManager.msg(player, "§a移民已" + (enable ? "开启" : "关闭") + "。");
         return 1;
     }
 
