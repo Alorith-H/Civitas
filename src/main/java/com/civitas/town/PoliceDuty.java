@@ -17,13 +17,19 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * R85 police career loop. A police post only exists while a real police station
+ * R85/R86 police career loop. A police post only exists while a real police station
  * building is complete/operational, not abandoned or destroyed, and its real
  * {@code civitas:police_station} anchor block is still in the world. Only then
  * are real registered citizens assigned the {@code civitas:police} job, bound to
  * that station and put on standby (inside, next to the station desk) or patrol
  * (walking the real station front). Otherwise every police officer is suspended
  * and no police activity is produced.
+ *
+ * <p>R86: a station with capacity &gt; 1 can bind several officers at once. Each
+ * officer keeps a distinct patrol/standby slot so they do not all walk to the
+ * same waypoint. Upgrading an operational station expands capacity without
+ * resetting officers already on duty. Removing, disabling or demolishing the
+ * station suspends its officers; a later operational station can take them back.</p>
  *
  * <p>The job, station binding, duty state and patrol index live on the persisted
  * {@link CitizenRecord}; {@link #reconcile} re-derives them from the real world
@@ -35,8 +41,8 @@ public final class PoliceDuty {
     public static final String DUTY_STANDBY = "standby";
     public static final String DUTY_SUSPENDED = "suspended";
 
-    /** Local blueprint cells: standby spot inside next to the desk, patrol loop in front of the doors. */
-    private static final int[] STANDBY_CELL = {10, 1, 5};
+    /** Local blueprint cells: standby spots inside next to the desk, patrol loop in front of the doors. */
+    private static final int[][] STANDBY_CELLS = {{10, 1, 5}, {9, 1, 5}, {11, 1, 5}, {10, 1, 6}};
     private static final int[][] PATROL_CELLS = {{4, 1, 8}, {16, 1, 8}, {16, 1, 9}, {4, 1, 9}};
     private static final long STANDBY_TICKS = 160L;
     private static final long PATROL_TICKS = 600L;
@@ -94,7 +100,16 @@ public final class PoliceDuty {
     }
 
     public static BlockPos standbyPos(BuildingInstance station) {
-        return TownStructures.worldPos(station, STANDBY_CELL[0], STANDBY_CELL[1], STANDBY_CELL[2]);
+        return standbyPos(station, 0);
+    }
+
+    public static BlockPos standbyPos(BuildingInstance station, int slot) {
+        int[] cell = STANDBY_CELLS[Math.floorMod(slot, STANDBY_CELLS.length)];
+        return TownStructures.worldPos(station, cell[0], cell[1], cell[2]);
+    }
+
+    public static int standbyPointCount() {
+        return STANDBY_CELLS.length;
     }
 
     public static BlockPos patrolPos(BuildingInstance station, int index) {
@@ -205,9 +220,10 @@ public final class PoliceDuty {
             record.policeStationId = target.id;
             assigned.put(target.id, assigned.getOrDefault(target.id, 0) + 1);
             setDuty(record, DUTY_STANDBY, now);
-            record.policePatrolIndex = 0;
+            record.policePatrolIndex = staggeredIndex(town, target, record);
             changed = true;
-            Civitas.LOGGER.info("POLICE bind officer={} station={}", record.name, target.id);
+            Civitas.LOGGER.info("POLICE bind officer={} station={} slot={}",
+                    record.name, target.id, record.policePatrolIndex);
         }
 
         // 3. Hire real unemployed citizens only while an enabled station has a free post.
@@ -221,8 +237,8 @@ public final class PoliceDuty {
             }
             record.jobId = POLICE_JOB;
             record.policeStationId = target.id;
-            record.policePatrolIndex = 0;
             setDuty(record, DUTY_STANDBY, now);
+            record.policePatrolIndex = staggeredIndex(town, target, record);
             record.activity = "接取工作：警察";
             assigned.put(target.id, assigned.getOrDefault(target.id, 0) + 1);
             CitizenEntity entity = entity(level, record);
@@ -231,8 +247,8 @@ public final class PoliceDuty {
                 entity.setActivity(record.activity);
             }
             changed = true;
-            Civitas.LOGGER.info("POLICE assign officer={} station={} capacity={}",
-                    record.name, target.id, capacity(target));
+            Civitas.LOGGER.info("POLICE assign officer={} station={} capacity={} slot={}",
+                    record.name, target.id, capacity(target), record.policePatrolIndex);
         }
 
         // 4. Keep the loaded entity job in sync with the persisted record.
@@ -309,11 +325,13 @@ public final class PoliceDuty {
             record.policeSince = now;
         }
         long elapsed = now - record.policeSince;
+        int slot = officerSlot(town, station, record);
         if (DUTY_STANDBY.equals(record.policeDuty) && elapsed >= STANDBY_TICKS) {
             setDuty(record, DUTY_PATROL, now);
-            record.policePatrolIndex = 0;
+            record.policePatrolIndex = Math.floorMod(slot, PATROL_CELLS.length);
             TownManager.markDirty(level);
-            Civitas.LOGGER.info("POLICE duty officer={} standby->patrol station={}", record.name, station.id);
+            Civitas.LOGGER.info("POLICE duty officer={} standby->patrol station={} slot={}",
+                    record.name, station.id, record.policePatrolIndex);
         } else if (DUTY_PATROL.equals(record.policeDuty) && elapsed >= PATROL_TICKS) {
             setDuty(record, DUTY_STANDBY, now);
             TownManager.markDirty(level);
@@ -321,7 +339,7 @@ public final class PoliceDuty {
         }
         String stationName = stationLabel(station);
         if (DUTY_STANDBY.equals(record.policeDuty)) {
-            BlockPos spot = standbyPos(station);
+            BlockPos spot = standbyPos(station, slot);
             citizen.setActivity("警察局待命（" + stationName + "）");
             walk(citizen, spot, now, false);
         } else {
@@ -382,6 +400,9 @@ public final class PoliceDuty {
             stationText = stationLabel(station) + (reason == null ? "" : "（" + reason + "）");
         }
         String line = "§9警察岗位=" + duty + " §9所属警察局=" + stationText;
+        if (DUTY_PATROL.equals(record.policeDuty)) {
+            line += " §9巡逻点=" + record.policePatrolIndex;
+        }
         if (DUTY_SUSPENDED.equals(record.policeDuty) && record.policeNote != null && !record.policeNote.isBlank()) {
             line += " §9原因=" + record.policeNote;
         }
@@ -406,5 +427,32 @@ public final class PoliceDuty {
         }
         return "§9警察局：运营中，岗位 " + officers + "/" + capacity(station)
                 + "，巡逻 " + patrol + "，待命 " + standby;
+    }
+
+    /**
+     * Stable slot of this officer among living police bound to the same station.
+     * UUID order keeps the slot the same across save/reload.
+     */
+    public static int officerSlot(Town town, BuildingInstance station, CitizenRecord record) {
+        if (town == null || station == null || record == null) {
+            return 0;
+        }
+        List<CitizenRecord> bound = new ArrayList<>();
+        for (CitizenRecord other : town.aliveCitizens()) {
+            if (isPolice(other) && station.id.equals(other.policeStationId)) {
+                bound.add(other);
+            }
+        }
+        bound.sort(Comparator.comparing(r -> r.entityId.toString()));
+        for (int i = 0; i < bound.size(); i++) {
+            if (record.entityId.equals(bound.get(i).entityId)) {
+                return i;
+            }
+        }
+        return 0;
+    }
+
+    private static int staggeredIndex(Town town, BuildingInstance station, CitizenRecord record) {
+        return Math.floorMod(officerSlot(town, station, record), PATROL_CELLS.length);
     }
 }
