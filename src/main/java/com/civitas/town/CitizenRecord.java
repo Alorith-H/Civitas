@@ -21,6 +21,8 @@ public final class CitizenRecord {
     public int savings;
     /** R90 unpaid wages still owed by the town. Never negative. */
     public int wageArrears;
+    /** R92 game time of the last successful relief grant; -1 if never relieved. */
+    public long lastReliefTick = -1L;
     /** True after opening funds were rolled. Missing on saves that were zeroed at founding. */
     public boolean openingGranted;
     /** OWN = bought land home, RENT = inn lodging, empty = undecided. */
@@ -78,6 +80,7 @@ public final class CitizenRecord {
         tag.putInt("variant", variant);
         tag.putInt("savings", Math.max(0, savings));
         tag.putInt("wageArrears", Math.max(0, wageArrears));
+        tag.putLong("lastReliefTick", lastReliefTick);
         tag.putBoolean("openingGranted", openingGranted);
         tag.putString("tenure", tenure == null ? "" : tenure);
         if (relatedTo != null) {
@@ -118,6 +121,7 @@ public final class CitizenRecord {
         record.alive = !tag.contains("alive") || tag.getBoolean("alive");
         record.savings = tag.getInt("savings");
         record.wageArrears = tag.contains("wageArrears") ? Math.max(0, tag.getInt("wageArrears")) : 0;
+        record.lastReliefTick = tag.contains("lastReliefTick") ? tag.getLong("lastReliefTick") : -1L;
         // tenure 必须先读出，下面的补发判断要用它识别"老市民"；否则读档时会误判为新市民并重复补发。
         record.tenure = tag.contains("tenure") ? tag.getString("tenure") : "";
         if (tag.contains("openingGranted")) {

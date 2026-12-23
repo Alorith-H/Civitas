@@ -1834,6 +1834,7 @@ public final class TownManager {
                 + town.treasuryYuan + " 元 §f累计税收 " + town.taxCollected + " 元 §f累计工资 "
                 + town.wagesPaid + " 元 §f工资支出 " + town.wageExpense + " 元 §f当前欠薪 "
                 + town.totalWageArrears() + " 元 §f累计捐赠 " + town.donationIncome
+                + " 元 §f累计救济 " + town.reliefExpense
                 + " 元 §f财政状态 " + town.fiscalStatus(obligations);
     }
 
@@ -1917,6 +1918,92 @@ public final class TownManager {
         msg(player, "§a已向城镇金库捐赠 " + amount + " 元。财政余额 " + town.treasuryYuan
                 + " 元，累计捐赠 " + town.donationIncome + " 元。");
         return true;
+    }
+
+
+    /** Per-grant relief cap in yuan. Documented R92 test value. */
+    public static final int MAX_RELIEF_PER_GRANT = 100;
+    /** Citizens at or above this savings balance are not eligible for relief. */
+    public static final int RELIEF_POVERTY_THRESHOLD = 100;
+    /** One Minecraft day of game time; persisted so reload cannot bypass it. */
+    public static final long RELIEF_COOLDOWN_TICKS = 24000L;
+
+    /**
+     * Mayor-only limited relief from real treasury into a needy citizen's savings.
+     * Rejects leave treasury, savings, ledger and cooldown unchanged.
+     */
+    public static boolean grantRelief(ServerPlayer player, Town town, String citizenName, int amount) {
+        if (player == null || town == null) {
+            return false;
+        }
+        if (town.founder == null || !town.founder.equals(player.getUUID())) {
+            msg(player, "§c只有镇长可以发放救济。");
+            return false;
+        }
+        if (citizenName == null || citizenName.isBlank()) {
+            msg(player, "§c请指定要救济的市民名字。");
+            return false;
+        }
+        if (amount <= 0) {
+            msg(player, "§c救济金额必须是正整数。");
+            return false;
+        }
+        if (amount > MAX_RELIEF_PER_GRANT) {
+            msg(player, "§c单次救济不能超过 " + MAX_RELIEF_PER_GRANT + " 元。");
+            return false;
+        }
+        CitizenRecord target = findCitizenByName(town, citizenName);
+        if (target == null) {
+            msg(player, "§c找不到市民：" + citizenName);
+            return false;
+        }
+        if (!target.alive) {
+            msg(player, "§c该市民已不在城镇中，不能发放救济。");
+            return false;
+        }
+        if (target.savings >= RELIEF_POVERTY_THRESHOLD) {
+            msg(player, "§c" + target.name + " 存款已达到 " + RELIEF_POVERTY_THRESHOLD
+                    + " 元，不符合救济条件。");
+            return false;
+        }
+        long now = player.serverLevel().getGameTime();
+        if (target.lastReliefTick >= 0L && now - target.lastReliefTick < RELIEF_COOLDOWN_TICKS) {
+            msg(player, "§c" + target.name + " 仍在救济冷却中，不能重复领取。");
+            return false;
+        }
+        if (town.treasuryYuan < amount) {
+            msg(player, "§c城镇金库不足：需要 " + amount + " 元，现有 " + town.treasuryYuan + " 元。");
+            return false;
+        }
+        if (target.savings > Integer.MAX_VALUE - amount) {
+            msg(player, "§c市民存款将溢出，救济取消。");
+            return false;
+        }
+        if (!town.debitTreasury(amount)) {
+            msg(player, "§c城镇金库扣款失败，救济取消。");
+            return false;
+        }
+        creditCitizenSavings(player.serverLevel(), target, amount);
+        town.reliefExpense += amount;
+        target.lastReliefTick = now;
+        target.activity = "领到救济 " + amount + " 元，已存入存款";
+        markDirty(player.serverLevel());
+        msg(player, "§a已向 " + target.name + " 发放救济 " + amount + " 元。财政余额 "
+                + town.treasuryYuan + " 元，累计救济 " + town.reliefExpense + " 元。");
+        return true;
+    }
+
+    private static CitizenRecord findCitizenByName(Town town, String citizenName) {
+        CitizenRecord found = null;
+        for (CitizenRecord record : town.aliveCitizens()) {
+            if (record.name != null && record.name.equals(citizenName)) {
+                if (found != null) {
+                    return null;
+                }
+                found = record;
+            }
+        }
+        return found;
     }
 
     private static void restoreInventory(net.minecraft.world.entity.player.Inventory inventory, ItemStack[] snapshot) {

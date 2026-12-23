@@ -121,7 +121,21 @@ public final class CivitasCommands {
                                             }
                                             int amount = IntegerArgumentType.getInteger(ctx, "amount");
                                             return TownManager.donateToTreasury(player, town, amount) ? 1 : 0;
-                                        }))))
+                                        })))
+                        .then(Commands.literal("relief")
+                                .then(Commands.argument("citizenName", StringArgumentType.string())
+                                        .then(Commands.argument("amount", IntegerArgumentType.integer())
+                                                .executes(ctx -> {
+                                                    ServerPlayer player = ctx.getSource().getPlayerOrException();
+                                                    Town town = ownedTown(player);
+                                                    if (town == null) {
+                                                        TownManager.msg(player, "§c你还没有城镇，无法发放救济。");
+                                                        return 0;
+                                                    }
+                                                    String citizenName = StringArgumentType.getString(ctx, "citizenName");
+                                                    int amount = IntegerArgumentType.getInteger(ctx, "amount");
+                                                    return TownManager.grantRelief(player, town, citizenName, amount) ? 1 : 0;
+                                                })))))
                 .then(Commands.literal("citizens")
                         .executes(ctx -> citizens(ctx.getSource().getPlayerOrException(), 1))
                         .then(Commands.argument("page", IntegerArgumentType.integer(1))
