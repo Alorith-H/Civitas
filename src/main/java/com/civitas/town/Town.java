@@ -50,6 +50,8 @@ public final class Town {
     public final List<TownChronicle.Entry> chronicle = new ArrayList<>();
     /** R101 stable event keys kept even after chronicle cap eviction. */
     public final LinkedHashSet<String> chronicleKeys = new LinkedHashSet<>();
+    /** R102 persisted pairwise relationship scores, keyed by canonical UUID pair. */
+    public final Map<String, CitizenRelations.Pair> relations = new LinkedHashMap<>();
     public long lastWageDay = -1;
     public long wagesPaid;
     /** Cumulative seller-side market tax collected by this town. */
@@ -822,6 +824,7 @@ public final class Town {
         }
         tag.put("marketOrders", marketOrderList);
         TownChronicle.save(this, tag);
+        CitizenRelations.save(this, tag);
         CompoundTag vaultAccountsTag = new CompoundTag();
         vaultAccounts.forEach((accountId, balance) -> vaultAccountsTag.putInt(accountId.toString(), Math.max(0, balance)));
         tag.put("vaultAccounts", vaultAccountsTag);
@@ -981,6 +984,7 @@ public final class Town {
             }
         }
         TownChronicle.load(town, tag);
+        CitizenRelations.load(town, tag);
         CompoundTag vaultAccountsTag = tag.getCompound("vaultAccounts");
         for (String key : vaultAccountsTag.getAllKeys()) {
             try {

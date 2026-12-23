@@ -208,6 +208,7 @@ public final class CitizenMigration {
             entity.discard();
         }
         town.citizens.remove(record.entityId);
+        CitizenRelations.removeCitizen(town, record.entityId);
         TownManager.notifyTownPublic(level, town,
                 "§e市民 " + record.name + " 因长期不满离开了 " + town.name);
         TownChronicle.record(level, town, "emigrate", "emigrate:" + record.entityId,

@@ -113,6 +113,10 @@ public final class CitizenHappiness {
         }
         boolean safety = policeSafetyActive(level, town);
         int happiness = compute(town, record, safety);
+        if (CitizenRelations.hasFriend(town, record.entityId)) {
+            happiness += CitizenRelations.FRIEND_HAPPINESS;
+        }
+        happiness = clamp(happiness);
         record.satisfaction = happiness;
         if (level != null) {
             CitizenEntity entity = TownManager.getCitizenPublic(level, record.entityId);

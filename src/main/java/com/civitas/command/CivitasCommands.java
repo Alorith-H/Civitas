@@ -731,6 +731,10 @@ public final class CivitasCommands {
                     + " 元" + arrears + " §8饥饿=" + record.hunger + " §8满意度 " + record.satisfaction
                     + " §8最近消费="
                     + (activity.contains("买") || activity.contains("吃") ? activity : "暂无记录"));
+            int friends = com.civitas.town.CitizenRelations.friendCount(town, record.entityId);
+            String topFriend = com.civitas.town.CitizenRelations.topFriendName(town, record.entityId);
+            TownManager.msg(player, "§8朋友 " + friends
+                    + (topFriend.isEmpty() ? "" : " §8挚友 " + topFriend));
             String police = com.civitas.town.PoliceDuty.overviewLine(player.serverLevel(), town, record);
             if (!police.isEmpty()) {
                 TownManager.msg(player, police);
@@ -799,6 +803,8 @@ public final class CivitasCommands {
         TownManager.msg(player, "§7就业：在职 " + snap.employed + " / 待业 " + snap.unemployed
                 + " / 欠薪 " + snap.arrears);
         TownManager.msg(player, "§7治安：" + (safety ? "运营中（在岗警察 " + officers + "）" : "未形成执勤"));
+        TownManager.msg(player, "§7关系：朋友对 " + com.civitas.town.CitizenRelations.friendPairCount(town)
+                + " / 对立对 " + com.civitas.town.CitizenRelations.rivalPairCount(town));
         int spare = Math.max(0, town.housingCapacity() - town.citizenCount());
         boolean eligible = com.civitas.town.CitizenMigration.immigrationEligible(player.serverLevel(), town);
         TownManager.msg(player, "§7空余住房：" + spare

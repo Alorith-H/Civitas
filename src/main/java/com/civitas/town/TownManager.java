@@ -1055,6 +1055,7 @@ public final class TownManager {
         if (record != null) {
             record.alive = false;
             record.activity = "已死亡";
+            CitizenRelations.removeCitizen(town, citizen.getUUID());
             if (citizen.level() instanceof ServerLevel level) {
                 markDirty(level);
                 notifyTown(level, town, "§c市民 " + record.name + " 去世了。");
@@ -1160,6 +1161,7 @@ public final class TownManager {
         assignHomes(level, town);
         assignJobs(level, town);
         PoliceDuty.reconcile(level, town, now);
+        CitizenRelations.tick(level, town);
         CitizenHappiness.refreshTown(level, town);
         updateFiscalCrisisWarning(level, town);
         CitizenMigration.tick(level, town, now);
