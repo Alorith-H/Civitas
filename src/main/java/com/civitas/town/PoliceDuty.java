@@ -670,8 +670,14 @@ public final class PoliceDuty {
                                   CitizenRecord record, BuildingInstance station, long now) {
         LivingEntity target = resolveTarget(level, record);
         if (target == null || !stillThreatening(level, town, station, target)) {
+            UUID resolved = record.policeTargetId;
             endResponse(record, now);
             TownManager.markDirty(level);
+            if (resolved != null) {
+                TownChronicle.record(level, town, "police",
+                        "police:" + record.entityId + ":" + resolved,
+                        "警察 " + record.name + " 结束拦截");
+            }
             Civitas.LOGGER.info("POLICE response-end officer={} reason=cleared-or-left resume={}",
                     record.name, record.policeDuty);
             return;

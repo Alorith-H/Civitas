@@ -139,6 +139,8 @@ public final class CitizenMigration {
         TownManager.markDirty(level);
         TownManager.notifyTownPublic(level, town,
                 "§a新市民 " + citizen.citizenName() + " 迁入 " + town.name);
+        TownChronicle.record(level, town, "immigrate", "immigrate:" + citizen.getUUID(),
+                "新市民 " + citizen.citizenName() + " 迁入 " + town.name);
     }
 
     private static void tickEmigration(ServerLevel level, Town town, long now) {
@@ -208,6 +210,8 @@ public final class CitizenMigration {
         town.citizens.remove(record.entityId);
         TownManager.notifyTownPublic(level, town,
                 "§e市民 " + record.name + " 因长期不满离开了 " + town.name);
+        TownChronicle.record(level, town, "emigrate", "emigrate:" + record.entityId,
+                "市民 " + record.name + " 因长期不满离开了 " + town.name);
         TownManager.markDirty(level);
         return true;
     }
@@ -223,26 +227,52 @@ public final class CitizenMigration {
             }
             ItemStack remaining = stack.copy();
             bag.setItem(slot, ItemStack.EMPTY);
-            int leftover = destinations.isEmpty() ? remaining.getCount()
-                    : TownStorage.insert(destinations, remaining);
-            if (leftover > 0) {
-                ItemStack drop = remaining.copyWithCount(leftover);
-                ItemEntity item = new ItemEntity(level, entity.getX(), entity.getY(), entity.getZ(), drop);
-                level.addFreshEntity(item);
-            }
+            dropUnstored(level, entity, destinations, remaining);
         }
         ItemStack held = entity.getMainHandItem();
         if (!held.isEmpty()) {
             ItemStack remaining = held.copy();
             entity.setItemSlot(net.minecraft.world.entity.EquipmentSlot.MAINHAND, ItemStack.EMPTY);
-            int leftover = destinations.isEmpty() ? remaining.getCount()
-                    : TownStorage.insert(destinations, remaining);
-            if (leftover > 0) {
-                ItemEntity item = new ItemEntity(level, entity.getX(), entity.getY(), entity.getZ(),
-                        remaining.copyWithCount(leftover));
-                level.addFreshEntity(item);
+            dropUnstored(level, entity, destinations, remaining);
+        }
+    }
+
+    /** Insert what fits, then drop every item that did not actually remain in storage. */
+    private static void dropUnstored(ServerLevel level, CitizenEntity entity, List<Container> destinations,
+                                     ItemStack remaining) {
+        if (remaining == null || remaining.isEmpty()) {
+            return;
+        }
+        int before = remaining.getCount();
+        int storedBefore = countItem(destinations, remaining);
+        if (!destinations.isEmpty()) {
+            TownStorage.insert(destinations, remaining);
+        }
+        int storedAfter = countItem(destinations, remaining);
+        int stored = Math.max(0, storedAfter - storedBefore);
+        int leftover = Math.max(0, before - stored);
+        if (leftover > 0) {
+            ItemEntity item = new ItemEntity(level, entity.getX(), entity.getY(), entity.getZ(),
+                    remaining.copyWithCount(leftover));
+            item.setPickUpDelay(40);
+            level.addFreshEntity(item);
+        }
+    }
+
+    private static int countItem(List<Container> containers, ItemStack sample) {
+        int count = 0;
+        if (containers == null || sample == null || sample.isEmpty()) {
+            return 0;
+        }
+        for (Container container : containers) {
+            for (int i = 0; i < container.getContainerSize(); i++) {
+                ItemStack stack = container.getItem(i);
+                if (!stack.isEmpty() && ItemStack.isSameItemSameComponents(stack, sample)) {
+                    count += stack.getCount();
+                }
             }
         }
+        return count;
     }
 
     public static List<String> graceLines(Town town, long now) {

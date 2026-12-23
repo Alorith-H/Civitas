@@ -1279,9 +1279,11 @@ public final class TownManager {
         }
         town.lastWageDay = day;
         TownStorage.absorbNotesIntoTreasury(level, town);
+        long arrearsBefore = town.totalWageArrears();
         settleWageArrears(level, town);
         int paid = 0;
         int due = 0;
+        int accrued = 0;
         for (CitizenRecord record : town.aliveCitizens()) {
             if (record.jobId == null || record.jobId.isBlank()) {
                 continue;
@@ -1302,6 +1304,7 @@ public final class TownManager {
                 paid++;
             } else {
                 accrueWageArrears(record, wage);
+                accrued += wage;
                 record.activity = "欠薪 " + record.wageArrears + " 元";
             }
         }
@@ -1330,6 +1333,14 @@ public final class TownManager {
         if (due > 0) {
             Civitas.LOGGER.info("Town {} daily wages: {}/{} workers paid, arrears={}",
                     town.name, paid, due, town.totalWageArrears());
+        }
+        if (accrued > 0) {
+            TownChronicle.record(level, town, "arrears_accrued", "arrears_accrued:" + day,
+                    "工资欠薪计提 " + accrued + " 元");
+        }
+        if (arrearsBefore > 0L && town.totalWageArrears() == 0L) {
+            TownChronicle.record(level, town, "arrears_settled", "arrears_settled:" + day,
+                    "工资欠薪已全部补发");
         }
         markDirty(level);
     }
@@ -1582,7 +1593,12 @@ public final class TownManager {
         if (building.type() != null) {
             building.blueprintVersion = building.type().blueprintVersion();
         }
-        building.recordHistory(level.getGameTime(), "completed", building.typeId.toString());
+        boolean firstCompletion = building.history.stream().noneMatch(entry -> "completed".equals(entry.event));
+        if (firstCompletion) {
+            building.recordHistory(level.getGameTime(), "completed", building.typeId.toString());
+            TownChronicle.record(level, town, "completed", "completed:" + building.id,
+                    "建筑完工：" + building.typeName());
+        }
         com.civitas.city.DistrictManager.assignBuilding(town, building);
         com.civitas.city.BuildingInspector.validateComplete(level, building);
         markDirty(level);
@@ -1974,6 +1990,9 @@ public final class TownManager {
         markDirty(player.serverLevel());
         msg(player, "§a已向 " + target.name + " 发放救济 " + amount + " 元。财政余额 "
                 + town.treasuryYuan + " 元，累计救济 " + town.reliefExpense + " 元。");
+        TownChronicle.record(player.serverLevel(), town, "relief",
+                "relief:" + target.entityId + ":" + now,
+                "向 " + target.name + " 发放救济 " + amount + " 元");
         return true;
     }
 
@@ -2357,6 +2376,9 @@ public final class TownManager {
         town.fiscalCrisisWarned = true;
         markDirty(level);
         msg(mayor, "§c财政危机：城镇金库为 0，仍有在职工资义务或欠薪。请补充金库资金或使用 /civitas finance donate <金额>。");
+        TownChronicle.record(level, town, "crisis",
+                "crisis:" + town.id + ":" + CitizenMigration.minecraftDay(level.getDayTime()),
+                "财政危机：金库为 0，仍有工资义务或欠薪");
     }
 
     private static void joinTown(ServerPlayer player, Town town, ServerLevel level) {

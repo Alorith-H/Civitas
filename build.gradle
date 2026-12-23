@@ -300,6 +300,7 @@ tasks.register('runClient', JavaExec) {
             if (smokeScenario == 'economy-stage5-final') prefix = 'EconomyStage5FinalAi-'
             if (smokeScenario == 'citizen-happiness') prefix = 'CitizenHappinessAi-'
             if (smokeScenario == 'citizen-migration') prefix = 'CitizenMigrationAi-'
+            if (smokeScenario == 'town-chronicle') prefix = 'TownChronicleAi-'
             args('--quickPlaySingleplayer', prefix + previous)
         } else if (project.hasProperty('smokeQuickPlay')) {
             args('--quickPlaySingleplayer', project.property('smokeQuickPlay').toString())

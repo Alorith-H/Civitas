@@ -46,6 +46,10 @@ public final class Town {
     public long lastImmigrationDay = -1L;
     /** R100 mayor toggle. Default on so older saves keep attracting citizens. */
     public boolean immigrationEnabled = true;
+    /** R101 persisted social chronicle, oldest first, capped at {@link TownChronicle#CAP}. */
+    public final List<TownChronicle.Entry> chronicle = new ArrayList<>();
+    /** R101 stable event keys kept even after chronicle cap eviction. */
+    public final LinkedHashSet<String> chronicleKeys = new LinkedHashSet<>();
     public long lastWageDay = -1;
     public long wagesPaid;
     /** Cumulative seller-side market tax collected by this town. */
@@ -817,6 +821,7 @@ public final class Town {
             marketOrderList.add(order.save());
         }
         tag.put("marketOrders", marketOrderList);
+        TownChronicle.save(this, tag);
         CompoundTag vaultAccountsTag = new CompoundTag();
         vaultAccounts.forEach((accountId, balance) -> vaultAccountsTag.putInt(accountId.toString(), Math.max(0, balance)));
         tag.put("vaultAccounts", vaultAccountsTag);
@@ -975,6 +980,7 @@ public final class Town {
                 town.marketOrders.add(order);
             }
         }
+        TownChronicle.load(town, tag);
         CompoundTag vaultAccountsTag = tag.getCompound("vaultAccounts");
         for (String key : vaultAccountsTag.getAllKeys()) {
             try {

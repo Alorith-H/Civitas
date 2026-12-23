@@ -201,6 +201,11 @@ public final class CivitasCommands {
                                 .then(Commands.argument("toggle", StringArgumentType.word())
                                         .executes(ctx -> socialImmigration(ctx.getSource().getPlayerOrException(),
                                                 StringArgumentType.getString(ctx, "toggle"))))))
+                .then(Commands.literal("chronicle")
+                        .executes(ctx -> chronicle(ctx.getSource().getPlayerOrException(), 1))
+                        .then(Commands.argument("page", IntegerArgumentType.integer(1))
+                                .executes(ctx -> chronicle(ctx.getSource().getPlayerOrException(),
+                                        IntegerArgumentType.getInteger(ctx, "page")))))
                 .then(Commands.literal("status")
                         .executes(ctx -> {
                             ServerPlayer player = ctx.getSource().getPlayerOrException();
@@ -808,6 +813,45 @@ public final class CivitasCommands {
             for (String line : grace) {
                 TownManager.msg(player, "§8- " + line);
             }
+        }
+        TownManager.msg(player, "§7最近事件：");
+        var latest = com.civitas.town.TownChronicle.latest(town, 3);
+        if (latest.isEmpty()) {
+            TownManager.msg(player, "§8- 暂无记录");
+        } else {
+            for (var entry : latest) {
+                TownManager.msg(player, "§8- " + entry.line());
+            }
+        }
+        return 1;
+    }
+
+    private static int chronicle(ServerPlayer player, int page) {
+        TownSavedData data = TownSavedData.get(player.server);
+        Town town = data.findTownOfPlayer(player.getUUID());
+        if (town == null) {
+            Town nearby = data.findNear(player.serverLevel().dimension(), player.getX(), player.getZ(), 96.0D);
+            if (nearby != null) {
+                TownManager.msg(player, "§c你不是该城镇成员，无法查看城镇日志。");
+            } else {
+                TownManager.msg(player, "§c你还没有城镇，无法查看城镇日志。");
+            }
+            return 0;
+        }
+        if (!town.isMember(player.getUUID())) {
+            TownManager.msg(player, "§c你不是该城镇成员，无法查看城镇日志。");
+            return 0;
+        }
+        int pages = com.civitas.town.TownChronicle.pageCount(town);
+        int safe = Math.max(1, Math.min(page, pages));
+        TownManager.msg(player, "§6=== " + town.name + " 城镇日志 第 " + safe + "/" + pages + " 页 ===");
+        var entries = com.civitas.town.TownChronicle.page(town, safe);
+        if (entries.isEmpty()) {
+            TownManager.msg(player, "§e暂无城镇事件。");
+            return 1;
+        }
+        for (var entry : entries) {
+            TownManager.msg(player, "§7" + entry.line());
         }
         return 1;
     }
