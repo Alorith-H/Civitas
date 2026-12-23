@@ -805,6 +805,15 @@ public final class CivitasCommands {
         TownManager.msg(player, "§7治安：" + (safety ? "运营中（在岗警察 " + officers + "）" : "未形成执勤"));
         TownManager.msg(player, "§7关系：朋友对 " + com.civitas.town.CitizenRelations.friendPairCount(town)
                 + " / 对立对 " + com.civitas.town.CitizenRelations.rivalPairCount(town));
+        var gathering = com.civitas.town.CitizenGathering.socialLines(player.serverLevel(), town);
+        if (gathering.isEmpty()) {
+            TownManager.msg(player, "§7公共场所：无");
+        } else {
+            TownManager.msg(player, "§7公共场所：");
+            for (String line : gathering) {
+                TownManager.msg(player, "§8- " + line);
+            }
+        }
         int spare = Math.max(0, town.housingCapacity() - town.citizenCount());
         boolean eligible = com.civitas.town.CitizenMigration.immigrationEligible(player.serverLevel(), town);
         TownManager.msg(player, "§7空余住房：" + spare

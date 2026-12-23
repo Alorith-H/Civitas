@@ -1161,6 +1161,7 @@ public final class TownManager {
         assignHomes(level, town);
         assignJobs(level, town);
         PoliceDuty.reconcile(level, town, now);
+        CitizenGathering.tick(level, town);
         CitizenRelations.tick(level, town);
         CitizenHappiness.refreshTown(level, town);
         updateFiscalCrisisWarning(level, town);

@@ -77,7 +77,8 @@ public final class CitizenRelations {
             return true;
         }
         return activity.contains("闲逛") || activity.contains("休息") || activity.contains("睡觉")
-                || activity.contains("躲雨") || activity.contains("刚迁入");
+                || activity.contains("躲雨") || activity.contains("刚迁入")
+                || activity.contains("聚会") || activity.contains("集会");
     }
 
     public static int score(Town town, UUID a, UUID b) {
@@ -316,6 +317,10 @@ public final class CitizenRelations {
         }
         if (idleNearby(level, left, right)) {
             delta += IDLE_GAIN;
+            interacted = true;
+        }
+        if (CitizenGathering.sameGathering(level, town, left, right)) {
+            delta += CitizenGathering.GATHER_GAIN;
             interacted = true;
         }
         return interacted ? delta : NO_INTERACTION;
