@@ -40,6 +40,8 @@ public final class MarketOrder {
     public long pickedTick;
     public long deliveredTick;
     public long cancelledTick;
+    /** Exact yuan refunded when this order reached CANCELLED. Old saves default to 0. */
+    public int refundedYuan;
     public String reason = "";
 
     public MarketOrder(UUID id, UUID buyer, String itemId, int count, int unitPrice,
@@ -102,6 +104,7 @@ public final class MarketOrder {
         tag.putLong("picked", pickedTick);
         tag.putLong("delivered", deliveredTick);
         tag.putLong("cancelled", cancelledTick);
+        tag.putInt("refunded", Math.max(0, refundedYuan));
         tag.putString("reason", reason == null ? "" : reason);
         return tag;
     }
@@ -126,6 +129,7 @@ public final class MarketOrder {
             order.pickedTick = tag.getLong("picked");
             order.deliveredTick = tag.getLong("delivered");
             order.cancelledTick = tag.getLong("cancelled");
+            order.refundedYuan = Math.max(0, tag.getInt("refunded"));
             order.reason = tag.getString("reason");
             return order;
         } catch (RuntimeException invalid) {

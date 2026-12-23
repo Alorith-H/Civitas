@@ -451,6 +451,7 @@ public final class CivitasCommands {
                             TownManager.upgradeNearest(player, town, player.serverLevel());
                             return 1;
                         }))
+                .then(orderBranch())
                 .then(Commands.literal("market")
                         .then(Commands.literal("buy")
                                 .then(Commands.argument("item", StringArgumentType.word())
@@ -589,6 +590,8 @@ public final class CivitasCommands {
                             player.sendSystemMessage(Component.literal("§f/civitas rank <1-4> §7立刻把附近建筑换成该等级蓝图（权限 2）"));
                             player.sendSystemMessage(Component.literal("§f/civitas rank all <1-4> §7立刻把全镇建筑换成该等级（权限 2）"));
                             player.sendSystemMessage(Component.literal("§f/civitas market buy|sell <物品> §7与市场按浮动价格交易"));
+                            player.sendSystemMessage(Component.literal("§f/civitas order §7查看线上配送订单"));
+                            player.sendSystemMessage(Component.literal("§f/civitas order cancel <订单号> §7买家或镇长取消未完成订单并原路退款"));
                             player.sendSystemMessage(Component.literal("§f/civitas vault [status] §7查看个人金库账户、实体备付和位置"));
                             player.sendSystemMessage(Component.literal("§f/civitas vault deposit|withdraw <元> [请求号] §7在实体金库存入/取出真实纸币"));
                             player.sendSystemMessage(Component.literal("§f/civitas hungry §7调试：让市民变饿（权限 2）"));
@@ -721,6 +724,32 @@ public final class CivitasCommands {
             }
         }
         return 1;
+    }
+
+    private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> orderBranch() {
+        return Commands.literal("order")
+                .executes(ctx -> listOrders(ctx.getSource().getPlayerOrException()))
+                .then(Commands.literal("cancel")
+                        .then(Commands.argument("orderId", StringArgumentType.string())
+                                .executes(ctx -> {
+                                    ServerPlayer player = ctx.getSource().getPlayerOrException();
+                                    Town town = ownedTown(player);
+                                    if (town == null) {
+                                        TownManager.msg(player, "§c你还没有城镇，无法取消配送订单。");
+                                        return 0;
+                                    }
+                                    String orderId = StringArgumentType.getString(ctx, "orderId");
+                                    return com.civitas.town.MarketDelivery.cancel(player, town, orderId) ? 1 : 0;
+                                })));
+    }
+
+    private static int listOrders(ServerPlayer player) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        Town town = ownedTown(player);
+        if (town == null) {
+            TownManager.msg(player, "§c你还没有城镇，无法查看配送订单。");
+            return 0;
+        }
+        return com.civitas.town.MarketDelivery.list(player, town) ? 1 : 0;
     }
 
     private static Town ownedTown(ServerPlayer player) {

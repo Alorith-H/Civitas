@@ -359,7 +359,8 @@ public final class DeliveryTransaction {
                 && current.createdTick == expected.createdTick
                 && current.pickedTick == expected.pickedTick
                 && current.deliveredTick == expected.deliveredTick
-                && current.cancelledTick == expected.cancelledTick;
+                && current.cancelledTick == expected.cancelledTick
+                && current.refundedYuan == expected.refundedYuan;
     }
 
     private static void block(ServerLevel level, Town town, CompoundTag tag, String reason) {

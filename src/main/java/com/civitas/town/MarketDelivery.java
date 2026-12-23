@@ -251,6 +251,34 @@ public final class MarketDelivery {
         return true;
     }
 
+    public static boolean list(ServerPlayer player, Town town) {
+        if (player == null || town == null) {
+            return false;
+        }
+        if (!town.isMember(player.getUUID()) && !town.isManager(player.getUUID())) {
+            TownManager.msg(player, "§c只有城镇成员可以查看配送订单。");
+            return false;
+        }
+        TownManager.msg(player, "§6=== 线上配送订单 ===");
+        if (town.marketOrders.isEmpty()) {
+            TownManager.msg(player, "§7当前没有配送订单。");
+            return true;
+        }
+        List<MarketOrder> orders = new ArrayList<>(town.marketOrders);
+        orders.sort(Comparator.comparingLong((MarketOrder order) -> order.createdTick).reversed());
+        int shown = 0;
+        for (MarketOrder order : orders) {
+            if (shown >= 12) break;
+            TownManager.msg(player, "§f" + order.id + " §7" + itemName(order.itemId)
+                    + " ×" + order.count + " §e" + order.statusLabel()
+                    + " §7共 " + order.total + " 元"
+                    + (order.refundedYuan > 0 ? " 已退 " + order.refundedYuan + " 元" : "")
+                    + (order.reason == null || order.reason.isBlank() ? "" : " §8" + order.reason));
+            shown++;
+        }
+        return true;
+    }
+
     public static boolean cancel(ServerPlayer player, Town town, String raw) {
         if (player == null || town == null || raw == null || raw.isBlank()) {
             return false;
@@ -267,8 +295,10 @@ public final class MarketDelivery {
             TownManager.msg(player, "§c找不到这个订单。");
             return false;
         }
-        if (!town.isMember(player.getUUID()) || !order.buyer.equals(player.getUUID())) {
-            TownManager.msg(player, "§c只能取消自己的市场订单。");
+        boolean buyerActor = order.buyer.equals(player.getUUID());
+        boolean mayor = town.isManager(player.getUUID());
+        if (!town.isMember(player.getUUID()) || (!buyerActor && !mayor)) {
+            TownManager.msg(player, "§c只有买家或镇长可以取消这个市场订单。");
             return false;
         }
         if (order.status == MarketOrder.Status.DELIVERED) {
@@ -276,8 +306,8 @@ public final class MarketDelivery {
             return false;
         }
         if (order.status == MarketOrder.Status.CANCELLED) {
-            TownManager.msg(player, "§e订单已经取消并完成退款。");
-            return true;
+            TownManager.msg(player, "§e订单已经取消并完成退款，不能重复取消。");
+            return false;
         }
         ServerLevel level = player.serverLevel();
         if (!town.dimension.equals(level.dimension())) {
@@ -293,32 +323,39 @@ public final class MarketDelivery {
             order.reason = "取消已受理，等待搬运工退回市场";
             TownManager.markDirty(level);
             TownManager.msg(player, "§e取消已受理：搬运工携带商品中，先退回市场再退款。");
+            notifyBuyer(level, order, player, "§e你的配送订单取消已受理：搬运工将先把商品退回市场。");
             return true;
         }
         if (order.status == MarketOrder.Status.RETURNING) {
             TownManager.msg(player, "§e商品正在退回市场，退回后再退款。");
-            return true;
+            return false;
+        }
+        ServerPlayer buyer = level.getServer().getPlayerList().getPlayer(order.buyer);
+        if (buyer == null || buyer.serverLevel() != level) {
+            TownManager.msg(player, "§c买家不在本维度，暂时不能把退款退回原支付背包。");
+            return false;
         }
         if (order.status == MarketOrder.Status.RETURNED) {
-            return refundReturned(player, town, order);
+            return refundReturned(buyer, town, order, player);
         }
         // QUEUED or ASSIGNED: the goods were never carried, so unreserve the
         // real item and return the exact reserved banknotes atomically.
-        return cancelUnpicked(player, town, order);
+        return cancelUnpicked(buyer, town, order, player);
     }
 
-    private static boolean cancelUnpicked(ServerPlayer player, Town town, MarketOrder order) {
-        ServerLevel level = player.serverLevel();
+    private static boolean cancelUnpicked(ServerPlayer buyer, Town town, MarketOrder order,
+                                          ServerPlayer actor) {
+        ServerLevel level = buyer.serverLevel();
         List<Container> market = TownStorage.marketContainers(level, town);
         if (market.isEmpty()) {
-            TownManager.msg(player, "§c市场实体容器不可用，无法退款。");
+            TownManager.msg(actor, "§c市场实体容器不可用，无法退款。");
             return false;
         }
         if (!hasReservedGoods(market, order) || reservedPaymentValue(market, order) != order.total) {
-            TownManager.msg(player, "§c托管记录不完整，暂不退款或取消；请保留现场等待核对。");
+            TownManager.msg(actor, "§c托管记录不完整，暂不退款或取消；请保留现场等待核对。");
             return false;
         }
-        List<Container> live = DeliveryTransaction.live(market, player, null);
+        List<Container> live = DeliveryTransaction.live(market, buyer, null);
         ListTag before = MarketImages.images(level, live);
         List<Container> afterContainers = MarketImages.decode(level, before, live);
         List<Container> marketAfter = afterContainers.subList(0, market.size());
@@ -330,23 +367,27 @@ public final class MarketDelivery {
                 ? Banknotes.put(List.of(mainAfter), refund)
                 : List.of(new ItemStack(net.minecraft.world.item.Items.STONE));
         if (!goodsUnreserved || refunded != order.total || !leftovers.isEmpty()) {
-            TownManager.msg(player, "§c无法退回订单款项（背包可能已满），订单保持有效。");
+            TownManager.msg(actor, "§c无法退回订单款项（买家背包可能已满），订单保持有效。");
             return false;
         }
         MarketOrder after = copyOrder(order);
         after.status = MarketOrder.Status.CANCELLED;
         after.cancelledTick = level.getGameTime();
+        after.refundedYuan = order.total;
+        after.courier = null;
         after.reason = "已取消，真实货款已退回";
         if (!DeliveryTransaction.execute(level, town, "cancel", order, after,
-                market, player, null, before, MarketImages.images(level, afterContainers),
+                market, buyer, null, before, MarketImages.images(level, afterContainers),
                 town.treasuryYuan, null)) {
-            TownManager.msg(player, "§c取消失败：托管交易尚未完成恢复，请稍后重试。");
+            TownManager.msg(actor, "§c取消失败：托管交易尚未完成恢复，请稍后重试。");
             return false;
         }
-        TownManager.msg(player, "§a订单已取消：托管商品已释放，货款和配送费共 "
+        TownManager.msg(actor, "§a订单已取消：托管商品已释放，货款和配送费共 "
+                + order.total + " 元已退回买家。");
+        notifyBuyer(level, order, actor, "§a订单已取消：托管商品已释放，货款和配送费共 "
                 + order.total + " 元已退回。");
-        Civitas.LOGGER.info("R73 delivery cancelled unpicked id={} refunded={} marketStockRestored=1",
-                order.id, order.total);
+        Civitas.LOGGER.info("R96 delivery cancelled unpicked id={} actor={} buyer={} refunded={} marketStockRestored=1",
+                order.id, actor.getUUID(), order.buyer, order.total);
         return true;
     }
 
@@ -505,17 +546,22 @@ public final class MarketDelivery {
     }
 
     public static boolean refundReturned(ServerPlayer player, Town town, MarketOrder order) {
-        if (player == null || town == null || order == null
+        return refundReturned(player, town, order, player);
+    }
+
+    private static boolean refundReturned(ServerPlayer buyer, Town town, MarketOrder order,
+                                          ServerPlayer actor) {
+        if (buyer == null || town == null || order == null
                 || order.status != MarketOrder.Status.RETURNED || town.marketPending != null) {
             return false;
         }
-        ServerLevel level = player.serverLevel();
+        ServerLevel level = buyer.serverLevel();
         List<Container> market = TownStorage.marketContainers(level, town);
         if (market.isEmpty() || reservedPaymentValue(market, order) != order.total) {
             noteWait(level, town, order, "市场区块未加载或退款证据不完整，等待核对");
             return false;
         }
-        List<Container> live = DeliveryTransaction.live(market, player, null);
+        List<Container> live = DeliveryTransaction.live(market, buyer, null);
         ListTag before = MarketImages.images(level, live);
         List<Container> afterContainers = MarketImages.decode(level, before, live);
         List<Container> marketAfter = afterContainers.subList(0, market.size());
@@ -524,22 +570,43 @@ public final class MarketDelivery {
         if (Banknotes.valueOf(refund) != order.total
                 || !Banknotes.put(List.of(playerAfter), refund).isEmpty()) {
             noteWait(level, town, order, "退款等待背包空间（商品已退回市场）");
+            if (actor != null && actor != buyer) {
+                TownManager.msg(actor, "§c退款等待买家背包空间（商品已退回市场）。");
+            }
             return false;
         }
         MarketOrder after = copyOrder(order);
         after.status = MarketOrder.Status.CANCELLED;
         after.cancelledTick = level.getGameTime();
+        after.refundedYuan = order.total;
+        after.courier = null;
         after.reason = "商品退回后已原路退款";
         if (!DeliveryTransaction.execute(level, town, "refund", order, after,
-                market, player, null, before, MarketImages.images(level, afterContainers),
+                market, buyer, null, before, MarketImages.images(level, afterContainers),
                 town.treasuryYuan, null)) {
             noteWait(level, town, order, "退款交易等待恢复");
             return false;
         }
-        TownManager.msg(player, "§a退款完成：" + order.total + " 元已退回。");
-        Civitas.LOGGER.info("R73 delivery refunded after return id={} refunded={}",
+        TownManager.msg(buyer, "§a退款完成：" + order.total + " 元已退回。");
+        if (actor != null && !actor.getUUID().equals(buyer.getUUID())) {
+            TownManager.msg(actor, "§a退款完成：" + order.total + " 元已退回买家。");
+        }
+        Civitas.LOGGER.info("R96 delivery refunded after return id={} refunded={}",
                 order.id, order.total);
         return true;
+    }
+
+    private static void notifyBuyer(ServerLevel level, MarketOrder order, ServerPlayer actor, String message) {
+        if (level == null || order == null || order.buyer == null || message == null) {
+            return;
+        }
+        if (actor != null && order.buyer.equals(actor.getUUID())) {
+            return;
+        }
+        ServerPlayer buyer = level.getServer().getPlayerList().getPlayer(order.buyer);
+        if (buyer != null && buyer.serverLevel() == level) {
+            TownManager.msg(buyer, message);
+        }
     }
 
     /**
