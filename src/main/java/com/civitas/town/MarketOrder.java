@@ -19,6 +19,7 @@ public final class MarketOrder {
         CARRYING,
         RETURNING,
         RETURNED,
+        REFUND_PENDING,
         DELIVERED,
         CANCELLED
     }
@@ -66,7 +67,8 @@ public final class MarketOrder {
 
     public boolean active() {
         return status == Status.QUEUED || status == Status.ASSIGNED || status == Status.CARRYING
-                || status == Status.RETURNING || status == Status.RETURNED;
+                || status == Status.RETURNING || status == Status.RETURNED
+                || status == Status.REFUND_PENDING;
     }
 
     public boolean finished() {
@@ -80,6 +82,7 @@ public final class MarketOrder {
             case CARRYING -> "正在配送";
             case RETURNING -> "取消中：退回市场";
             case RETURNED -> "货已退回，等待退款";
+            case REFUND_PENDING -> "待退款：托管货款仍保留";
             case DELIVERED -> "已送达";
             case CANCELLED -> "已取消并退款";
         };

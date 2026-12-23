@@ -260,11 +260,18 @@ public final class DeliveryTransaction {
                     && (before.status == MarketOrder.Status.QUEUED
                     || before.status == MarketOrder.Status.ASSIGNED)
                     && after.status == MarketOrder.Status.CANCELLED;
+            case "hold" -> !newOrder && !withPlayer && !withCourier
+                    && before != null
+                    && (before.status == MarketOrder.Status.QUEUED
+                    || before.status == MarketOrder.Status.ASSIGNED)
+                    && after.status == MarketOrder.Status.REFUND_PENDING;
             case "return" -> !newOrder && !withPlayer && withCourier
                     && before != null && before.status == MarketOrder.Status.RETURNING
                     && after.status == MarketOrder.Status.RETURNED;
             case "refund" -> !newOrder && withPlayer && !withCourier
-                    && before != null && before.status == MarketOrder.Status.RETURNED
+                    && before != null
+                    && (before.status == MarketOrder.Status.RETURNED
+                    || before.status == MarketOrder.Status.REFUND_PENDING)
                     && after.status == MarketOrder.Status.CANCELLED;
             default -> false;
         };

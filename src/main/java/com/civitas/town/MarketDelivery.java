@@ -272,7 +272,10 @@ public final class MarketDelivery {
             TownManager.msg(player, "§f" + order.id + " §7" + itemName(order.itemId)
                     + " ×" + order.count + " §e" + order.statusLabel()
                     + " §7共 " + order.total + " 元"
-                    + (order.refundedYuan > 0 ? " 已退 " + order.refundedYuan + " 元" : "")
+                    + (order.refundedYuan > 0 ? " 已退 " + order.refundedYuan + " 元"
+                    : (order.status == MarketOrder.Status.REFUND_PENDING
+                    || order.status == MarketOrder.Status.RETURNED
+                    ? " 待退 " + order.total + " 元" : ""))
                     + (order.reason == null || order.reason.isBlank() ? "" : " §8" + order.reason));
             shown++;
         }
@@ -330,17 +333,110 @@ public final class MarketDelivery {
             TownManager.msg(player, "§e商品正在退回市场，退回后再退款。");
             return false;
         }
-        ServerPlayer buyer = level.getServer().getPlayerList().getPlayer(order.buyer);
-        if (buyer == null || buyer.serverLevel() != level) {
-            TownManager.msg(player, "§c买家不在本维度，暂时不能把退款退回原支付背包。");
+        if (order.status == MarketOrder.Status.REFUND_PENDING) {
+            TownManager.msg(player, "§e订单正在等待退款结算，不能重复取消。");
             return false;
         }
+        ServerPlayer buyer = level.getServer().getPlayerList().getPlayer(order.buyer);
         if (order.status == MarketOrder.Status.RETURNED) {
+            if (buyer == null || buyer.serverLevel() != level) {
+                markRefundPending(level, town, order, "等待收货人上线领取退款");
+                TownManager.msg(player, "§e商品已退回，退款等待买家上线后自动结算。");
+                return false;
+            }
             return refundReturned(buyer, town, order, player);
         }
-        // QUEUED or ASSIGNED: the goods were never carried, so unreserve the
-        // real item and return the exact reserved banknotes atomically.
+        // QUEUED or ASSIGNED: unreserve goods immediately. If the buyer cannot
+        // receive the physical notes, keep the escrow and persist REFUND_PENDING.
+        if (buyer == null || buyer.serverLevel() != level || !canReceiveRefund(level, town, buyer, order)) {
+            return holdUnpicked(player, town, order, buyer == null || buyer.serverLevel() != level
+                    ? "买家离线，商品已释放，退款等待上线后结算"
+                    : "买家背包已满，商品已释放，退款等待空间后结算");
+        }
         return cancelUnpicked(buyer, town, order, player);
+    }
+
+    public static boolean markRefundPending(ServerLevel level, Town town, MarketOrder order, String reason) {
+        if (order == null) return false;
+        boolean changed = false;
+        if (order.status == MarketOrder.Status.RETURNED) {
+            order.status = MarketOrder.Status.REFUND_PENDING;
+            order.refundedYuan = 0;
+            changed = true;
+        }
+        if (order.status != MarketOrder.Status.REFUND_PENDING
+                && order.status != MarketOrder.Status.RETURNED) {
+            return false;
+        }
+        if (reason != null && !reason.isBlank() && !reason.equals(order.reason)) {
+            order.reason = reason;
+            changed = true;
+        }
+        if (changed && level != null && town != null) {
+            TownManager.markDirty(level);
+            ServerPlayer buyer = order.buyer == null ? null
+                    : level.getServer().getPlayerList().getPlayer(order.buyer);
+            if (buyer != null && buyer.serverLevel() == level) {
+                TownManager.msg(buyer, "§e市场配送等待：" + order.reason);
+            }
+        }
+        return changed;
+    }
+
+    private static boolean canReceiveRefund(ServerLevel level, Town town, ServerPlayer buyer, MarketOrder order) {
+        if (level == null || town == null || buyer == null || order == null) return false;
+        List<Container> market = TownStorage.marketContainers(level, town);
+        if (market.isEmpty() || reservedPaymentValue(market, order) != order.total) return false;
+        List<Container> live = DeliveryTransaction.live(market, buyer, null);
+        ListTag snapshot = MarketImages.images(level, live);
+        List<Container> decoded = MarketImages.decode(level, snapshot, live);
+        Container main = decoded.getLast();
+        List<ItemStack> preview = new ArrayList<>();
+        for (Container container : decoded.subList(0, market.size())) {
+            for (int i = 0; i < container.getContainerSize(); i++) {
+                ItemStack stack = container.getItem(i);
+                if (!stack.isEmpty() && Banknotes.isMoney(stack) && isMarked(stack, order.id)) {
+                    preview.add(unmarked(stack));
+                }
+            }
+        }
+        return Banknotes.valueOf(preview) == order.total && Banknotes.put(List.of(main), preview).isEmpty();
+    }
+
+    private static boolean holdUnpicked(ServerPlayer actor, Town town, MarketOrder order, String reason) {
+        ServerLevel level = actor.serverLevel();
+        List<Container> market = TownStorage.marketContainers(level, town);
+        if (market.isEmpty()) {
+            TownManager.msg(actor, "§c市场实体容器不可用，无法取消。");
+            return false;
+        }
+        if (!hasReservedGoods(market, order) || reservedPaymentValue(market, order) != order.total) {
+            TownManager.msg(actor, "§c托管记录不完整，暂不退款或取消；请保留现场等待核对。");
+            return false;
+        }
+        ListTag before = MarketImages.images(level, market);
+        List<Container> marketAfter = MarketImages.decode(level, before, market);
+        if (!unreserveGoods(marketAfter, order)) {
+            TownManager.msg(actor, "§c无法释放托管商品，订单保持有效。");
+            return false;
+        }
+        MarketOrder after = copyOrder(order);
+        after.status = MarketOrder.Status.REFUND_PENDING;
+        after.refundedYuan = 0;
+        after.courier = null;
+        after.reason = reason;
+        if (!DeliveryTransaction.execute(level, town, "hold", order, after,
+                market, null, null, before, MarketImages.images(level, marketAfter),
+                town.treasuryYuan, null)) {
+            TownManager.msg(actor, "§c取消失败：托管交易尚未完成恢复，请稍后重试。");
+            return false;
+        }
+        TownManager.msg(actor, "§e取消已受理：托管商品已释放，" + order.total
+                + " 元退款仍保留在市场托管中，等待买家领取。");
+        notifyBuyer(level, order, actor, "§e你的订单已取消受理：商品已释放，退款等待你领取。");
+        Civitas.LOGGER.info("R97 delivery hold unpicked id={} actor={} buyer={} pendingRefund={}",
+                order.id, actor.getUUID(), order.buyer, order.total);
+        return true;
     }
 
     private static boolean cancelUnpicked(ServerPlayer buyer, Town town, MarketOrder order,
@@ -552,7 +648,9 @@ public final class MarketDelivery {
     private static boolean refundReturned(ServerPlayer buyer, Town town, MarketOrder order,
                                           ServerPlayer actor) {
         if (buyer == null || town == null || order == null
-                || order.status != MarketOrder.Status.RETURNED || town.marketPending != null) {
+                || (order.status != MarketOrder.Status.RETURNED
+                && order.status != MarketOrder.Status.REFUND_PENDING)
+                || town.marketPending != null) {
             return false;
         }
         ServerLevel level = buyer.serverLevel();
@@ -569,9 +667,11 @@ public final class MarketDelivery {
         List<ItemStack> refund = removeMarkedPayments(marketAfter, order);
         if (Banknotes.valueOf(refund) != order.total
                 || !Banknotes.put(List.of(playerAfter), refund).isEmpty()) {
-            noteWait(level, town, order, "退款等待背包空间（商品已退回市场）");
+            markRefundPending(level, town, order, order.pickedTick > 0
+                    ? "退款等待背包空间（商品已退回市场）"
+                    : "退款等待背包空间（商品已释放）");
             if (actor != null && actor != buyer) {
-                TownManager.msg(actor, "§c退款等待买家背包空间（商品已退回市场）。");
+                TownManager.msg(actor, "§c退款等待买家背包空间。");
             }
             return false;
         }
@@ -693,6 +793,9 @@ public final class MarketDelivery {
                     || order.status == MarketOrder.Status.ASSIGNED
                     || order.status == MarketOrder.Status.CARRYING
                     || order.status == MarketOrder.Status.RETURNED);
+            entry.putInt("refunded", order.refundedYuan);
+            entry.putInt("pendingRefund", order.status == MarketOrder.Status.REFUND_PENDING
+                    || order.status == MarketOrder.Status.RETURNED ? order.total : 0);
             entry.putString("reason", order.reason == null ? "" : order.reason);
             if (order.courier != null) entry.putString("courier", order.courier.toString());
             entry.putLong("created", order.createdTick);

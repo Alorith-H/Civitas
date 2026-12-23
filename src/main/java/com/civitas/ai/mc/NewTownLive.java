@@ -2141,14 +2141,15 @@ public final class NewTownLive {
                     || order.status == MarketOrder.Status.CANCELLED) {
                 continue;
             }
-            if (order.status == MarketOrder.Status.RETURNED) {
+            if (order.status == MarketOrder.Status.RETURNED
+                    || order.status == MarketOrder.Status.REFUND_PENDING) {
                 ServerPlayer buyer = level.getServer().getPlayerList().getPlayer(order.buyer);
                 if (buyer == null) {
-                    MarketDelivery.noteWait(level, town, order, "等待收货人上线领取退款");
+                    MarketDelivery.markRefundPending(level, town, order, "等待收货人上线领取退款");
                     continue;
                 }
                 if (buyer.serverLevel() != level) {
-                    MarketDelivery.noteWait(level, town, order, "等待收货人进入本维度领取退款");
+                    MarketDelivery.markRefundPending(level, town, order, "等待收货人进入本维度领取退款");
                     continue;
                 }
                 if (MarketDelivery.refundReturned(buyer, town, order)) {
