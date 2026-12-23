@@ -113,6 +113,8 @@ public final class CivitasCommands {
                                     + " 元 §f工资支出 " + town.wageExpense + " 元");
                             return 1;
                         }))
+                .then(Commands.literal("citizens")
+                        .executes(ctx -> citizens(ctx.getSource().getPlayerOrException())))
                 .then(Commands.literal("status")
                         .executes(ctx -> {
                             ServerPlayer player = ctx.getSource().getPlayerOrException();
@@ -602,6 +604,31 @@ public final class CivitasCommands {
             }
             player.sendSystemMessage(Component.literal(prefix + item + " 当前步需求 " + demand + " 在途 " + transit
                     + " 共享仓库存量 " + stock + " §a还需补入共享仓库 " + missing + destination));
+        }
+        return 1;
+    }
+
+    private static int citizens(ServerPlayer player) {
+        Town town = ownedTown(player);
+        if (town == null) {
+            TownManager.msg(player, "§c你还没有城镇，无法查看市民。");
+            return 0;
+        }
+        var records = town.citizenList();
+        TownManager.msg(player, "§6=== 市民与就业（" + records.size() + "）===");
+        if (records.isEmpty()) {
+            TownManager.msg(player, "§e当前没有已登记市民。");
+            return 1;
+        }
+        for (var record : records) {
+            var job = record.jobId == null || record.jobId.isBlank() ? "待业" : record.jobId;
+            var activity = record.activity == null || record.activity.isBlank() ? "等待状态未知" : record.activity;
+            var entity = player.serverLevel().getEntity(record.entityId);
+            String position = entity == null ? "区块未加载" : entity.blockPosition().toShortString();
+            TownManager.msg(player, "§f" + record.name + " §7职业=" + job + " §7位置=" + position);
+            TownManager.msg(player, "§8状态=" + activity + " §8工资存款=" + record.savings
+                    + " 元 §8饥饿=" + record.hunger + " §8最近消费="
+                    + (activity.contains("买") || activity.contains("吃") ? activity : "暂无记录"));
         }
         return 1;
     }

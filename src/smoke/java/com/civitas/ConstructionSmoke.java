@@ -111,9 +111,10 @@ public final class ConstructionSmoke {
                 if (ticks == 40) {
                     Town current = TownSavedData.get(server).findTownOfPlayer(player.getUUID());
                     check(current != null, "finance town missing");
-                    CompoundTag action = new CompoundTag();
-                    action.putString("action", "finance");
-                    TownManager.handleAction(player, action);
+                    server.getCommands().performPrefixedCommand(
+                            server.createCommandSourceStack().withEntity(player), "civitas finance");
+                    server.getCommands().performPrefixedCommand(
+                            server.createCommandSourceStack().withEntity(player), "civitas citizens");
                     check(current.marketTaxPercent == 5, "finance tax rate");
                     check(current.treasuryYuan >= 0 && current.taxCollected >= 0 && current.wageExpense >= 0,
                             "finance non-negative ledger");
@@ -341,7 +342,7 @@ public final class ConstructionSmoke {
     }
 
     private void checkPlanter(ServerLevel level) {
-        var house = new BuildingInstance(UUID.randomUUID(), ResourceLocation.parse("civitas:house"),
+        var house = new BuildingInstance(UUID.randomUUID(), ResourceLocation.parse("civitas:builder_hut"),
                 origin.getX() + 12, origin.getY(), origin.getZ(), 0, BuildingStatus.CONSTRUCTION);
         var steps = house.type().buildSteps(1);
         var step = steps.stream().filter(it -> it.state().is(Blocks.POTTED_POPPY)).findFirst().orElseThrow();
