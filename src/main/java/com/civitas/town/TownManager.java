@@ -1161,6 +1161,8 @@ public final class TownManager {
         if (maintenanceTick % 600 == 0) {
             maintainProductionSites(level, town);
         }
+        // Reconcile police duty before payroll so suspended officers are not paid.
+        PoliceDuty.reconcile(level, town, now);
         distributeWages(level, town);
         TownEconomy.collectInnRent(level, town);
         TownEconomy.radiateAspiration(town);
@@ -1292,6 +1294,10 @@ public final class TownManager {
             }
             int wage = TownEconomy.jobWage(record.jobId);
             if (wage <= 0) {
+                continue;
+            }
+            // Suspended police keep the job id but receive no wage.
+            if (PoliceDuty.isPolice(record) && !PoliceDuty.eligibleForWage(level, town, record)) {
                 continue;
             }
             due++;

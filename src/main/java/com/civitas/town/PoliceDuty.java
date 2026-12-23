@@ -353,6 +353,15 @@ public final class PoliceDuty {
         return isPolice(record) && activeDuty(record.policeDuty);
     }
 
+    /** On-duty officers at an enabled station are paid; suspended officers are not. */
+    public static boolean eligibleForWage(ServerLevel level, Town town, CitizenRecord record) {
+        if (!onDuty(record) || town == null) {
+            return false;
+        }
+        BuildingInstance station = record.policeStationId == null ? null : town.buildings.get(record.policeStationId);
+        return station != null && isEnabled(level, station);
+    }
+
     /**
      * Drives one police officer for this tick: standby officers stay inside next
      * to the station desk, patrol officers walk the station front loop. Duty
@@ -386,6 +395,17 @@ public final class PoliceDuty {
         if (DUTY_RETREAT.equals(record.policeDuty)) {
             retreat(level, town, citizen, record, station, now);
             if (DUTY_RETREAT.equals(record.policeDuty)) {
+                return;
+            }
+        }
+        // After a fight an officer can sit between 8 and 14 HP: not low enough
+        // to retreat, but not ready to pick a new threat. Recover at the station first.
+        if (!DUTY_RESPONSE.equals(record.policeDuty) && citizen.getHealth() < REENGAGE_HP) {
+            int recoverSlot = officerSlot(town, station, record);
+            BlockPos recoverSpot = standbyPos(station, recoverSlot);
+            walk(citizen, recoverSpot, now, false);
+            recoverAtStation(citizen, record, station, recoverSlot, now);
+            if (citizen.getHealth() < REENGAGE_HP) {
                 return;
             }
         }
@@ -477,7 +497,7 @@ public final class PoliceDuty {
             case DUTY_PATROL -> "巡逻";
             case DUTY_STANDBY -> "待命";
             case DUTY_RESPONSE -> "拦截";
-            case DUTY_RETREAT -> "撤退";
+            case DUTY_RETREAT -> "撤退休整";
             case DUTY_SUSPENDED -> "停职";
             default -> "待分配";
         };
@@ -593,21 +613,12 @@ public final class PoliceDuty {
     private static void retreat(ServerLevel level, Town town, CitizenEntity citizen,
                                 CitizenRecord record, BuildingInstance station, long now) {
         String stationName = stationLabel(station);
-        citizen.setActivity("撤退回局（" + stationName + "）");
+        citizen.setActivity("撤退休整（" + stationName + "）");
         record.activity = citizen.activity();
         int slot = officerSlot(town, station, record);
         BlockPos spot = standbyPos(station, slot);
         walk(citizen, spot, now, false);
-        boolean atStation = citizen.distanceToSqr(spot.getX() + 0.5D, spot.getY(), spot.getZ() + 0.5D) <= 9.0D
-                || citizen.distanceToSqr(station.anchorPos().getX() + 0.5D, citizen.getY(),
-                station.anchorPos().getZ() + 0.5D) <= 16.0D;
-        if (atStation && citizen.getHealth() < citizen.getMaxHealth()
-                && now % RECOVER_INTERVAL_TICKS == 0L) {
-            float before = citizen.getHealth();
-            citizen.heal(RECOVER_AMOUNT);
-            Civitas.LOGGER.info("POLICE recover officer={} health {} -> {}",
-                    record.name, before, citizen.getHealth());
-        }
+        recoverAtStation(citizen, record, station, slot, now);
         if (citizen.getHealth() < REENGAGE_HP) {
             return;
         }
@@ -623,6 +634,21 @@ public final class PoliceDuty {
         TownManager.markDirty(level);
         Civitas.LOGGER.info("POLICE retreat-end officer={} resume={} health={}",
                 record.name, record.policeDuty, citizen.getHealth());
+    }
+
+    private static void recoverAtStation(CitizenEntity citizen, CitizenRecord record,
+                                         BuildingInstance station, int slot, long now) {
+        BlockPos spot = standbyPos(station, slot);
+        boolean atStation = citizen.distanceToSqr(spot.getX() + 0.5D, spot.getY(), spot.getZ() + 0.5D) <= 9.0D
+                || citizen.distanceToSqr(station.anchorPos().getX() + 0.5D, citizen.getY(),
+                station.anchorPos().getZ() + 0.5D) <= 16.0D;
+        if (atStation && citizen.getHealth() < citizen.getMaxHealth()
+                && now % RECOVER_INTERVAL_TICKS == 0L) {
+            float before = citizen.getHealth();
+            citizen.heal(RECOVER_AMOUNT);
+            Civitas.LOGGER.info("POLICE recover officer={} health {} -> {}",
+                    record.name, before, citizen.getHealth());
+        }
     }
 
     private static void beginResponse(CitizenRecord record, LivingEntity threat, long now) {
