@@ -54,6 +54,8 @@ public final class Town {
     public boolean fiscalCrisisWarned;
     /** Cumulative mayor-authorized relief paid from the town treasury. */
     public long reliefExpense;
+    /** Cumulative mayor-authorized public procurement paid from the town treasury. */
+    public long procurementExpense;
     public long totalContribution;
     public int nextCitizenVariant;
     public final Map<UUID, Member> members = new LinkedHashMap<>();
@@ -705,6 +707,7 @@ public final class Town {
         tag.putLong("donationIncome", Math.max(0, donationIncome));
         tag.putBoolean("fiscalCrisisWarned", fiscalCrisisWarned);
         tag.putLong("reliefExpense", Math.max(0, reliefExpense));
+        tag.putLong("procurementExpense", Math.max(0, procurementExpense));
         tag.putLong("totalContribution", totalContribution);
         tag.putInt("nextVariant", nextCitizenVariant);
         tag.putBoolean("stockMigrated", stockMigrated);
@@ -841,6 +844,7 @@ public final class Town {
         town.donationIncome = tag.contains("donationIncome") ? Math.max(0, tag.getLong("donationIncome")) : 0L;
         town.fiscalCrisisWarned = tag.contains("fiscalCrisisWarned") && tag.getBoolean("fiscalCrisisWarned");
         town.reliefExpense = tag.contains("reliefExpense") ? Math.max(0, tag.getLong("reliefExpense")) : 0L;
+        town.procurementExpense = tag.contains("procurementExpense") ? Math.max(0, tag.getLong("procurementExpense")) : 0L;
         town.totalContribution = tag.getLong("totalContribution");
         town.nextCitizenVariant = tag.getInt("nextVariant");
         town.stockMigrated = tag.getBoolean("stockMigrated");

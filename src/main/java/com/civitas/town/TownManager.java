@@ -1835,6 +1835,7 @@ public final class TownManager {
                 + town.wagesPaid + " 元 §f工资支出 " + town.wageExpense + " 元 §f当前欠薪 "
                 + town.totalWageArrears() + " 元 §f累计捐赠 " + town.donationIncome
                 + " 元 §f累计救济 " + town.reliefExpense
+                + " 元 §f累计采购 " + town.procurementExpense
                 + " 元 §f财政状态 " + town.fiscalStatus(obligations);
     }
 
@@ -1991,6 +1992,283 @@ public final class TownManager {
         msg(player, "§a已向 " + target.name + " 发放救济 " + amount + " 元。财政余额 "
                 + town.treasuryYuan + " 元，累计救济 " + town.reliefExpense + " 元。");
         return true;
+    }
+
+    /**
+     * Mayor-only public procurement: take real plain goods from the mayor's
+     * inventory into operational warehouse containers and pay real banknotes
+     * from the town treasury. Rejects leave inventory, warehouse, treasury and
+     * the procurement ledger unchanged.
+     */
+    public static boolean procureGoods(ServerPlayer player, Town town, String rawItemId, int count, int unitPrice) {
+        if (player == null || town == null) {
+            return false;
+        }
+        if (town.founder == null || !town.founder.equals(player.getUUID())) {
+            msg(player, "§c只有镇长可以进行公共采购。");
+            return false;
+        }
+        if (count <= 0) {
+            msg(player, "§c采购数量必须是正整数。");
+            return false;
+        }
+        if (unitPrice <= 0) {
+            msg(player, "§c采购单价必须是正整数。");
+            return false;
+        }
+        long totalLong = (long) count * (long) unitPrice;
+        if (totalLong <= 0L || totalLong > Integer.MAX_VALUE) {
+            msg(player, "§c采购总价溢出，采购取消。");
+            return false;
+        }
+        int total = (int) totalLong;
+        if (town.treasuryYuan < total) {
+            msg(player, "§c城镇金库不足：需要 " + total + " 元，现有 " + town.treasuryYuan + " 元。");
+            return false;
+        }
+        if (town.procurementExpense > Long.MAX_VALUE - total) {
+            msg(player, "§c累计采购将溢出，采购取消。");
+            return false;
+        }
+        String itemId = normalizeProcureItem(rawItemId);
+        ResourceLocation key = ResourceLocation.tryParse(itemId);
+        Item item = key == null ? null : BuiltInRegistries.ITEM.getOptional(key).orElse(null);
+        if (item == null || item == net.minecraft.world.item.Items.AIR) {
+            msg(player, "§c未知物品：" + (rawItemId == null ? "" : rawItemId));
+            return false;
+        }
+        if (Banknotes.unitOf(itemId) > 0) {
+            msg(player, "§c不能把纸币或硬币当作公共采购货物。");
+            return false;
+        }
+        ServerLevel level = player.serverLevel();
+        MarketManager.PlayerMainContainer inventory = new MarketManager.PlayerMainContainer(player);
+        ItemStack prototype = new ItemStack(item);
+        int owned = countPlain(inventory, prototype);
+        if (owned < count) {
+            msg(player, "§c背包里没有足够的未改动物品（需要 " + count + "，现有 " + owned + "）。");
+            return false;
+        }
+        List<Container> warehouse = TownStorage.warehouseContainers(level, town);
+        if (warehouse.isEmpty()) {
+            msg(player, "§c城镇没有可运营的真实仓库，无法收货。");
+            return false;
+        }
+        if (!warehouseCanAccept(warehouse, prototype, count)) {
+            msg(player, "§c仓库空间不足，无法完整收下 " + count + " 件货物。");
+            return false;
+        }
+        if (!inventoryCanAcceptNotesAfterRemoval(inventory, prototype, count, total)) {
+            msg(player, "§c背包空间不足，无法收下采购货款，采购取消。");
+            return false;
+        }
+
+        ItemStack[] inventorySnapshot = snapshotContainer(inventory);
+        List<ItemStack[]> warehouseSnapshot = snapshotContainers(warehouse);
+        int treasuryBefore = town.treasuryYuan;
+        long expenseBefore = town.procurementExpense;
+        int warehouseBefore = TownStorage.count(warehouse, itemId);
+        int notesBefore = Banknotes.valueIn(List.of(inventory));
+        try {
+            ItemStack goods = extractPlain(inventory, prototype, count);
+            if (goods.isEmpty() || goods.getCount() != count
+                    || !ItemStack.isSameItemSameComponents(goods, prototype)) {
+                restoreProcurement(inventory, inventorySnapshot, warehouse, warehouseSnapshot,
+                        town, treasuryBefore, expenseBefore);
+                msg(player, "§c无法从背包准确取出货物，采购取消。");
+                return false;
+            }
+            if (TownStorage.insertUnreserved(warehouse, goods.copy()) > 0) {
+                restoreProcurement(inventory, inventorySnapshot, warehouse, warehouseSnapshot,
+                        town, treasuryBefore, expenseBefore);
+                msg(player, "§c仓库无法完整收下货物，采购取消。");
+                return false;
+            }
+            if (!town.debitTreasury(total)) {
+                restoreProcurement(inventory, inventorySnapshot, warehouse, warehouseSnapshot,
+                        town, treasuryBefore, expenseBefore);
+                msg(player, "§c城镇金库扣款失败，采购取消。");
+                return false;
+            }
+            if (!Banknotes.put(List.of(inventory), Banknotes.compose(total)).isEmpty()) {
+                restoreProcurement(inventory, inventorySnapshot, warehouse, warehouseSnapshot,
+                        town, treasuryBefore, expenseBefore);
+                msg(player, "§c背包无法收下采购货款，采购取消。");
+                return false;
+            }
+            if (countPlain(inventory, prototype) != owned - count
+                    || TownStorage.count(warehouse, itemId) != warehouseBefore + count
+                    || Banknotes.valueIn(List.of(inventory)) != notesBefore + total
+                    || town.treasuryYuan != treasuryBefore - total) {
+                restoreProcurement(inventory, inventorySnapshot, warehouse, warehouseSnapshot,
+                        town, treasuryBefore, expenseBefore);
+                msg(player, "§c采购结算核对失败，已回滚。");
+                return false;
+            }
+            town.procurementExpense = expenseBefore + total;
+            markDirty(level);
+            msg(player, "§a已采购 " + count + " × " + itemId + "，单价 " + unitPrice
+                    + " 元，合计 " + total + " 元。财政余额 " + town.treasuryYuan
+                    + " 元，累计采购 " + town.procurementExpense + " 元。");
+            return true;
+        } catch (RuntimeException failed) {
+            restoreProcurement(inventory, inventorySnapshot, warehouse, warehouseSnapshot,
+                    town, treasuryBefore, expenseBefore);
+            msg(player, "§c采购过程异常，已回滚。");
+            return false;
+        }
+    }
+
+    private static String normalizeProcureItem(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "";
+        }
+        String trimmed = raw.trim();
+        return trimmed.contains(":") ? trimmed : "minecraft:" + trimmed;
+    }
+
+    private static boolean isPlainGoods(ItemStack stack, ItemStack prototype) {
+        return stack != null && !stack.isEmpty() && !TownStorage.isReserved(stack)
+                && ItemStack.isSameItemSameComponents(stack, prototype);
+    }
+
+    private static int countPlain(Container inventory, ItemStack prototype) {
+        int count = 0;
+        for (int i = 0; i < inventory.getContainerSize(); i++) {
+            ItemStack stack = inventory.getItem(i);
+            if (isPlainGoods(stack, prototype)) {
+                count += stack.getCount();
+            }
+        }
+        return count;
+    }
+
+    private static ItemStack extractPlain(Container inventory, ItemStack prototype, int requested) {
+        int remaining = requested;
+        for (int i = 0; i < inventory.getContainerSize() && remaining > 0; i++) {
+            ItemStack stack = inventory.getItem(i);
+            if (!isPlainGoods(stack, prototype)) {
+                continue;
+            }
+            int take = Math.min(remaining, stack.getCount());
+            ItemStack removed = inventory.removeItem(i, take);
+            remaining -= removed.getCount();
+        }
+        inventory.setChanged();
+        if (remaining > 0) {
+            return ItemStack.EMPTY;
+        }
+        return prototype.copyWithCount(requested);
+    }
+
+    private static boolean warehouseCanAccept(List<Container> containers, ItemStack prototype, int count) {
+        int remaining = count;
+        int max = Math.min(64, prototype.getMaxStackSize());
+        for (Container container : containers) {
+            for (int i = 0; i < container.getContainerSize() && remaining > 0; i++) {
+                ItemStack slot = container.getItem(i);
+                if (slot.isEmpty()) {
+                    remaining -= max;
+                } else if (isPlainGoods(slot, prototype)) {
+                    remaining -= Math.max(0, max - slot.getCount());
+                }
+            }
+        }
+        return remaining <= 0;
+    }
+
+    private static boolean inventoryCanAcceptNotesAfterRemoval(Container inventory, ItemStack prototype,
+                                                              int count, int total) {
+        ItemStack[] simulated = snapshotContainer(inventory);
+        int remaining = count;
+        for (int i = 0; i < simulated.length && remaining > 0; i++) {
+            ItemStack stack = simulated[i];
+            if (!isPlainGoods(stack, prototype)) {
+                continue;
+            }
+            int take = Math.min(remaining, stack.getCount());
+            if (take >= stack.getCount()) {
+                simulated[i] = ItemStack.EMPTY;
+            } else {
+                simulated[i] = stack.copyWithCount(stack.getCount() - take);
+            }
+            remaining -= take;
+        }
+        if (remaining > 0) {
+            return false;
+        }
+        for (ItemStack note : Banknotes.compose(total)) {
+            if (!simulateInsert(simulated, note)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean simulateInsert(ItemStack[] slots, ItemStack input) {
+        int remaining = input.getCount();
+        int max = Math.min(64, input.getMaxStackSize());
+        for (int i = 0; i < slots.length && remaining > 0; i++) {
+            ItemStack slot = slots[i];
+            if (slot.isEmpty() || !ItemStack.isSameItemSameComponents(slot, input)) {
+                continue;
+            }
+            int room = Math.min(max, slot.getMaxStackSize()) - slot.getCount();
+            if (room <= 0) {
+                continue;
+            }
+            int moved = Math.min(room, remaining);
+            slots[i] = slot.copyWithCount(slot.getCount() + moved);
+            remaining -= moved;
+        }
+        for (int i = 0; i < slots.length && remaining > 0; i++) {
+            if (!slots[i].isEmpty()) {
+                continue;
+            }
+            int moved = Math.min(max, remaining);
+            slots[i] = input.copyWithCount(moved);
+            remaining -= moved;
+        }
+        return remaining <= 0;
+    }
+
+    private static ItemStack[] snapshotContainer(Container container) {
+        ItemStack[] snapshot = new ItemStack[container.getContainerSize()];
+        for (int i = 0; i < snapshot.length; i++) {
+            snapshot[i] = container.getItem(i).copy();
+        }
+        return snapshot;
+    }
+
+    private static List<ItemStack[]> snapshotContainers(List<Container> containers) {
+        List<ItemStack[]> snapshots = new ArrayList<>();
+        for (Container container : containers) {
+            snapshots.add(snapshotContainer(container));
+        }
+        return snapshots;
+    }
+
+    private static void restoreContainers(List<Container> containers, List<ItemStack[]> snapshots) {
+        for (int c = 0; c < containers.size(); c++) {
+            Container container = containers.get(c);
+            ItemStack[] snapshot = snapshots.get(c);
+            for (int i = 0; i < snapshot.length; i++) {
+                container.setItem(i, snapshot[i].copy());
+            }
+            container.setChanged();
+        }
+    }
+
+    private static void restoreProcurement(Container inventory, ItemStack[] inventorySnapshot,
+                                           List<Container> warehouse, List<ItemStack[]> warehouseSnapshot,
+                                           Town town, int treasuryBefore, long expenseBefore) {
+        for (int i = 0; i < inventorySnapshot.length; i++) {
+            inventory.setItem(i, inventorySnapshot[i].copy());
+        }
+        inventory.setChanged();
+        restoreContainers(warehouse, warehouseSnapshot);
+        town.treasuryYuan = treasuryBefore;
+        town.procurementExpense = expenseBefore;
     }
 
     private static CitizenRecord findCitizenByName(Town town, String citizenName) {

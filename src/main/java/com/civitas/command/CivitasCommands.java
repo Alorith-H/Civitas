@@ -14,6 +14,7 @@ import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.arguments.ResourceLocationArgument;
 import net.minecraft.network.chat.Component;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -135,7 +136,23 @@ public final class CivitasCommands {
                                                     String citizenName = StringArgumentType.getString(ctx, "citizenName");
                                                     int amount = IntegerArgumentType.getInteger(ctx, "amount");
                                                     return TownManager.grantRelief(player, town, citizenName, amount) ? 1 : 0;
-                                                })))))
+                                                }))))
+                        .then(Commands.literal("procure")
+                                .then(Commands.argument("itemId", ResourceLocationArgument.id())
+                                        .then(Commands.argument("count", IntegerArgumentType.integer())
+                                                .then(Commands.argument("unitPrice", IntegerArgumentType.integer())
+                                                        .executes(ctx -> {
+                                                            ServerPlayer player = ctx.getSource().getPlayerOrException();
+                                                            Town town = ownedTown(player);
+                                                            if (town == null) {
+                                                                TownManager.msg(player, "§c你还没有城镇，无法进行公共采购。");
+                                                                return 0;
+                                                            }
+                                                            String itemId = ResourceLocationArgument.getId(ctx, "itemId").toString();
+                                                            int count = IntegerArgumentType.getInteger(ctx, "count");
+                                                            int unitPrice = IntegerArgumentType.getInteger(ctx, "unitPrice");
+                                                            return TownManager.procureGoods(player, town, itemId, count, unitPrice) ? 1 : 0;
+                                                        }))))))
                 .then(Commands.literal("citizens")
                         .executes(ctx -> citizens(ctx.getSource().getPlayerOrException(), 1))
                         .then(Commands.argument("page", IntegerArgumentType.integer(1))
