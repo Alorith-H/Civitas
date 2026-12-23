@@ -93,11 +93,11 @@ public final class TownDecrees {
     }
 
     public static boolean isMayor(Town town, UUID actor) {
-        return town != null && actor != null && town.founder != null && town.founder.equals(actor);
+        return TownRoles.isMayor(town, actor);
     }
 
     public static boolean canView(Town town, UUID actor) {
-        return town != null && actor != null && town.isMember(actor);
+        return TownRoles.canView(town, actor);
     }
 
     public static boolean isBudget(String canonical) {

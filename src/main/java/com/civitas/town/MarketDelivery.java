@@ -255,7 +255,7 @@ public final class MarketDelivery {
         if (player == null || town == null) {
             return false;
         }
-        if (!town.isMember(player.getUUID()) && !town.isManager(player.getUUID())) {
+        if (!TownRoles.isMember(town, player.getUUID())) {
             TownManager.msg(player, "§c只有城镇成员可以查看配送订单。");
             return false;
         }
@@ -299,9 +299,9 @@ public final class MarketDelivery {
             return false;
         }
         boolean buyerActor = order.buyer.equals(player.getUUID());
-        boolean mayor = town.isManager(player.getUUID());
-        if (!town.isMember(player.getUUID()) || (!buyerActor && !mayor)) {
-            TownManager.msg(player, "§c只有买家或镇长可以取消这个市场订单。");
+        boolean manager = TownRoles.isManager(town, player.getUUID());
+        if (!TownRoles.isMember(town, player.getUUID()) || (!buyerActor && !manager)) {
+            TownManager.msg(player, "§c只有买家、镇长或官员可以取消这个市场订单。");
             return false;
         }
         if (order.status == MarketOrder.Status.DELIVERED) {

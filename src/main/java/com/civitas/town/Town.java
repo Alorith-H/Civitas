@@ -302,12 +302,11 @@ public final class Town {
     }
 
     public boolean isManager(UUID playerId) {
-        Member member = members.get(playerId);
-        return member != null && member.role.canManage();
+        return TownRoles.isManager(this, playerId);
     }
 
     public boolean isMember(UUID playerId) {
-        return members.containsKey(playerId);
+        return TownRoles.isMember(this, playerId);
     }
 
     public int citizenCount() {

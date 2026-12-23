@@ -108,6 +108,10 @@ public final class CivitasCommands {
                                 TownManager.msg(player, "§c你还没有城镇，无法查看财政。");
                                 return 0;
                             }
+                            if (!com.civitas.town.TownRoles.canView(town, player.getUUID())) {
+                                TownManager.msg(player, "§c你不是该城镇成员，无法查看财政。");
+                                return 0;
+                            }
                             TownManager.msg(player, TownManager.financeSummary(player.serverLevel(), town, player.getUUID()));
                             return 1;
                         })
@@ -213,6 +217,17 @@ public final class CivitasCommands {
                                         .executes(ctx -> decreeSet(ctx.getSource().getPlayerOrException(),
                                                 StringArgumentType.getString(ctx, "name"),
                                                 StringArgumentType.getString(ctx, "value"))))))
+                .then(Commands.literal("role")
+                        .executes(ctx -> roleList(ctx.getSource().getPlayerOrException()))
+                        .then(Commands.literal("officer")
+                                .then(Commands.literal("add")
+                                        .then(Commands.argument("player", StringArgumentType.greedyString())
+                                                .executes(ctx -> roleOfficer(ctx.getSource().getPlayerOrException(),
+                                                        StringArgumentType.getString(ctx, "player"), true))))
+                                .then(Commands.literal("remove")
+                                        .then(Commands.argument("player", StringArgumentType.greedyString())
+                                                .executes(ctx -> roleOfficer(ctx.getSource().getPlayerOrException(),
+                                                        StringArgumentType.getString(ctx, "player"), false))))))
                 .then(Commands.literal("status")
                         .executes(ctx -> {
                             ServerPlayer player = ctx.getSource().getPlayerOrException();
@@ -594,6 +609,7 @@ public final class CivitasCommands {
                             player.sendSystemMessage(Component.literal("§f/civitas status §7查看城镇状态和提案"));
                             player.sendSystemMessage(Component.literal("§f/civitas auto on|off §7开关自动审批"));
                             player.sendSystemMessage(Component.literal("§f/civitas decree [名称 值] §7查看法令；镇长可修改聚集、宵禁、救济、税率、移民、自动审批与采购/救济预算"));
+                            player.sendSystemMessage(Component.literal("§f/civitas role §7查看自己的身份、镇长与官员；镇长可 officer add|remove <成员>"));
                             player.sendSystemMessage(Component.literal("§f/civitas plan §7立即刷新规划（权限 2）"));
                             player.sendSystemMessage(Component.literal("§f/civitas shortages §7镇长查看共享调拨工地当前一步的补货清单"));
                             player.sendSystemMessage(Component.literal("§f/civitas supplies §7发放调试物资（权限 2）"));
@@ -610,7 +626,7 @@ public final class CivitasCommands {
                             player.sendSystemMessage(Component.literal("§f/civitas rank all <1-4> §7立刻把全镇建筑换成该等级（权限 2）"));
                             player.sendSystemMessage(Component.literal("§f/civitas market buy|sell <物品> §7与市场按浮动价格交易"));
                             player.sendSystemMessage(Component.literal("§f/civitas order §7查看线上配送订单"));
-                            player.sendSystemMessage(Component.literal("§f/civitas order cancel <订单号> §7买家或镇长取消未完成订单并原路退款"));
+                            player.sendSystemMessage(Component.literal("§f/civitas order cancel <订单号> §7买家、镇长或官员取消未完成订单并原路退款"));
                             player.sendSystemMessage(Component.literal("§f/civitas vault [status] §7查看个人金库账户、实体备付和位置"));
                             player.sendSystemMessage(Component.literal("§f/civitas vault deposit|withdraw <元> [请求号] §7在实体金库存入/取出真实纸币"));
                             player.sendSystemMessage(Component.literal("§f/civitas hungry §7调试：让市民变饿（权限 2）"));
@@ -662,8 +678,7 @@ public final class CivitasCommands {
             TownManager.msg(player, "§c附近没有你的城镇。");
             return 0;
         }
-        Member member = town.members.get(player.getUUID());
-        if ((member == null || !member.role.canManage()) && !source.hasPermission(2)) {
+        if (!com.civitas.town.TownRoles.isManager(town, player.getUUID()) && !source.hasPermission(2)) {
             TownManager.msg(player, "§c只有创始人、官员或管理员可以修改自动审批。");
             return 0;
         }
@@ -714,6 +729,10 @@ public final class CivitasCommands {
         Town town = ownedTown(player);
         if (town == null) {
             TownManager.msg(player, "§c你还没有城镇，无法查看市民。");
+            return 0;
+        }
+        if (!com.civitas.town.TownRoles.canView(town, player.getUUID())) {
+            TownManager.msg(player, "§c你不是该城镇成员，无法查看市民。");
             return 0;
         }
         com.civitas.town.CitizenHappiness.refreshTown(player.serverLevel(), town);
@@ -925,6 +944,62 @@ public final class CivitasCommands {
         return 1;
     }
 
+    private static int roleList(ServerPlayer player) {
+        TownSavedData data = TownSavedData.get(player.server);
+        Town town = data.findTownOfPlayer(player.getUUID());
+        com.civitas.town.TownRoles.Kind kind = town == null
+                ? com.civitas.town.TownRoles.Kind.VISITOR
+                : com.civitas.town.TownRoles.of(town, player.getUUID());
+        if (town == null) {
+            Town nearby = data.findNear(player.serverLevel().dimension(), player.getX(), player.getZ(), 96.0D);
+            if (nearby != null) {
+                town = nearby;
+                kind = com.civitas.town.TownRoles.Kind.VISITOR;
+            } else {
+                TownManager.msg(player, "§c附近没有城镇，无法查看身份。");
+                return 0;
+            }
+        }
+        TownManager.msg(player, "§6=== " + town.name + " 身份 ===");
+        TownManager.msg(player, "§7你的身份：§f" + com.civitas.town.TownRoles.display(kind));
+        Member mayor = town.founder == null ? null : town.members.get(town.founder);
+        TownManager.msg(player, "§7镇长：§f" + (mayor == null ? String.valueOf(town.founder) : mayor.name));
+        var officers = com.civitas.town.TownRoles.officers(town);
+        if (officers.isEmpty()) {
+            TownManager.msg(player, "§7官员：无");
+        } else {
+            TownManager.msg(player, "§7官员：");
+            for (Member officer : officers) {
+                TownManager.msg(player, "§8- " + officer.name);
+            }
+        }
+        return 1;
+    }
+
+    private static int roleOfficer(ServerPlayer player, String target, boolean add) {
+        TownSavedData data = TownSavedData.get(player.server);
+        Town town = data.findTownOfPlayer(player.getUUID());
+        if (town == null) {
+            TownManager.msg(player, "§c你还没有城镇，无法任免官员。");
+            return 0;
+        }
+        long tick = player.serverLevel().getGameTime();
+        var outcome = add
+                ? com.civitas.town.TownRoles.appointOfficer(town, player.getUUID(), target, tick)
+                : com.civitas.town.TownRoles.removeOfficer(town, player.getUUID(), target, tick);
+        if (!outcome.ok) {
+            TownManager.msg(player, "§c" + outcome.message);
+            return 0;
+        }
+        if (outcome.changed) {
+            com.civitas.town.TownChronicle.record(player.serverLevel(), town, "role",
+                    outcome.chronicleKey, outcome.chronicleText);
+            TownManager.markDirty(player.serverLevel());
+        }
+        TownManager.msg(player, "§a" + outcome.message);
+        return 1;
+    }
+
     private static int socialImmigration(ServerPlayer player, String toggle) {
         TownSavedData data = TownSavedData.get(player.server);
         Town town = data.findTownOfPlayer(player.getUUID());
@@ -932,7 +1007,7 @@ public final class CivitasCommands {
             TownManager.msg(player, "§c你还没有城镇，无法调整移民。");
             return 0;
         }
-        if (!town.isManager(player.getUUID())) {
+        if (!com.civitas.town.TownRoles.isManager(town, player.getUUID())) {
             TownManager.msg(player, "§c只有镇长或官员可以调整移民。");
             return 0;
         }

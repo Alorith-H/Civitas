@@ -1932,7 +1932,7 @@ public final class TownManager {
         if (player == null || town == null) {
             return false;
         }
-        if (town.founder == null || !town.founder.equals(player.getUUID())) {
+        if (!TownRoles.isMayor(town, player.getUUID())) {
             msg(player, "§c只有镇长可以发放救济。");
             return false;
         }
@@ -2013,7 +2013,7 @@ public final class TownManager {
         if (player == null || town == null) {
             return false;
         }
-        if (town.founder == null || !town.founder.equals(player.getUUID())) {
+        if (!TownRoles.isMayor(town, player.getUUID())) {
             msg(player, "§c只有镇长可以进行公共采购。");
             return false;
         }
@@ -2293,7 +2293,7 @@ public final class TownManager {
         if (player == null || town == null) {
             return false;
         }
-        if (town.founder == null || !town.founder.equals(player.getUUID())) {
+        if (!TownRoles.isMayor(town, player.getUUID())) {
             msg(player, "§c只有镇长可以调整税率。");
             return false;
         }
@@ -2312,7 +2312,7 @@ public final class TownManager {
         if (player == null || town == null) {
             return false;
         }
-        if (town.founder == null || !town.founder.equals(player.getUUID())) {
+        if (!TownRoles.isMayor(town, player.getUUID())) {
             msg(player, "§c只有镇长可以调整财政预算。");
             return false;
         }
