@@ -983,21 +983,7 @@ public final class CivitasCommands {
             TownManager.msg(player, "§c你还没有城镇，无法任免官员。");
             return 0;
         }
-        long tick = player.serverLevel().getGameTime();
-        var outcome = add
-                ? com.civitas.town.TownRoles.appointOfficer(town, player.getUUID(), target, tick)
-                : com.civitas.town.TownRoles.removeOfficer(town, player.getUUID(), target, tick);
-        if (!outcome.ok) {
-            TownManager.msg(player, "§c" + outcome.message);
-            return 0;
-        }
-        if (outcome.changed) {
-            com.civitas.town.TownChronicle.record(player.serverLevel(), town, "role",
-                    outcome.chronicleKey, outcome.chronicleText);
-            TownManager.markDirty(player.serverLevel());
-        }
-        TownManager.msg(player, "§a" + outcome.message);
-        return 1;
+        return TownManager.changeOfficer(player, town, target, add);
     }
 
     private static int socialImmigration(ServerPlayer player, String toggle) {

@@ -1718,6 +1718,24 @@ public final class TownManager {
     // Player actions
     // ------------------------------------------------------------------
 
+    public static int changeOfficer(ServerPlayer player, Town town, String target, boolean add) {
+        long tick = player.serverLevel().getGameTime();
+        var outcome = add
+                ? TownRoles.appointOfficer(town, player.getUUID(), target, tick)
+                : TownRoles.removeOfficer(town, player.getUUID(), target, tick);
+        if (!outcome.ok) {
+            TownManager.msg(player, "§c" + outcome.message);
+            return 0;
+        }
+        if (outcome.changed) {
+            TownChronicle.record(player.serverLevel(), town, "role",
+                    outcome.chronicleKey, outcome.chronicleText);
+            TownManager.markDirty(player.serverLevel());
+        }
+        TownManager.msg(player, "§a" + outcome.message);
+        return 1;
+    }
+
     public static void handleAction(ServerPlayer player, CompoundTag tag) {
         ServerLevel level = player.serverLevel();
         TownSavedData data = TownSavedData.get(player.server);
@@ -1744,6 +1762,19 @@ public final class TownManager {
                 return;
             }
             case "refresh" -> {
+            }
+            case "officer_add", "officer_remove" -> {
+                if (!town.id.toString().equals(arg) || !TownRoles.isMember(town, player.getUUID())) {
+                    msg(player, "§c城镇或成员身份已变更，请刷新。");
+                } else {
+                    try {
+                        String id = UUID.fromString(target).toString();
+                        if (!id.equals(target)) throw new IllegalArgumentException();
+                        changeOfficer(player, town, id, action.equals("officer_add"));
+                    } catch (IllegalArgumentException invalid) {
+                        msg(player, "§c无效成员编号。");
+                    }
+                }
             }
             case "approve" -> {
                 if (!town.isManager(player.getUUID())) {
@@ -3386,6 +3417,8 @@ public final class TownManager {
         boolean canView = TownRoles.canView(town, player.getUUID());
         tag.putBoolean("member", canView);
         tag.putString("role", TownRoles.display(TownRoles.of(town, player.getUUID())));
+        boolean canAssign = canView && TownRoles.isMayor(town, player.getUUID());
+        tag.putBoolean("canAssign", canAssign);
         tag.putBoolean("canManage", TownRoles.isManager(town, player.getUUID()));
         tag.putBoolean("autoApprove", town.autoApprove);
         tag.putInt("population", town.citizenCount());
@@ -3570,7 +3603,12 @@ public final class TownManager {
         for (Member m : canView ? town.members.values() : List.<Member>of()) {
             CompoundTag entry = new CompoundTag();
             entry.putString("name", m.name);
-            entry.putString("role", m.role.display());
+            TownRoles.Kind kind = TownRoles.of(town, m.playerId);
+            entry.putString("role", TownRoles.display(kind));
+            if (canAssign && kind != TownRoles.Kind.MAYOR && m.role != Member.Role.FOUNDER) {
+                entry.putString("playerId", m.playerId.toString());
+                entry.putBoolean("officer", kind == TownRoles.Kind.OFFICER);
+            }
             entry.putString("job", town.jobDisplayName(m.jobId));
             entry.putString("home", town.buildingName(m.homeId));
             entry.putLong("contribution", m.contribution);

@@ -33,6 +33,7 @@ public final class TownScreen extends Screen {
     private int siteScroll;
     private int citizenPage;
     private int ordersPage;
+    private int rolePage;
     private float scale = 1;
     private String marketNotice = "";
     private volatile String lastMarketRequestId = "";
@@ -65,7 +66,7 @@ public final class TownScreen extends Screen {
                 this.tab = open;
                 this.proposalPage = 0;
                 this.marketPage = 0;
-                siteScroll = sitePage = citizenPage = 0;
+                siteScroll = sitePage = citizenPage = rolePage = 0;
                 this.ordersPage = 0;
             }
         }
@@ -86,7 +87,7 @@ public final class TownScreen extends Screen {
         if (tab == 6) requestSupplies();
         this.proposalPage = 0;
         this.marketPage = 0;
-        siteScroll = sitePage = citizenPage = 0;
+        siteScroll = sitePage = citizenPage = rolePage = 0;
         this.ordersPage = 0;
         this.rebuildWidgets();
     }
@@ -101,7 +102,7 @@ public final class TownScreen extends Screen {
         top = Math.round((height / scale - panelHeight) / 2);
 
         int tabY = top + 24;
-        String[] labels = {"总览", "提案", "市民", "工作", "市场", "工地", "补货", "订单"};
+        String[] labels = {"总览", "提案", "市民", "工作", "市场", "工地", "补货", "订单", "权限"};
         int tabWidth = (panelWidth - 16) / labels.length;
         for (int i = 0; i < labels.length; i++) {
             final int index = i;
@@ -130,6 +131,7 @@ public final class TownScreen extends Screen {
             case 5 -> initSites();
             case 6 -> initSupplies();
             case 7 -> initOrders();
+            case 8 -> initRoles();
             default -> {
             }
         }
@@ -212,6 +214,47 @@ public final class TownScreen extends Screen {
                 proposalPage = Math.min(pages - 1, proposalPage + 1);
                 rebuildWidgets();
             }).bounds(left + 76, pageY, 60, 18)).active = proposalPage < pages - 1;
+        }
+    }
+
+    private static final int ROLE_ROWS = 8;
+
+    private void initRoles() {
+        if (!snapshot.getBoolean("member")) return;
+        ListTag members = snapshot.getList("members", 10);
+        int pages = Math.max(1, (members.size() + ROLE_ROWS - 1) / ROLE_ROWS);
+        rolePage = Math.min(rolePage, pages - 1);
+        pager(rolePage, pages, page -> rolePage = page);
+        addRenderableWidget(new PanelButton(Component.literal("刷新权限"), b -> sendAction("refresh", "", ""))
+                .bounds(left + 10, top + panelHeight - 28, 82, 18));
+        if (!snapshot.getBoolean("canAssign")) return;
+        for (int row = 0; row < ROLE_ROWS && rolePage * ROLE_ROWS + row < members.size(); row++) {
+            CompoundTag member = members.getCompound(rolePage * ROLE_ROWS + row);
+            if (!member.contains("playerId")) continue;
+            boolean officer = member.getBoolean("officer");
+            addRenderableWidget(new PanelButton(Component.literal(officer ? "罢免官员" : "任命官员"),
+                    b -> sendAction(officer ? "officer_remove" : "officer_add",
+                            member.getString("playerId"), snapshot.getString("townId")))
+                    .bounds(left + 350, top + 99 + row * 26, 80, 18));
+        }
+    }
+
+    private void renderRoles(GuiGraphics g) {
+        int x = left + 16;
+        g.drawString(font, "镇长可任免官员、调整税率与法令。官员可审批提案、管理移民。", x, top + 69, TEXT, false);
+        if (!snapshot.getBoolean("member")) {
+            g.drawString(font, "玩家名册仅成员可见", x, top + 101, MUTED, false);
+            return;
+        }
+        ListTag members = snapshot.getList("members", 10);
+        g.drawString(font, "玩家成员    第 " + (rolePage + 1) + " 页    共 " + members.size() + " 人",
+                x, top + 85, MINT, false);
+        for (int row = 0; row < ROLE_ROWS && rolePage * ROLE_ROWS + row < members.size(); row++) {
+            CompoundTag member = members.getCompound(rolePage * ROLE_ROWS + row);
+            int y = top + 104 + row * 26;
+            g.drawString(font, fit(member.getString("name"), 176), x, y, TEXT, false);
+            g.drawString(font, member.getString("role"), x + 182, y, GOLD, false);
+            g.drawString(font, fit(member.getString("job"), 90), x + 236, y, MUTED, false);
         }
     }
 
@@ -561,7 +604,7 @@ public final class TownScreen extends Screen {
 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-        if (keyCode >= GLFW.GLFW_KEY_1 && keyCode <= GLFW.GLFW_KEY_8) {
+        if (keyCode >= GLFW.GLFW_KEY_1 && keyCode <= GLFW.GLFW_KEY_9) {
             setTab(keyCode - GLFW.GLFW_KEY_1);
             return true;
         }
@@ -602,6 +645,7 @@ public final class TownScreen extends Screen {
             case 5 -> renderSites(graphics);
             case 6 -> renderSupplies(graphics, mouseX, mouseY);
             case 7 -> renderOrders(graphics, mouseX, mouseY);
+            case 8 -> renderRoles(graphics);
             default -> {
             }
         }

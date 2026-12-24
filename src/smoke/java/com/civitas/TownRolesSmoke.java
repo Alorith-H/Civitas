@@ -1,5 +1,8 @@
 package com.civitas;
 
+import com.civitas.client.TownScreen;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.nbt.CompoundTag;
 import com.civitas.town.Member;
 import com.civitas.town.Town;
 import com.civitas.town.TownChronicle;
@@ -44,7 +47,16 @@ public final class TownRolesSmoke {
     private final String resume = System.getProperty("civitas.resume");
     private final String world = "TownRolesAi-" + (resume == null ? run : resume);
     private boolean started;
-    private boolean finished;
+    private volatile boolean finished;
+    private volatile String pendingButton;
+    private UUID proposalId;
+    private int buildingCount;
+
+    private static Button button(TownScreen screen, String label) {
+        return screen.children().stream().filter(Button.class::isInstance).map(Button.class::cast)
+                .filter(b -> b.active && strip(b.getMessage().getString()).equals(label))
+                .findFirst().orElse(null);
+    }
     private int ticks;
     private int phase;
     private int phaseTick;
@@ -84,10 +96,23 @@ public final class TownRolesSmoke {
             mc.stop();
             return;
         }
+        String label = pendingButton;
+        if (label != null && mc.screen instanceof TownScreen screen) {
+            String tab = label.endsWith("官员") ? "权限" : "提案";
+            Button action = button(screen, label);
+            if (action == null) {
+                button(screen, tab).onPress();
+                action = button(screen, label);
+            }
+            if (action != null) {
+                action.onPress();
+                pendingButton = null;
+            }
+        }
         if (resume == null && !started && mc.screen instanceof TitleScreen title) {
             started = true;
-            var settings = new LevelSettings(world, GameType.CREATIVE, false, Difficulty.PEACEFUL,
-                    true, new GameRules(), WorldDataConfiguration.DEFAULT);
+            var settings = new LevelSettings(world, GameType.SURVIVAL, false, Difficulty.PEACEFUL,
+                    false, new GameRules(), WorldDataConfiguration.DEFAULT);
             mc.createWorldOpenFlows().createFreshLevel(world, settings, new WorldOptions(42L, false, false),
                     access -> access.registryOrThrow(net.minecraft.core.registries.Registries.WORLD_PRESET)
                             .getOrThrow(WorldPresets.FLAT).createWorldDimensions(), title);
@@ -114,6 +139,7 @@ public final class TownRolesSmoke {
             }
             prepareWorld(server, level);
             phaseTick++;
+            check(phaseTick < 300, "GUI timeout " + pendingButton);
             switch (phase) {
                 case 0 -> {
                     if (ticks < 20) return;
@@ -143,14 +169,22 @@ public final class TownRolesSmoke {
                     command(server, player, "civitas role officer add " + player.getName().getString());
                     check(officerCount() == officers, "invalid appointment mutated officers");
                     check(town.chronicle.size() == chronicle, "invalid appointment wrote chronicle");
-                    command(server, player, "civitas role officer add " + OFFICER_NAME);
+                    failedRemoval(player, UUID.randomUUID().toString());
+                    TownManager.openNearest(player, 0);
+                    pendingButton = "任命官员";
+                    next();
+                }
+                case 3 -> {
+                    if (pendingButton != null || officerCount() != 1) return;
+                    failedRemoval(player, UUID.randomUUID().toString());
+                    note("GUI appointed");
                     check(town.members.get(OFFICER_ID).role == Member.Role.OFFICIAL, "officer not appointed");
                     command(server, player, "civitas role officer add " + OFFICER_NAME);
                     check(town.members.get(OFFICER_ID).role == Member.Role.OFFICIAL, "duplicate appointment mutated");
                     check(countText("任命官员 " + OFFICER_NAME) == 1, "appointment chronicle count");
                     next();
                 }
-                case 3 -> {
+                case 4 -> {
                     asOfficer(player);
                     checkRoleSnapshot(player, TownRoles.Kind.OFFICER, true, true);
                     boolean immigration = town.immigrationEnabled;
@@ -163,6 +197,24 @@ public final class TownRolesSmoke {
                     command(server, player, "civitas role officer add " + OFFICER_NAME);
                     check(town.marketTaxPercent == tax, "officer mutated tax");
                     check(town.gatheringEnabled == gathering, "officer mutated decree");
+                    check(!player.hasPermissions(2), "officer has OP permissions");
+                    check(town.proposals.isEmpty(), "unexpected pending proposal");
+                    buildingCount = town.buildings.size();
+                    propose(player, "驳回");
+                    next();
+                }
+                case 5 -> {
+                    if (pendingButton != null || town.proposals.containsKey(proposalId)) return;
+                    check(town.buildings.size() == buildingCount, "reject built a site");
+                    if (phaseTick < 8) return;
+                    note("GUI non-OP officer rejected");
+                    propose(player, "批准");
+                    next();
+                }
+                case 6 -> {
+                    if (pendingButton != null || town.proposals.containsKey(proposalId)) return;
+                    check(town.buildings.size() == buildingCount + 1, "approval missing site");
+                    note("GUI non-OP officer approved");
                     Member actor = town.members.get(player.getUUID());
                     actor.role = Member.Role.CITIZEN;
                     checkRoleSnapshot(player, TownRoles.Kind.MEMBER, true, false);
@@ -175,9 +227,14 @@ public final class TownRolesSmoke {
                     command(server, player, "civitas social immigration off");
                     next();
                 }
-                case 4 -> {
-                    command(server, player, "civitas role officer remove " + OFFICER_NAME);
-                    check(town.members.get(OFFICER_ID).role == Member.Role.CITIZEN, "officer not removed");
+                case 7 -> {
+                    TownManager.openNearest(player, 0);
+                    pendingButton = "罢免官员";
+                    next();
+                }
+                case 8 -> {
+                    if (pendingButton != null || town.members.get(OFFICER_ID).role != Member.Role.CITIZEN) return;
+                    note("GUI removed");
                     check(!TownRoles.isManager(town, OFFICER_ID), "removed officer still manager");
                     check(countText("罢免官员 " + OFFICER_NAME) == 1, "removal chronicle count");
                     command(server, player, "civitas role officer remove " + OFFICER_NAME);
@@ -186,12 +243,12 @@ public final class TownRolesSmoke {
                     check(town.members.get(OFFICER_ID).role == Member.Role.OFFICIAL, "officer not reappointed for save");
                     next();
                 }
-                case 5 -> {
+                case 9 -> {
                     chat.clear();
                     command(server, player, "civitas role");
                     next();
                 }
-                case 6 -> {
+                case 10 -> {
                     if (phaseTick < 8) return;
                     check(chatHas(OFFICER_NAME), "role list missing officer, chat=" + chat);
                     String saved = town.id + "\n" + OFFICER_ID + "\n" + town.chronicle.size() + "\n";
@@ -252,7 +309,37 @@ public final class TownRolesSmoke {
         for (String key : List.of("treasuryYuan", "wagesPaid", "citizens", "members", "marketOrders")) {
             check(snapshot.contains(key) == member, "snapshot access " + kind + " " + key);
         }
+        boolean mayor = kind == TownRoles.Kind.MAYOR;
+        check(snapshot.getBoolean("canAssign") == mayor, "assignment permission " + kind);
+        if (mayor) {
+            var rows = snapshot.getList("members", 10);
+            check(rows.stream().map(CompoundTag.class::cast).anyMatch(row ->
+                    OFFICER_ID.toString().equals(row.getString("playerId"))
+                    && row.getBoolean("officer") == TownRoles.isOfficer(town, OFFICER_ID)), "role row");
+        } else {
+            failedRemoval(player, town.id.toString());
+        }
         note("SNAPSHOT " + kind + " member=" + member + " manager=" + manager);
+    }
+
+    private void propose(ServerPlayer player, String label) {
+        var type = com.civitas.data.CivitasData.resolveBuilding(town, "warehouse");
+        check(TownManager.debugPropose(player, town, type.id().toString()), "proposal fixture failed");
+        proposalId = town.proposalList().getFirst().id;
+        TownManager.openNearest(player, 0);
+        pendingButton = label;
+    }
+
+    private void failedRemoval(ServerPlayer player, String townId) {
+        int before = town.chronicle.size();
+        CompoundTag packet = new CompoundTag();
+        packet.putString("action", "officer_remove");
+        packet.putString("arg", townId);
+        packet.putString("target", OFFICER_ID.toString());
+        Member.Role old = town.members.get(OFFICER_ID).role;
+        TownManager.handleAction(player, packet);
+        check(town.members.get(OFFICER_ID).role == old && town.chronicle.size() == before,
+                "unauthorized removal");
     }
 
     private void asOfficer(ServerPlayer player) {
