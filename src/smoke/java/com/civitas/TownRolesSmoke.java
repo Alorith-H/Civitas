@@ -136,6 +136,7 @@ public final class TownRolesSmoke {
                 case 2 -> {
                     if (phaseTick < 8) return;
                     check(chatHas("你的身份：镇长") || chatHas("身份：镇长"), "mayor role missing, chat=" + chat);
+                    checkRoleSnapshot(player, TownRoles.Kind.MAYOR, true, true);
                     int officers = officerCount();
                     int chronicle = town.chronicle.size();
                     command(server, player, "civitas role officer add 不存在的人");
@@ -151,6 +152,7 @@ public final class TownRolesSmoke {
                 }
                 case 3 -> {
                     asOfficer(player);
+                    checkRoleSnapshot(player, TownRoles.Kind.OFFICER, true, true);
                     boolean immigration = town.immigrationEnabled;
                     int tax = town.marketTaxPercent;
                     boolean gathering = town.gatheringEnabled;
@@ -161,7 +163,15 @@ public final class TownRolesSmoke {
                     command(server, player, "civitas role officer add " + OFFICER_NAME);
                     check(town.marketTaxPercent == tax, "officer mutated tax");
                     check(town.gatheringEnabled == gathering, "officer mutated decree");
-                    restoreMayor(player);
+                    Member actor = town.members.get(player.getUUID());
+                    actor.role = Member.Role.CITIZEN;
+                    checkRoleSnapshot(player, TownRoles.Kind.MEMBER, true, false);
+                    town.members.remove(player.getUUID());
+                    try {
+                        checkRoleSnapshot(player, TownRoles.Kind.VISITOR, false, false);
+                    } finally {
+                        restoreMayor(player);
+                    }
                     command(server, player, "civitas social immigration off");
                     next();
                 }
@@ -216,6 +226,7 @@ public final class TownRolesSmoke {
         check(town.members.get(officerId).role == Member.Role.OFFICIAL, "officer role drifted");
         check(TownRoles.of(town, officerId) == TownRoles.Kind.OFFICER, "officer kind drifted");
         check(TownRoles.of(town, player.getUUID()) == TownRoles.Kind.MAYOR, "mayor kind drifted");
+        checkRoleSnapshot(player, TownRoles.Kind.MAYOR, true, true);
         check(town.chronicle.size() == savedChronicle, "reload chronicle size "
                 + savedChronicle + " -> " + town.chronicle.size());
         check(countText("任命官员 " + OFFICER_NAME) == 2, "reload appointment chronicle");
@@ -231,6 +242,17 @@ public final class TownRolesSmoke {
         check(town.chronicle.size() == savedChronicle, "reload commands duplicated chronicle");
         finish("PASS TOWN-ROLES RESTART tick=" + ticks
                 + " officer=1 chronicle=" + town.chronicle.size() + "\n" + trace);
+    }
+
+    private void checkRoleSnapshot(ServerPlayer player, TownRoles.Kind kind, boolean member, boolean manager) {
+        var snapshot = TownManager.createSnapshot(player, town);
+        check(snapshot.getString("role").equals(TownRoles.display(kind)), "snapshot role " + kind);
+        check(snapshot.getBoolean("member") == member, "snapshot membership " + kind);
+        check(snapshot.getBoolean("canManage") == manager, "snapshot management " + kind);
+        for (String key : List.of("treasuryYuan", "wagesPaid", "citizens", "members", "marketOrders")) {
+            check(snapshot.contains(key) == member, "snapshot access " + kind + " " + key);
+        }
+        note("SNAPSHOT " + kind + " member=" + member + " manager=" + manager);
     }
 
     private void asOfficer(ServerPlayer player) {

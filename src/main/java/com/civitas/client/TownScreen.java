@@ -216,6 +216,7 @@ public final class TownScreen extends Screen {
     }
 
     private void initCitizens() {
+        if (!snapshot.getBoolean("member")) return;
         int pages = Math.max(1, (snapshot.getList("citizens", 10).size() + 5) / 6);
         citizenPage = Math.min(citizenPage, pages - 1);
         pager(citizenPage, pages, page -> citizenPage = page);
@@ -526,6 +527,7 @@ public final class TownScreen extends Screen {
     }
 
     private void initOrders() {
+        if (!snapshot.getBoolean("member")) return;
         ListTag orders = snapshot.getList("marketOrders", 10);
         int perPage = 6;
         int pages = Math.max(1, (orders.size() + perPage - 1) / perPage);
@@ -567,7 +569,8 @@ public final class TownScreen extends Screen {
             sendAction("toggle_auto", "", "");
             return true;
         }
-        if ((keyCode == GLFW.GLFW_KEY_A || keyCode == GLFW.GLFW_KEY_R) && !snapshot.getList("proposals", 10).isEmpty()) {
+        if (snapshot.getBoolean("canManage") && (keyCode == GLFW.GLFW_KEY_A || keyCode == GLFW.GLFW_KEY_R)
+                && !snapshot.getList("proposals", 10).isEmpty()) {
             ListTag proposals = snapshot.getList("proposals", 10);
             String id = proposals.getCompound(tab == 1 ? proposalPage * 2 : 0).getUUID("id").toString();
             sendAction(keyCode == GLFW.GLFW_KEY_A ? "approve" : "reject", id, "");
@@ -653,7 +656,8 @@ public final class TownScreen extends Screen {
         int x = left + 10, y = top + 66;
         String[] labels = {"入住床位", "食物储备", "仓库物品", "城镇金库"};
         String[] values = {snapshot.getInt("bedsUsed") + " / " + snapshot.getInt("housingCapacity"),
-                "" + snapshot.getInt("food"), "" + snapshot.getInt("stockTotal"), snapshot.getInt("treasuryYuan") + " 元"};
+                "" + snapshot.getInt("food"), "" + snapshot.getInt("stockTotal"),
+                snapshot.getBoolean("member") ? snapshot.getInt("treasuryYuan") + " 元" : "仅成员可见"};
         for (int i = 0; i < 4; i++) {
             int cx = x + 108 * i;
             g.fill(cx, y, cx + 104, y + 33, 0xFF233A40);
@@ -693,7 +697,8 @@ public final class TownScreen extends Screen {
                 + "     个人贡献  " + snapshot.getLong("playerContribution"), 302), x + 7, y + 8, TEXT, false);
         g.drawString(font, fit("余额  " + snapshot.getInt("playerCurrency") + " " + snapshot.getString("currencyName"), 109),
                 x + 313, y + 8, MINT, false);
-        g.drawString(font, "已发工资  " + snapshot.getLong("wagesPaid") + " 元", x + 7, y + 26, MUTED, false);
+        g.drawString(font, snapshot.getBoolean("member") ? "已发工资  " + snapshot.getLong("wagesPaid") + " 元"
+                : "已发工资  仅成员可见", x + 7, y + 26, MUTED, false);
         g.drawString(font, "旅馆  " + snapshot.getInt("innNightlyRate") + " 元 / 晚", x + 313, y + 26, GOLD, false);
     }
 
@@ -766,6 +771,10 @@ public final class TownScreen extends Screen {
     private void renderCitizens(GuiGraphics graphics, int mouseX, int mouseY) {
         int x = left + 10;
         int y = top + 64;
+        if (!snapshot.getBoolean("member")) {
+            graphics.drawString(font, "§7加入城镇后才能查看市民名册。", x, y, MUTED, false);
+            return;
+        }
         graphics.drawString(font, "§6市民名册 §7（饥饿/精力/满意/存款，第二行是随身物品栏）", x, y, 0xFFFFFF, false);
         y += 13;
         ListTag citizens = snapshot.getList("citizens", 10);
@@ -890,6 +899,10 @@ public final class TownScreen extends Screen {
     private void renderOrders(GuiGraphics graphics, int mouseX, int mouseY) {
         int x = left + 14;
         int y = top + 64;
+        if (!snapshot.getBoolean("member")) {
+            graphics.drawString(font, "§7加入城镇后才能查看线上配送订单。", x, y, MUTED, false);
+            return;
+        }
         graphics.drawString(font, "§6线上市场订单 §7（真实商品/货款托管，搬运工配送到收货点）",
                 x, y, 0xFFFFFF, false);
         graphics.drawString(font, "§7配送费 = 商品小计 3% 向上取整（最低 1）+ 首 32 格免费后每开始 32 格 1 元",

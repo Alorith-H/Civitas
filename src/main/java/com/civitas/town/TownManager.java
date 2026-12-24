@@ -1808,6 +1808,10 @@ public final class TownManager {
     }
 
     private static void showFinance(ServerPlayer player, Town town) {
+        if (!TownRoles.canView(town, player.getUUID())) {
+            msg(player, "§c你不是该城镇成员，无法查看财政。");
+            return;
+        }
         msg(player, financeSummary(player.serverLevel(), town, player.getUUID()));
     }
 
@@ -3379,9 +3383,10 @@ public final class TownManager {
             tag.putInt("openTab", Math.min(7, town.guiTab));
         }
         town.guiTab = -1;
-        tag.putBoolean("member", member != null);
-        tag.putString("role", member == null ? "访客" : member.role.display());
-        tag.putBoolean("canManage", member != null && member.role.canManage());
+        boolean canView = TownRoles.canView(town, player.getUUID());
+        tag.putBoolean("member", canView);
+        tag.putString("role", TownRoles.display(TownRoles.of(town, player.getUUID())));
+        tag.putBoolean("canManage", TownRoles.isManager(town, player.getUUID()));
         tag.putBoolean("autoApprove", town.autoApprove);
         tag.putInt("population", town.citizenCount());
         tag.putInt("memberCount", town.members.size());
@@ -3392,7 +3397,7 @@ public final class TownManager {
         List<Container> warehouse = TownStorage.warehouseContainers(level, town);
         tag.putInt("stockTotal", TownStorage.total(warehouse));
         tag.putInt("warehouseBarrels", warehouse.size());
-        tag.putLong("wagesPaid", town.wagesPaid);
+        if (canView) tag.putLong("wagesPaid", town.wagesPaid);
         tag.putLong("contributions", town.totalContribution);
         tag.putString("planner", town.plannerStatus);
         tag.putInt("centerX", town.center.getX());
@@ -3407,7 +3412,7 @@ public final class TownManager {
         tag.putString("currency", MarketManager.currency());
         tag.putString("currencyName", MarketManager.currencyName());
         tag.putInt("playerCurrency", Banknotes.valueIn(List.of(player.getInventory())));
-        tag.putInt("treasuryYuan", Math.max(0, town.treasuryYuan));
+        if (canView) tag.putInt("treasuryYuan", Math.max(0, town.treasuryYuan));
         tag.putString("cityEra", com.civitas.city.EraManager.getEra(town).saveId());
         tag.putInt("districtCount", town.districts.size());
 
@@ -3537,7 +3542,7 @@ public final class TownManager {
         tag.put("sites", siteList);
 
         ListTag citizenList = new ListTag();
-        for (CitizenRecord record : town.citizenList()) {
+        for (CitizenRecord record : canView ? town.citizenList() : List.<CitizenRecord>of()) {
             CompoundTag entry = new CompoundTag();
             entry.putString("name", record.name);
             entry.putString("job", town.jobDisplayName(record.jobId));
@@ -3559,10 +3564,10 @@ public final class TownManager {
             }
             citizenList.add(entry);
         }
-        tag.put("citizens", citizenList);
+        if (canView) tag.put("citizens", citizenList);
 
         ListTag memberList = new ListTag();
-        for (Member m : town.members.values()) {
+        for (Member m : canView ? town.members.values() : List.<Member>of()) {
             CompoundTag entry = new CompoundTag();
             entry.putString("name", m.name);
             entry.putString("role", m.role.display());
@@ -3571,7 +3576,7 @@ public final class TownManager {
             entry.putLong("contribution", m.contribution);
             memberList.add(entry);
         }
-        tag.put("members", memberList);
+        if (canView) tag.put("members", memberList);
 
         ListTag jobList = new ListTag();
         for (JobType job : CivitasData.allJobs()) {
@@ -3612,7 +3617,7 @@ public final class TownManager {
         }
         tag.put("market", marketList);
         tag.putBoolean("marketOpen", town.market() != null && town.market().status == BuildingStatus.COMPLETE);
-        tag.put("marketOrders", MarketDelivery.snapshot(level, town));
+        if (canView) tag.put("marketOrders", MarketDelivery.snapshot(level, town));
 
         tag.put("playerInventory", containerList(player.getInventory()));
         return tag;
