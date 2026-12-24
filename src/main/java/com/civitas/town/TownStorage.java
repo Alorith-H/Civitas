@@ -89,6 +89,9 @@ public final class TownStorage {
                         continue;
                     }
                     BlockEntity blockEntity = level.getBlockEntity(pos);
+                    // In-process inputs, fuel and unclaimed output belong to the furnace.
+                    // Bulk inventory scans must never expose those slots to haulers or trade.
+                    if (blockEntity instanceof net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity) continue;
                     if (blockEntity instanceof Container container) {
                         result.add(container);
                     }

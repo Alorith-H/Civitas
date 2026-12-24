@@ -45,6 +45,7 @@ public final class PlayerWorkSmoke {
     private final String world = "PlayerWorkAi-" + (resume == null ? run : resume);
     private boolean started;
     private volatile boolean finished;
+    private int shutdownDelay;
     private int ticks;
     private volatile boolean requestHelp;
     private volatile boolean received;
@@ -69,7 +70,8 @@ public final class PlayerWorkSmoke {
         Minecraft mc = Minecraft.getInstance();
         mc.options.pauseOnLostFocus = false;
         if (finished) {
-            mc.stop();
+            // Allow pending chunk loads after the last teleport to settle before disconnect.
+            if (++shutdownDelay >= 80) mc.stop();
             return;
         }
         if (requestHelp && mc.screen instanceof TownScreen screen) {
@@ -151,7 +153,7 @@ public final class PlayerWorkSmoke {
                 return;
             }
             if (guiFailure != null) throw guiFailure;
-            check(ticks < 400, "job GUI timeout");
+            check(ticks < 600, "player work timeout");
             if (resume == null && !received) {
                 if (member.jobId.isBlank() && !readyToHaul) {
                     check(member.contribution == beforeHelp + 1 && town.workers("civitas:hauler") == 0,
@@ -214,16 +216,16 @@ public final class PlayerWorkSmoke {
             command(player, "job smelter");
             check(member.jobId.equals("civitas:smelter"), "smelter");
             player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
-            check(TownStorage.insertUnreserved(storage, new ItemStack(Items.RAW_IRON)) == 0, "ore fixture");
+            check(TownStorage.insertUnreserved(storage, new ItemStack(Items.RAW_IRON, 2)) == 0, "ore fixture");
             command(player, "work");
-            check(TownStorage.count(storage, "minecraft:raw_iron") == 1, "remote smelt");
+            check(TownStorage.count(storage, "minecraft:raw_iron") == 2, "remote smelt");
             check(!(level.getBlockEntity(pos) instanceof Container), "furnace fixture collision");
             level.setBlockAndUpdate(pos, Blocks.FURNACE.defaultBlockState());
             player.teleportTo(pos.getX() + 1.5, pos.getY(), pos.getZ() + 0.5);
             command(player, "work");
-            check(TownStorage.count(storage, "minecraft:raw_iron") == 1, "no coal");
+            check(TownStorage.count(storage, "minecraft:raw_iron") == 2, "no coal");
             var cold = (Container) level.getBlockEntity(pos);
-            cold.setItem(0, TownStorage.extract(storage, "minecraft:raw_iron", 1));
+            cold.setItem(0, TownStorage.extract(storage, "minecraft:raw_iron", 2));
             var reserved = new ItemStack(Items.COAL);
             reserved.set(net.minecraft.core.component.DataComponents.CUSTOM_NAME,
                     net.minecraft.network.chat.Component.literal("reserved"));
@@ -234,19 +236,27 @@ public final class PlayerWorkSmoke {
             command(player, "work");
             command(player, "work");
             var furnace = (Container) level.getBlockEntity(pos);
+            var live = TownStorage.warehouseContainers(level, town);
+            check(!live.contains(furnace) && TownStorage.extract(live, "minecraft:raw_iron", 1).isEmpty()
+                    && TownStorage.count(live, "minecraft:charcoal") == 1
+                    && furnace.getItem(0).getCount() == 2, "warehouse accessed in-process stock");
             check(furnace.getItem(0).is(Items.RAW_IRON) && furnace.getItem(1).is(Items.CHARCOAL)
                     && TownStorage.count(storage, "minecraft:charcoal") == 1 && before == member.contribution, "load");
             return true;
         }
         var furnace = (Container) level.getBlockEntity(pos);
-        if (furnace.getItem(2).isEmpty()) return false;
+        if (furnace.getItem(2).getCount() < 2) return false;
+        check(!storage.contains(furnace) && TownStorage.extract(storage, "minecraft:iron_ingot", 1).isEmpty(),
+                "unclaimed output leaked to warehouse");
         check(furnace.getItem(2).is(Items.IRON_INGOT) && furnace.getItem(0).isEmpty(), "vanilla output");
         var fillers = new java.util.ArrayList<Runnable>();
+        Runnable partial = null;
         for (var box : storage) {
             if (box == furnace) continue;
             for (int i = 0; i < box.getContainerSize(); i++) {
                 if (!box.getItem(i).isEmpty()) continue;
                 int slot = i;
+                if (partial == null) partial = () -> box.setItem(slot, new ItemStack(Items.IRON_INGOT, 63));
                 box.setItem(i, new ItemStack(Items.DIRT, 64));
                 fillers.add(() -> box.setItem(slot, ItemStack.EMPTY));
             }
@@ -254,11 +264,16 @@ public final class PlayerWorkSmoke {
         command(player, "work");
         check(!fillers.isEmpty() && furnace.getItem(2).is(Items.IRON_INGOT)
                 && member.contribution == before, "full storage retained output");
+        partial.run();
+        command(player, "work");
+        check(furnace.getItem(2).getCount() == 1 && member.contribution == before + 1
+                && TownStorage.countWarehouse(level, town, "minecraft:iron_ingot") == 64, "partial smelt");
+        fillers.removeFirst();
         fillers.forEach(Runnable::run);
         command(player, "work");
         command(player, "work");
-        check(furnace.getItem(2).isEmpty() && TownStorage.count(storage, "minecraft:iron_ingot") == 1
-                && TownStorage.count(storage, "minecraft:charcoal") == 1 && before + 1 == member.contribution
+        check(furnace.getItem(2).isEmpty() && TownStorage.count(storage, "minecraft:iron_ingot") == 65
+                && TownStorage.count(storage, "minecraft:charcoal") == 1 && before + 2 == member.contribution
                 && member.contribution == town.totalContribution, "smelt delivery");
         return true;
     }
