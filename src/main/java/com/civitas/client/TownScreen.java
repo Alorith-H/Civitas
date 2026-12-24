@@ -37,6 +37,9 @@ public final class TownScreen extends Screen {
     private int ordersPage;
     private int rolePage;
     private int jobPage;
+    private int homePage;
+    private static final int HOUSING = 9;
+    private static final int HOME_ROWS = 7;
     private static final int JOB_ROWS = 6;
     private boolean showingDecrees;
     private float scale = 1;
@@ -66,6 +69,7 @@ public final class TownScreen extends Screen {
     public void update(CompoundTag snapshot) {
         if (!snapshot.contains("decrees") || !snapshot.getString("townId").equals(this.snapshot.getString("townId"))) {
             showingDecrees = false;
+            if (tab == HOUSING) tab = 0;
         }
         this.snapshot = snapshot;
         if (snapshot.contains("openTab")) {
@@ -92,6 +96,7 @@ public final class TownScreen extends Screen {
     private void setTab(int tab) {
         showingDecrees = false;
         this.tab = tab;
+        homePage = 0;
         supplyPage = 0;
         supplyReply = null;
         if (tab == 6) requestSupplies();
@@ -134,6 +139,7 @@ public final class TownScreen extends Screen {
 
         switch (tab) {
             case 0 -> initOverview();
+            case HOUSING -> initHomes();
             case 1 -> initProposals();
             case 2 -> initCitizens();
             case 3 -> initJobs();
@@ -145,6 +151,49 @@ public final class TownScreen extends Screen {
             default -> {
             }
         }
+    }
+
+    private void initHomes() {
+        ListTag homes = snapshot.getList("homes", 10);
+        int pages = Math.max(1, (homes.size() + HOME_ROWS - 1) / HOME_ROWS);
+        homePage = Math.min(homePage, pages - 1);
+        pager(homePage, pages, page -> homePage = page);
+        addRenderableWidget(new PanelButton(Component.literal("返回总览"), b -> setTab(0))
+                .bounds(left + 10, top + 316, 78, 18));
+        addRenderableWidget(new PanelButton(Component.literal("刷新住所"), b -> sendAction("refresh", "", ""))
+                .bounds(left + 94, top + 316, 78, 18));
+        boolean housed = !snapshot.getString("homeId").isBlank();
+        boolean auto = snapshot.getBoolean("autoHousing");
+        addRenderableWidget(new PanelButton(Component.literal(housed ? "退住" : auto ? "暂停分配" : "自动分配"),
+                b -> sendAction("housing", "", housed ? "leave" : auto ? "pause" : "auto"))
+                .bounds(left + 350, top + 53, 84, 18));
+        for (int i = homePage * HOME_ROWS; i < Math.min(homes.size(), (homePage + 1) * HOME_ROWS); i++) {
+            var home = homes.getCompound(i);
+            String id = home.getString("id");
+            boolean here = id.equals(snapshot.getString("homeId"));
+            boolean full = home.getInt("used") >= home.getInt("beds");
+            String label = here ? "现住所" : full ? "已满" : housed ? "换住" : "入住";
+            addRenderableWidget(new PanelButton(Component.literal(label), b -> sendAction("housing", id, "move"))
+                    .bounds(left + 350, top + 96 + (i % HOME_ROWS) * 27, 84, 18)).active = !here && !full;
+        }
+    }
+
+    private void renderHomes(GuiGraphics g) {
+        var homes = snapshot.getList("homes", 10);
+        g.drawString(font, fit("我的住所  " + snapshot.getString("playerHome") + "    自动分配 "
+                + (snapshot.getBoolean("autoHousing") ? "开" : "关"), 325), left + 14, top + 58, GOLD, false);
+        g.drawString(font, "住宅与等级                 坐标                 已住 / 床位", left + 14, top + 80, MUTED, false);
+        if (homes.isEmpty()) g.drawString(font, "暂无运营住宅。", left + 14, top + 101, TEXT, false);
+        for (int i = homePage * HOME_ROWS; i < Math.min(homes.size(), (homePage + 1) * HOME_ROWS); i++) {
+            var home = homes.getCompound(i);
+            int y = top + 101 + (i % HOME_ROWS) * 27;
+            g.drawString(font, fit(home.getString("name"), 117), left + 14, y, TEXT, false);
+            g.drawString(font, home.getString("pos"), left + 137, y, MUTED, false);
+            g.drawString(font, home.getInt("used") + " / " + home.getInt("beds"), left + 286, y, MINT, false);
+        }
+        g.drawString(font, snapshot.contains("homeNotice") ? snapshot.getString("homeNotice")
+                : "换住只调整床位，不改变产权。退住后暂停自动分配。", left + 14, top + 293, GOLD, false);
+        g.drawString(font, "第 " + (homePage + 1) + " 页", left + 202, top + 321, TEXT, false);
     }
 
     private void initOverview() {
@@ -170,6 +219,10 @@ public final class TownScreen extends Screen {
         addRenderableWidget(new PanelButton(Component.literal("存入食物"), b -> sendAction("deposit_food", "", ""))
                 .bounds(x, y, 70, 18));
 
+        if (member) {
+            addRenderableWidget(new PanelButton(Component.literal("我的住所"), b -> setTab(HOUSING))
+                    .bounds(left + 240, y, 70, 18));
+        }
         int y2 = y + 22;
         addRenderableWidget(new PanelButton(Component.literal("工作一次"), b -> sendAction("work", "", ""))
                 .bounds(left + 10, y2, 70, 18));
@@ -687,6 +740,10 @@ public final class TownScreen extends Screen {
 
     private void sendAction(String action, String target, String arg) {
         CompoundTag tag = new CompoundTag();
+        if ("housing".equals(action)) {
+            tag.putString("townId", snapshot.getString("townId"));
+            tag.putString("from", snapshot.getString("homeId"));
+        }
         if ("decree".equals(action) || "help_job".equals(action) || "leave_job".equals(action)) {
             tag.putString("townId", snapshot.getString("townId"));
         }
@@ -735,6 +792,7 @@ public final class TownScreen extends Screen {
         drawBase(graphics);
         switch (tab) {
             case 0 -> renderOverview(graphics, mouseX, mouseY);
+            case HOUSING -> renderHomes(graphics);
             case 1 -> renderProposals(graphics, mouseX, mouseY);
             case 2 -> renderCitizens(graphics, mouseX, mouseY);
             case 3 -> renderJobs(graphics);

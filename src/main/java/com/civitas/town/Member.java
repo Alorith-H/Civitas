@@ -28,6 +28,7 @@ public final class Member {
     public Role role;
     public String jobId;
     public UUID homeId;
+    public boolean autoHousing = true;
     public long contribution;
     public long joinedAt;
     public long lastGatheringDay = -1L;
@@ -53,6 +54,7 @@ public final class Member {
         }
         tag.putLong("contribution", contribution);
         tag.putLong("joined", joinedAt);
+        if (!autoHousing) tag.putBoolean("manualHousing", true);
         if (lastGatheringDay >= 0) tag.putLong("lastGatheringDay", lastGatheringDay);
         return tag;
     }
@@ -70,6 +72,7 @@ public final class Member {
         member.homeId = tag.contains("home") ? tag.getUUID("home") : null;
         member.contribution = tag.getLong("contribution");
         member.joinedAt = tag.getLong("joined");
+        member.autoHousing = !tag.getBoolean("manualHousing");
         if (tag.contains("lastGatheringDay")) member.lastGatheringDay = tag.getLong("lastGatheringDay");
         return member;
     }

@@ -737,7 +737,7 @@ public final class TownManager {
             record.homeId = town.findFreeHouse();
         }
         for (Member member : town.members.values()) {
-            member.homeId = town.findFreeHouse();
+            member.homeId = member.autoHousing ? town.findFreeHouse() : null;
         }
         net.minecraft.world.phys.AABB area = new net.minecraft.world.phys.AABB(
                 town.center.getX() - town.radius, town.center.getY() - 32, town.center.getZ() - town.radius,
@@ -1423,7 +1423,7 @@ public final class TownManager {
             }
         }
         for (Member member : town.members.values()) {
-            if (member.homeId == null) {
+            if (member.homeId == null && member.autoHousing) {
                 UUID home = town.findFreeHouse();
                 if (home != null) {
                     member.homeId = home;
@@ -1812,6 +1812,13 @@ public final class TownManager {
             case "eat" -> eatFromTown(player, town);
             case "deposit_food" -> depositFood(player, town, level);
             case "work" -> playerWork(player, town, level);
+            case "housing" -> {
+                String result = PlayerHousing.change(player, town, tag);
+                var reply = createSnapshot(player, town);
+                reply.putString("homeNotice", result);
+                CivitasNetwork.sendSnapshot(player, reply);
+                return;
+            }
             case "leave_job" -> {
                 Member worker = town.members.get(player.getUUID());
                 if (worker == null || target.isBlank() || !target.equals(worker.jobId)
@@ -3349,6 +3356,7 @@ public final class TownManager {
                 decrees.putString(key, TownDecrees.currentValue(town, key));
             }
             tag.put("decrees", decrees);
+            PlayerHousing.describe(town, member, tag);
         }
         tag.putInt("population", town.citizenCount());
         tag.putInt("memberCount", town.members.size());
