@@ -275,6 +275,7 @@ tasks.register('runClient', JavaExec) {
             systemProperty 'civitas.resume', previous
             def prefix = smokeScenario == 'new-town' ? 'NewAi-' : smokeScenario == 'supplied-new' ? 'SupplyAi-' : smokeScenario == 'builder-crew' ? 'CrewAi-' : (smokeScenario == 'multi-site' || smokeScenario == 'multi-site-4b') ? 'MultiAi-' : (smokeScenario == 'lumber-tool' || smokeScenario == 'lumber-replant' || smokeScenario == 'lumber-replant-trunk' || smokeScenario == 'lumber-replant-mature') ? 'LumberAi-' : smokeScenario == 'supplied-legacy-house' ? 'LegacySupplyAi-' : smokeScenario == 'legacy-downgrade' ? 'ModeAi-' : 'Construction-'
             if (smokeScenario == 'farm') prefix = 'LumberAi-'
+            if (smokeScenario == 'site-deposit') prefix = 'SiteDepositAi-'
             if (smokeScenario in ['player-work', 'player-extraction']) prefix = 'PlayerWorkAi-'
             if (smokeScenario in ['player-housing', 'housing-upgrade']) prefix = 'PlayerHousingAi-'
             if (smokeScenario in ['market', 'market-recovery']) prefix = 'MarketAi-'

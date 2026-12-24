@@ -68,6 +68,17 @@ public final class TownScreen extends Screen {
     }
 
     public void update(CompoundTag snapshot) {
+        if (tab == 5 && !snapshot.contains("openTab")) {
+            var old = this.snapshot.getList("sites", 10);
+            var sites = snapshot.getList("sites", 10);
+            String selected = old.getCompound(sitePage).getString("siteId");
+            for (int i = 0; !selected.isBlank() && i < sites.size(); i++) {
+                if (selected.equals(sites.getCompound(i).getString("siteId"))) {
+                    sitePage = i;
+                    break;
+                }
+            }
+        }
         if (!snapshot.contains("decrees") || !snapshot.getString("townId").equals(this.snapshot.getString("townId"))) {
             showingDecrees = false;
             if (tab == HOUSING) tab = 0;
@@ -620,10 +631,29 @@ public final class TownScreen extends Screen {
         }
     }
 
+    private void supplySite(CompoundTag site, boolean batch) {
+        if (minecraft.player == null) return;
+        CompoundTag request = new CompoundTag();
+        request.putString("action", "site_supply");
+        request.putString("townId", snapshot.getString("townId"));
+        request.putString("target", site.getString("siteId"));
+        request.putLong("box", site.getLong("supplyBox"));
+        request.putBoolean("batch", batch);
+        request.putString("arg", BuiltInRegistries.ITEM.getKey(minecraft.player.getMainHandItem().getItem()).toString());
+        CivitasNetwork.sendAction(request);
+    }
+
     private void initSites() {
         int pages = Math.max(1, snapshot.getList("sites", 10).size());
         sitePage = Math.min(sitePage, pages - 1);
         pager(sitePage, pages, page -> { sitePage = page; siteScroll = 0; });
+        var site = snapshot.getList("sites", 10).getCompound(sitePage);
+        if (site.contains("supplyBox")) {
+            addRenderableWidget(new PanelButton(Component.literal("交主手"), b -> supplySite(site, false))
+                    .bounds(left + 98, top + 316, 64, 18));
+            addRenderableWidget(new PanelButton(Component.literal("同类补齐"), b -> supplySite(site, true))
+                    .bounds(left + 166, top + 316, 76, 18));
+        }
         addRenderableWidget(new PanelButton(Component.literal("刷新工地"), b -> sendAction("refresh", "", ""))
                 .bounds(left + 10, top + panelHeight - 28, 82, 18));
     }
@@ -637,6 +667,11 @@ public final class TownScreen extends Screen {
             return;
         }
         CompoundTag site = sites.getCompound(sitePage);
+        if (site.contains("supplyBox")) {
+            String hint = "箱 " + site.getString("boxPos") + "  六格内可交料，同类补齐会取背包内相同材料。";
+            if (site.getString("siteId").equals(snapshot.getString("supplySite"))) hint = snapshot.getString("supplyNotice");
+            g.drawString(font, fit(hint, 420), left + 14, top + 51, GOLD, false);
+        }
         int percent = Math.clamp(site.getInt("progress"), 0, 100);
         g.fill(x, y, x + 428, y + 64, 0xFF22383D);
         g.fill(x, y, x + 3, y + 64, GOLD);
@@ -708,7 +743,7 @@ public final class TownScreen extends Screen {
         }
         if (rows == 0) g.drawString(font, mats.isEmpty() ? "暂无待用材料" : "剩余材料已备齐", x + 224, y + 31, MINT, false);
         if (rows > 8) g.drawString(font, "滚轮查看  " + (siteScroll + 1) + "–" + (siteScroll + 8) + " / " + rows, x + 224, y + 149, MUTED, false);
-        g.drawCenteredString(font, "工地  " + (sitePage + 1) + " / " + sites.size(), left + 224, top + 321, MUTED);
+        g.drawCenteredString(font, (sitePage + 1) + " / " + sites.size(), left + 277, top + 321, MUTED);
     }
 
     @Override
@@ -907,6 +942,9 @@ public final class TownScreen extends Screen {
     private void drawBase(GuiGraphics graphics) {
         String name = snapshot.getString("townName");
         graphics.drawString(font, "§6CIVITAS  §f/  " + fit(name, 300), left + 10, top + 7, 0xFFFFFF, true);
+        // These panels use the summary line for their own heading or deposit feedback.
+        if (tab == HOUSING || tab == 3 || showingDecrees
+                || tab == 5 && snapshot.getList("sites", 10).getCompound(sitePage).contains("supplyBox")) return;
         int avgSat = snapshot.getInt("averageSatisfaction");
         String avgTone = avgSat >= 70 ? "§a" : (avgSat >= 40 ? "§e" : "§c");
         graphics.drawString(font, "角色 " + snapshot.getString("role")

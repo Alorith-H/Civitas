@@ -1751,6 +1751,14 @@ public final class TownManager {
         String target = tag.getString("target");
         String arg = tag.getString("arg");
         switch (action) {
+            case "site_supply" -> {
+                String message = PlayerSiteSupply.deposit(player, town, tag);
+                var reply = createSnapshot(player, town);
+                reply.putString("supplyNotice", message);
+                reply.putString("supplySite", target);
+                CivitasNetwork.sendSnapshot(player, reply);
+                return;
+            }
             case "supply_report" -> {
                 CompoundTag reply = new CompoundTag();
                 reply.putBoolean("supplyReply", true);
@@ -3332,6 +3340,7 @@ public final class TownManager {
             site.putInt("placed", building.status == BuildingStatus.UPGRADING ? building.upgradePlaced : building.placedSteps);
             site.putInt("total", building.status == BuildingStatus.UPGRADING ? building.upgradeTotal : building.totalSteps);
             site.putInt("stores", TownStorage.siteSlots(level, building).size());
+            if (canView) PlayerSiteSupply.describe(site, building);
             WorkRamp ramp = building.ramp;
             if (ramp.active()) {
                 site.putInt("stairs", ramp.size());
