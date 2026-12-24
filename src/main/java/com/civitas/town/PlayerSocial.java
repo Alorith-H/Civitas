@@ -55,6 +55,26 @@ public final class PlayerSocial {
         return 1;
     }
 
+    public static int meal(ServerPlayer player, String name) {
+        Visit visit = visit(player, name);
+        if (visit == null) return 0;
+        var bread = player.getMainHandItem();
+        if (!bread.is(Items.BREAD) || bread.getCount() < 2) return reject(player, "共餐需要主手持有两个面包。");
+        if (!player.getFoodData().needsFood()) return reject(player, "你已经吃饱了。");
+        if (visit.entity.hunger() >= 100) return reject(player, "这位市民已经吃饱了。");
+
+        // Use the live citizen as the source, then update the town's view immediately.
+        bread.shrink(2);
+        player.getFoodData().eat(5, 0.6F);
+        visit.entity.setHunger(visit.entity.hunger() + 45);
+        visit.record.hunger = visit.entity.hunger();
+        CitizenHappiness.apply(player.serverLevel(), visit.town, visit.record);
+        TownManager.markDirty(player.serverLevel());
+        TownManager.msg(player, "§a与 " + visit.record.name + " 共餐，各吃了一个面包。饱食度：你 "
+                + player.getFoodData().getFoodLevel() + "/20，市民 " + visit.record.hunger + "/100。");
+        return 1;
+    }
+
     private static int reject(ServerPlayer player, String reason) {
         TownManager.msg(player, "§c" + reason);
         return 0;

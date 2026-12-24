@@ -195,6 +195,7 @@ public final class CitizenGatheringSmoke {
                     int score = CitizenRelations.score(town, leftId, rightId);
                     int gathered = CitizenGathering.gatheredCount(level, town, market);
                     gift(player, false);
+                    meal(player, false);
                     String saved = town.id + "\n" + leftId + "\n" + rightId + "\n" + workerId + "\n"
                             + sleeperId + "\n" + market.id + "\n" + score + "\n" + gathered + "\n";
                     Files.writeString(Path.of("citizengathering-" + run + ".txt"), saved);
@@ -243,6 +244,7 @@ public final class CitizenGatheringSmoke {
             chat.clear();
             command(server, player, "civitas social");
             gift(player, true);
+            meal(player, true);
             restartCommandsSent = true;
             return;
         }
@@ -294,6 +296,42 @@ public final class CitizenGatheringSmoke {
         }
     }
 
+    private void meal(ServerPlayer player, boolean reload) {
+        var record = town.citizens.get(rightId);
+        var citizen = TownManager.getCitizenPublic(player.serverLevel(), rightId);
+        var food = player.getFoodData();
+        var hand = net.minecraft.world.InteractionHand.MAIN_HAND;
+        var flowers = player.getMainHandItem();
+        String action = "meal " + record.name;
+        if (reload) {
+            var remaining = player.getInventory().getItem(8);
+            check(remaining.is(Items.BREAD) && remaining.getCount() == 2, "meal inventory on restart");
+            check(record.hunger >= 95 && citizen.hunger() == record.hunger, "meal hunger on restart " + record.hunger);
+            return;
+        }
+        approach(player, rightId);
+        citizen.setHunger(55);
+        record.hunger = 55;
+        food.setFoodLevel(10);
+        player.setItemInHand(hand, new ItemStack(Items.BREAD, 1));
+        interact(player, action);
+        check(player.getMainHandItem().getCount() == 1 && citizen.hunger() == 55 && food.getFoodLevel() == 10,
+                "one loaf changed meal state");
+        player.setItemInHand(hand, new ItemStack(Items.BREAD, 4));
+        food.setFoodLevel(20);
+        interact(player, action);
+        check(player.getMainHandItem().getCount() == 4 && citizen.hunger() == 55, "full player ate");
+        food.setFoodLevel(10);
+        interact(player, action);
+        check(player.getMainHandItem().getCount() == 2 && food.getFoodLevel() == 15
+                && citizen.hunger() == 100 && record.hunger == 100, "shared meal settlement");
+        interact(player, action);
+        check(player.getMainHandItem().getCount() == 2 && food.getFoodLevel() == 15, "full citizen ate");
+        check(player.getInventory().getItem(8).isEmpty(), "fixture slot occupied");
+        player.getInventory().setItem(8, player.getMainHandItem());
+        player.setItemInHand(hand, flowers);
+    }
+
     private void pickCitizens() {
         List<CitizenRecord> list = town.citizenList();
         check(list.size() >= 4, "need 4 citizens, got " + list.size());
@@ -325,7 +363,8 @@ public final class CitizenGatheringSmoke {
                 : (warehouse == null ? record.homeId : warehouse.id);
         record.tenure = "OWN";
         record.jobId = "";
-        record.hunger = 80;
+        boolean keepMeal = resume != null && id.equals(rightId);
+        if (!keepMeal) record.hunger = 80;
         record.wageArrears = 0;
         if (record.activity == null || CitizenGathering.working(record.activity)
                 || CitizenGathering.sleeping(record.activity)) {
@@ -335,7 +374,7 @@ public final class CitizenGatheringSmoke {
         if (entity != null) {
             entity.setHomeId(record.homeId);
             entity.setJobId("");
-            entity.setHunger(80);
+            if (!keepMeal) entity.setHunger(80);
         }
     }
 
