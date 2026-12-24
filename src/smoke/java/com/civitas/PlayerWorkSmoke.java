@@ -51,6 +51,9 @@ public final class PlayerWorkSmoke {
     private volatile Throwable guiFailure;
     private long beforeHelp;
     private boolean sent;
+    private boolean resigned;
+    private boolean delivered;
+    private volatile boolean readyToHaul;
     private Town town;
     private Member member;
     private BuildingInstance farm;
@@ -75,8 +78,20 @@ public final class PlayerWorkSmoke {
                 field.setAccessible(true);
                 var snap = (CompoundTag) field.get(screen);
                 if (sent) {
-                    received = snap.getLong("playerContribution") == beforeHelp + 1
-                            && "civitas:hauler".equals(snap.getString("playerJobId"));
+                    long earned = snap.getLong("playerContribution") - beforeHelp;
+                    String job = snap.getString("playerJobId");
+                    if (!resigned && earned == 1 && job.equals("civitas:hauler")) {
+                        button(screen, "辞去本职").onPress();
+                        resigned = true;
+                    } else if (readyToHaul && job.isBlank() && !delivered) {
+                        check(button(screen, "辞去本职") == null && earned == 1, "resignation");
+                        button(screen, "工作").onPress();
+                        if (button(screen, "帮运一次") == null) button(screen, "下一页").onPress();
+                        button(screen, "帮运一次").onPress();
+                        delivered = true;
+                    } else if (delivered && earned == 2 && job.isBlank()) {
+                        received = true;
+                    }
                 } else if (snap.contains("openTab") && snap.getLong("playerContribution") == beforeHelp) {
                     button(screen, "工作").onPress();
                     button(screen, "下一页").onPress();
@@ -137,13 +152,21 @@ public final class PlayerWorkSmoke {
             }
             if (guiFailure != null) throw guiFailure;
             check(ticks < 240, "job GUI timeout");
-            if (resume == null && !received) return;
+            if (resume == null && !received) {
+                if (member.jobId.isBlank() && !readyToHaul) {
+                    check(member.contribution == beforeHelp + 1 && town.workers("civitas:hauler") == 0,
+                            "vacancy or contribution");
+                    player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.WHEAT));
+                    readyToHaul = true;
+                }
+                return;
+            }
             int carrots = TownStorage.countWarehouse(level, town, "minecraft:carrot");
-            check("civitas:hauler".equals(member.jobId) && town.workers("civitas:farmer") == 0
-                    && member.contribution == 23 + carrots * 2 && town.totalContribution == member.contribution
-                    && TownStorage.count(barrels(level), "minecraft:wheat") == 1
-                    && TownStorage.countWarehouse(level, town, "minecraft:wheat") == 21, "temporary job settlement");
-            trace.append("HELP hauler retained, farmer slots free, wheat=1").append('\n');
+            check(member.jobId.isBlank() && town.workers("civitas:farmer") == 0 && town.workers("civitas:hauler") == 0
+                    && member.contribution == 24 + carrots * 2 && town.totalContribution == member.contribution
+                    && TownStorage.count(barrels(level), "minecraft:wheat") == 0
+                    && TownStorage.countWarehouse(level, town, "minecraft:wheat") == 22, "temporary job settlement");
+            trace.append("resigned, helped haul, warehouse wheat=22").append('\n');
             TownSavedData.saveNow(server);
             finish("PASS PLAYER-WORK " + (resume == null ? "STOP restart fixture ready " + run : "RESTART " + resume)
                     + " tick=" + ticks + " contribution=" + member.contribution + "\n" + trace);
@@ -193,6 +216,15 @@ public final class PlayerWorkSmoke {
         packet.putString("townId", UUID.randomUUID().toString());
         TownManager.handleAction(player, packet);
         packet.putString("townId", town.id.toString());
+        var leave = new CompoundTag();
+        leave.putString("action", "leave_job");
+        leave.putString("townId", town.id.toString());
+        leave.putString("target", "civitas:farmer");
+        TownManager.handleAction(player, leave);
+        leave.putString("target", "civitas:hauler");
+        leave.putString("townId", UUID.randomUUID().toString());
+        TownManager.handleAction(player, leave);
+        check(member.jobId.equals("civitas:hauler"), "stale resignation");
         var temporary = new java.util.ArrayList<UUID>();
         while (town.workers("civitas:farmer") < town.jobSlots("civitas:farmer")) {
             var id = UUID.randomUUID();

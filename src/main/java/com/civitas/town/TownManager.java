@@ -1812,6 +1812,17 @@ public final class TownManager {
             case "eat" -> eatFromTown(player, town);
             case "deposit_food" -> depositFood(player, town, level);
             case "work" -> playerWork(player, town, level);
+            case "leave_job" -> {
+                Member worker = town.members.get(player.getUUID());
+                if (worker == null || target.isBlank() || !target.equals(worker.jobId)
+                        || !town.id.toString().equals(tag.getString("townId"))) {
+                    msg(player, "§e职业或城镇已变化，请刷新岗位。");
+                } else {
+                    worker.jobId = "";
+                    markDirty(level);
+                    msg(player, "§a已辞去本职，保留贡献，可继续临时帮工。");
+                }
+            }
             case "help_job" -> {
                 JobType job = CivitasData.jobOrNull(target);
                 if (!town.id.toString().equals(tag.getString("townId"))

@@ -351,6 +351,11 @@ public final class TownScreen extends Screen {
         pager(jobPage, pages, page -> jobPage = page);
         addRenderableWidget(new PanelButton(Component.literal("刷新岗位"), b -> sendAction("refresh", "", ""))
                 .bounds(left + 10, top + 316, 78, 18));
+        String currentJob = snapshot.getString("playerJobId");
+        if (member && !currentJob.isBlank()) {
+            addRenderableWidget(new PanelButton(Component.literal("辞去本职"),
+                    b -> sendAction("leave_job", currentJob, "")).bounds(left + 362, top + 52, 74, 18));
+        }
         int y = top + 82;
         for (int i = jobPage * JOB_ROWS; i < Math.min((jobPage + 1) * JOB_ROWS, jobs.size()); i++) {
             CompoundTag job = jobs.getCompound(i);
@@ -682,7 +687,9 @@ public final class TownScreen extends Screen {
 
     private void sendAction(String action, String target, String arg) {
         CompoundTag tag = new CompoundTag();
-        if ("decree".equals(action) || "help_job".equals(action)) tag.putString("townId", snapshot.getString("townId"));
+        if ("decree".equals(action) || "help_job".equals(action) || "leave_job".equals(action)) {
+            tag.putString("townId", snapshot.getString("townId"));
+        }
         tag.putString("action", action);
         tag.putString("target", target == null ? "" : target);
         tag.putString("arg", arg == null ? "" : arg);
@@ -959,7 +966,7 @@ public final class TownScreen extends Screen {
     private void renderJobs(GuiGraphics graphics) {
         int x = left + 10;
         int y = top + 64;
-        graphics.drawString(font, "§6职业与岗位 §7（岗位来自已完工建筑与等级）", x, y, 0xFFFFFF, false);
+        graphics.drawString(font, fit("职业与岗位    本职  " + snapshot.getString("playerJob"), 334), x, top + 57, GOLD, false);
         y += 15;
         ListTag jobs = snapshot.getList("jobs", 10);
         if (jobs.isEmpty()) {
