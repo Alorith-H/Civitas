@@ -222,21 +222,43 @@ public final class PlayerWorkSmoke {
             player.teleportTo(pos.getX() + 1.5, pos.getY(), pos.getZ() + 0.5);
             command(player, "work");
             check(TownStorage.count(storage, "minecraft:raw_iron") == 1, "no coal");
-            TownStorage.insertUnreserved(storage, new ItemStack(Items.COAL, 2));
+            var cold = (Container) level.getBlockEntity(pos);
+            cold.setItem(0, TownStorage.extract(storage, "minecraft:raw_iron", 1));
+            var reserved = new ItemStack(Items.COAL);
+            reserved.set(net.minecraft.core.component.DataComponents.CUSTOM_NAME,
+                    net.minecraft.network.chat.Component.literal("reserved"));
+            TownStorage.insertUnreserved(storage, reserved);
+            command(player, "work");
+            check(cold.getItem(1).isEmpty() && cold.getItem(0).is(Items.RAW_IRON), "reserved coal");
+            TownStorage.insertUnreserved(storage, new ItemStack(Items.CHARCOAL, 2));
             command(player, "work");
             command(player, "work");
             var furnace = (Container) level.getBlockEntity(pos);
-            check(furnace.getItem(0).is(Items.RAW_IRON) && furnace.getItem(1).is(Items.COAL)
-                    && TownStorage.count(storage, "minecraft:coal") == 1 && before == member.contribution, "load");
+            check(furnace.getItem(0).is(Items.RAW_IRON) && furnace.getItem(1).is(Items.CHARCOAL)
+                    && TownStorage.count(storage, "minecraft:charcoal") == 1 && before == member.contribution, "load");
             return true;
         }
         var furnace = (Container) level.getBlockEntity(pos);
         if (furnace.getItem(2).isEmpty()) return false;
         check(furnace.getItem(2).is(Items.IRON_INGOT) && furnace.getItem(0).isEmpty(), "vanilla output");
+        var fillers = new java.util.ArrayList<Runnable>();
+        for (var box : storage) {
+            if (box == furnace) continue;
+            for (int i = 0; i < box.getContainerSize(); i++) {
+                if (!box.getItem(i).isEmpty()) continue;
+                int slot = i;
+                box.setItem(i, new ItemStack(Items.DIRT, 64));
+                fillers.add(() -> box.setItem(slot, ItemStack.EMPTY));
+            }
+        }
+        command(player, "work");
+        check(!fillers.isEmpty() && furnace.getItem(2).is(Items.IRON_INGOT)
+                && member.contribution == before, "full storage retained output");
+        fillers.forEach(Runnable::run);
         command(player, "work");
         command(player, "work");
         check(furnace.getItem(2).isEmpty() && TownStorage.count(storage, "minecraft:iron_ingot") == 1
-                && TownStorage.count(storage, "minecraft:coal") == 1 && before + 1 == member.contribution
+                && TownStorage.count(storage, "minecraft:charcoal") == 1 && before + 1 == member.contribution
                 && member.contribution == town.totalContribution, "smelt delivery");
         return true;
     }

@@ -1,6 +1,6 @@
 {
   "name": "熔炼工",
-  "description": "仓库内靠近普通熔炉，空手装料用煤，烧好后再次工作收货。",
+  "description": "仓库内靠近普通熔炉，空手装料或补煤、木炭，烧好后再工作收货。",
   "building": "civitas:warehouse",
   "action": "SMELT",
   "work_interval": 50,

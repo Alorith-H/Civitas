@@ -157,18 +157,31 @@ final class PlayerWork {
             TownManager.msg(player, "§a熔炉成品入仓 " + moved + " 件，贡献 +" + moved + "。");
             return moved;
         }
-        if (!furnace.getItem(0).isEmpty()) return reject(player, "炉内已有原料，等待烧制或手动补充燃料。");
+        var input = furnace.getItem(0);
+        if (TownStorage.isReserved(input)) return reject(player, "炉内原料已保留。");
         var fuel = furnace.getItem(1);
         boolean burning = level.getBlockState(pos).getValue(net.minecraft.world.level.block.AbstractFurnaceBlock.LIT);
         if (TownStorage.isReserved(fuel)) return reject(player, "燃料已保留。");
-        boolean needCoal = !burning && fuel.isEmpty();
-        if (needCoal && TownStorage.count(storage, "minecraft:coal") == 0) return reject(player, "仓库缺少煤炭。");
+        boolean needFuel = !burning && fuel.isEmpty();
+        var fuelItem = TownStorage.count(storage, "minecraft:coal") > 0 ? Items.COAL : Items.CHARCOAL;
+        if (needFuel && fuelItem == Items.CHARCOAL && TownStorage.count(storage, "minecraft:charcoal") == 0) {
+            return reject(player, "仓库缺少煤炭或木炭。");
+        }
+        var materials = List.of(Items.RAW_IRON, Items.SAND, Items.COBBLESTONE, Items.STONE);
+        if (!input.isEmpty()) {
+            if (!needFuel) return reject(player, "炉内已有原料和热源，请等待烧制。");
+            if (!materials.contains(input.getItem())) return reject(player, "该原料请手动补充燃料。");
+            furnace.setItem(1, supply(storage, fuelItem, 1));
+            furnace.setChanged();
+            TownManager.msg(player, "§a已给冷炉补充一份" + fuelItem.getDescription().getString() + "。");
+            return 0;
+        }
         var sample = player.getMainHandItem();
-        for (var item : List.of(Items.RAW_IRON, Items.SAND, Items.COBBLESTONE, Items.STONE)) {
+        for (var item : materials) {
             if (!sample.isEmpty() && !sample.is(item)) continue;
             var batch = supply(storage, item, 8);
             if (batch.isEmpty()) continue;
-            if (needCoal) furnace.setItem(1, supply(storage, Items.COAL, 1));
+            if (needFuel) furnace.setItem(1, supply(storage, fuelItem, 1));
             furnace.setItem(0, batch);
             furnace.setChanged();
             TownManager.msg(player, "§a装炉 " + batch.getCount() + " 件。烧制后再次工作收取成品。");
