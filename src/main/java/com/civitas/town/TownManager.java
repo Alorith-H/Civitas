@@ -2676,52 +2676,8 @@ public final class TownManager {
                 }
             }
             case HAUL -> contribution = PlayerWork.haul(player, town);
-            case MINE -> {
-                if (!(player.getMainHandItem().getItem() instanceof net.minecraft.world.item.PickaxeItem)) {
-                    msg(player, "§e你需要手持镐子才能挖矿。");
-                    return;
-                }
-                BlockPos ore = findMineTarget(player, town, 16.0D);
-                if (ore == null) {
-                    msg(player, "§e矿场范围内没有可挖的矿石。");
-                    return;
-                }
-                BlockState state = level.getBlockState(ore);
-                List<ItemStack> drops = net.minecraft.world.level.block.Block.getDrops(state, level, ore, null);
-                level.destroyBlock(ore, false);
-                int count = 0;
-                for (ItemStack drop : drops) {
-                    count += drop.getCount();
-                    if (!player.getInventory().add(drop)) {
-                        player.drop(drop, false);
-                    }
-                }
-                contribution = count;
-                msg(player, "§a你挖掉了 " + state.getBlock().getName().getString() + "，获得 " + count + " 件矿石。");
-            }
-            case LUMBER -> {
-                if (!(player.getMainHandItem().getItem() instanceof net.minecraft.world.item.AxeItem)) {
-                    msg(player, "§e你需要手持斧头才能伐木。");
-                    return;
-                }
-                BlockPos log = findTreeLog(player, town, 24.0D, wantedLogType(level, town));
-                if (log == null) {
-                    msg(player, "§e附近没有需要的木材树木。");
-                    return;
-                }
-                BlockState state = level.getBlockState(log);
-                List<ItemStack> drops = net.minecraft.world.level.block.Block.getDrops(state, level, log, null);
-                level.destroyBlock(log, false);
-                int count = 0;
-                for (ItemStack drop : drops) {
-                    count += drop.getCount();
-                    if (!player.getInventory().add(drop)) {
-                        player.drop(drop, false);
-                    }
-                }
-                contribution = count;
-                msg(player, "§a你砍下 " + count + " 段原木，请放回仓库。");
-            }
+            case MINE -> contribution = PlayerWork.extract(player, town, true);
+            case LUMBER -> contribution = PlayerWork.extract(player, town, false);
             case MERCHANT -> {
                 int moved = MarketManager.restockFromWarehouse(level, town, 2);
                 int banked = MarketManager.bankMarketCurrency(level, town, 16);
@@ -2761,35 +2717,6 @@ public final class TownManager {
                 if (distance <= bestDistance) {
                     bestDistance = distance;
                     best = building;
-                }
-            }
-        }
-        return best;
-    }
-
-    private static BlockPos findMineTarget(ServerPlayer player, Town town, double range) {
-        BuildingInstance mine = town.mine();
-        if (mine == null) {
-            return null;
-        }
-        BlockPos best = null;
-        double bestDistance = range * range;
-        for (int dx = -10; dx <= 10; dx++) {
-            for (int dz = -10; dz <= 10; dz++) {
-                for (int dy = -4; dy <= 4; dy++) {
-                    BlockPos pos = mine.corePos().offset(dx, dy, dz);
-                    if (!player.serverLevel().isLoaded(pos)) {
-                        continue;
-                    }
-                    BlockState state = player.serverLevel().getBlockState(pos);
-                    if (!isMineableOre(state)) {
-                        continue;
-                    }
-                    double distance = player.distanceToSqr(Vec3.atCenterOf(pos));
-                    if (distance <= bestDistance) {
-                        bestDistance = distance;
-                        best = pos;
-                    }
                 }
             }
         }
@@ -2844,49 +2771,6 @@ public final class TownManager {
             return item;
         }
         return null;
-    }
-
-    private static BlockPos findTreeLog(ServerPlayer player, Town town, double range, String logType) {
-        ResourceLocation wanted = ResourceLocation.tryParse(logType);
-        BlockPos best = null;
-        double bestDistance = range * range;
-        BlockPos origin = player.blockPosition();
-        for (int dx = -28; dx <= 28; dx++) {
-            for (int dz = -28; dz <= 28; dz++) {
-                for (int dy = -2; dy <= 12; dy++) {
-                    BlockPos pos = origin.offset(dx, dy, dz);
-                    if (!player.serverLevel().isLoaded(pos)) {
-                        continue;
-                    }
-                    BlockState state = player.serverLevel().getBlockState(pos);
-                    if (!isLog(state)) {
-                        continue;
-                    }
-                    ResourceLocation id = BuiltInRegistries.BLOCK.getKey(state.getBlock());
-                    if (wanted != null && !wanted.equals(id)) {
-                        continue;
-                    }
-                    if (insideAnyBuilding(town, pos)) {
-                        continue;
-                    }
-                    double distance = player.distanceToSqr(Vec3.atCenterOf(pos));
-                    if (distance <= bestDistance) {
-                        bestDistance = distance;
-                        best = pos;
-                    }
-                }
-            }
-        }
-        return best;
-    }
-
-    private static boolean insideAnyBuilding(Town town, BlockPos pos) {
-        for (BuildingInstance building : town.buildings.values()) {
-            if (building.contains(pos)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     public static int foodCount(ServerLevel level, Town town) {

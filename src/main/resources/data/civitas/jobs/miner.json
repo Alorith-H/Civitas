@@ -1,6 +1,6 @@
 {
   "name": "矿工",
-  "description": "自己合成镐子，在矿场范围内的矿坑挖矿石，装进物品栏后送回矿场木桶或仓库。",
+  "description": "持镐瞄准矿场周边可触及的矿石或岩石，工作后拾取掉落物。",
   "building": "civitas:mine",
   "action": "MINE",
   "work_interval": 40,

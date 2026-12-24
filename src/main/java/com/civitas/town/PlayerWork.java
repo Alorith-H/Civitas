@@ -190,6 +190,54 @@ final class PlayerWork {
         return reject(player, "仓库缺少匹配原料。空手自动选择，或持粗铁、沙子、圆石、石头指定。");
     }
 
+    static int extract(ServerPlayer player, Town town, boolean mining) {
+        var level = player.serverLevel();
+        var tool = player.getMainHandItem();
+        if (player.isCreative()) return reject(player, "创造模式不结算采集贡献。");
+        if (mining ? !(tool.getItem() instanceof net.minecraft.world.item.PickaxeItem)
+                : !(tool.getItem() instanceof net.minecraft.world.item.AxeItem)) {
+            return reject(player, mining ? "请主手持镐。" : "请主手持斧。");
+        }
+        var hit = player.pick(player.blockInteractionRange(), 1.0F, false);
+        if (!(hit instanceof net.minecraft.world.phys.BlockHitResult block)
+                || hit.getType() != net.minecraft.world.phys.HitResult.Type.BLOCK) {
+            return reject(player, "请靠近并瞄准要采集的方块。");
+        }
+        BlockPos pos = block.getBlockPos();
+        if (!level.isLoaded(pos) || !level.mayInteract(player, pos)
+                || !level.getWorldBorder().isWithinBounds(pos)
+                || !pos.atY(town.center.getY()).closerThan(town.center, town.radius + 1.0)) {
+            return reject(player, "目标不在本镇可作业范围内。");
+        }
+        for (var nearby : TownSavedData.get(player.server).towns()) {
+            if (nearby.dimension.equals(level.dimension())
+                    && nearby.buildings.values().stream().anyMatch(b -> b.contains(pos))) {
+                return reject(player, "建筑与工地范围内不能采集。");
+            }
+        }
+        var state = level.getBlockState(pos);
+        if (mining) {
+            boolean inMine = town.buildings.values().stream().anyMatch(b -> b.isOperational()
+                    && BuildingType.isKind(b.typeId, "mine") && Math.abs(pos.getX() - b.corePos().getX()) <= 10
+                    && Math.abs(pos.getZ() - b.corePos().getZ()) <= 10 && Math.abs(pos.getY() - b.corePos().getY()) <= 4);
+            if (!inMine || !TownManager.isMineableOre(state)) return reject(player, "请瞄准运营矿场周边的矿石或岩石。");
+            if (!player.hasCorrectToolForDrops(state)) return reject(player, "镐的等级不足，矿石已保留。");
+        } else {
+            if (town.jobSlots("civitas:lumberjack") == 0) return reject(player, "伐木场已停用。");
+            String wanted = TownManager.wantedLogType(level, town);
+            if (!TownManager.isLog(state) || !net.minecraft.core.registries.BuiltInRegistries.BLOCK
+                    .getKey(state.getBlock()).toString().equals(wanted)) {
+                return reject(player, "当前需要 " + wanted + "，请瞄准对应原木。");
+            }
+        }
+        // Let the normal player break path handle protection, tool wear, enchantments and drops.
+        if (!player.gameMode.destroyBlock(pos) || level.getBlockState(pos).is(state.getBlock())) {
+            return reject(player, "采集未成功。");
+        }
+        TownManager.msg(player, "§a已采集 " + state.getBlock().getName().getString() + "，贡献 +1，请拾取掉落物。");
+        return 1;
+    }
+
     static int farm(ServerPlayer player, Town town) {
         var hand = player.getMainHandItem();
         if (hand.is(Items.WHEAT_SEEDS) || hand.is(Items.CARROT)) {

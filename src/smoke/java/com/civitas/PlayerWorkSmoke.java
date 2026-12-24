@@ -47,6 +47,7 @@ public final class PlayerWorkSmoke {
     private volatile boolean finished;
     private int shutdownDelay;
     private int ticks;
+    private final boolean extraction = "player-extraction".equals(System.getProperty("civitas.smokeScenario"));
     private volatile boolean requestHelp;
     private volatile boolean received;
     private volatile Throwable guiFailure;
@@ -61,7 +62,7 @@ public final class PlayerWorkSmoke {
     private final StringBuilder trace = new StringBuilder();
 
     public PlayerWorkSmoke() {
-        if (run == null || !"player-work".equals(System.getProperty("civitas.smokeScenario"))) return;
+        if (run == null || !extraction && !"player-work".equals(System.getProperty("civitas.smokeScenario"))) return;
         NeoForge.EVENT_BUS.addListener(this::client);
         NeoForge.EVENT_BUS.addListener(this::server);
     }
@@ -138,12 +139,19 @@ public final class PlayerWorkSmoke {
                 town.members.put(player.getUUID(), new Member(player.getUUID(), "Dev", Member.Role.CITIZEN));
                 CivitasAiRuntime.registerNewTown(level, town.id, level.dimension().location().toString(), "Dev");
                 data.add(town);
-                farm = place(level, "farm", 5);
+                if (extraction) {
+                    place(level, "mine", 5);
+                    place(level, "lumber_camp", -28);
+                } else farm = place(level, "farm", 5);
                 return;
             }
             check(town != null && CivitasAiSavedData.getIfPresent(server).townMode(town.id) == ControlMode.NEW
                     && CivitasAiRuntime.get(level).drivesThisLevel(), "NEW town missing");
             member = town.members.get(player.getUUID());
+            if (extraction) {
+                extract(player, level);
+                return;
+            }
             farm = town.buildings.values().stream().filter(b -> b.typeId.getPath().equals("farm")).findFirst().orElseThrow();
             if (resume == null && !requestHelp) {
                 harvest(player);
@@ -205,6 +213,68 @@ public final class PlayerWorkSmoke {
     private BlockPos plot(CropBlock crop) {
         var step = farm.type().buildSteps(1).stream().filter(s -> s.state().is(crop)).findFirst().orElseThrow();
         return TownStructures.worldPos(farm, step.x(), step.y(), step.z());
+    }
+
+    private void aim(ServerPlayer player, BlockPos pos) {
+        player.teleportTo(pos.getX() + 0.5, pos.getY() - 1, pos.getZ() - 2.5);
+        player.setYRot(0);
+        player.setXRot(0);
+    }
+
+    private int dropped(ServerLevel level, BlockPos pos, net.minecraft.world.item.Item item) {
+        return level.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
+                new net.minecraft.world.phys.AABB(pos).inflate(2)).stream()
+                .filter(e -> e.getItem().is(item)).mapToInt(e -> e.getItem().getCount()).sum();
+    }
+
+    private void extract(ServerPlayer player, ServerLevel level) {
+        var mine = town.mine();
+        var ore = mine.corePos().offset(-10, 1, 0);
+        check(!mine.contains(ore), "mine fixture overlaps building");
+        var log = town.center.offset(0, 1, -6);
+        var hand = InteractionHand.MAIN_HAND;
+        if (resume == null) {
+            command(player, "job miner");
+            check("civitas:miner".equals(member.jobId), "miner");
+            level.setBlockAndUpdate(ore, Blocks.IRON_ORE.defaultBlockState());
+            aim(player, ore);
+            player.setItemInHand(hand, new ItemStack(Items.WOODEN_PICKAXE));
+            command(player, "work");
+            check(level.getBlockState(ore).is(Blocks.IRON_ORE) && member.contribution == 0, "tool tier");
+            var pick = new ItemStack(Items.IRON_PICKAXE);
+            player.setItemInHand(hand, pick);
+            level.setBlockAndUpdate(ore.north(), Blocks.DIRT.defaultBlockState());
+            command(player, "work");
+            check(pick.getDamageValue() == 0 && level.getBlockState(ore).is(Blocks.IRON_ORE), "occlusion");
+            level.removeBlock(ore.north(), false);
+            command(player, "work");
+            check(level.isEmptyBlock(ore) && pick.getDamageValue() == 1 && dropped(level, ore, Items.RAW_IRON) == 1
+                    && member.contribution == 1, "real ore");
+            player.getInventory().setItem(8, pick);
+            command(player, "job lumberjack");
+            var axe = new ItemStack(Items.IRON_AXE);
+            player.setItemInHand(hand, axe);
+            var protectedPos = new BlockPos(mine.originX + 2, mine.originY + 1, mine.originZ);
+            check(mine.contains(protectedPos), "protected fixture outside mine");
+            level.setBlockAndUpdate(protectedPos, Blocks.OAK_LOG.defaultBlockState());
+            aim(player, protectedPos);
+            command(player, "work");
+            check(axe.getDamageValue() == 0 && level.getBlockState(protectedPos).is(Blocks.OAK_LOG), "building");
+            aim(player, log);
+            level.setBlockAndUpdate(log, Blocks.BIRCH_LOG.defaultBlockState());
+            command(player, "work");
+            check(level.getBlockState(log).is(Blocks.BIRCH_LOG) && axe.getDamageValue() == 0, "wrong log");
+            level.setBlockAndUpdate(log, Blocks.OAK_LOG.defaultBlockState());
+            command(player, "work");
+            command(player, "work");
+            check(dropped(level, log, Items.OAK_LOG) == 1, "log drop");
+        }
+        check(member.jobId.equals("civitas:lumberjack") && member.contribution == 2 && town.totalContribution == 2
+                && level.isEmptyBlock(ore) && level.isEmptyBlock(log) && player.getMainHandItem().getDamageValue() == 1
+                && player.getInventory().getItem(8).getDamageValue() == 1, "extraction state");
+        TownSavedData.saveNow(player.server);
+        finish("PASS EXTRACTION " + (resume == null ? "STOP restart fixture ready " + run : "RESTART " + resume)
+                + " contribution=2 durability=1/1\n" + trace);
     }
 
     private boolean smelt(ServerPlayer player, ServerLevel level) {
