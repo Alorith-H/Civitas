@@ -24,7 +24,7 @@ final class PlayerWork {
 
     private record Plot(BuildingInstance farm, BlockPos pos, CropBlock crop) {}
 
-    private static Plot ripe(ServerPlayer player, Town town) {
+    private static Plot findPlot(ServerPlayer player, Town town, Block planting) {
         ServerLevel level = player.serverLevel();
         Plot best = null;
         double distance = 36;
@@ -37,8 +37,13 @@ final class PlayerWork {
                 if (d > distance || !level.isLoaded(pos) || !farm.contains(pos)
                         || !level.getBlockState(pos.below()).is(Blocks.FARMLAND)) continue;
                 var state = level.getBlockState(pos);
-                if (!state.is(step.state().getBlock()) || !(state.getBlock() instanceof CropBlock crop)
-                        || !crop.isMaxAge(state) || !level.mayInteract(player, pos)) continue;
+                var crop = (CropBlock) step.state().getBlock();
+                if (planting == null) {
+                    if (!state.is(crop) || !crop.isMaxAge(state)) continue;
+                } else if (crop != planting || !state.isAir() || !crop.defaultBlockState().canSurvive(level, pos)) {
+                    continue;
+                }
+                if (!level.mayInteract(player, pos)) continue;
                 if (town.buildings.values().stream().anyMatch(b -> b != farm && b.contains(pos))) continue;
                 best = new Plot(farm, pos, crop);
                 distance = d;
@@ -58,10 +63,26 @@ final class PlayerWork {
         return boxes;
     }
 
-    static int harvest(ServerPlayer player, Town town) {
+    static int farm(ServerPlayer player, Town town) {
+        var hand = player.getMainHandItem();
+        if (hand.is(Items.WHEAT_SEEDS) || hand.is(Items.CARROT)) {
+            if (TownStorage.isReserved(hand)) return reject(player, "不会播种已命名的保留物品。");
+            Plot plot = findPlot(player, town, hand.is(Items.CARROT) ? Blocks.CARROTS : Blocks.WHEAT);
+            if (plot == null) return reject(player, "六格内没有适合该种子的空耕地。");
+            if (!player.serverLevel().setBlockAndUpdate(plot.pos, plot.crop.getStateForAge(0))) {
+                return reject(player, "播种未成功。");
+            }
+            hand.shrink(1);
+            TownManager.msg(player, "§a已播种 " + plot.crop.getName().getString() + "，收成入桶时计贡献。");
+            return 0;
+        }
+        return harvest(player, town);
+    }
+
+    private static int harvest(ServerPlayer player, Town town) {
         var hoe = player.getMainHandItem();
-        if (!(hoe.getItem() instanceof HoeItem)) return reject(player, "请主手持锄头收割。");
-        Plot plot = ripe(player, town);
+        if (!(hoe.getItem() instanceof HoeItem)) return reject(player, "请主手持锄头收割，或手持小麦种子、胡萝卜播种。");
+        Plot plot = findPlot(player, town, null);
         if (plot == null) return reject(player, "六格内没有可收割的成熟农场作物。");
         ServerLevel level = player.serverLevel();
         var drops = Block.getDrops(level.getBlockState(plot.pos), level, plot.pos, null, player, hoe);

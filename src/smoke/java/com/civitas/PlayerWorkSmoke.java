@@ -95,7 +95,8 @@ public final class PlayerWorkSmoke {
                     && CivitasAiRuntime.get(level).drivesThisLevel(), "NEW town missing");
             member = town.members.get(player.getUUID());
             farm = town.buildings.values().stream().filter(b -> b.typeId.getPath().equals("farm")).findFirst().orElseThrow();
-            harvest(player);
+            if (resume == null) harvest(player);
+            sow(player);
             TownSavedData.saveNow(server);
             finish("PASS PLAYER-WORK " + (resume == null ? "STOP restart fixture ready " + run : "RESTART " + resume)
                     + " tick=" + ticks + " contribution=" + member.contribution + "\n" + trace);
@@ -127,33 +128,80 @@ public final class PlayerWorkSmoke {
                 .distinct().toList();
     }
 
+    private BlockPos plot(CropBlock crop) {
+        var step = farm.type().buildSteps(1).stream().filter(s -> s.state().is(crop)).findFirst().orElseThrow();
+        return TownStructures.worldPos(farm, step.x(), step.y(), step.z());
+    }
+
+    private void sow(ServerPlayer player) {
+        var level = player.serverLevel();
+        var carrots = (CropBlock) Blocks.CARROTS;
+        var wheat = (CropBlock) Blocks.WHEAT;
+        var row = plot(carrots);
+        var grain = plot(wheat);
+        if (resume == null) {
+            var hoe = player.getMainHandItem();
+            for (var crop : List.of(wheat, carrots)) {
+                var pos = plot(crop);
+                level.setBlockAndUpdate(pos.below(), Blocks.FARMLAND.defaultBlockState());
+                level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
+                player.teleportTo(pos.getX() + 0.5, pos.getY() + 0.1, pos.getZ() + 0.5);
+                var seed = new ItemStack(crop == wheat ? Items.WHEAT_SEEDS : Items.CARROT, 2);
+                player.setItemInHand(InteractionHand.MAIN_HAND, seed);
+                seed.set(net.minecraft.core.component.DataComponents.CUSTOM_NAME,
+                        net.minecraft.network.chat.Component.literal("reserved"));
+                command(player, "work");
+                check(seed.getCount() == 2 && level.isEmptyBlock(pos), "reserved seed");
+                seed.remove(net.minecraft.core.component.DataComponents.CUSTOM_NAME);
+                command(player, "work");
+                check(seed.getCount() == 1 && level.getBlockState(pos).equals(crop.getStateForAge(0)), "planting");
+                command(player, "work");
+                check(seed.getCount() == 1 && member.contribution == 1, "duplicate planting");
+                player.getInventory().setItem(crop == wheat ? 7 : 8, seed);
+            }
+            player.setItemInHand(InteractionHand.MAIN_HAND, hoe);
+            command(player, "work");
+            check(hoe.getDamageValue() == 1 && member.contribution == 1, "immature harvest");
+            for (int i = 0; i < 6 && !carrots.isMaxAge(level.getBlockState(row)); i++) {
+                net.minecraft.world.item.BoneMealItem.growCrop(new ItemStack(Items.BONE_MEAL), level, row);
+            }
+            check(carrots.isMaxAge(level.getBlockState(row)), "vanilla growth");
+            command(player, "work");
+        }
+        int count = TownStorage.count(barrels(level), "minecraft:carrot");
+        check(count > 0 && member.contribution == 1 + count && town.totalContribution == member.contribution,
+                "net carrot output");
+        check(level.getBlockState(row).equals(carrots.getStateForAge(0))
+                && level.getBlockState(grain).equals(wheat.getStateForAge(0)), "replanted crops");
+        check(player.getInventory().getItem(7).getCount() == 1 && player.getInventory().getItem(8).getCount() == 1
+                && player.getMainHandItem().getDamageValue() == 2, "seed/tool persistence");
+        trace.append("carrots=").append(count).append('\n');
+    }
+
     private void harvest(ServerPlayer player) {
         var level = player.serverLevel();
         var boxes = barrels(level);
         check(!boxes.isEmpty(), "barrels");
-        var step = farm.type().buildSteps(1).stream().filter(s -> s.state().is(Blocks.WHEAT)).findFirst().orElseThrow();
-        BlockPos pos = TownStructures.worldPos(farm, step.x(), step.y(), step.z());
         var crop = (CropBlock) Blocks.WHEAT;
+        BlockPos pos = plot(crop);
         var ripe = crop.getStateForAge(7);
-        if (resume == null) {
-            command(player, "job farmer");
-            check("civitas:farmer".equals(member.jobId), "farmer");
-            level.setBlockAndUpdate(pos.below(), Blocks.FARMLAND.defaultBlockState());
-            level.setBlockAndUpdate(pos, ripe);
-            player.teleportTo(pos.getX() + 0.5, pos.getY() + 0.1, pos.getZ() + 0.5);
-            command(player, "work");
-            check(level.getBlockState(pos).equals(ripe) && member.contribution == 0, "missing hoe");
-            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.IRON_HOE));
-            for (var box : boxes) {
-                check(box.isEmpty(), "initial barrel");
-                for (int i = 0; i < box.getContainerSize(); i++) box.setItem(i, new ItemStack(Items.STONE, 64));
-            }
-            command(player, "work");
-            check(level.getBlockState(pos).equals(ripe) && member.contribution == 0
-                    && player.getMainHandItem().getDamageValue() == 0, "full barrel changed crop");
-            boxes.forEach(Container::clearContent);
-            command(player, "work");
+        command(player, "job farmer");
+        check("civitas:farmer".equals(member.jobId), "farmer");
+        level.setBlockAndUpdate(pos.below(), Blocks.FARMLAND.defaultBlockState());
+        level.setBlockAndUpdate(pos, ripe);
+        player.teleportTo(pos.getX() + 0.5, pos.getY() + 0.1, pos.getZ() + 0.5);
+        command(player, "work");
+        check(level.getBlockState(pos).equals(ripe) && member.contribution == 0, "missing hoe");
+        player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.IRON_HOE));
+        for (var box : boxes) {
+            check(box.isEmpty(), "initial barrel");
+            for (int i = 0; i < box.getContainerSize(); i++) box.setItem(i, new ItemStack(Items.STONE, 64));
         }
+        command(player, "work");
+        check(level.getBlockState(pos).equals(ripe) && member.contribution == 0
+                && player.getMainHandItem().getDamageValue() == 0, "full barrel changed crop");
+        boxes.forEach(Container::clearContent);
+        command(player, "work");
         check(level.getBlockState(pos).equals(crop.getStateForAge(0)) || level.getBlockState(pos).isAir(), "plot state");
         check(TownStorage.count(boxes, "minecraft:wheat") == 1, "harvest stock");
         command(player, "work");

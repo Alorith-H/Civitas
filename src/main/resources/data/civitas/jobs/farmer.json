@@ -1,6 +1,6 @@
 {
   "name": "农民",
-  "description": "自己合成锄头，在农田耕作，把小麦和胡萝卜放进田边木桶。",
+  "description": "六格内手持小麦种子或胡萝卜播种，持锄收割，收成存入田边木桶。",
   "building": "civitas:farm",
   "action": "FARM",
   "work_interval": 80,

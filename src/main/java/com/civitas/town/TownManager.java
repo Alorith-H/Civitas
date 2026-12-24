@@ -2602,7 +2602,7 @@ public final class TownManager {
         }
         int contribution = 0;
         switch (job.action()) {
-            case FARM -> contribution = PlayerWork.harvest(player, town);
+            case FARM -> contribution = PlayerWork.farm(player, town);
             case BUILD -> {
                 BuildingInstance site = nearestConstruction(player, town, 24.0D);
                 if (site == null) {
