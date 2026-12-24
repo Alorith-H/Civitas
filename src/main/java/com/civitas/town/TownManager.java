@@ -1812,6 +1812,15 @@ public final class TownManager {
             case "eat" -> eatFromTown(player, town);
             case "deposit_food" -> depositFood(player, town, level);
             case "work" -> playerWork(player, town, level);
+            case "help_job" -> {
+                JobType job = CivitasData.jobOrNull(target);
+                if (!town.id.toString().equals(tag.getString("townId"))
+                        || !PlayerWork.canHelp(town, town.members.get(player.getUUID()), job)) {
+                    msg(player, "§e城镇或岗位已变更，当前无法帮工。");
+                } else {
+                    playerWork(player, town, level, job);
+                }
+            }
             case "market_buy" -> MarketManager.playerBuy(player, town, arg, 1);
             case "market_sell" -> MarketManager.playerSell(player, town, arg, 1);
             case "market_order" -> MarketDelivery.create(player, town, arg);
@@ -2589,13 +2598,17 @@ public final class TownManager {
     }
 
     private static void playerWork(ServerPlayer player, Town town, ServerLevel level) {
+        playerWork(player, town, level, null);
+    }
+
+    private static void playerWork(ServerPlayer player, Town town, ServerLevel level, JobType temporary) {
         if (!town.isMember(player.getUUID()) || !town.dimension.equals(level.dimension())
                 || player.isSpectator() || !player.isAlive()) {
             msg(player, "§c请以本镇成员身份在城镇所在维度工作。");
             return;
         }
         Member member = town.members.get(player.getUUID());
-        JobType job = CivitasData.jobOrNull(member.jobId);
+        JobType job = temporary == null ? CivitasData.jobOrNull(member.jobId) : temporary;
         if (job == null) {
             msg(player, "§e先在“工作”页接取一项工作。");
             return;
@@ -3561,6 +3574,7 @@ public final class TownManager {
             entry.putString("description", job.description());
             entry.putString("action", job.action().name());
             entry.putInt("slots", town.jobSlots(job.id()));
+            entry.putBoolean("canHelp", PlayerWork.canHelp(town, member, job));
             entry.putInt("workers", town.workers(job.id().toString()));
             jobList.add(entry);
         }

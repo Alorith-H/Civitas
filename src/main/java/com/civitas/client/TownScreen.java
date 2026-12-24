@@ -36,6 +36,8 @@ public final class TownScreen extends Screen {
     private int citizenPage;
     private int ordersPage;
     private int rolePage;
+    private int jobPage;
+    private static final int JOB_ROWS = 6;
     private boolean showingDecrees;
     private float scale = 1;
     private String marketNotice = "";
@@ -73,7 +75,7 @@ public final class TownScreen extends Screen {
                 this.tab = open;
                 this.proposalPage = 0;
                 this.marketPage = 0;
-                siteScroll = sitePage = citizenPage = rolePage = 0;
+                siteScroll = sitePage = citizenPage = rolePage = jobPage = 0;
                 this.ordersPage = 0;
             }
         }
@@ -95,7 +97,7 @@ public final class TownScreen extends Screen {
         if (tab == 6) requestSupplies();
         this.proposalPage = 0;
         this.marketPage = 0;
-        siteScroll = sitePage = citizenPage = rolePage = 0;
+        siteScroll = sitePage = citizenPage = rolePage = jobPage = 0;
         this.ordersPage = 0;
         this.rebuildWidgets();
     }
@@ -344,14 +346,24 @@ public final class TownScreen extends Screen {
     private void initJobs() {
         ListTag jobs = snapshot.getList("jobs", 10);
         boolean member = snapshot.getBoolean("member");
+        int pages = Math.max(1, (jobs.size() + JOB_ROWS - 1) / JOB_ROWS);
+        jobPage = Math.min(jobPage, pages - 1);
+        pager(jobPage, pages, page -> jobPage = page);
+        addRenderableWidget(new PanelButton(Component.literal("刷新岗位"), b -> sendAction("refresh", "", ""))
+                .bounds(left + 10, top + 316, 78, 18));
         int y = top + 82;
-        for (int i = 0; i < Math.min(6, jobs.size()); i++) {
+        for (int i = jobPage * JOB_ROWS; i < Math.min((jobPage + 1) * JOB_ROWS, jobs.size()); i++) {
             CompoundTag job = jobs.getCompound(i);
             String id = job.getString("id");
-            int slots = job.getInt("slots");
-            addRenderableWidget(new PanelButton(Component.literal("接取"), b -> sendAction("job", "", id))
-                    .bounds(left + panelWidth - 92, y + 6, 72, 18))
-                    .active = member && slots > 0;
+            boolean current = snapshot.getString("playerJobId").equals(id);
+            addRenderableWidget(new PanelButton(Component.literal(current ? "工作一次" : "接取"),
+                    b -> sendAction(current ? "work" : "job", "", id))
+                    .bounds(left + 368, y, 68, 18)).active = member && job.getInt("slots") > 0;
+            if (job.getBoolean("canHelp")) {
+                String label = job.getString("action").equals("FARM") ? "帮农一次" : "帮运一次";
+                addRenderableWidget(new PanelButton(Component.literal(label), b -> sendAction("help_job", id, ""))
+                        .bounds(left + 292, y, 72, 18));
+            }
             y += 36;
         }
     }
@@ -670,7 +682,7 @@ public final class TownScreen extends Screen {
 
     private void sendAction(String action, String target, String arg) {
         CompoundTag tag = new CompoundTag();
-        if ("decree".equals(action)) tag.putString("townId", snapshot.getString("townId"));
+        if ("decree".equals(action) || "help_job".equals(action)) tag.putString("townId", snapshot.getString("townId"));
         tag.putString("action", action);
         tag.putString("target", target == null ? "" : target);
         tag.putString("arg", arg == null ? "" : arg);
@@ -954,17 +966,19 @@ public final class TownScreen extends Screen {
             graphics.drawString(font, "§7没有职业数据。检查 data/civitas/jobs/*.json。", x, y, 0xAAAAAA, false);
             return;
         }
-        for (int i = 0; i < jobs.size() && i < 6; i++) {
+        for (int i = jobPage * JOB_ROWS; i < Math.min(jobs.size(), (jobPage + 1) * JOB_ROWS); i++) {
             CompoundTag job = jobs.getCompound(i);
             String id = job.getString("id");
             boolean current = snapshot.getString("playerJobId").equals(id);
             graphics.drawString(font, "§f" + job.getString("name") + " §7[" + job.getString("action") + "]"
                     + "  在岗 " + job.getInt("workers") + "/" + job.getInt("slots")
                     + (current ? "  §a← 当前" : ""), x, y, 0xFFFFFF, false);
-            graphics.drawString(font, "§7" + fit(job.getString("description"), 321), x + 8, y + 12, 0x999999, false);
+            graphics.drawString(font, "§7" + fit(job.getString("description"), 266), x + 8, y + 12, 0x999999, false);
             y += 36;
         }
-        graphics.drawString(font, "§7工作前走到对应建筑 24 格内；建筑工/矿工/伐木工会自己走路与取料。",
+        graphics.drawString(font, "第 " + (jobPage + 1) + " 页    我的贡献 " + snapshot.getLong("playerContribution"),
+                left + 102, top + 321, GOLD, false);
+        graphics.drawString(font, "§7农民或搬运工缺人时可帮工一次，保留本职。接取会更换职业。",
                 x, top + panelHeight - 42, 0x888888, false);
     }
 

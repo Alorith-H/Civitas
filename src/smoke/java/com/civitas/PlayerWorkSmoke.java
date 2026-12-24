@@ -1,5 +1,8 @@
 package com.civitas;
 
+import com.civitas.client.TownScreen;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.core.BlockPos;
@@ -43,6 +46,11 @@ public final class PlayerWorkSmoke {
     private boolean started;
     private volatile boolean finished;
     private int ticks;
+    private volatile boolean requestHelp;
+    private volatile boolean received;
+    private volatile Throwable guiFailure;
+    private long beforeHelp;
+    private boolean sent;
     private Town town;
     private Member member;
     private BuildingInstance farm;
@@ -61,6 +69,26 @@ public final class PlayerWorkSmoke {
             mc.stop();
             return;
         }
+        if (requestHelp && mc.screen instanceof TownScreen screen) {
+            try {
+                var field = TownScreen.class.getDeclaredField("snapshot");
+                field.setAccessible(true);
+                var snap = (CompoundTag) field.get(screen);
+                if (sent) {
+                    received = snap.getLong("playerContribution") == beforeHelp + 1
+                            && "civitas:hauler".equals(snap.getString("playerJobId"));
+                } else if (snap.contains("openTab") && snap.getLong("playerContribution") == beforeHelp) {
+                    button(screen, "工作").onPress();
+                    button(screen, "下一页").onPress();
+                    button(screen, "上一页").onPress();
+                    if (button(screen, "帮农一次") == null) button(screen, "下一页").onPress();
+                    button(screen, "帮农一次").onPress();
+                    sent = true;
+                }
+            } catch (Throwable error) {
+                guiFailure = error;
+            }
+        }
         if (resume == null && !started && mc.screen instanceof TitleScreen title) {
             started = true;
             var settings = new LevelSettings(world, GameType.SURVIVAL, false, Difficulty.PEACEFUL,
@@ -69,6 +97,11 @@ public final class PlayerWorkSmoke {
                     access -> access.registryOrThrow(net.minecraft.core.registries.Registries.WORLD_PRESET)
                             .getOrThrow(WorldPresets.FLAT).createWorldDimensions(), title);
         }
+    }
+
+    private Button button(TownScreen screen, String text) {
+        return screen.children().stream().filter(Button.class::isInstance).map(Button.class::cast)
+                .filter(b -> b.active && text.equals(b.getMessage().getString())).findFirst().orElse(null);
     }
 
     private void server(ServerTickEvent.Post event) {
@@ -95,9 +128,22 @@ public final class PlayerWorkSmoke {
                     && CivitasAiRuntime.get(level).drivesThisLevel(), "NEW town missing");
             member = town.members.get(player.getUUID());
             farm = town.buildings.values().stream().filter(b -> b.typeId.getPath().equals("farm")).findFirst().orElseThrow();
-            if (resume == null) harvest(player);
-            if (resume == null) sow(player);
-            haul(player);
+            if (resume == null && !requestHelp) {
+                harvest(player);
+                sow(player);
+                haul(player);
+                prepareHelp(player);
+                return;
+            }
+            if (guiFailure != null) throw guiFailure;
+            check(ticks < 240, "job GUI timeout");
+            if (resume == null && !received) return;
+            int carrots = TownStorage.countWarehouse(level, town, "minecraft:carrot");
+            check("civitas:hauler".equals(member.jobId) && town.workers("civitas:farmer") == 0
+                    && member.contribution == 23 + carrots * 2 && town.totalContribution == member.contribution
+                    && TownStorage.count(barrels(level), "minecraft:wheat") == 1
+                    && TownStorage.countWarehouse(level, town, "minecraft:wheat") == 21, "temporary job settlement");
+            trace.append("HELP hauler retained, farmer slots free, wheat=1").append('\n');
             TownSavedData.saveNow(server);
             finish("PASS PLAYER-WORK " + (resume == null ? "STOP restart fixture ready " + run : "RESTART " + resume)
                     + " tick=" + ticks + " contribution=" + member.contribution + "\n" + trace);
@@ -134,53 +180,79 @@ public final class PlayerWorkSmoke {
         return TownStructures.worldPos(farm, step.x(), step.y(), step.z());
     }
 
+    private void prepareHelp(ServerPlayer player) {
+        var level = player.serverLevel();
+        var pos = plot((CropBlock) Blocks.WHEAT);
+        level.setBlockAndUpdate(pos, ((CropBlock) Blocks.WHEAT).getStateForAge(7));
+        player.teleportTo(pos.getX() + 0.5, pos.getY() + 0.1, pos.getZ() + 0.5);
+        player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.IRON_HOE));
+        beforeHelp = member.contribution;
+        CompoundTag packet = new CompoundTag();
+        packet.putString("action", "help_job");
+        packet.putString("target", "civitas:farmer");
+        packet.putString("townId", UUID.randomUUID().toString());
+        TownManager.handleAction(player, packet);
+        packet.putString("townId", town.id.toString());
+        var temporary = new java.util.ArrayList<UUID>();
+        while (town.workers("civitas:farmer") < town.jobSlots("civitas:farmer")) {
+            var id = UUID.randomUUID();
+            Member farmer = new Member(id, "Busy", Member.Role.CITIZEN);
+            farmer.jobId = "civitas:farmer";
+            temporary.add(id);
+            town.members.put(id, farmer);
+        }
+        TownManager.handleAction(player, packet);
+        temporary.forEach(town.members::remove);
+        check(member.contribution == beforeHelp && player.getMainHandItem().getDamageValue() == 0
+                && TownStorage.count(barrels(level), "minecraft:wheat") == 0, "wrong town/full job");
+        TownManager.openNearest(player, 0);
+        requestHelp = true;
+    }
+
     private void haul(ServerPlayer player) {
         var level = player.serverLevel();
         var source = barrels(level).getFirst();
         var hand = InteractionHand.MAIN_HAND;
-        if (resume == null) {
-            place(level, "warehouse", -28);
-            command(player, "job hauler");
-            check("civitas:hauler".equals(member.jobId), "hauler");
-            var storage = TownStorage.warehouseContainers(level, town);
-            check(!storage.isEmpty() && storage.stream().allMatch(Container::isEmpty), "warehouse fixture");
-            int last = source.getContainerSize() - 1;
-            var reserved = new ItemStack(Items.CARROT, 8);
-            reserved.set(net.minecraft.core.component.DataComponents.CUSTOM_NAME,
-                    net.minecraft.network.chat.Component.literal("reserved"));
-            source.setItem(last, reserved);
-            long before = member.contribution;
-            int carrots = TownStorage.count(barrels(level), "minecraft:carrot");
-            player.setItemInHand(hand, new ItemStack(Items.CARROT, 1));
-            var core = farm.corePos();
-            player.teleportTo(core.getX(), core.getY() + 1, core.getZ());
-            for (var box : storage) {
-                for (int i = 0; i < box.getContainerSize(); i++) box.setItem(i, new ItemStack(Items.STONE, 64));
-            }
-            command(player, "work");
-            check(member.contribution == before && TownStorage.count(barrels(level), "minecraft:carrot") == carrots,
-                    "full warehouse");
-            storage.getFirst().setItem(0, new ItemStack(Items.CARROT, 63));
-            command(player, "work");
-            check(member.contribution == before + 1 && TownStorage.countWarehouse(level, town, "minecraft:carrot") == 64
-                    && TownStorage.count(barrels(level), "minecraft:carrot") == carrots - 1, "partial transfer");
-            storage.forEach(Container::clearContent);
-            storage.getFirst().setItem(0, new ItemStack(Items.CARROT, 1));
-            command(player, "work");
-            command(player, "work");
-            check(member.contribution == before + carrots && source.getItem(last).getCount() == 8
-                    && TownStorage.countWarehouse(level, town, "minecraft:carrot") == carrots, "reserved stack");
-            check(TownStorage.count(barrels(level), "minecraft:wheat") == 1, "filter");
-            source.setItem(last - 1, new ItemStack(Items.WHEAT, 20));
-            player.setItemInHand(hand, new ItemStack(Items.WHEAT));
-            for (int i = 0; i < 3; i++) {
-                long start = member.contribution;
-                command(player, "work");
-                check(member.contribution - start <= 16, "batch limit");
-            }
-            source.setChanged();
+        place(level, "warehouse", -28);
+        command(player, "job hauler");
+        check("civitas:hauler".equals(member.jobId), "hauler");
+        var storage = TownStorage.warehouseContainers(level, town);
+        check(!storage.isEmpty() && storage.stream().allMatch(Container::isEmpty), "warehouse fixture");
+        int last = source.getContainerSize() - 1;
+        var reserved = new ItemStack(Items.CARROT, 8);
+        reserved.set(net.minecraft.core.component.DataComponents.CUSTOM_NAME,
+                net.minecraft.network.chat.Component.literal("reserved"));
+        source.setItem(last, reserved);
+        long before = member.contribution;
+        int carrots = TownStorage.count(barrels(level), "minecraft:carrot");
+        player.setItemInHand(hand, new ItemStack(Items.CARROT, 1));
+        var core = farm.corePos();
+        player.teleportTo(core.getX(), core.getY() + 1, core.getZ());
+        for (var box : storage) {
+            for (int i = 0; i < box.getContainerSize(); i++) box.setItem(i, new ItemStack(Items.STONE, 64));
         }
-        int carrots = TownStorage.countWarehouse(level, town, "minecraft:carrot");
+        command(player, "work");
+        check(member.contribution == before && TownStorage.count(barrels(level), "minecraft:carrot") == carrots,
+                "full warehouse");
+        storage.getFirst().setItem(0, new ItemStack(Items.CARROT, 63));
+        command(player, "work");
+        check(member.contribution == before + 1 && TownStorage.countWarehouse(level, town, "minecraft:carrot") == 64
+                && TownStorage.count(barrels(level), "minecraft:carrot") == carrots - 1, "partial transfer");
+        storage.forEach(Container::clearContent);
+        storage.getFirst().setItem(0, new ItemStack(Items.CARROT, 1));
+        command(player, "work");
+        command(player, "work");
+        check(member.contribution == before + carrots && source.getItem(last).getCount() == 8
+                && TownStorage.countWarehouse(level, town, "minecraft:carrot") == carrots, "reserved stack");
+        check(TownStorage.count(barrels(level), "minecraft:wheat") == 1, "filter");
+        source.setItem(last - 1, new ItemStack(Items.WHEAT, 20));
+        player.setItemInHand(hand, new ItemStack(Items.WHEAT));
+        for (int i = 0; i < 3; i++) {
+            long start = member.contribution;
+            command(player, "work");
+            check(member.contribution - start <= 16, "batch limit");
+        }
+        source.setChanged();
         check(carrots > 0 && TownStorage.countWarehouse(level, town, "minecraft:wheat") == 21
                 && TownStorage.count(barrels(level), "minecraft:wheat") == 0
                 && TownStorage.count(barrels(level), "minecraft:carrot") == 0, "warehouse stock");
@@ -199,35 +271,33 @@ public final class PlayerWorkSmoke {
         var wheat = (CropBlock) Blocks.WHEAT;
         var row = plot(carrots);
         var grain = plot(wheat);
-        if (resume == null) {
-            var hoe = player.getMainHandItem();
-            for (var crop : List.of(wheat, carrots)) {
-                var pos = plot(crop);
-                level.setBlockAndUpdate(pos.below(), Blocks.FARMLAND.defaultBlockState());
-                level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
-                player.teleportTo(pos.getX() + 0.5, pos.getY() + 0.1, pos.getZ() + 0.5);
-                var seed = new ItemStack(crop == wheat ? Items.WHEAT_SEEDS : Items.CARROT, 2);
-                player.setItemInHand(InteractionHand.MAIN_HAND, seed);
-                seed.set(net.minecraft.core.component.DataComponents.CUSTOM_NAME,
-                        net.minecraft.network.chat.Component.literal("reserved"));
-                command(player, "work");
-                check(seed.getCount() == 2 && level.isEmptyBlock(pos), "reserved seed");
-                seed.remove(net.minecraft.core.component.DataComponents.CUSTOM_NAME);
-                command(player, "work");
-                check(seed.getCount() == 1 && level.getBlockState(pos).equals(crop.getStateForAge(0)), "planting");
-                command(player, "work");
-                check(seed.getCount() == 1 && member.contribution == 1, "duplicate planting");
-                player.getInventory().setItem(crop == wheat ? 7 : 8, seed);
-            }
-            player.setItemInHand(InteractionHand.MAIN_HAND, hoe);
+        var hoe = player.getMainHandItem();
+        for (var crop : List.of(wheat, carrots)) {
+            var pos = plot(crop);
+            level.setBlockAndUpdate(pos.below(), Blocks.FARMLAND.defaultBlockState());
+            level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
+            player.teleportTo(pos.getX() + 0.5, pos.getY() + 0.1, pos.getZ() + 0.5);
+            var seed = new ItemStack(crop == wheat ? Items.WHEAT_SEEDS : Items.CARROT, 2);
+            player.setItemInHand(InteractionHand.MAIN_HAND, seed);
+            seed.set(net.minecraft.core.component.DataComponents.CUSTOM_NAME,
+                    net.minecraft.network.chat.Component.literal("reserved"));
             command(player, "work");
-            check(hoe.getDamageValue() == 1 && member.contribution == 1, "immature harvest");
-            for (int i = 0; i < 6 && !carrots.isMaxAge(level.getBlockState(row)); i++) {
-                net.minecraft.world.item.BoneMealItem.growCrop(new ItemStack(Items.BONE_MEAL), level, row);
-            }
-            check(carrots.isMaxAge(level.getBlockState(row)), "vanilla growth");
+            check(seed.getCount() == 2 && level.isEmptyBlock(pos), "reserved seed");
+            seed.remove(net.minecraft.core.component.DataComponents.CUSTOM_NAME);
             command(player, "work");
+            check(seed.getCount() == 1 && level.getBlockState(pos).equals(crop.getStateForAge(0)), "planting");
+            command(player, "work");
+            check(seed.getCount() == 1 && member.contribution == 1, "duplicate planting");
+            player.getInventory().setItem(crop == wheat ? 7 : 8, seed);
         }
+        player.setItemInHand(InteractionHand.MAIN_HAND, hoe);
+        command(player, "work");
+        check(hoe.getDamageValue() == 1 && member.contribution == 1, "immature harvest");
+        for (int i = 0; i < 6 && !carrots.isMaxAge(level.getBlockState(row)); i++) {
+            net.minecraft.world.item.BoneMealItem.growCrop(new ItemStack(Items.BONE_MEAL), level, row);
+        }
+        check(carrots.isMaxAge(level.getBlockState(row)), "vanilla growth");
+        command(player, "work");
         int count = TownStorage.count(barrels(level), "minecraft:carrot");
         check(count > 0 && member.contribution == 1 + count && town.totalContribution == member.contribution,
                 "net carrot output");

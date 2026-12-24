@@ -63,6 +63,14 @@ final class PlayerWork {
         return boxes;
     }
 
+    static boolean canHelp(Town town, Member member, com.civitas.data.JobType job) {
+        if (member == null || job == null || job.id().toString().equals(member.jobId)) return false;
+        return switch (job.action()) {
+            case FARM, HAUL -> town.workers(job.id().toString()) < town.jobSlots(job.id());
+            default -> false;
+        };
+    }
+
     private static boolean output(BuildingInstance source, ItemStack stack) {
         if (stack.isEmpty() || TownStorage.isReserved(stack)) return false;
         if (BuildingType.isKind(source.typeId, "bakery")) return stack.is(Items.BREAD);
