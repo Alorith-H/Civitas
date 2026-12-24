@@ -119,6 +119,64 @@ final class PlayerWork {
         return reject(player, matched ? "仓库放不下这些货物。" : "没有匹配的产物，空手工作可自动选货。");
     }
 
+    private static ItemStack supply(List<Container> boxes, net.minecraft.world.item.Item item, int limit) {
+        for (var box : boxes) {
+            for (int slot = 0; slot < box.getContainerSize(); slot++) {
+                var stack = box.getItem(slot);
+                if (!stack.is(item) || TownStorage.isReserved(stack)) continue;
+                ItemStack taken = box.removeItem(slot, Math.min(limit, stack.getCount()));
+                box.setChanged();
+                return taken;
+            }
+        }
+        return ItemStack.EMPTY;
+    }
+
+    static int smelt(ServerPlayer player, Town town) {
+        var level = player.serverLevel();
+        var warehouse = town.buildings.values().stream()
+                .filter(b -> b.isOperational() && b.type() != null && b.type().storage() && b.contains(player.blockPosition()))
+                .findFirst().orElse(null);
+        if (warehouse == null) return reject(player, "请进入运营仓库，在普通熔炉旁工作。");
+        var origin = player.blockPosition();
+        var pos = BlockPos.betweenClosedStream(origin.offset(-4, -4, -4), origin.offset(4, 4, 4))
+                .filter(p -> warehouse.contains(p) && p.distSqr(origin) <= 16 && level.isLoaded(p)
+                        && level.getBlockState(p).is(Blocks.FURNACE) && level.mayInteract(player, p))
+                .map(BlockPos::immutable).min(java.util.Comparator.comparingDouble(origin::distSqr)).orElse(null);
+        if (pos == null || !(level.getBlockEntity(pos) instanceof net.minecraft.world.level.block.entity.FurnaceBlockEntity furnace)) {
+            return reject(player, "请在仓库内放置普通熔炉，靠近四格内再工作。");
+        }
+        var storage = boxes(level, warehouse, false);
+        var output = furnace.getItem(2);
+        if (!output.isEmpty()) {
+            if (TownStorage.isReserved(output)) return reject(player, "熔炉成品已保留。");
+            int moved = output.getCount() - TownStorage.insertUnreserved(storage, output);
+            if (moved == 0) return reject(player, "仓库已满，成品留在炉内。");
+            furnace.removeItem(2, moved);
+            furnace.setChanged();
+            TownManager.msg(player, "§a熔炉成品入仓 " + moved + " 件，贡献 +" + moved + "。");
+            return moved;
+        }
+        if (!furnace.getItem(0).isEmpty()) return reject(player, "炉内已有原料，等待烧制或手动补充燃料。");
+        var fuel = furnace.getItem(1);
+        boolean burning = level.getBlockState(pos).getValue(net.minecraft.world.level.block.AbstractFurnaceBlock.LIT);
+        if (TownStorage.isReserved(fuel)) return reject(player, "燃料已保留。");
+        boolean needCoal = !burning && fuel.isEmpty();
+        if (needCoal && TownStorage.count(storage, "minecraft:coal") == 0) return reject(player, "仓库缺少煤炭。");
+        var sample = player.getMainHandItem();
+        for (var item : List.of(Items.RAW_IRON, Items.SAND, Items.COBBLESTONE, Items.STONE)) {
+            if (!sample.isEmpty() && !sample.is(item)) continue;
+            var batch = supply(storage, item, 8);
+            if (batch.isEmpty()) continue;
+            if (needCoal) furnace.setItem(1, supply(storage, Items.COAL, 1));
+            furnace.setItem(0, batch);
+            furnace.setChanged();
+            TownManager.msg(player, "§a装炉 " + batch.getCount() + " 件。烧制后再次工作收取成品。");
+            return 0;
+        }
+        return reject(player, "仓库缺少匹配原料。空手自动选择，或持粗铁、沙子、圆石、石头指定。");
+    }
+
     static int farm(ServerPlayer player, Town town) {
         var hand = player.getMainHandItem();
         if (hand.is(Items.WHEAT_SEEDS) || hand.is(Items.CARROT)) {

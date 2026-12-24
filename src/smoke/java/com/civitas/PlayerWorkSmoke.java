@@ -151,7 +151,7 @@ public final class PlayerWorkSmoke {
                 return;
             }
             if (guiFailure != null) throw guiFailure;
-            check(ticks < 240, "job GUI timeout");
+            check(ticks < 400, "job GUI timeout");
             if (resume == null && !received) {
                 if (member.jobId.isBlank() && !readyToHaul) {
                     check(member.contribution == beforeHelp + 1 && town.workers("civitas:hauler") == 0,
@@ -162,11 +162,13 @@ public final class PlayerWorkSmoke {
                 return;
             }
             int carrots = TownStorage.countWarehouse(level, town, "minecraft:carrot");
-            check(member.jobId.isBlank() && town.workers("civitas:farmer") == 0 && town.workers("civitas:hauler") == 0
+            check((resume == null ? member.jobId.isBlank() : member.jobId.equals("civitas:smelter"))
+                    && town.workers("civitas:farmer") == 0 && town.workers("civitas:hauler") == 0
                     && member.contribution == 24 + carrots * 2 && town.totalContribution == member.contribution
                     && TownStorage.count(barrels(level), "minecraft:wheat") == 0
                     && TownStorage.countWarehouse(level, town, "minecraft:wheat") == 22, "temporary job settlement");
-            trace.append("resigned, helped haul, warehouse wheat=22").append('\n');
+            if (resume == null) trace.append("resigned, helped haul, warehouse wheat=22").append('\n');
+            if (!smelt(player, level)) return;
             TownSavedData.saveNow(server);
             finish("PASS PLAYER-WORK " + (resume == null ? "STOP restart fixture ready " + run : "RESTART " + resume)
                     + " tick=" + ticks + " contribution=" + member.contribution + "\n" + trace);
@@ -201,6 +203,42 @@ public final class PlayerWorkSmoke {
     private BlockPos plot(CropBlock crop) {
         var step = farm.type().buildSteps(1).stream().filter(s -> s.state().is(crop)).findFirst().orElseThrow();
         return TownStructures.worldPos(farm, step.x(), step.y(), step.z());
+    }
+
+    private boolean smelt(ServerPlayer player, ServerLevel level) {
+        var warehouse = town.warehouse();
+        var storage = TownStorage.warehouseContainers(level, town);
+        var pos = new BlockPos(warehouse.originX + 4, warehouse.originY + 2, warehouse.originZ + 4);
+        long before = member.contribution;
+        if (resume == null) {
+            command(player, "job smelter");
+            check(member.jobId.equals("civitas:smelter"), "smelter");
+            player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+            check(TownStorage.insertUnreserved(storage, new ItemStack(Items.RAW_IRON)) == 0, "ore fixture");
+            command(player, "work");
+            check(TownStorage.count(storage, "minecraft:raw_iron") == 1, "remote smelt");
+            check(!(level.getBlockEntity(pos) instanceof Container), "furnace fixture collision");
+            level.setBlockAndUpdate(pos, Blocks.FURNACE.defaultBlockState());
+            player.teleportTo(pos.getX() + 1.5, pos.getY(), pos.getZ() + 0.5);
+            command(player, "work");
+            check(TownStorage.count(storage, "minecraft:raw_iron") == 1, "no coal");
+            TownStorage.insertUnreserved(storage, new ItemStack(Items.COAL, 2));
+            command(player, "work");
+            command(player, "work");
+            var furnace = (Container) level.getBlockEntity(pos);
+            check(furnace.getItem(0).is(Items.RAW_IRON) && furnace.getItem(1).is(Items.COAL)
+                    && TownStorage.count(storage, "minecraft:coal") == 1 && before == member.contribution, "load");
+            return true;
+        }
+        var furnace = (Container) level.getBlockEntity(pos);
+        if (furnace.getItem(2).isEmpty()) return false;
+        check(furnace.getItem(2).is(Items.IRON_INGOT) && furnace.getItem(0).isEmpty(), "vanilla output");
+        command(player, "work");
+        command(player, "work");
+        check(furnace.getItem(2).isEmpty() && TownStorage.count(storage, "minecraft:iron_ingot") == 1
+                && TownStorage.count(storage, "minecraft:coal") == 1 && before + 1 == member.contribution
+                && member.contribution == town.totalContribution, "smelt delivery");
+        return true;
     }
 
     private void prepareHelp(ServerPlayer player) {
