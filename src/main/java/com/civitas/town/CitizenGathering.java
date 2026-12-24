@@ -131,10 +131,13 @@ public final class CitizenGathering {
         if (entity == null) {
             return false;
         }
+        return atPlace(level, entity.blockPosition(), place);
+    }
+
+    static boolean atPlace(ServerLevel level, BlockPos position, BuildingInstance place) {
         BlockPos stand = standNear(level, place);
-        BlockPos target = stand == null ? place.anchorPos() : stand;
-        return entity.blockPosition().distSqr(target) <= GATHER_RADIUS * GATHER_RADIUS
-                || entity.blockPosition().distSqr(place.anchorPos()) <= GATHER_RADIUS * GATHER_RADIUS;
+        return (stand != null && position.distSqr(stand) <= GATHER_RADIUS * GATHER_RADIUS)
+                || position.distSqr(place.anchorPos()) <= GATHER_RADIUS * GATHER_RADIUS;
     }
 
     public static int gatheredCount(ServerLevel level, Town town, BuildingInstance place) {

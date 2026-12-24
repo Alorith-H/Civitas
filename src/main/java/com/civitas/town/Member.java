@@ -30,6 +30,7 @@ public final class Member {
     public UUID homeId;
     public long contribution;
     public long joinedAt;
+    public long lastGatheringDay = -1L;
 
     public Member(UUID playerId, String name, Role role) {
         this.playerId = playerId;
@@ -52,6 +53,7 @@ public final class Member {
         }
         tag.putLong("contribution", contribution);
         tag.putLong("joined", joinedAt);
+        if (lastGatheringDay >= 0) tag.putLong("lastGatheringDay", lastGatheringDay);
         return tag;
     }
 
@@ -68,6 +70,7 @@ public final class Member {
         member.homeId = tag.contains("home") ? tag.getUUID("home") : null;
         member.contribution = tag.getLong("contribution");
         member.joinedAt = tag.getLong("joined");
+        if (tag.contains("lastGatheringDay")) member.lastGatheringDay = tag.getLong("lastGatheringDay");
         return member;
     }
 }

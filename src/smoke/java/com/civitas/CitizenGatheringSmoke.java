@@ -192,6 +192,7 @@ public final class CitizenGatheringSmoke {
                     check(chatHas("公共场所"), "social gathering header missing, chat=" + chat);
                     check(chatHas("聚集 "), "social gathered count missing, chat=" + chat);
                     pinRoles(level);
+                    joinGathering(player, false);
                     int score = CitizenRelations.score(town, leftId, rightId);
                     int gathered = CitizenGathering.gatheredCount(level, town, market);
                     gift(player, false);
@@ -245,6 +246,7 @@ public final class CitizenGatheringSmoke {
             command(server, player, "civitas social");
             gift(player, true);
             meal(player, true);
+            joinGathering(player, true);
             restartCommandsSent = true;
             return;
         }
@@ -330,6 +332,54 @@ public final class CitizenGatheringSmoke {
         check(player.getInventory().getItem(8).isEmpty(), "fixture slot occupied");
         player.getInventory().setItem(8, player.getMainHandItem());
         player.setItemInHand(hand, flowers);
+    }
+
+    private void joinGathering(ServerPlayer player, boolean reload) {
+        var level = player.serverLevel();
+        var member = town.members.get(player.getUUID());
+        if (!reload) level.setDayTime((CitizenMigration.minecraftDay(level.getDayTime()) + 1) * 24000L + 1000);
+        long day = CitizenMigration.minecraftDay(level.getDayTime());
+        String key = "gathering:" + player.getUUID() + ":" + day;
+        int score = CitizenRelations.score(town, leftId, rightId);
+        int entries = town.chronicle.size();
+        BlockPos pos = market.anchorPos();
+        if (!reload) {
+            approach(player, workerId);
+            interact(player, "join");
+            player.teleportTo(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5);
+            town.gatheringEnabled = false;
+            interact(player, "join");
+            town.gatheringEnabled = true;
+            town.curfewEnabled = true;
+            level.setDayTime(day * 24000L + 15000);
+            interact(player, "join");
+            level.setDayTime(day * 24000L + 1000);
+            town.curfewEnabled = false;
+            var right = town.citizens.get(rightId);
+            right.gatherPlaceId = null;
+            interact(player, "join");
+            right.gatherPlaceId = market.id;
+            town.members.remove(player.getUUID());
+            try {
+                interact(player, "join");
+            } finally {
+                town.members.put(player.getUUID(), member);
+            }
+            check(member.lastGatheringDay == -1 && entries == town.chronicle.size()
+                    && score == CitizenRelations.score(town, leftId, rightId), "invalid gathering");
+            interact(player, "join");
+            check(CitizenRelations.score(town, leftId, rightId) == score + CitizenGathering.GATHER_GAIN,
+                    "gathering gain");
+            entries++;
+            score += CitizenGathering.GATHER_GAIN;
+        }
+        check(member.lastGatheringDay == day && town.chronicle.stream().filter(e -> key.equals(e.key)).count() == 1,
+                "missing attendance or chronicle");
+        player.teleportTo(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5);
+        interact(player, "join");
+        check(entries == town.chronicle.size() && score == CitizenRelations.score(town, leftId, rightId),
+                "duplicate gathering");
+        note("JOIN day=" + day + " score=" + score + " reload=" + reload);
     }
 
     private void pickCitizens() {

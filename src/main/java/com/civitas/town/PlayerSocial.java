@@ -10,13 +10,19 @@ public final class PlayerSocial {
 
     private record Visit(Town town, CitizenRecord record, CitizenEntity entity) {}
 
-    private static Visit visit(ServerPlayer player, String name) {
+    private static Town memberTown(ServerPlayer player) {
         Town town = TownSavedData.get(player.server).findTownOfPlayer(player.getUUID());
         if (town == null || !town.isMember(player.getUUID()) || player.isSpectator() || !player.isAlive()
                 || !town.dimension.equals(player.level().dimension())) {
             reject(player, "请在自己的城镇与市民互动。");
             return null;
         }
+        return town;
+    }
+
+    private static Visit visit(ServerPlayer player, String name) {
+        Town town = memberTown(player);
+        if (town == null) return null;
         Visit match = null;
         for (CitizenRecord record : town.aliveCitizens()) {
             if (!name.equals(record.name) && !name.equals(record.entityId.toString())) continue;
@@ -73,6 +79,47 @@ public final class PlayerSocial {
         TownManager.msg(player, "§a与 " + visit.record.name + " 共餐，各吃了一个面包。饱食度：你 "
                 + player.getFoodData().getFoodLevel() + "/20，市民 " + visit.record.hunger + "/100。");
         return 1;
+    }
+
+    public static int join(ServerPlayer player) {
+        Town town = memberTown(player);
+        if (town == null) return 0;
+        var level = player.serverLevel();
+        if (!TownDecrees.gatheringAllowed(town, level.getDayTime())) {
+            return reject(player, "当前法令不允许聚集。");
+        }
+        long day = CitizenMigration.minecraftDay(level.getDayTime());
+        Member member = town.members.get(player.getUUID());
+        if (member.lastGatheringDay >= day) return reject(player, "今天已经参加过集会了。");
+
+        var places = CitizenGathering.publicPlaces(town);
+        places.sort(java.util.Comparator.comparingDouble(p -> player.blockPosition().distSqr(p.anchorPos())));
+        for (BuildingInstance place : places) {
+            if (!CitizenGathering.atPlace(level, player.blockPosition(), place)) continue;
+            var guests = town.aliveCitizens().stream()
+                    .filter(c -> place.id.equals(c.gatherPlaceId) && !CitizenGathering.busy(town, c, level))
+                    .filter(c -> CitizenGathering.gatheredAt(level, c, place)).toList();
+            if (guests.size() < 2) continue;
+            int improved = 0;
+            for (int i = 0; i < guests.size(); i++) {
+                for (int j = i + 1; j < guests.size(); j++) {
+                    var a = guests.get(i).entityId;
+                    var b = guests.get(j).entityId;
+                    int before = CitizenRelations.score(town, a, b);
+                    int after = CitizenRelations.applyDelta(town, a, b, CitizenGathering.GATHER_GAIN, day);
+                    if (after > before) improved++;
+                }
+            }
+            member.lastGatheringDay = day;
+            CitizenHappiness.refreshTown(level, town);
+            String text = player.getGameProfile().getName() + " 与 " + guests.size() + " 位市民在 "
+                    + place.typeName() + " 参加集会，" + improved + " 对市民关系改善。";
+            TownChronicle.record(level, town, "gathering", "gathering:" + player.getUUID() + ":" + day, text);
+            TownManager.markDirty(level);
+            TownManager.msg(player, "§a" + text);
+            return 1;
+        }
+        return reject(player, "请到至少两名空闲市民已经聚集的市场、旅馆或市政厅。");
     }
 
     private static int reject(ServerPlayer player, String reason) {

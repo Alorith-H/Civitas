@@ -203,6 +203,8 @@ public final class CivitasCommands {
                                         IntegerArgumentType.getInteger(ctx, "page")))))
                 .then(Commands.literal("social")
                         .executes(ctx -> social(ctx.getSource().getPlayerOrException()))
+                        .then(Commands.literal("join")
+                                .executes(ctx -> PlayerSocial.join(ctx.getSource().getPlayerOrException())))
                         .then(Commands.literal("meal")
                                 .then(Commands.argument("citizen", StringArgumentType.greedyString())
                                         .executes(ctx -> PlayerSocial.meal(ctx.getSource().getPlayerOrException(),
@@ -840,6 +842,7 @@ public final class CivitasCommands {
                 + " / 对立对 " + com.civitas.town.CitizenRelations.rivalPairCount(town));
         TownManager.msg(player, "§8主手持虞美人，靠近空闲市民后用 /civitas social gift <姓名> 送花。");
         TownManager.msg(player, "§8双方未吃饱时，主手持两个面包，用 /civitas social meal <姓名> 与附近空闲市民共餐。");
+        TownManager.msg(player, "§8在至少两名空闲市民聚集的场所用 /civitas social join 促进交流，每人每天一次。");
         var gathering = com.civitas.town.CitizenGathering.socialLines(player.serverLevel(), town);
         if (gathering.isEmpty()) {
             TownManager.msg(player, "§7公共场所：无");
