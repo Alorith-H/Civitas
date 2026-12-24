@@ -1,0 +1,177 @@
+package com.civitas;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.LevelSettings;
+import net.minecraft.world.level.WorldDataConfiguration;
+import net.minecraft.world.level.levelgen.WorldOptions;
+import net.minecraft.world.level.levelgen.presets.WorldPresets;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.UUID;
+
+import com.civitas.ai.core.ControlMode;
+import com.civitas.ai.mc.CivitasAiRuntime;
+import com.civitas.ai.mc.CivitasAiSavedData;
+import com.civitas.data.CivitasData;
+import com.civitas.town.*;
+import net.minecraft.world.Container;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CropBlock;
+
+@Mod(value = Civitas.MODID, dist = Dist.CLIENT)
+public final class PlayerWorkSmoke {
+    private final String run = System.getProperty("civitas.smoke");
+    private final String resume = System.getProperty("civitas.resume");
+    private final String world = "PlayerWorkAi-" + (resume == null ? run : resume);
+    private boolean started;
+    private volatile boolean finished;
+    private int ticks;
+    private Town town;
+    private Member member;
+    private BuildingInstance farm;
+    private final StringBuilder trace = new StringBuilder();
+
+    public PlayerWorkSmoke() {
+        if (run == null || !"player-work".equals(System.getProperty("civitas.smokeScenario"))) return;
+        NeoForge.EVENT_BUS.addListener(this::client);
+        NeoForge.EVENT_BUS.addListener(this::server);
+    }
+
+    private void client(ClientTickEvent.Post event) {
+        Minecraft mc = Minecraft.getInstance();
+        mc.options.pauseOnLostFocus = false;
+        if (finished) {
+            mc.stop();
+            return;
+        }
+        if (resume == null && !started && mc.screen instanceof TitleScreen title) {
+            started = true;
+            var settings = new LevelSettings(world, GameType.SURVIVAL, false, Difficulty.PEACEFUL,
+                    false, new GameRules(), WorldDataConfiguration.DEFAULT);
+            mc.createWorldOpenFlows().createFreshLevel(world, settings, new WorldOptions(42L, false, false),
+                    access -> access.registryOrThrow(net.minecraft.core.registries.Registries.WORLD_PRESET)
+                            .getOrThrow(WorldPresets.FLAT).createWorldDimensions(), title);
+        }
+    }
+
+    private void server(ServerTickEvent.Post event) {
+        var server = event.getServer();
+        if (finished || !world.equals(server.getWorldData().getLevelName())
+                || server.getPlayerList().getPlayers().isEmpty() || ++ticks < 24) return;
+        var player = server.getPlayerList().getPlayers().getFirst();
+        var level = server.overworld();
+        try {
+            check(!player.hasPermissions(2), "not a regular player");
+            var data = TownSavedData.get(server);
+            town = data.findTownOfPlayer(player.getUUID());
+            if (resume == null && ticks == 24) {
+                level.getGameRules().getRule(GameRules.RULE_RANDOMTICKING).set(0, server);
+                town = new Town(UUID.randomUUID(), "Work", UUID.randomUUID(), level.dimension(), player.blockPosition());
+                town.immigrationEnabled = false;
+                town.members.put(player.getUUID(), new Member(player.getUUID(), "Dev", Member.Role.CITIZEN));
+                CivitasAiRuntime.registerNewTown(level, town.id, level.dimension().location().toString(), "Dev");
+                data.add(town);
+                farm = place(level, "farm", 5);
+                return;
+            }
+            check(town != null && CivitasAiSavedData.getIfPresent(server).townMode(town.id) == ControlMode.NEW
+                    && CivitasAiRuntime.get(level).drivesThisLevel(), "NEW town missing");
+            member = town.members.get(player.getUUID());
+            farm = town.buildings.values().stream().filter(b -> b.typeId.getPath().equals("farm")).findFirst().orElseThrow();
+            harvest(player);
+            TownSavedData.saveNow(server);
+            finish("PASS PLAYER-WORK " + (resume == null ? "STOP restart fixture ready " + run : "RESTART " + resume)
+                    + " tick=" + ticks + " contribution=" + member.contribution + "\n" + trace);
+        } catch (Throwable t) {
+            Civitas.LOGGER.error("Player work smoke failed", t);
+            finish("FAIL PLAYER-WORK " + t + "\n" + trace);
+        }
+    }
+
+    private BuildingInstance place(ServerLevel level, String kind, int dx) {
+        var type = CivitasData.resolveBuilding(town, kind);
+        var b = new BuildingInstance(UUID.randomUUID(), type.id(), town.center.getX() + dx,
+                town.center.getY(), town.center.getZ(), 0, BuildingStatus.COMPLETE);
+        b.totalSteps = type.buildSteps(1).size();
+        TownStructures.placeInstant(level, b);
+        b.status = BuildingStatus.COMPLETE;
+        town.buildings.put(b.id, b);
+        return b;
+    }
+
+    private void command(ServerPlayer player, String text) {
+        player.server.getCommands().performPrefixedCommand(player.createCommandSourceStack(), "civitas " + text);
+        trace.append(text).append(" job=").append(member.jobId).append(" contribution=").append(member.contribution).append('\n');
+    }
+
+    private List<Container> barrels(ServerLevel level) {
+        return farm.type().buildSteps(1).stream().filter(step -> step.state().is(Blocks.BARREL))
+                .map(step -> (Container) level.getBlockEntity(TownStructures.worldPos(farm, step.x(), step.y(), step.z())))
+                .distinct().toList();
+    }
+
+    private void harvest(ServerPlayer player) {
+        var level = player.serverLevel();
+        var boxes = barrels(level);
+        check(!boxes.isEmpty(), "barrels");
+        var step = farm.type().buildSteps(1).stream().filter(s -> s.state().is(Blocks.WHEAT)).findFirst().orElseThrow();
+        BlockPos pos = TownStructures.worldPos(farm, step.x(), step.y(), step.z());
+        var crop = (CropBlock) Blocks.WHEAT;
+        var ripe = crop.getStateForAge(7);
+        if (resume == null) {
+            command(player, "job farmer");
+            check("civitas:farmer".equals(member.jobId), "farmer");
+            level.setBlockAndUpdate(pos.below(), Blocks.FARMLAND.defaultBlockState());
+            level.setBlockAndUpdate(pos, ripe);
+            player.teleportTo(pos.getX() + 0.5, pos.getY() + 0.1, pos.getZ() + 0.5);
+            command(player, "work");
+            check(level.getBlockState(pos).equals(ripe) && member.contribution == 0, "missing hoe");
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.IRON_HOE));
+            for (var box : boxes) {
+                check(box.isEmpty(), "initial barrel");
+                for (int i = 0; i < box.getContainerSize(); i++) box.setItem(i, new ItemStack(Items.STONE, 64));
+            }
+            command(player, "work");
+            check(level.getBlockState(pos).equals(ripe) && member.contribution == 0
+                    && player.getMainHandItem().getDamageValue() == 0, "full barrel changed crop");
+            boxes.forEach(Container::clearContent);
+            command(player, "work");
+        }
+        check(level.getBlockState(pos).equals(crop.getStateForAge(0)) || level.getBlockState(pos).isAir(), "plot state");
+        check(TownStorage.count(boxes, "minecraft:wheat") == 1, "harvest stock");
+        command(player, "work");
+        check(member.contribution == 1 && town.totalContribution == 1 && player.getMainHandItem().getDamageValue() == 1
+                && TownStorage.count(boxes, "minecraft:wheat") == 1, "duplicate harvest");
+    }
+
+    private void check(boolean ok, String message) {
+        if (!ok) {
+            throw new AssertionError(message);
+        }
+    }
+
+    private void finish(String result) {
+        try {
+            Files.writeString(Path.of("result-" + run + ".txt"), result + "\n");
+        } catch (Exception ignored) {
+        }
+        finished = true;
+    }
+}

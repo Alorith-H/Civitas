@@ -2589,8 +2589,9 @@ public final class TownManager {
     }
 
     private static void playerWork(ServerPlayer player, Town town, ServerLevel level) {
-        if (!town.isMember(player.getUUID())) {
-            msg(player, "§c只有城镇成员可以工作。");
+        if (!town.isMember(player.getUUID()) || !town.dimension.equals(level.dimension())
+                || player.isSpectator() || !player.isAlive()) {
+            msg(player, "§c请以本镇成员身份在城镇所在维度工作。");
             return;
         }
         Member member = town.members.get(player.getUUID());
@@ -2601,25 +2602,7 @@ public final class TownManager {
         }
         int contribution = 0;
         switch (job.action()) {
-            case FARM -> {
-                BuildingInstance farm = nearestWithin(player, town, id("farm"), 24.0D);
-                if (farm == null || farm.status != BuildingStatus.COMPLETE) {
-                    msg(player, "§e附近没有已完工的农田（需在农田 24 格内）。");
-                    return;
-                }
-                if (!(player.getMainHandItem().getItem() instanceof net.minecraft.world.item.HoeItem)) {
-                    msg(player, "§e你需要手持锄头才能耕作。");
-                    return;
-                }
-                ItemStack produced = new ItemStack(net.minecraft.world.item.Items.WHEAT, 2);
-                int leftover = TownStorage.insert(TownStorage.containersFor(level, farm), produced);
-                int made = produced.getCount() - leftover;
-                if (leftover > 0) {
-                    player.getInventory().add(produced.copyWithCount(leftover));
-                }
-                contribution = made;
-                msg(player, "§a你在农田劳作，把 " + made + " 份小麦放进农田木桶。");
-            }
+            case FARM -> contribution = PlayerWork.harvest(player, town);
             case BUILD -> {
                 BuildingInstance site = nearestConstruction(player, town, 24.0D);
                 if (site == null) {
@@ -2781,22 +2764,6 @@ public final class TownManager {
             town.totalContribution += contribution;
             markDirty(level);
         }
-    }
-
-    private static BuildingInstance nearestWithin(ServerPlayer player, Town town, ResourceLocation type,
-                                                  double range) {
-        BuildingInstance best = null;
-        double bestDistance = range * range;
-        for (BuildingInstance building : town.buildings.values()) {
-            if (building.typeId.equals(type) && building.status == BuildingStatus.COMPLETE) {
-                double distance = player.distanceToSqr(Vec3.atCenterOf(building.corePos()));
-                if (distance <= bestDistance) {
-                    bestDistance = distance;
-                    best = building;
-                }
-            }
-        }
-        return best;
     }
 
     private static BuildingInstance nearestConstruction(ServerPlayer player, Town town, double range) {
