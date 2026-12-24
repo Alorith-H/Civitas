@@ -1798,14 +1798,14 @@ public final class TownManager {
                     }
                 }
             }
-            case "toggle_auto" -> {
-                if (!town.isManager(player.getUUID())) {
-                    msg(player, "§c只有创始人或官员可以修改设置。");
-                } else {
-                    town.autoApprove = !town.autoApprove;
-                    markDirty(level);
-                    notifyTown(level, town, "自动审批：" + (town.autoApprove ? "§a开" : "§c关"));
-                }
+            case "decree" -> {
+                boolean valid = town.id.toString().equals(tag.getString("townId"))
+                        && TownDecrees.names().contains(target);
+                boolean ok = valid && changeDecree(player, town, target, arg) == 1;
+                CompoundTag reply = createSnapshot(player, town);
+                reply.putString("decreeNotice", ok ? "已确认，当前值如下" : "修改被拒绝，请检查权限、城镇和输入值");
+                CivitasNetwork.sendSnapshot(player, reply);
+                return;
             }
             case "join" -> joinTown(player, town, level);
             case "job" -> takeJob(player, town, arg, level);
@@ -2440,10 +2440,19 @@ public final class TownManager {
         joinTown(player, town, player.serverLevel());
     }
 
-    public static void setAutoApprove(Town town, boolean value, ServerPlayer player, ServerLevel level) {
-        town.autoApprove = value;
-        markDirty(level);
-        notifyTown(level, town, "自动审批：" + (value ? "§a开" : "§c关"));
+    public static int changeDecree(ServerPlayer player, Town town, String name, String value) {
+        if (!TownDecrees.canView(town, player.getUUID())) {
+            msg(player, "§c只有城镇成员可以操作法令。");
+            return 0;
+        }
+        ServerLevel level = player.serverLevel();
+        var outcome = TownDecrees.apply(town, player.getUUID(), name, value, level.getGameTime());
+        if (outcome.changed) {
+            TownChronicle.record(level, town, "decree", outcome.chronicleKey, outcome.chronicleText);
+            markDirty(level);
+        }
+        msg(player, (outcome.ok ? "§a" : "§c") + outcome.message);
+        return outcome.ok ? 1 : 0;
     }
 
     public static void forcePlanning(ServerLevel level, Town town) {
@@ -3420,7 +3429,13 @@ public final class TownManager {
         boolean canAssign = canView && TownRoles.isMayor(town, player.getUUID());
         tag.putBoolean("canAssign", canAssign);
         tag.putBoolean("canManage", TownRoles.isManager(town, player.getUUID()));
-        tag.putBoolean("autoApprove", town.autoApprove);
+        if (canView) {
+            CompoundTag decrees = new CompoundTag();
+            for (String key : TownDecrees.names()) {
+                decrees.putString(key, TownDecrees.currentValue(town, key));
+            }
+            tag.put("decrees", decrees);
+        }
         tag.putInt("population", town.citizenCount());
         tag.putInt("memberCount", town.members.size());
         tag.putInt("housingCapacity", town.housingCapacity());

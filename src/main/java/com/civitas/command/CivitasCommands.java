@@ -5,6 +5,7 @@ import com.civitas.town.SupplyReport;
 import com.civitas.data.CivitasData;
 import com.civitas.data.JobType;
 import com.civitas.town.Member;
+import com.civitas.town.TownDecrees;
 import com.civitas.town.Town;
 import com.civitas.town.TownManager;
 import com.civitas.town.TownSavedData;
@@ -244,7 +245,7 @@ public final class CivitasCommands {
                             player.sendSystemMessage(Component.literal("§7食物：" + TownManager.foodCount(player.serverLevel(), town)
                                     + "  仓库物品：" + TownManager.stockTotal(player.serverLevel(), town)
                                     + "  金库：" + town.treasuryYuan + "元"
-                                    + "  自动审批：" + (town.autoApprove ? "开" : "关")));
+                                    + (member == null ? "" : "  自动审批：" + (town.autoApprove ? "开" : "关"))));
                             var stylePack = CivitasData.styleOrNull(town.colonyStyle);
                             String styleLabel = stylePack == null ? town.colonyStyle : stylePack.name();
                             player.sendSystemMessage(Component.literal("§7风格：§f" + styleLabel
@@ -319,6 +320,7 @@ public final class CivitasCommands {
                             if (town == null) {
                                 return 0;
                             }
+                            if (!TownDecrees.canView(town, ctx.getSource().getPlayerOrException().getUUID())) return 0;
                             TownManager.msg(ctx.getSource().getPlayerOrException(), "§e自动审批当前："
                                     + (town.autoApprove ? "§a开" : "§c关") + "§e。使用 /civitas auto on|off 修改。");
                             return 1;
@@ -678,12 +680,7 @@ public final class CivitasCommands {
             TownManager.msg(player, "§c附近没有你的城镇。");
             return 0;
         }
-        if (!com.civitas.town.TownRoles.isManager(town, player.getUUID()) && !source.hasPermission(2)) {
-            TownManager.msg(player, "§c只有创始人、官员或管理员可以修改自动审批。");
-            return 0;
-        }
-        TownManager.setAutoApprove(town, value, player, player.serverLevel());
-        return 1;
+        return TownManager.changeDecree(player, town, TownDecrees.AUTO, value ? "on" : "off");
     }
 
     private static int shortages(ServerPlayer player) {
@@ -929,19 +926,7 @@ public final class CivitasCommands {
             TownManager.msg(player, "§c你还没有城镇，无法修改法令。");
             return 0;
         }
-        var outcome = com.civitas.town.TownDecrees.apply(town, player.getUUID(), name, value,
-                player.serverLevel().getGameTime());
-        if (!outcome.ok) {
-            TownManager.msg(player, "§c" + outcome.message);
-            return 0;
-        }
-        if (outcome.changed) {
-            com.civitas.town.TownChronicle.record(player.serverLevel(), town, "decree",
-                    outcome.chronicleKey, outcome.chronicleText);
-            TownManager.markDirty(player.serverLevel());
-        }
-        TownManager.msg(player, "§a" + outcome.message);
-        return 1;
+        return TownManager.changeDecree(player, town, name, value);
     }
 
     private static int roleList(ServerPlayer player) {
@@ -993,23 +978,7 @@ public final class CivitasCommands {
             TownManager.msg(player, "§c你还没有城镇，无法调整移民。");
             return 0;
         }
-        if (!com.civitas.town.TownRoles.isManager(town, player.getUUID())) {
-            TownManager.msg(player, "§c只有镇长或官员可以调整移民。");
-            return 0;
-        }
-        boolean enable;
-        if ("on".equalsIgnoreCase(toggle) || "开".equals(toggle)) {
-            enable = true;
-        } else if ("off".equalsIgnoreCase(toggle) || "关".equals(toggle)) {
-            enable = false;
-        } else {
-            TownManager.msg(player, "§c用法：/civitas social immigration <on|off>");
-            return 0;
-        }
-        town.immigrationEnabled = enable;
-        TownManager.markDirty(player.serverLevel());
-        TownManager.msg(player, "§a移民已" + (enable ? "开启" : "关闭") + "。");
-        return 1;
+        return TownManager.changeDecree(player, town, TownDecrees.IMMIGRATION, toggle);
     }
 
     private static Town ownedTown(ServerPlayer player) {

@@ -1,6 +1,8 @@
 package com.civitas.client;
 
 import com.civitas.network.CivitasNetwork;
+import com.civitas.town.TownDecrees;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
@@ -34,6 +36,7 @@ public final class TownScreen extends Screen {
     private int citizenPage;
     private int ordersPage;
     private int rolePage;
+    private boolean showingDecrees;
     private float scale = 1;
     private String marketNotice = "";
     private volatile String lastMarketRequestId = "";
@@ -59,10 +62,14 @@ public final class TownScreen extends Screen {
     }
 
     public void update(CompoundTag snapshot) {
+        if (!snapshot.contains("decrees") || !snapshot.getString("townId").equals(this.snapshot.getString("townId"))) {
+            showingDecrees = false;
+        }
         this.snapshot = snapshot;
         if (snapshot.contains("openTab")) {
             int open = snapshot.getInt("openTab");
             if (open >= 0 && open <= 7) {
+                showingDecrees = false;
                 this.tab = open;
                 this.proposalPage = 0;
                 this.marketPage = 0;
@@ -81,6 +88,7 @@ public final class TownScreen extends Screen {
     }
 
     private void setTab(int tab) {
+        showingDecrees = false;
         this.tab = tab;
         supplyPage = 0;
         supplyReply = null;
@@ -142,10 +150,10 @@ public final class TownScreen extends Screen {
         int x = left + 10;
         boolean member = snapshot.getBoolean("member");
         boolean canManage = snapshot.getBoolean("canManage");
-        if (canManage) {
+        if (snapshot.getBoolean("canAssign")) {
             addRenderableWidget(new PanelButton(
-                            Component.literal(snapshot.getBoolean("autoApprove") ? "自动审批：开" : "自动审批：关"),
-                            b -> sendAction("toggle_auto", "", ""))
+                            Component.literal(isOn(TownDecrees.AUTO) ? "自动审批：开" : "自动审批：关"),
+                            b -> toggleDecree(TownDecrees.AUTO))
                     .bounds(x, y, 80, 18));
             x += 83;
         }
@@ -219,7 +227,65 @@ public final class TownScreen extends Screen {
 
     private static final int ROLE_ROWS = 8;
 
+    private boolean isOn(String name) {
+        return "on".equals(snapshot.getCompound("decrees").getString(name));
+    }
+
+    private void toggleDecree(String name) {
+        sendAction("decree", name, isOn(name) ? "off" : "on");
+    }
+
+    private void initDecrees() {
+        addRenderableWidget(new PanelButton(Component.literal("返回权限"), b -> {
+            showingDecrees = false;
+            rebuildWidgets();
+        }).bounds(left + 10, top + 316, 82, 18));
+        addRenderableWidget(new PanelButton(Component.literal("刷新法令"), b -> sendAction("refresh", "", ""))
+                .bounds(left + 98, top + 316, 82, 18));
+        if (!snapshot.getBoolean("canAssign")) return;
+        int row = 0;
+        for (String name : TownDecrees.names()) {
+            int y = top + 80 + row++ * 27;
+            String label = TownDecrees.displayName(name);
+            if (TownDecrees.TAX.equals(name) || TownDecrees.isBudget(name)) {
+                EditBox input = addRenderableWidget(new EditBox(font, left + 173, y, 96, 18, Component.literal(label)));
+                input.setMaxLength(16);
+                input.setHint(Component.literal(TownDecrees.isBudget(name) ? "非负整数" : "0–25"));
+                addRenderableWidget(new PanelButton(Component.literal("设置" + label),
+                        b -> sendAction("decree", name, input.getValue())).bounds(left + 276, y, 76, 18));
+                if (TownDecrees.isBudget(name)) {
+                    addRenderableWidget(new PanelButton(Component.literal("不限"),
+                            b -> sendAction("decree", name, "off")).bounds(left + 358, y, 68, 18));
+                }
+            } else {
+                addRenderableWidget(new PanelButton(Component.literal((isOn(name) ? "关闭" : "开启") + label),
+                        b -> toggleDecree(name)).bounds(left + 173, y, 96, 18));
+            }
+        }
+    }
+
+    private void renderDecrees(GuiGraphics g) {
+        boolean mayor = snapshot.getBoolean("canAssign");
+        g.drawString(font, "城镇法令   " + (mayor ? "镇长可修改" : "只读，仅镇长可修改"), left + 18, top + 55, GOLD, false);
+        int row = 0;
+        for (String name : TownDecrees.names()) {
+            int y = top + 85 + row++ * 27;
+            String value = snapshot.getCompound("decrees").getString(name);
+            if (TownDecrees.TAX.equals(name)) value += "%";
+            else if (TownDecrees.isBudget(name)) value = "off".equals(value) ? "不限" : value;
+            else value = isOn(name) ? "开" : "关";
+            g.drawString(font, TownDecrees.displayName(name), left + 18, y, TEXT, false);
+            g.drawString(font, value, left + 88, y, MINT, false);
+        }
+        g.drawString(font, "预算为剩余额度，0 表示停支，不限表示取消上限。", left + 18, top + 298, MUTED, false);
+        g.drawString(font, snapshot.getString("decreeNotice"), left + 192, top + 321, GOLD, false);
+    }
+
     private void initRoles() {
+        if (showingDecrees) {
+            initDecrees();
+            return;
+        }
         if (!snapshot.getBoolean("member")) return;
         ListTag members = snapshot.getList("members", 10);
         int pages = Math.max(1, (members.size() + ROLE_ROWS - 1) / ROLE_ROWS);
@@ -227,6 +293,10 @@ public final class TownScreen extends Screen {
         pager(rolePage, pages, page -> rolePage = page);
         addRenderableWidget(new PanelButton(Component.literal("刷新权限"), b -> sendAction("refresh", "", ""))
                 .bounds(left + 10, top + panelHeight - 28, 82, 18));
+        addRenderableWidget(new PanelButton(Component.literal("城镇法令"), b -> {
+            showingDecrees = true;
+            rebuildWidgets();
+        }).bounds(left + 98, top + 316, 82, 18));
         if (!snapshot.getBoolean("canAssign")) return;
         for (int row = 0; row < ROLE_ROWS && rolePage * ROLE_ROWS + row < members.size(); row++) {
             CompoundTag member = members.getCompound(rolePage * ROLE_ROWS + row);
@@ -240,8 +310,12 @@ public final class TownScreen extends Screen {
     }
 
     private void renderRoles(GuiGraphics g) {
+        if (showingDecrees) {
+            renderDecrees(g);
+            return;
+        }
         int x = left + 16;
-        g.drawString(font, "镇长可任免官员、调整税率与法令。官员可审批提案、管理移民。", x, top + 69, TEXT, false);
+        g.drawString(font, "镇长可任免官员、调整税率与法令。官员可审批提案。", x, top + 69, TEXT, false);
         if (!snapshot.getBoolean("member")) {
             g.drawString(font, "玩家名册仅成员可见", x, top + 101, MUTED, false);
             return;
@@ -596,6 +670,7 @@ public final class TownScreen extends Screen {
 
     private void sendAction(String action, String target, String arg) {
         CompoundTag tag = new CompoundTag();
+        if ("decree".equals(action)) tag.putString("townId", snapshot.getString("townId"));
         tag.putString("action", action);
         tag.putString("target", target == null ? "" : target);
         tag.putString("arg", arg == null ? "" : arg);
@@ -604,12 +679,15 @@ public final class TownScreen extends Screen {
 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (showingDecrees && (getFocused() instanceof EditBox || keyCode < GLFW.GLFW_KEY_1 || keyCode > GLFW.GLFW_KEY_9)) {
+            return super.keyPressed(keyCode, scanCode, modifiers);
+        }
         if (keyCode >= GLFW.GLFW_KEY_1 && keyCode <= GLFW.GLFW_KEY_9) {
             setTab(keyCode - GLFW.GLFW_KEY_1);
             return true;
         }
-        if (keyCode == GLFW.GLFW_KEY_T && snapshot.getBoolean("canManage")) {
-            sendAction("toggle_auto", "", "");
+        if (keyCode == GLFW.GLFW_KEY_T && snapshot.getBoolean("canAssign")) {
+            toggleDecree(TownDecrees.AUTO);
             return true;
         }
         if (snapshot.getBoolean("canManage") && (keyCode == GLFW.GLFW_KEY_A || keyCode == GLFW.GLFW_KEY_R)

@@ -1,6 +1,9 @@
 package com.civitas;
 
 import com.civitas.client.TownScreen;
+import com.civitas.town.TownDecrees;
+import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.nbt.CompoundTag;
 import com.civitas.town.Member;
@@ -49,6 +52,31 @@ public final class TownRolesSmoke {
     private boolean started;
     private volatile boolean finished;
     private volatile String pendingButton;
+    private record Edit(String key, String value, String button, boolean rejected) {}
+    private static final List<Edit> EDITS = List.of(
+            new Edit("tax", "26", "设置税率", true),
+            new Edit("tax", "-1", "设置税率", true),
+            new Edit("tax", "0", "设置税率", false),
+            new Edit("tax", "25", "设置税率", false),
+            new Edit("tax", "25", "设置税率", false),
+            new Edit("procurement_budget", "-1", "设置采购预算", true),
+            new Edit("procurement_budget", "0", "设置采购预算", false),
+            new Edit("procurement_budget", "off", "不限", false),
+            new Edit("procurement_budget", "2147483647", "设置采购预算", false),
+            new Edit("relief_budget", "2147483648", "设置救济预算", true),
+            new Edit("relief_budget", "0", "设置救济预算", false),
+            new Edit("immigration", "on", "开启移民", false),
+            new Edit("auto", "on", "开启自动审批", false),
+            new Edit("gathering", "off", "关闭聚集", false),
+            new Edit("curfew", "on", "开启宵禁", false),
+            new Edit("relief", "off", "关闭救济", false));
+    private volatile TownRoles.Kind pendingView;
+    private volatile Edit pendingEdit;
+    private volatile Throwable guiFailure;
+    private CompoundTag sentFrom;
+    private int editIndex;
+    private int beforeEntries;
+    private CompoundTag expected;
     private UUID proposalId;
     private int buildingCount;
 
@@ -96,6 +124,13 @@ public final class TownRolesSmoke {
             mc.stop();
             return;
         }
+        if ((pendingView != null || pendingEdit != null) && mc.screen instanceof TownScreen screen) {
+            try {
+                driveDecrees(screen);
+            } catch (Throwable failure) {
+                guiFailure = failure;
+            }
+        }
         String label = pendingButton;
         if (label != null && mc.screen instanceof TownScreen screen) {
             String tab = label.endsWith("官员") ? "权限" : "提案";
@@ -119,6 +154,76 @@ public final class TownRolesSmoke {
         }
     }
 
+    private void click(TownScreen screen, AbstractWidget widget) throws ReflectiveOperationException {
+        check(widget != null, "missing decree widget");
+        var field = TownScreen.class.getDeclaredField("scale");
+        field.setAccessible(true);
+        float scale = field.getFloat(screen);
+        double x = scale * (widget.getX() + widget.getWidth() / 2.0);
+        double y = scale * (widget.getY() + widget.getHeight() / 2.0);
+        check(screen.mouseClicked(x, y, 0), "click failed " + widget.getMessage());
+        screen.mouseReleased(x, y, 0);
+    }
+
+    private void driveDecrees(TownScreen screen) throws ReflectiveOperationException {
+        var field = TownScreen.class.getDeclaredField("snapshot");
+        field.setAccessible(true);
+        CompoundTag snap = (CompoundTag) field.get(screen);
+        TownRoles.Kind view = pendingView;
+        if (view != null) {
+            if (!snap.getString("role").equals(TownRoles.display(view)) || !snap.contains("openTab")) return;
+            click(screen, button(screen, "权限"));
+            Button entry = button(screen, "城镇法令");
+            if (view == TownRoles.Kind.VISITOR) {
+                check(entry == null && !snap.contains("decrees"), "visitor decree leak");
+            } else {
+                click(screen, entry);
+                check(button(screen, "返回权限") != null && expected.equals(snap.getCompound("decrees")), "decree view");
+                boolean mayor = view == TownRoles.Kind.MAYOR;
+                check((button(screen, "设置税率") != null) == mayor, "tax control");
+                check(screen.children().stream().filter(EditBox.class::isInstance).count() == (mayor ? 3 : 0), "inputs");
+                if (!mayor) check(screen.children().size() == 12, "unexpected read-only controls");
+            }
+            pendingView = null;
+            return;
+        }
+        Edit edit = pendingEdit;
+        if (edit == null) return;
+        if (sentFrom == null) {
+            Button submit = button(screen, edit.button);
+            if (edit.button.startsWith("设置")) {
+                var input = screen.children().stream().filter(EditBox.class::isInstance).map(EditBox.class::cast)
+                        .filter(box -> box.getY() == submit.getY()).findFirst().orElseThrow();
+                click(screen, input);
+                for (char ch : edit.value.toCharArray()) {
+                    screen.keyPressed(ch, 0, 0);
+                    screen.charTyped(ch, 0);
+                }
+                check(edit.value.equals(input.getValue()), "numeric shortcut intercepted");
+            }
+            sentFrom = snap;
+            click(screen, submit);
+        } else if (snap != sentFrom) {
+            check(snap.getString("decreeNotice").startsWith(edit.rejected ? "修改被拒绝" : "已确认"), "GUI result " + edit);
+            check(expected.equals(snap.getCompound("decrees")), "GUI readback " + edit);
+            sentFrom = null;
+            pendingEdit = null;
+        }
+    }
+
+    private CompoundTag values() {
+        CompoundTag values = new CompoundTag();
+        for (String key : TownDecrees.names()) values.putString(key, TownDecrees.currentValue(town, key));
+        return values;
+    }
+
+    private void view(ServerPlayer player, TownRoles.Kind kind) {
+        expected = values();
+        TownManager.openNearest(player, 0);
+        pendingView = kind;
+        next();
+    }
+
     private void server(ServerTickEvent.Post event) {
         var server = event.getServer();
         if (finished || !world.equals(server.getWorldData().getLevelName())
@@ -127,6 +232,7 @@ public final class TownRolesSmoke {
         }
         try {
             ticks++;
+            if (guiFailure != null) throw guiFailure;
             ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
             ServerLevel level = server.overworld();
             Town found = TownSavedData.get(server).findTownOfPlayer(player.getUUID());
@@ -191,7 +297,7 @@ public final class TownRolesSmoke {
                     int tax = town.marketTaxPercent;
                     boolean gathering = town.gatheringEnabled;
                     command(server, player, "civitas social immigration on");
-                    check(town.immigrationEnabled != immigration, "officer immigration toggle failed");
+                    check(town.immigrationEnabled == immigration, "officer changed immigration");
                     command(server, player, "civitas finance tax 11");
                     command(server, player, "civitas decree gathering off");
                     command(server, player, "civitas role officer add " + OFFICER_NAME);
@@ -244,14 +350,57 @@ public final class TownRolesSmoke {
                     next();
                 }
                 case 9 -> {
+                    asOfficer(player);
+                    command(server, player, "civitas auto on");
+                    check(!town.autoApprove, "auto command bypass");
+                    view(player, TownRoles.Kind.OFFICER);
+                }
+                case 10 -> {
+                    if (pendingView != null) return;
+                    town.members.get(player.getUUID()).role = Member.Role.CITIZEN;
+                    view(player, TownRoles.Kind.MEMBER);
+                }
+                case 11 -> {
+                    if (pendingView != null) return;
+                    town.members.remove(player.getUUID());
+                    view(player, TownRoles.Kind.VISITOR);
+                }
+                case 12 -> {
+                    if (pendingView != null) return;
+                    restoreMayor(player);
+                    unchanged(player, UUID.randomUUID().toString(), "tax", "24");
+                    unchanged(player, town.id.toString(), "unknown", "on");
+                    unchanged(player, town.id.toString(), "curfew", "invalid");
+                    view(player, TownRoles.Kind.MAYOR);
+                }
+                case 13 -> {
+                    if (pendingView != null || pendingEdit != null) return;
+                    if (editIndex > 0) {
+                        check(expected.equals(values()) && beforeEntries == town.chronicle.size(), "state/chronicle mismatch");
+                        note("GUI readback " + EDITS.get(editIndex - 1));
+                    }
+                    if (editIndex < EDITS.size()) {
+                        Edit edit = EDITS.get(editIndex++);
+                        expected = values();
+                        beforeEntries = town.chronicle.size();
+                        if (!edit.rejected && !expected.getString(edit.key).equals(edit.value)) {
+                            expected.putString(edit.key, edit.value);
+                            beforeEntries++;
+                        }
+                        pendingEdit = edit;
+                        return;
+                    }
+                    next();
+                }
+                case 14 -> {
                     chat.clear();
                     command(server, player, "civitas role");
                     next();
                 }
-                case 10 -> {
+                case 15 -> {
                     if (phaseTick < 8) return;
                     check(chatHas(OFFICER_NAME), "role list missing officer, chat=" + chat);
-                    String saved = town.id + "\n" + OFFICER_ID + "\n" + town.chronicle.size() + "\n";
+                    String saved = town.id + "\n" + OFFICER_ID + "\n" + town.chronicle.size() + "\n" + values() + "\n";
                     Files.writeString(Path.of("townroles-" + run + ".txt"), saved);
                     TownSavedData.saveNow(server);
                     finish("PASS TOWN-ROLES STOP tick=" + ticks
@@ -291,14 +440,29 @@ public final class TownRolesSmoke {
         if (!restartCommandsSent) {
             chat.clear();
             command(server, player, "civitas role");
+            check(values().toString().equals(lines.get(3)), "saved decree drift");
+            view(player, TownRoles.Kind.MAYOR);
             restartCommandsSent = true;
             return;
         }
-        if (ticks < 40) return;
+        check(ticks < 300, "restart GUI timeout");
+        if (ticks < 40 || pendingView != null) return;
         check(chatHas(OFFICER_NAME), "reload role list missing officer, chat=" + chat);
         check(town.chronicle.size() == savedChronicle, "reload commands duplicated chronicle");
         finish("PASS TOWN-ROLES RESTART tick=" + ticks
                 + " officer=1 chronicle=" + town.chronicle.size() + "\n" + trace);
+    }
+
+    private void unchanged(ServerPlayer player, String townId, String key, String value) {
+        CompoundTag before = values();
+        int entries = town.chronicle.size();
+        CompoundTag packet = new CompoundTag();
+        packet.putString("action", "decree");
+        packet.putString("townId", townId);
+        packet.putString("target", key);
+        packet.putString("arg", value);
+        TownManager.handleAction(player, packet);
+        check(before.equals(values()) && entries == town.chronicle.size(), "invalid decree mutation " + key);
     }
 
     private void checkRoleSnapshot(ServerPlayer player, TownRoles.Kind kind, boolean member, boolean manager) {
@@ -309,6 +473,7 @@ public final class TownRolesSmoke {
         for (String key : List.of("treasuryYuan", "wagesPaid", "citizens", "members", "marketOrders")) {
             check(snapshot.contains(key) == member, "snapshot access " + kind + " " + key);
         }
+        check(snapshot.contains("decrees") == member && !snapshot.contains("autoApprove"), "decree privacy");
         boolean mayor = kind == TownRoles.Kind.MAYOR;
         check(snapshot.getBoolean("canAssign") == mayor, "assignment permission " + kind);
         if (mayor) {
@@ -318,6 +483,7 @@ public final class TownRolesSmoke {
                     && row.getBoolean("officer") == TownRoles.isOfficer(town, OFFICER_ID)), "role row");
         } else {
             failedRemoval(player, town.id.toString());
+            unchanged(player, town.id.toString(), "tax", "13");
         }
         note("SNAPSHOT " + kind + " member=" + member + " manager=" + manager);
     }
