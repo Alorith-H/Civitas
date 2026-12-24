@@ -53,6 +53,7 @@ public final class CitizenRecord {
     public long lowSatisfactionSince = -1L;
     /** R104 current leisure gathering place; null when not gathering. */
     public UUID gatherPlaceId;
+    public long giftUntil;
 
     public CitizenRecord(UUID entityId, String name, int variant) {
         this.entityId = entityId;
@@ -115,6 +116,7 @@ public final class CitizenRecord {
         if (gatherPlaceId != null) {
             tag.putUUID("gatherPlace", gatherPlaceId);
         }
+        if (giftUntil > 0) tag.putLong("giftUntil", giftUntil);
         return tag;
     }
 
@@ -159,6 +161,7 @@ public final class CitizenRecord {
         record.policeResumeDuty = tag.contains("policeResumeDuty") ? tag.getString("policeResumeDuty") : "";
         record.lowSatisfactionSince = tag.contains("lowSatisfactionSince") ? tag.getLong("lowSatisfactionSince") : -1L;
         record.gatherPlaceId = tag.contains("gatherPlace") ? tag.getUUID("gatherPlace") : null;
+        record.giftUntil = tag.getLong("giftUntil");
         return record;
     }
 }

@@ -116,6 +116,7 @@ public final class CitizenHappiness {
         if (CitizenRelations.hasFriend(town, record.entityId)) {
             happiness += CitizenRelations.FRIEND_HAPPINESS;
         }
+        if (level != null && record.giftUntil > level.getGameTime()) happiness += 5;
         happiness = clamp(happiness);
         record.satisfaction = happiness;
         if (level != null) {

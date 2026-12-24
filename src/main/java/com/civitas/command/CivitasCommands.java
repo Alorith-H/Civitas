@@ -5,6 +5,7 @@ import com.civitas.town.SupplyReport;
 import com.civitas.data.CivitasData;
 import com.civitas.data.JobType;
 import com.civitas.town.Member;
+import com.civitas.town.PlayerSocial;
 import com.civitas.town.TownDecrees;
 import com.civitas.town.Town;
 import com.civitas.town.TownManager;
@@ -202,6 +203,10 @@ public final class CivitasCommands {
                                         IntegerArgumentType.getInteger(ctx, "page")))))
                 .then(Commands.literal("social")
                         .executes(ctx -> social(ctx.getSource().getPlayerOrException()))
+                        .then(Commands.literal("gift")
+                                .then(Commands.argument("citizen", StringArgumentType.greedyString())
+                                        .executes(ctx -> PlayerSocial.gift(ctx.getSource().getPlayerOrException(),
+                                                StringArgumentType.getString(ctx, "citizen")))))
                         .then(Commands.literal("immigration")
                                 .then(Commands.argument("toggle", StringArgumentType.word())
                                         .executes(ctx -> socialImmigration(ctx.getSource().getPlayerOrException(),
@@ -829,6 +834,7 @@ public final class CivitasCommands {
         TownManager.msg(player, "§7治安：" + (safety ? "运营中（在岗警察 " + officers + "）" : "未形成执勤"));
         TownManager.msg(player, "§7关系：朋友对 " + com.civitas.town.CitizenRelations.friendPairCount(town)
                 + " / 对立对 " + com.civitas.town.CitizenRelations.rivalPairCount(town));
+        TownManager.msg(player, "§8主手持虞美人，靠近空闲市民后用 /civitas social gift <姓名> 送花。");
         var gathering = com.civitas.town.CitizenGathering.socialLines(player.serverLevel(), town);
         if (gathering.isEmpty()) {
             TownManager.msg(player, "§7公共场所：无");

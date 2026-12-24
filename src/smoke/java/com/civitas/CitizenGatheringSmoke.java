@@ -102,8 +102,8 @@ public final class CitizenGatheringSmoke {
         }
         if (resume == null && !started && mc.screen instanceof TitleScreen title) {
             started = true;
-            var settings = new LevelSettings(world, GameType.CREATIVE, false, Difficulty.PEACEFUL,
-                    true, new GameRules(), WorldDataConfiguration.DEFAULT);
+            var settings = new LevelSettings(world, GameType.SURVIVAL, false, Difficulty.PEACEFUL,
+                    false, new GameRules(), WorldDataConfiguration.DEFAULT);
             mc.createWorldOpenFlows().createFreshLevel(world, settings, new WorldOptions(42L, false, false),
                     access -> access.registryOrThrow(net.minecraft.core.registries.Registries.WORLD_PRESET)
                             .getOrThrow(WorldPresets.FLAT).createWorldDimensions(), title);
@@ -194,6 +194,7 @@ public final class CitizenGatheringSmoke {
                     pinRoles(level);
                     int score = CitizenRelations.score(town, leftId, rightId);
                     int gathered = CitizenGathering.gatheredCount(level, town, market);
+                    gift(player, false);
                     String saved = town.id + "\n" + leftId + "\n" + rightId + "\n" + workerId + "\n"
                             + sleeperId + "\n" + market.id + "\n" + score + "\n" + gathered + "\n";
                     Files.writeString(Path.of("citizengathering-" + run + ".txt"), saved);
@@ -241,6 +242,7 @@ public final class CitizenGatheringSmoke {
         if (!restartCommandsSent) {
             chat.clear();
             command(server, player, "civitas social");
+            gift(player, true);
             restartCommandsSent = true;
             return;
         }
@@ -248,6 +250,48 @@ public final class CitizenGatheringSmoke {
         check(chatHas("公共场所"), "reload social missing gathering, chat=" + chat);
         finish("PASS CITIZEN-GATHERING RESTART tick=" + ticks
                 + " savedScore=" + savedScore + " score=" + later + "\n" + trace);
+    }
+
+    private void approach(ServerPlayer player, UUID id) {
+        CitizenEntity target = TownManager.getCitizenPublic(player.serverLevel(), id);
+        check(target != null, "missing target");
+        player.teleportTo(target.getX(), target.getY(), target.getZ());
+    }
+
+    private void interact(ServerPlayer player, String action) {
+        check(!player.hasPermissions(2), "expected non-OP");
+        player.server.getCommands().performPrefixedCommand(player.createCommandSourceStack(), "civitas social " + action);
+        note("PLAYER social " + action);
+    }
+
+    private void gift(ServerPlayer player, boolean reload) {
+        var record = town.citizens.get(leftId);
+        var level = player.serverLevel();
+        var hand = net.minecraft.world.InteractionHand.MAIN_HAND;
+        if (!reload) {
+            player.setItemInHand(hand, new ItemStack(Items.POPPY, 3));
+            approach(player, workerId);
+            interact(player, "gift " + town.citizens.get(workerId).name);
+            interact(player, "gift " + record.name);
+            check(player.getMainHandItem().getCount() == 3 && record.giftUntil == 0, "busy/distant gift");
+            approach(player, leftId);
+            int before = CitizenHappiness.apply(level, town, record);
+            interact(player, "gift " + record.name);
+            check(record.satisfaction == before + 5 && record.giftUntil == level.getGameTime() + 24000, "gift mood");
+        }
+        check(player.getMainHandItem().is(Items.POPPY) && player.getMainHandItem().getCount() == 2, "gift inventory");
+        long until = record.giftUntil;
+        check(until > level.getGameTime(), "missing gift");
+        approach(player, leftId);
+        interact(player, "gift " + record.name);
+        check(player.getMainHandItem().getCount() == 2 && record.giftUntil == until, "duplicate gift");
+        if (reload) {
+            int active = CitizenHappiness.apply(level, town, record);
+            record.giftUntil = level.getGameTime();
+            check(CitizenHappiness.apply(level, town, record) == active - 5, "gift expiry");
+            record.giftUntil = until;
+            CitizenHappiness.apply(level, town, record);
+        }
     }
 
     private void pickCitizens() {
