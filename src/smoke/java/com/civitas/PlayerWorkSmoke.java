@@ -96,7 +96,8 @@ public final class PlayerWorkSmoke {
             member = town.members.get(player.getUUID());
             farm = town.buildings.values().stream().filter(b -> b.typeId.getPath().equals("farm")).findFirst().orElseThrow();
             if (resume == null) harvest(player);
-            sow(player);
+            if (resume == null) sow(player);
+            haul(player);
             TownSavedData.saveNow(server);
             finish("PASS PLAYER-WORK " + (resume == null ? "STOP restart fixture ready " + run : "RESTART " + resume)
                     + " tick=" + ticks + " contribution=" + member.contribution + "\n" + trace);
@@ -131,6 +132,65 @@ public final class PlayerWorkSmoke {
     private BlockPos plot(CropBlock crop) {
         var step = farm.type().buildSteps(1).stream().filter(s -> s.state().is(crop)).findFirst().orElseThrow();
         return TownStructures.worldPos(farm, step.x(), step.y(), step.z());
+    }
+
+    private void haul(ServerPlayer player) {
+        var level = player.serverLevel();
+        var source = barrels(level).getFirst();
+        var hand = InteractionHand.MAIN_HAND;
+        if (resume == null) {
+            place(level, "warehouse", -28);
+            command(player, "job hauler");
+            check("civitas:hauler".equals(member.jobId), "hauler");
+            var storage = TownStorage.warehouseContainers(level, town);
+            check(!storage.isEmpty() && storage.stream().allMatch(Container::isEmpty), "warehouse fixture");
+            int last = source.getContainerSize() - 1;
+            var reserved = new ItemStack(Items.CARROT, 8);
+            reserved.set(net.minecraft.core.component.DataComponents.CUSTOM_NAME,
+                    net.minecraft.network.chat.Component.literal("reserved"));
+            source.setItem(last, reserved);
+            long before = member.contribution;
+            int carrots = TownStorage.count(barrels(level), "minecraft:carrot");
+            player.setItemInHand(hand, new ItemStack(Items.CARROT, 1));
+            var core = farm.corePos();
+            player.teleportTo(core.getX(), core.getY() + 1, core.getZ());
+            for (var box : storage) {
+                for (int i = 0; i < box.getContainerSize(); i++) box.setItem(i, new ItemStack(Items.STONE, 64));
+            }
+            command(player, "work");
+            check(member.contribution == before && TownStorage.count(barrels(level), "minecraft:carrot") == carrots,
+                    "full warehouse");
+            storage.getFirst().setItem(0, new ItemStack(Items.CARROT, 63));
+            command(player, "work");
+            check(member.contribution == before + 1 && TownStorage.countWarehouse(level, town, "minecraft:carrot") == 64
+                    && TownStorage.count(barrels(level), "minecraft:carrot") == carrots - 1, "partial transfer");
+            storage.forEach(Container::clearContent);
+            storage.getFirst().setItem(0, new ItemStack(Items.CARROT, 1));
+            command(player, "work");
+            command(player, "work");
+            check(member.contribution == before + carrots && source.getItem(last).getCount() == 8
+                    && TownStorage.countWarehouse(level, town, "minecraft:carrot") == carrots, "reserved stack");
+            check(TownStorage.count(barrels(level), "minecraft:wheat") == 1, "filter");
+            source.setItem(last - 1, new ItemStack(Items.WHEAT, 20));
+            player.setItemInHand(hand, new ItemStack(Items.WHEAT));
+            for (int i = 0; i < 3; i++) {
+                long start = member.contribution;
+                command(player, "work");
+                check(member.contribution - start <= 16, "batch limit");
+            }
+            source.setChanged();
+        }
+        int carrots = TownStorage.countWarehouse(level, town, "minecraft:carrot");
+        check(carrots > 0 && TownStorage.countWarehouse(level, town, "minecraft:wheat") == 21
+                && TownStorage.count(barrels(level), "minecraft:wheat") == 0
+                && TownStorage.count(barrels(level), "minecraft:carrot") == 0, "warehouse stock");
+        check(TownStorage.isReserved(source.getItem(source.getContainerSize() - 1))
+                && source.getItem(source.getContainerSize() - 1).getCount() == 8, "named goods");
+        check(member.contribution == 22 + carrots * 2 && town.totalContribution == member.contribution
+                && player.getMainHandItem().is(Items.WHEAT) && player.getMainHandItem().getCount() == 1, "haul accounting");
+        command(player, "work");
+        check(member.contribution == 22 + carrots * 2, "empty haul");
+        trace.append("warehouse wheat=21 carrots=").append(carrots).append('\n');
     }
 
     private void sow(ServerPlayer player) {

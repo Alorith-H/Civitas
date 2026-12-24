@@ -52,15 +52,63 @@ final class PlayerWork {
         return best;
     }
 
-    private static List<Container> barrels(ServerLevel level, BuildingInstance farm) {
+    private static List<Container> boxes(ServerLevel level, BuildingInstance building, boolean barrelsOnly) {
         List<Container> boxes = new ArrayList<>();
-        for (var step : farm.type().buildSteps(farm.level)) {
-            if (!step.state().is(Blocks.BARREL)) continue;
-            var pos = TownStructures.worldPos(farm, step.x(), step.y(), step.z());
-            if (level.isLoaded(pos) && level.getBlockState(pos).is(Blocks.BARREL)
+        for (var step : building.type().buildSteps(building.level)) {
+            if (!step.state().is(Blocks.BARREL) && (barrelsOnly || !step.state().is(Blocks.CHEST))) continue;
+            var pos = TownStructures.worldPos(building, step.x(), step.y(), step.z());
+            if (level.isLoaded(pos) && level.getBlockState(pos).is(step.state().getBlock())
                     && level.getBlockEntity(pos) instanceof Container box && !boxes.contains(box)) boxes.add(box);
         }
         return boxes;
+    }
+
+    private static boolean output(BuildingInstance source, ItemStack stack) {
+        if (stack.isEmpty() || TownStorage.isReserved(stack)) return false;
+        if (BuildingType.isKind(source.typeId, "bakery")) return stack.is(Items.BREAD);
+        if (BuildingType.isKind(source.typeId, "farm")) {
+            return stack.is(Items.WHEAT) || stack.is(Items.CARROT) || stack.is(Items.WHEAT_SEEDS);
+        }
+        return true;
+    }
+
+    static int haul(ServerPlayer player, Town town) {
+        ServerLevel level = player.serverLevel();
+        var sample = player.getMainHandItem();
+        var sources = town.buildings.values().stream()
+                .filter(b -> b.isOperational() && b.type() != null && !b.type().storage()
+                        && "production".equals(b.type().category()))
+                .filter(b -> player.distanceToSqr(Vec3.atCenterOf(b.corePos())) <= 24 * 24)
+                .sorted(java.util.Comparator.comparingDouble(b -> player.distanceToSqr(Vec3.atCenterOf(b.corePos()))))
+                .toList();
+        if (sources.isEmpty()) return reject(player, "请靠近二十四格内的运营产地。");
+        List<Container> warehouse = new ArrayList<>();
+        for (var b : town.buildings.values()) {
+            if (b.isOperational() && b.type() != null && b.type().storage()) warehouse.addAll(boxes(level, b, false));
+        }
+        if (warehouse.isEmpty()) return reject(player, "没有可用的仓库箱桶。");
+        boolean matched = false;
+        for (var source : sources) {
+            for (var box : boxes(level, source, false)) {
+                if (warehouse.contains(box)) continue;
+                for (int i = 0; i < box.getContainerSize(); i++) {
+                    var stack = box.getItem(i);
+                    if (!output(source, stack) || (!sample.isEmpty() && !stack.is(sample.getItem()))) continue;
+                    matched = true;
+                    int count = Math.min(16, stack.getCount());
+                    var batch = stack.copyWithCount(count);
+                    int moved = count - TownStorage.insertUnreserved(warehouse, batch);
+                    if (moved == 0) continue;
+                    // Both ends are real chest/barrel slots on the same server thread.
+                    box.removeItem(i, moved);
+                    box.setChanged();
+                    TownManager.msg(player, "§a从" + source.typeName() + "搬入仓库：" + batch.getHoverName().getString()
+                            + " × " + moved + "，贡献 +" + moved + "。");
+                    return moved;
+                }
+            }
+        }
+        return reject(player, matched ? "仓库放不下这些货物。" : "没有匹配的产物，空手工作可自动选货。");
     }
 
     static int farm(ServerPlayer player, Town town) {
@@ -99,7 +147,7 @@ final class PlayerWork {
         if (harvested == 0) return reject(player, "本次无可入库收成。");
 
         // Fit the entire batch, including excess seeds, before touching the plot.
-        var boxes = barrels(level, plot.farm);
+        var boxes = boxes(level, plot.farm, true);
         List<Container> preview = new ArrayList<>();
         for (var box : boxes) {
             var copy = new SimpleContainer(box.getContainerSize());

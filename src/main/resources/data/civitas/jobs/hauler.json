@@ -1,6 +1,6 @@
 {
   "name": "仓库管理员 / 搬运工",
-  "description": "用随身物品栏把产地木桶里的真实货物搬进仓库木桶。",
+  "description": "在产地 24 格内搬货入仓。主手持样品选货，空手自动选，每次最多 16 件。",
   "building": "civitas:warehouse",
   "action": "HAUL",
   "work_interval": 40,

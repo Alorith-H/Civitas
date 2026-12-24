@@ -2647,32 +2647,7 @@ public final class TownManager {
                     onBuildingCompleted(level, town, site, null);
                 }
             }
-            case HAUL -> {
-                BuildingInstance source = nearestContainerSource(player, town, 24.0D);
-                if (source == null) {
-                    msg(player, "§e附近没有装有货物的产地木桶。");
-                    return;
-                }
-                int total = 0;
-                List<Container> sourceContainers = TownStorage.containersFor(level, source);
-                for (Container container : sourceContainers) {
-                    for (int i = 0; i < container.getContainerSize(); i++) {
-                        ItemStack stack = container.getItem(i);
-                        if (stack.isEmpty()) {
-                            continue;
-                        }
-                        ItemStack moved = container.removeItem(i, stack.getCount());
-                        container.setChanged();
-                        int leftover = TownStorage.insert(TownStorage.warehouseContainers(level, town), moved);
-                        if (leftover > 0) {
-                            TownStorage.insert(List.of(container), moved.copyWithCount(leftover));
-                        }
-                        total += moved.getCount() - leftover;
-                    }
-                }
-                contribution = total;
-                msg(player, "§a你把 " + total + " 件真实货物从 " + source.typeName() + " 木桶搬进了仓库。");
-            }
+            case HAUL -> contribution = PlayerWork.haul(player, town);
             case MINE -> {
                 if (!(player.getMainHandItem().getItem() instanceof net.minecraft.world.item.PickaxeItem)) {
                     msg(player, "§e你需要手持镐子才能挖矿。");
@@ -2791,26 +2766,6 @@ public final class TownManager {
                     bestDistance = distance;
                     best = building;
                 }
-            }
-        }
-        return best;
-    }
-
-    private static BuildingInstance nearestContainerSource(ServerPlayer player, Town town, double range) {
-        BuildingInstance best = null;
-        double bestDistance = range * range;
-        for (BuildingInstance building : town.buildings.values()) {
-            BuildingType type = building.type();
-            if (building.status != BuildingStatus.COMPLETE || type == null || type.storage()) {
-                continue;
-            }
-            if (TownStorage.total(TownStorage.containersFor(player.serverLevel(), building)) <= 0) {
-                continue;
-            }
-            double distance = player.distanceToSqr(Vec3.atCenterOf(building.corePos()));
-            if (distance <= bestDistance) {
-                bestDistance = distance;
-                best = building;
             }
         }
         return best;
