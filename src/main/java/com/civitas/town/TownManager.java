@@ -1813,10 +1813,7 @@ public final class TownManager {
             case "deposit_food" -> depositFood(player, town, level);
             case "work" -> playerWork(player, town, level);
             case "housing" -> {
-                String result = PlayerHousing.change(player, town, tag);
-                var reply = createSnapshot(player, town);
-                reply.putString("homeNotice", result);
-                CivitasNetwork.sendSnapshot(player, reply);
+                PlayerHousing.handle(player, town, tag);
                 return;
             }
             case "leave_job" -> {

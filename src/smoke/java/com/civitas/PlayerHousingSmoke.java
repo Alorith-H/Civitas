@@ -43,12 +43,16 @@ public final class PlayerHousingSmoke {
     private volatile Throwable guiFailure;
     private volatile boolean ready;
     private volatile boolean done;
+    private final boolean upgrade = "housing-upgrade".equals(System.getProperty("civitas.smokeScenario"));
+    private int handBefore;
+    private volatile boolean promote;
+    private boolean promoted;
     private int phase;
     private CompoundTag previous;
     private Town town;
 
     public PlayerHousingSmoke() {
-        if (run == null || !"player-housing".equals(System.getProperty("civitas.smokeScenario"))) return;
+        if (run == null || !upgrade && !"player-housing".equals(System.getProperty("civitas.smokeScenario"))) return;
         NeoForge.EVENT_BUS.addListener(this::client);
         NeoForge.EVENT_BUS.addListener(this::server);
     }
@@ -68,7 +72,8 @@ public final class PlayerHousingSmoke {
                 var snap = (CompoundTag) field.get(screen);
                 if (snap != previous && snap.contains("homes")) {
                     previous = snap;
-                    drive(screen, snap);
+                    if (upgrade) driveUpgrade(screen, snap);
+                    else drive(screen, snap);
                 }
             } catch (Throwable error) {
                 guiFailure = error;
@@ -147,28 +152,145 @@ public final class PlayerHousingSmoke {
                 data.add(town);
                 var member = town.members.get(player.getUUID());
                 member.autoHousing = false;
-                for (int i = 0; i < 8; i++) place(level, i);
+                if (upgrade) {
+                    place(level, 6);
+                    place(level, 7);
+                    member.homeId = town.buildings.keySet().iterator().next();
+                    prepareUpgrade(player, member);
+                } else for (int i = 0; i < 8; i++) place(level, i);
             }
             check(town != null && CivitasAiSavedData.getIfPresent(server).townMode(town.id) == ControlMode.NEW,
                     "NEW town missing");
             var member = town.members.get(player.getUUID());
             if (!ready) {
-                check(!member.autoHousing && member.homeId == null, "preference lost");
-                if (resume == null) negative(player, member);
+                if (!upgrade) {
+                    check(!member.autoHousing && member.homeId == null, "preference lost");
+                    if (resume == null) negative(player, member);
+                }
                 TownManager.openNearest(player, 0);
                 ready = true;
                 return;
             }
+            if (promote && !promoted) {
+                check(town.buildings.get(member.homeId).status == BuildingStatus.COMPLETE, "citizen upgrade");
+                member.role = Member.Role.OFFICIAL;
+                member.homeId = town.buildings.values().stream().skip(1).findFirst().orElseThrow().id;
+                promoted = true;
+                TownManager.openNearest(player, 0);
+            }
             if (guiFailure != null) throw guiFailure;
             check(ticks < 300, "GUI timeout " + phase);
             if (!done) return;
-            check(town.bedsUsed() == (resume == null ? 1 : 2), "bed accounting " + town.bedsUsed());
+            if (upgrade) {
+                var home = town.buildings.values().stream().filter(b -> b.status == BuildingStatus.UPGRADING)
+                        .findFirst().orElseThrow();
+                check(!home.id.equals(member.homeId) && town.buildings.get(member.homeId).status == BuildingStatus.COMPLETE,
+                        "wrong house upgraded");
+                check(home.status == BuildingStatus.UPGRADING && home.upgradeTarget == 2 && home.upgradeTotal > 0,
+                        "upgrade missing");
+                check(player.getMainHandItem().getCount() == handBefore - 1 || resume != null, "supply overpaid");
+                check(home.history.stream().filter(e -> "upgrade_start".equals(e.event)).count() == 1, "upgrade duplicate");
+            } else check(town.bedsUsed() == (resume == null ? 1 : 2), "bed accounting " + town.bedsUsed());
             TownSavedData.saveNow(server);
             finish("PASS PLAYER-HOUSING " + (resume == null ? "STOP restart fixture ready " + run : "RESTART " + resume)
                     + " tick=" + ticks + " occupied=" + town.bedsUsed() + " auto=" + member.autoHousing);
         } catch (Throwable t) {
             Civitas.LOGGER.error("Housing smoke failed", t);
             finish("FAIL PLAYER-HOUSING phase=" + phase + " " + t);
+        }
+    }
+
+    private void prepareUpgrade(ServerPlayer player, Member member) {
+        var level = player.serverLevel();
+        var home = town.buildings.get(member.homeId);
+        var type = CivitasData.resolveBuilding(town, "warehouse");
+        var warehouse = new BuildingInstance(UUID.randomUUID(), type.id(), town.center.getX() - 26,
+                town.center.getY(), town.center.getZ(), 0, BuildingStatus.COMPLETE);
+        TownStructures.placeInstant(level, warehouse);
+        town.buildings.put(warehouse.id, warehouse);
+        var storage = TownStorage.warehouseContainers(level, town);
+        var costs = TownStructures.upgradeMaterials(home, 2);
+        check(!costs.isEmpty() && !storage.isEmpty(), "missing upgrade materials");
+        var packet = new CompoundTag();
+        packet.putString("action", "housing");
+        packet.putString("arg", "upgrade");
+        packet.putString("townId", town.id.toString());
+        packet.putString("from", member.homeId.toString());
+        packet.putString("home", member.homeId.toString());
+        packet.putInt("level", 1);
+        member.role = Member.Role.OFFICIAL;
+        TownManager.handleAction(player, packet);
+        check(home.status == BuildingStatus.COMPLETE, "missing material bypass");
+        for (var entry : costs.entrySet()) {
+            var item = net.minecraft.core.registries.BuiltInRegistries.ITEM.get(
+                    net.minecraft.resources.ResourceLocation.parse(entry.getKey()));
+            var stack = new net.minecraft.world.item.ItemStack(item);
+            int count = entry.getValue();
+            if (handBefore == 0 && stack.getMaxStackSize() > 1) {
+                count--;
+                handBefore = 2;
+                player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, stack.copyWithCount(2));
+            }
+            while (count > 0) {
+                int n = Math.min(count, stack.getMaxStackSize());
+                check(TownStorage.insertUnreserved(storage, stack.copyWithCount(n)) == 0, "stock fixture");
+                count -= n;
+            }
+        }
+        check(handBefore == 2 && TownManager.missingMaterials(level, town, home, costs).size() == 1, "shortfall");
+        packet.putString("arg", "supply");
+        packet.putString("target", "minecraft:air");
+        TownManager.handleAction(player, packet);
+        check(player.getMainHandItem().getCount() == 2, "wrong item");
+        member.role = Member.Role.CITIZEN;
+    }
+
+    private void driveUpgrade(TownScreen screen, CompoundTag snap) {
+        if (phase == 0 && !snap.contains("openTab")) return;
+        switch (phase++) {
+            case 0 -> {
+                button(screen, "我的住所").onPress();
+                button(screen, resume == null ? "升级清单" : "清单").onPress();
+            }
+            case 1 -> {
+                if (resume != null) {
+                    check(snap.getString("homeNotice").contains("正在升级"), "resume notice");
+                    done = true;
+                    return;
+                }
+                check(!snap.getCompound("homePlan").getBoolean("ready") && button(screen, "开始升级") == null,
+                        "unfunded upgrade");
+                button(screen, "交主手材料").onPress();
+            }
+            case 2 -> {
+                check(snap.getCompound("homePlan").getBoolean("ready"), "supply snapshot " + snap.getString("homeNotice"));
+                check(button(screen, "开始升级") == null, "citizen start button");
+                var packet = new CompoundTag();
+                packet.putString("action", "housing");
+                packet.putString("arg", "upgrade");
+                packet.putString("townId", snap.getString("townId"));
+                packet.putString("from", snap.getString("homeId"));
+                packet.putString("home", snap.getString("homeId"));
+                packet.putInt("level", 1);
+                com.civitas.network.CivitasNetwork.sendAction(packet);
+            }
+            case 3 -> {
+                check(snap.getString("homeNotice").contains("权限"), "citizen rejection");
+                promote = true;
+            }
+            case 4 -> {
+                check(snap.getBoolean("canManage"), "officer");
+                button(screen, "我的住所").onPress();
+                button(screen, "清单").onPress();
+            }
+            case 5 -> {
+                button(screen, "开始升级").onPress();
+            }
+            case 6 -> {
+                check(snap.getString("homeNotice").contains("已开始"), "start notice");
+                done = true;
+            }
+            default -> throw new AssertionError("unexpected plan reply");
         }
     }
 
