@@ -11,7 +11,22 @@ public final class CitizenScreen extends AbstractContainerScreen<CitizenMenu> {
     public CitizenScreen(CitizenMenu menu, Inventory inventory, Component title) {
         super(menu, inventory, title);
         this.imageWidth = 176;
-        this.imageHeight = 188;
+        this.imageHeight = 219;
+    }
+
+    @Override
+    protected void init() {
+        super.init();
+        socialButton(0, "送花", "四格内，主手一朵虞美人。满意度 +5，持续一天。");
+        socialButton(1, "共餐", "四格内，主手两个面包。双方未饱时各吃一个。");
+    }
+
+    private void socialButton(int action, String label, String hint) {
+        addRenderableWidget(net.minecraft.client.gui.components.Button.builder(Component.literal(label), b -> {
+            if (minecraft.gameMode != null && menu.getCarried().isEmpty())
+                minecraft.gameMode.handleInventoryButtonClick(menu.containerId, action);
+        }).bounds(leftPos + 8 + action * 82, topPos + 184, 78, 18)
+                .tooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(hint))).build());
     }
 
     @Override
@@ -34,6 +49,13 @@ public final class CitizenScreen extends AbstractContainerScreen<CitizenMenu> {
     @Override
     protected void renderLabels(GuiGraphics graphics, int mouseX, int mouseY) {
         graphics.drawString(font, font.plainSubstrByWidth(title.getString(), 160), 8, 4, 0xFFFFD788, false);
+        String message = switch (menu.feedback()) {
+            case 1 -> "已送花，满意度加成持续一天";
+            case 2 -> "已共餐，各吃了一个面包";
+            case -1 -> "未成功，关闭后查看聊天提示";
+            default -> "主手持虞美人或两个面包";
+        };
+        graphics.drawString(font, menu.getCarried().isEmpty() ? message : "请先放下鼠标上的物品", 8, 205, 0xFFECC07B, false);
         graphics.drawString(font, "装备", 141, 82, 0xFFECC07B, false);
     }
 

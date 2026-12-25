@@ -57,7 +57,7 @@ public final class PlayerSocial {
         visit.record.giftUntil = now + 24000L;
         int mood = CitizenHappiness.apply(player.serverLevel(), visit.town, visit.record);
         TownManager.markDirty(player.serverLevel());
-        TownManager.msg(player, "§a" + name + " 收到了虞美人，满意度加成 5 持续一个游戏日，当前 " + mood + "。");
+        TownManager.msg(player, "§a" + visit.record.name + " 收到了虞美人，满意度加成 5 持续一个游戏日，当前 " + mood + "。");
         return 1;
     }
 

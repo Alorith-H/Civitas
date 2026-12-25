@@ -17,10 +17,29 @@ import net.minecraft.world.SimpleContainer;
 public final class CitizenMenu extends AbstractContainerMenu {
     private final CitizenEntity citizen;
     private final int backpackSlots;
+    private final net.minecraft.world.inventory.DataSlot feedback = net.minecraft.world.inventory.DataSlot.standalone();
+
+    public int feedback() {
+        return feedback.get();
+    }
+
+    @Override
+    public boolean clickMenuButton(Player player, int action) {
+        if (!(player instanceof net.minecraft.server.level.ServerPlayer sender)
+                || sender.containerMenu != this || !stillValid(sender) || !getCarried().isEmpty()
+                || action < 0 || action > 1) return false;
+        String id = citizen.getUUID().toString();
+        int result = action == 0 ? com.civitas.town.PlayerSocial.gift(sender, id)
+                : com.civitas.town.PlayerSocial.meal(sender, id);
+        feedback.set(result == 1 ? action + 1 : -1);
+        broadcastChanges();
+        return true;
+    }
 
     public CitizenMenu(int windowId, Inventory playerInventory, CitizenEntity citizen) {
         super(CivitasRegistry.CITIZEN_MENU.get(), windowId);
         this.citizen = citizen;
+        addDataSlot(feedback);
         int next = 0;
         if (citizen != null) {
             for (int row = 0; row < 3; row++) {

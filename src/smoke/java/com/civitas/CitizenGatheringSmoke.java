@@ -57,6 +57,8 @@ public final class CitizenGatheringSmoke {
     private boolean started;
     private boolean finished;
     private int ticks;
+    private volatile int socialStep;
+    private int clicked;
     private int phase;
     private int phaseTick;
     private final StringBuilder trace = new StringBuilder();
@@ -96,6 +98,16 @@ public final class CitizenGatheringSmoke {
     private void client(ClientTickEvent.Post event) {
         Minecraft mc = Minecraft.getInstance();
         mc.options.pauseOnLostFocus = false;
+        int step = socialStep;
+        if (step > clicked && mc.screen instanceof com.civitas.client.CitizenScreen screen) {
+            var button = screen.children().stream().filter(net.minecraft.client.gui.components.Button.class::isInstance)
+                    .map(net.minecraft.client.gui.components.Button.class::cast)
+                    .filter(b -> b.getMessage().getString().equals(step == 3 ? "共餐" : "送花")).findFirst();
+            if (button.isPresent()) {
+                clicked = step;
+                button.get().onPress();
+            }
+        }
         if (finished) {
             mc.stop();
             return;
@@ -192,6 +204,36 @@ public final class CitizenGatheringSmoke {
                     check(chatHas("公共场所"), "social gathering header missing, chat=" + chat);
                     check(chatHas("聚集 "), "social gathered count missing, chat=" + chat);
                     pinRoles(level);
+                    approach(player, rightId);
+                    player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, new ItemStack(Items.POPPY, 3));
+                    var target = TownManager.getCitizenPublic(level, rightId);
+                    target.mobInteract(player, net.minecraft.world.InteractionHand.MAIN_HAND);
+                    socialStep = 1;
+                    next();
+                }
+                case 5 -> {
+                    check(phaseTick < 160, "menu timeout " + socialStep);
+                    var menu = (com.civitas.entity.CitizenMenu) player.containerMenu;
+                    if (socialStep == 1 && menu.feedback() == 1) {
+                        check(town.citizens.get(rightId).giftUntil > 0 && town.citizens.get(leftId).giftUntil == 0, "gift target");
+                        socialStep = 2;
+                    } else if (socialStep == 2 && menu.feedback() == -1) {
+                        check(player.getMainHandItem().getCount() == 2, "repeat flower");
+                        player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, new ItemStack(Items.BREAD, 4));
+                        player.getFoodData().setFoodLevel(10);
+                        TownManager.getCitizenPublic(level, rightId).setHunger(55);
+                        town.citizens.get(rightId).hunger = 55;
+                        menu.broadcastChanges();
+                        socialStep = 3;
+                    } else if (socialStep == 3 && menu.feedback() == 2) {
+                        check(player.getMainHandItem().getCount() == 2 && player.getFoodData().getFoodLevel() >= 15
+                                && town.citizens.get(rightId).hunger == 100, "menu meal");
+                        note("GUI gift, duplicate refusal and meal passed");
+                        player.closeContainer();
+                        next();
+                    }
+                }
+                case 6 -> {
                     joinGathering(player, false);
                     int score = CitizenRelations.score(town, leftId, rightId);
                     int gathered = CitizenGathering.gatheredCount(level, town, market);
@@ -244,6 +286,7 @@ public final class CitizenGatheringSmoke {
         if (!restartCommandsSent) {
             chat.clear();
             command(server, player, "civitas social");
+            check(town.citizens.get(rightId).giftUntil > 0, "menu gift lost");
             gift(player, true);
             meal(player, true);
             joinGathering(player, true);
@@ -413,7 +456,7 @@ public final class CitizenGatheringSmoke {
                 : (warehouse == null ? record.homeId : warehouse.id);
         record.tenure = "OWN";
         record.jobId = "";
-        boolean keepMeal = resume != null && id.equals(rightId);
+        boolean keepMeal = (resume != null || phase == 5 && socialStep == 3) && id.equals(rightId);
         if (!keepMeal) record.hunger = 80;
         record.wageArrears = 0;
         if (record.activity == null || CitizenGathering.working(record.activity)
