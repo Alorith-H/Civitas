@@ -51,6 +51,9 @@ public final class SurvivalLoopSmoke {
     private volatile boolean rejected;
     private boolean sawOverview;
     private int deadTicks;
+    private volatile int reading;
+    private volatile BlockPos supplyBox;
+    private int bookTick;
 
     private void chat(net.neoforged.neoforge.client.event.ClientChatReceivedEvent event) {
         if (event.getMessage().getString().contains("你已经属于一座城镇")) rejected = true;
@@ -73,6 +76,27 @@ public final class SurvivalLoopSmoke {
             return;
         }
         if (resume != null) {
+            if (reading > 0 && reading < 4 && mc.player != null && mc.gameMode != null) {
+                if (reading == 1 && mc.screen == null) {
+                    var delta = Vec3.atCenterOf(supplyBox).subtract(mc.player.getEyePosition());
+                    mc.player.setYRot((float)Math.toDegrees(Math.atan2(-delta.x, delta.z)));
+                    mc.player.setXRot((float)-Math.toDegrees(Math.atan2(delta.y, delta.horizontalDistance())));
+                    if (mc.player.pick(mc.player.blockInteractionRange(), 1, false) instanceof BlockHitResult hit
+                            && hit.getBlockPos().equals(supplyBox)) {
+                        mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND, hit);
+                        reading = 2;
+                    }
+                } else if (mc.player.containerMenu instanceof net.minecraft.world.inventory.ChestMenu menu) {
+                    for (int i = menu.getRowCount() * 9; i < menu.slots.size(); i++) {
+                        if (menu.getSlot(i).getItem().is(Items.BOOK)) {
+                            mc.gameMode.handleInventoryMouseClick(menu.containerId, i, 0, ClickType.QUICK_MOVE, mc.player);
+                            reading++;
+                            if (reading == 4) mc.player.closeContainer();
+                            break;
+                        }
+                    }
+                }
+            }
             if (mc.screen instanceof net.minecraft.client.gui.screens.DeathScreen death) {
                 for (var child : death.children()) {
                     if (child instanceof net.minecraft.client.gui.components.Button button && button.active
@@ -224,6 +248,40 @@ public final class SurvivalLoopSmoke {
                 Civitas.LOGGER.info("WATCH {} {} {} birchLogs={}", ticks, watch, server.overworld().getBlockState(watch), logs);
             }
             var hall = town.buildingList().getFirst();
+            if (Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r135-books", "game"))) {
+                var level = server.overworld();
+                var marker = Path.of("books-" + resume + ".txt");
+                var station = new BlockPos(131, 71, 157);
+                boolean built = level.getBlockState(station).getBlock() instanceof com.civitas.block.StationBlock;
+                int books = com.civitas.town.TownStorage.countSite(level, hall, "minecraft:book");
+                if (Files.exists(marker)) {
+                    if (!built || books != 0 || hall.placedSteps < 342) throw new AssertionError("lost desk");
+                    finish("PASS SURVIVAL BOOKS restored " + hall.placedSteps);
+                    return;
+                }
+                if (ticks == 20) {
+                    if (books != 0 || built || hall.placedSteps != 341) throw new AssertionError("book setup");
+                    supplyBox = new BlockPos(hall.siteChestX, hall.siteChestY, hall.siteChestZ);
+                    player.teleportTo(132.5, 70, 178.5);
+                    player.getInventory().clearContent();
+                    player.getInventory().setItem(1, new net.minecraft.world.item.ItemStack(Items.BOOK, 2));
+                    player.inventoryMenu.broadcastChanges();
+                    reading = 1;
+                }
+                if (reading == 3 && books == 2 && bookTick == 0) bookTick = ticks;
+                if (bookTick > 0 && ticks <= bookTick + 60) {
+                    if (books != 2 || built) throw new AssertionError("partial book debit");
+                    if (ticks == bookTick + 60) {
+                        player.getInventory().setItem(2, new net.minecraft.world.item.ItemStack(Items.BOOK));
+                        player.containerMenu.broadcastChanges();
+                    }
+                }
+                if (built && reading == 4 && books == 0 && bookTick > 0) {
+                    Files.writeString(marker, hall.id.toString());
+                    finish("PASS SURVIVAL BOOKS chest 2+1 station " + hall.placedSteps);
+                } else if (ticks > 1000) throw new AssertionError("book timeout " + reading + "/" + books);
+                return;
+            }
             if (Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r133-quarry", "game"))) {
                 quarry(server.overworld(), town, hall);
                 return;

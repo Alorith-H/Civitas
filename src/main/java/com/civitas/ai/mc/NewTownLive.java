@@ -662,6 +662,11 @@ public final class NewTownLive {
                 }
                 String notice = TownManager.notifyMayorMaterialShortage(level, town, building, itemId, 1);
                 if (!notice.isBlank()) {
+                    if (lectern && TownStorage.foundationDepot(level, building)) {
+                        var mayor = level.getServer().getPlayerList().getPlayer(town.founder);
+                        if (mayor != null) mayor.sendSystemMessage(net.minecraft.network.chat.Component.literal(
+                                "§e[Civitas] 也可直接打开工地箱，放入 1 个书架或 3 本普通书，工人会备木料制作讲台。"));
+                    }
                     board.recordShortageNotice(siteId, body.id(), itemId, 1, now,
                             live.target.pos().getX(), live.target.pos().getY(), live.target.pos().getZ(),
                             "recipient=" + town.founder + " " + notice);
@@ -5921,6 +5926,30 @@ public final class NewTownLive {
                 body.activity("木作缺工地工作台");
                 return;
             }
+            boolean lectern = "minecraft:lectern".equals(item);
+            if (lectern) {
+                String source = "minecraft:bookshelf";
+                int amount = 1;
+                if (body.count(source) == 0 && body.count("minecraft:book") < 3) {
+                    if (TownStorage.countSite(level, site, source) == 0) {
+                        source = "minecraft:book";
+                        amount = 3 - body.count(source);
+                    }
+                    if (TownStorage.countSite(level, site, source) < amount || body.roomFor(source) < amount) {
+                        body.activity("工地箱待补讲台、书架或3本书");
+                        return;
+                    }
+                    var box = new BlockPos(site.siteChestX, site.siteChestY, site.siteChestZ);
+                    if (!CitizenBlocks.inReach(body.citizen, box)) {
+                        body.approachWarehouse(box, now);
+                        body.activity("去工地箱取书材");
+                        return;
+                    }
+                    NewTownBrain.fetchExactFromDepotAtReach(session, body, new LiveDepot(level, site), source, amount);
+                    return;
+                }
+                if (body.count(source) == 0) item = source;
+            }
             var id = ResourceLocation.parse(item);
             Item output = BuiltInRegistries.ITEM.get(id);
             if (resolveToolRecipe(level, id, output) == null) {
@@ -5928,7 +5957,8 @@ public final class NewTownLive {
                 return;
             }
             var plan = planTool(level, body, List.of(), table, item, id, output);
-            boolean slab = output == Items.BARREL && body.count("minecraft:oak_slab") < 2;
+            boolean slab = output == Items.BARREL && body.count("minecraft:oak_slab") < 2
+                    || output == Items.LECTERN && body.count("minecraft:oak_slab") < 4;
             String plank = "minecraft:oak_planks";
             if (plan == null && !(slab && body.count(plank) >= 3)) {
                 if (body.count(plank) >= 8 || body.roomFor(plank) < 4 || body.roomFor(item) == 0) {

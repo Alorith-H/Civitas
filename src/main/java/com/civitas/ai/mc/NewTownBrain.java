@@ -296,6 +296,9 @@ public final class NewTownBrain {
         }
         boolean builderJustFinishedBatch = builderBefore > 0 && builder.count(item) == 0;
         boolean singleSupplier = COBBLE.equals(item) || furniture(item);
+        Body bookCarrier = "minecraft:lectern".equals(item) ? people.stream()
+                .filter(b -> b != builder && (b.count("minecraft:bookshelf") > 0 || b.count("minecraft:book") > 0))
+                .findFirst().orElse(null) : null;
         boolean assigned = singleSupplier && people.stream().anyMatch(b -> b != builder && b.count(item) > 0);
         // Other workers keep gathering/crafting and hauling into the chest while the
         // builder consumes its current batch. This is what lets the builder run dry,
@@ -323,7 +326,7 @@ public final class NewTownBrain {
                 continue;
             }
             if (singleSupplier) {
-                if (assigned) {
+                if (assigned || bookCarrier != null && body != bookCarrier) {
                     body.activity("等待材料交接");
                     continue;
                 }
@@ -601,10 +604,6 @@ public final class NewTownBrain {
             body.activity("寻找材料");
             return;
         }
-        if ("minecraft:lectern".equals(item)) {
-            body.activity("工地箱缺讲台，等待镇长补给");
-            return;
-        }
         if (furniture(item)) {
             grove.furnish(body, session, item);
             return;
@@ -777,7 +776,7 @@ public final class NewTownBrain {
         if (grove == null) {
             return false;
         }
-        if (loose(item) || COARSE.equals(item) || isRock(item) || furniture(item) || "minecraft:lectern".equals(item)) return false;
+        if (loose(item) || COARSE.equals(item) || isRock(item) || furniture(item)) return false;
         Pos node = grove.timber(body, logFor(item));
         return node != null;
     }
@@ -816,11 +815,12 @@ public final class NewTownBrain {
     }
 
     private static boolean furniture(String item) {
-        return "minecraft:crafting_table".equals(item) || "minecraft:chest".equals(item) || "minecraft:barrel".equals(item);
+        return "minecraft:crafting_table".equals(item) || "minecraft:chest".equals(item)
+                || "minecraft:barrel".equals(item) || "minecraft:lectern".equals(item);
     }
 
     private static String rawFor(String item) {
-        if (loose(item) || COARSE.equals(item) || furniture(item) || "minecraft:lectern".equals(item)) return item;
+        if (loose(item) || COARSE.equals(item) || furniture(item)) return item;
         return isRock(item) ? COBBLE : logFor(item);
     }
 
