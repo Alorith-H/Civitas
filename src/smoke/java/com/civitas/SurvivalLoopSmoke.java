@@ -1,0 +1,237 @@
+package com.civitas;
+
+import com.civitas.ai.core.ControlMode;
+import com.civitas.ai.mc.CivitasAiSavedData;
+import com.civitas.registry.CivitasRegistry;
+import com.civitas.town.TownSavedData;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.core.BlockPos;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.tags.ItemTags;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.*;
+import net.minecraft.world.level.levelgen.WorldOptions;
+import net.minecraft.world.level.levelgen.presets.WorldPresets;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+/** No fixture items, town edits, teleports, clock changes or operator commands. */
+@Mod(value = Civitas.MODID, dist = Dist.CLIENT)
+public final class SurvivalLoopSmoke {
+    private final String run = System.getProperty("civitas.smoke");
+    private final String resume = System.getProperty("civitas.resume");
+    private final String world = "SurvivalLoop-" + (resume == null ? run : resume);
+    private boolean started;
+    private volatile boolean finished;
+    private int ticks, age, wait, stage, stop;
+    private BlockPos target;
+    private volatile String failure;
+    private volatile boolean rejected;
+    private boolean sawOverview;
+
+    private void chat(net.neoforged.neoforge.client.event.ClientChatReceivedEvent event) {
+        if (event.getMessage().getString().contains("你已经属于一座城镇")) rejected = true;
+    }
+
+    public SurvivalLoopSmoke() {
+        if (run == null || !"survival-loop".equals(System.getProperty("civitas.smokeScenario"))) return;
+        NeoForge.EVENT_BUS.addListener(this::client);
+        NeoForge.EVENT_BUS.addListener(this::chat);
+        NeoForge.EVENT_BUS.addListener(this::server);
+    }
+
+    private void client(ClientTickEvent.Post event) {
+        var mc = Minecraft.getInstance();
+        mc.options.pauseOnLostFocus = false;
+        if (finished) {
+            mc.options.keyUp.setDown(false);
+            mc.options.keyJump.setDown(false);
+            if (++stop > 60) mc.stop();
+            return;
+        }
+        if (resume != null) return;
+        if (!started && mc.screen instanceof TitleScreen title) {
+            started = true;
+            var settings = new LevelSettings(world, GameType.SURVIVAL, false, Difficulty.NORMAL,
+                    false, new GameRules(), WorldDataConfiguration.DEFAULT);
+            mc.createWorldOpenFlows().createFreshLevel(world, settings, new WorldOptions(1L, true, false),
+                    access -> access.registryOrThrow(net.minecraft.core.registries.Registries.WORLD_PRESET)
+                            .getOrThrow(WorldPresets.NORMAL).createWorldDimensions(), title);
+        }
+        if (stage == 3 && mc.screen instanceof com.civitas.client.TownScreen screen) {
+            sawOverview = true;
+            screen.onClose();
+            wait = 5;
+            return;
+        }
+        if (mc.player == null || mc.gameMode == null || mc.screen != null || ++age < 50 || failure != null) return;
+        try {
+            play(mc);
+        } catch (Throwable t) {
+            failure = t.toString();
+        }
+    }
+
+    private void play(Minecraft mc) {
+        var p = mc.player;
+        var menu = p.inventoryMenu;
+        int log = -1, dirt = -1, charter = -1;
+        for (int i = 9; i < 45; i++) {
+            var item = menu.getSlot(i).getItem();
+            if (item.is(ItemTags.LOGS)) log = i;
+            if (item.is(Items.DIRT)) dirt = i;
+            if (item.is(CivitasRegistry.TOWN_CHARTER.get())) charter = i;
+        }
+        mc.options.keyUp.setDown(false);
+        mc.options.keyJump.setDown(false);
+        if (wait-- > 0 || stage >= 4 || stage == 3 && !sawOverview) return;
+        if (age % 100 == 0) Civitas.LOGGER.info("SURVIVAL player={} target={} stage={} slots={}/{}/{}", p.blockPosition(), target, stage, log, dirt, charter);
+        if (stage == 0 && (log < 0 || dirt < 0)) {
+            boolean wood = log < 0;
+            if (target == null) {
+                var base = p.blockPosition();
+                int r = wood ? 28 : 2;
+                double best = Double.MAX_VALUE;
+                for (var pos : BlockPos.betweenClosed(base.offset(-r, -14, -r), base.offset(r, 3, r))) {
+                    var state = mc.level.getBlockState(pos);
+                    if (wood ? !state.is(BlockTags.LOGS) : !(state.is(net.minecraft.world.level.block.Blocks.GRASS_BLOCK)
+                            || state.is(net.minecraft.world.level.block.Blocks.DIRT))) continue;
+                    double d = pos.distSqr(base);
+                    if (d < best) {
+                        best = d;
+                        target = pos.immutable();
+                    }
+                }
+                if (target == null) throw new AssertionError("no resource wood=" + wood + " at " + base);
+            }
+            var delta = Vec3.atCenterOf(target).subtract(p.getEyePosition());
+            p.setYRot((float) Math.toDegrees(Math.atan2(-delta.x, delta.z)));
+            p.setXRot((float) -Math.toDegrees(Math.atan2(delta.y, delta.horizontalDistance())));
+            if (delta.horizontalDistance() > (wood ? 1.3 : 0.55) || delta.y > 0.6) {
+                mc.options.keyUp.setDown(true);
+                mc.options.keyJump.setDown(p.horizontalCollision || p.isInWater());
+            }
+            if (p.horizontalCollision && delta.y > 0.6) p.setXRot(0);
+            var hit = p.pick(p.blockInteractionRange(), 1, false);
+            if (hit instanceof BlockHitResult block && hit.getType() == HitResult.Type.BLOCK
+                    && (block.getBlockPos().equals(target) || mc.level.getBlockState(block.getBlockPos()).is(BlockTags.LEAVES)
+                    || mc.level.getBlockState(block.getBlockPos()).is(BlockTags.DIRT)
+                    || mc.level.getBlockState(block.getBlockPos()).canBeReplaced())) {
+                mc.gameMode.continueDestroyBlock(block.getBlockPos(), block.getDirection());
+                if (mc.level.isEmptyBlock(target)) {
+                    target = null;
+                    wait = 16;
+                }
+            }
+            return;
+        }
+        if (stage == 0) {
+            Civitas.LOGGER.info("SURVIVAL collected {} and {}", menu.getSlot(log).getItem(), menu.getSlot(dirt).getItem());
+            mc.gameMode.stopDestroyBlock();
+            for (int slot : new int[]{log, dirt}) {
+                mc.gameMode.handleInventoryMouseClick(0, slot, 0, ClickType.PICKUP, p);
+                mc.gameMode.handleInventoryMouseClick(0, slot == log ? 1 : 2, 1, ClickType.PICKUP, p);
+                if (!menu.getCarried().isEmpty()) mc.gameMode.handleInventoryMouseClick(0, slot, 0, ClickType.PICKUP, p);
+            }
+            stage++;
+            wait = 10;
+        } else if (stage == 1 && menu.getSlot(0).getItem().is(CivitasRegistry.TOWN_CHARTER.get())) {
+            mc.gameMode.handleInventoryMouseClick(0, 0, 0, ClickType.QUICK_MOVE, p);
+            stage++;
+            wait = 10;
+        } else if (stage >= 2 && charter >= 36) {
+            p.getInventory().selected = charter - 36;
+            p.setXRot(75);
+            if (p.pick(p.blockInteractionRange(), 1, false) instanceof BlockHitResult block && block.getType() == HitResult.Type.BLOCK) {
+                mc.gameMode.useItemOn(p, InteractionHand.MAIN_HAND, block);
+                stage++;
+            }
+        }
+    }
+
+    private void server(ServerTickEvent.Post event) {
+        var server = event.getServer();
+        if (finished || !world.equals(server.getWorldData().getLevelName()) || server.getPlayerList().getPlayers().isEmpty()) return;
+        var player = server.getPlayerList().getPlayers().getFirst();
+        try {
+            if (++ticks < 20) return;
+            if (failure != null || player.hasPermissions(2) || !player.gameMode.isSurvival() || !player.isAlive())
+                throw new AssertionError("survival " + failure);
+            var data = TownSavedData.get(server);
+            var town = data.findTownOfPlayer(player.getUUID());
+            if (town == null) {
+                if (ticks > 1600 || resume != null) throw new AssertionError("founding stage " + stage + " at " + player.blockPosition());
+                return;
+            }
+            if (CivitasAiSavedData.getIfPresent(server).townMode(town.id) != ControlMode.NEW || data.count() != 1)
+                throw new AssertionError("mode/count");
+            var hall = town.buildingList().getFirst();
+            String status = town.id + " " + hall.id + " " + hall.placedSteps + "/" + hall.totalSteps;
+            if (ticks % 100 == 0) Civitas.LOGGER.info("LOOP {} {} chest={} tasks={}", ticks, status, hall.hasSiteChest,
+                    town.aliveCitizens().stream().map(c -> {
+                        var entity = server.overworld().getEntity(c.entityId);
+                        return c.activity + "@" + (entity == null ? "missing" : entity.blockPosition().toShortString());
+                    }).toList());
+            if (ticks % 100 == 0) {
+                for (var record : town.aliveCitizens()) {
+                    if (record.activity.contains("整地") && !record.activity.startsWith("配合")
+                            && server.overworld().getEntity(record.entityId) instanceof com.civitas.entity.CitizenEntity worker)
+                        survey(server.overworld(), hall, worker);
+                }
+            }
+            if (resume == null && ticks > 2400) {
+                Files.writeString(Path.of("loop-" + run + ".txt"), town.id + " " + hall.id);
+                if (!rejected) throw new AssertionError("duplicate charter not refused");
+                finish("PASS SURVIVAL STOP restart fixture ready " + run + " " + status);
+            } else if (resume != null && ticks > 1250) {
+                if (!status.startsWith(Files.readString(Path.of("loop-" + resume + ".txt")))) throw new AssertionError("identity");
+                finish("PASS SURVIVAL RESTART " + resume + " " + status);
+            }
+        } catch (Throwable t) {
+            finish("FAIL SURVIVAL " + t);
+        }
+    }
+
+    // Sample the same site survey used by the live worker, without changing the site.
+    private void survey(net.minecraft.server.level.ServerLevel level, com.civitas.town.BuildingInstance hall,
+                        com.civitas.entity.CitizenEntity worker) throws Exception {
+        var survey = Class.forName("com.civitas.ai.mc.NewTownLive$Survey");
+        var of = survey.getDeclaredMethod("of", net.minecraft.server.level.ServerLevel.class,
+                com.civitas.town.BuildingInstance.class, BlockPos.class);
+        of.setAccessible(true);
+        var result = of.invoke(null, level, hall, worker.blockPosition());
+        var clutter = survey.getDeclaredMethod("clutter");
+        clutter.setAccessible(true);
+        var target = (com.civitas.ai.mc.NewTownBrain.Pos) clutter.invoke(result);
+        if (target == null) {
+            Civitas.LOGGER.info("LEVEL {}", result);
+            return;
+        }
+        var pos = new BlockPos(target.x(), target.y(), target.z());
+        Civitas.LOGGER.info("LEVEL worker={} target={} block={} reachable={} cargo={}",
+                worker.blockPosition(), pos, level.getBlockState(pos),
+                com.civitas.entity.CitizenBlocks.inReach(worker, pos), worker.carriedSummary());
+    }
+
+    private void finish(String result) {
+        try {
+            Files.writeString(Path.of("result-" + run + ".txt"), result);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+        finished = true;
+    }
+}

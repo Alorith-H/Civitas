@@ -70,7 +70,7 @@ public final class TownManager {
             town = data.findNear(player.serverLevel().dimension(), player.getX(), player.getZ(), 96.0D);
         }
         if (town == null) {
-            msg(player, "§e附近没有 Civitas 城镇。请使用奠基契约或 /civitas found <名称>。");
+            msg(player, "§e附近没有 Civitas 城镇。请用原木和泥土合成奠基契约，手持契约右键地面。");
             return;
         }
         town.guiTab = Math.max(0, Math.min(7, tab));

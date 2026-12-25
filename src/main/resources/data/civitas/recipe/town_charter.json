@@ -1,0 +1,9 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    { "tag": "minecraft:logs" },
+    { "item": "minecraft:dirt" }
+  ],
+  "result": { "id": "civitas:town_charter", "count": 1 }
+}

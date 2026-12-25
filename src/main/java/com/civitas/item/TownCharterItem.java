@@ -31,6 +31,6 @@ public final class TownCharterItem extends Item {
     public void appendHoverText(ItemStack stack, TooltipContext context, List<Component> tooltip,
                                 TooltipFlag flag) {
         tooltip.add(Component.literal("§7对地面右键：在你面前奠基一座城镇大厅。"));
-        tooltip.add(Component.literal("§7随后会生成市民与初始仓库物资。"));
+        tooltip.add(Component.literal("§7配方：原木 + 泥土。市民空手起步，请在林地旁选址。"));
     }
 }

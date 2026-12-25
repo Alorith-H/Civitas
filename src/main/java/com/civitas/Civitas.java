@@ -116,10 +116,10 @@ public final class Civitas {
                     + "”§f。使用 §e/civitas gui §f打开总览。"));
         } else if (data.count() > 0) {
             player.sendSystemMessage(Component.literal("§6[Civitas] §f附近已有城镇。用 §e/civitas join §f登记，"
-                    + "或手持 §e奠基契约 §f建立新城镇。"));
+                    + "或用 §e1 原木 + 1 泥土 §f合成奠基契约，右键地面建立新城镇。"));
         } else {
             player.sendSystemMessage(Component.literal("§6[Civitas] §f欢迎。手持 §e奠基契约 §f右键地面，"
-                    + "或执行 §e/civitas found <名称> §f来奠基第一座城镇。"));
+                    + "在背包中用 §e1 原木 + 1 泥土 §f合成契约。"));
         }
     }
 }
