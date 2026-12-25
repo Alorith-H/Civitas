@@ -41,6 +41,8 @@ public final class SurvivalLoopSmoke {
     private BlockPos watch;
     private int minimum;
     private boolean depotCheck;
+    private boolean waitLectern;
+    private int initialLogs = -1;
     private int duration = 1250;
     private int initial = -1;
     private BlockPos placed;
@@ -48,6 +50,7 @@ public final class SurvivalLoopSmoke {
     private volatile String failure;
     private volatile boolean rejected;
     private boolean sawOverview;
+    private int deadTicks;
 
     private void chat(net.neoforged.neoforge.client.event.ClientChatReceivedEvent event) {
         if (event.getMessage().getString().contains("你已经属于一座城镇")) rejected = true;
@@ -69,7 +72,18 @@ public final class SurvivalLoopSmoke {
             if (++stop > 60) mc.stop();
             return;
         }
-        if (resume != null) return;
+        if (resume != null) {
+            if (mc.screen instanceof net.minecraft.client.gui.screens.DeathScreen death) {
+                for (var child : death.children()) {
+                    if (child instanceof net.minecraft.client.gui.components.Button button && button.active
+                            && button.getMessage().getString().equals(net.minecraft.network.chat.Component.translatable("deathScreen.respawn").getString())) {
+                        button.onPress();
+                        break;
+                    }
+                }
+            }
+            return;
+        }
         if (!started && mc.screen instanceof TitleScreen title) {
             started = true;
             var settings = new LevelSettings(world, GameType.SURVIVAL, false, Difficulty.NORMAL,
@@ -180,7 +194,8 @@ public final class SurvivalLoopSmoke {
                     String[] xyz = Files.readString(path).trim().split(" ");
                     watch = new BlockPos(Integer.parseInt(xyz[0]), Integer.parseInt(xyz[1]), Integer.parseInt(xyz[2]));
                     if (xyz.length >= 9) {
-                        depotCheck = xyz.length > 9 && xyz[9].equals("depot");
+                        waitLectern = xyz.length > 9 && xyz[9].equals("lectern");
+                        depotCheck = waitLectern || xyz.length > 9 && xyz[9].equals("depot");
                         duration = Integer.parseInt(xyz[3]);
                         minimum = Integer.parseInt(xyz[4]);
                         placed = new BlockPos(Integer.parseInt(xyz[5]), Integer.parseInt(xyz[6]), Integer.parseInt(xyz[7]));
@@ -189,6 +204,7 @@ public final class SurvivalLoopSmoke {
                 }
             }
             if (ticks < 20) return;
+            if (resume != null && !player.isAlive() && ++deadTicks <= 160) return;
             if (failure != null || player.hasPermissions(2) || !player.gameMode.isSurvival() || !player.isAlive())
                 throw new AssertionError("survival " + failure);
             var data = TownSavedData.get(server);
@@ -215,6 +231,15 @@ public final class SurvivalLoopSmoke {
             if (initial < 0) {
                 initial = hall.placedSteps;
                 if (initial < minimum) throw new AssertionError("lost progress " + initial);
+                if (depotCheck && minimum >= 333) {
+                    var steps = hall.type().buildSteps(hall.level);
+                    for (int i = 330; i < Math.min(334, minimum); i++) {
+                        var target = com.civitas.town.TownStructures.targetFor(hall, steps.get(i));
+                        var actual = server.overworld().getBlockState(target.pos());
+                        if (!actual.is(target.state().getBlock())) throw new AssertionError("lost joinery " + i);
+                        Civitas.LOGGER.info("RESTORED joinery {} {}", target.pos(), actual);
+                    }
+                }
                 if (placed != null) {
                     var state = server.overworld().getBlockState(placed);
                     Civitas.LOGGER.info("RESTORED {} {} steps={}", placed, state, initial);
@@ -242,7 +267,15 @@ public final class SurvivalLoopSmoke {
                                     worker.countItem("minecraft:cobblestone"));
                     }
                 }
-                if (ticks > duration && (!com.civitas.town.TownStorage.foundationDepot(level, hall) || hall.placedSteps <= initial))
+                if (waitLectern) {
+                    int logs = town.aliveCitizens().stream().mapToInt(c ->
+                            ((com.civitas.entity.CitizenEntity)level.getEntity(c.entityId)).countItem("minecraft:oak_log")).sum();
+                    if (initialLogs < 0) initialLogs = logs;
+                    if (logs != initialLogs || hall.placedSteps != initial ||
+                            !"minecraft:lectern".equals(com.civitas.town.TownStructures.currentBuildTarget(hall).itemId()))
+                        throw new AssertionError("lectern wait changed stock/progress");
+                }
+                if (ticks > duration && (!com.civitas.town.TownStorage.foundationDepot(level, hall) || !waitLectern && hall.placedSteps <= initial))
                     throw new AssertionError("equipment/progress tables=" + tables + " " + status);
             }
             if (ticks % 100 == 0) Civitas.LOGGER.info("LOOP {} {} chest={} tasks={}", ticks, status, hall.hasSiteChest,

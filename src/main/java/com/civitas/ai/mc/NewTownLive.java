@@ -606,7 +606,8 @@ public final class NewTownLive {
             return;
         }
         String itemId = target.itemId();
-        if (!itemId.endsWith("_log") && !itemId.endsWith("_stem")) {
+        boolean lectern = "minecraft:lectern".equals(itemId);
+        if (!lectern && !itemId.endsWith("_log") && !itemId.endsWith("_stem")) {
             clearGatherWait(level, building.id);
             return;
         }
@@ -628,7 +629,7 @@ public final class NewTownLive {
             }
             return;
         }
-        boolean reachable = !grove.chopFailedThisTick() && hasReachableLog(level, people, grove, itemId);
+        boolean reachable = !lectern && !grove.chopFailedThisTick() && hasReachableLog(level, people, grove, itemId);
         if (reachable) {
             clearGatherWait(level, building.id);
             if (existingBoard != null) {
@@ -1848,12 +1849,13 @@ public final class NewTownLive {
 
     private static boolean craftLumberTool(ServerLevel level, LiveBody worker, LumberToolPlan plan,
                                            McSettleSession session) {
+        boolean equip = plan.toolId.equals(MINER_TOOL) || plan.toolId.equals(LUMBER_TOOL);
         if (!CitizenBlocks.inReach(worker.citizen, plan.workbench)
                 || !level.getBlockState(plan.workbench).is(Blocks.CRAFTING_TABLE)
-                || !worker.citizen.getMainHandItem().isEmpty()) {
+                || (equip ? !worker.citizen.getMainHandItem().isEmpty() : worker.roomFor(plan.toolId) < 1)) {
             return false;
         }
-        Item expectedOutput = plan.toolId.equals(MINER_TOOL) ? Items.WOODEN_PICKAXE : Items.WOODEN_AXE;
+        Item expectedOutput = BuiltInRegistries.ITEM.get(ResourceLocation.parse(plan.toolId));
         CraftingInput input = CraftingInput.of(plan.width, plan.height, plan.pattern);
         if (!plan.recipe.matches(input, level)) {
             return false;
@@ -1899,7 +1901,8 @@ public final class NewTownLive {
             rollbackCraftedIngredients(session, worker, consumed);
             return false;
         }
-        worker.citizen.setMainHandItem(output.copy());
+        if (equip) worker.citizen.setMainHandItem(output.copy());
+        else worker.give(plan.toolId, output.getCount());
         return true;
     }
 
@@ -5906,6 +5909,65 @@ public final class NewTownLive {
                 Civitas.LOGGER.debug("Surface stone {} at {} cobble={} damage={}→{}", state, pos,
                         body.count(item) - before, damage, tool.getDamageValue());
             }
+        }
+
+        @Override
+        public void furnish(NewTownBrain.Body worker, McSettleSession session, String item) {
+            if (!(worker instanceof LiveBody body)) return;
+            var site = town.buildings.values().stream().filter(b -> b.status.underWorks() && b.hasSiteChest)
+                    .findFirst().orElse(null);
+            var table = site == null ? null : SitePlots.findWorkBlock(level, site, Blocks.CRAFTING_TABLE, 6);
+            if (table == null) {
+                body.activity("木作缺工地工作台");
+                return;
+            }
+            var id = ResourceLocation.parse(item);
+            Item output = BuiltInRegistries.ITEM.get(id);
+            if (resolveToolRecipe(level, id, output) == null) {
+                body.activity("缺少木作配方");
+                return;
+            }
+            var plan = planTool(level, body, List.of(), table, item, id, output);
+            boolean slab = output == Items.BARREL && body.count("minecraft:oak_slab") < 2;
+            String plank = "minecraft:oak_planks";
+            if (plan == null && !(slab && body.count(plank) >= 3)) {
+                if (body.count(plank) >= 8 || body.roomFor(plank) < 4 || body.roomFor(item) == 0) {
+                    body.activity("检查木作配方或背包空间");
+                    return;
+                }
+                String log = NewTownBrain.logFor(plank);
+                if (body.count(log) > 0) {
+                    if (NewTownBrain.consumeForSite(session, body, log, 1,
+                            () -> NewTownBrain.settleGive(session, body, plank, 4, "joinery-planks"))) body.give(plank, 4);
+                    return;
+                }
+                var tree = timber(body, log);
+                if (tree == null) body.activity("工地木作缺橡木");
+                else if (approachTimber(body, tree)) CitizenBlocks.destroy(level, body.citizen,
+                        new BlockPos(tree.x(), tree.y(), tree.z()));
+                return;
+            }
+            if (!CitizenBlocks.inReach(body.citizen, table)) {
+                body.approachWarehouse(table, now);
+                body.activity("去工地工作台做木作");
+                return;
+            }
+            if (plan != null) {
+                if (craftLumberTool(level, body, plan, session)) {
+                    body.activity("制成工地木作");
+                    Civitas.LOGGER.info("Joinery {} paid={} maker={}", item, plan.required, body.id());
+                }
+                return;
+            }
+            var recipe = level.getRecipeManager().byKey(ResourceLocation.parse("minecraft:oak_slab")).orElse(null);
+            var grid = CraftingInput.of(3, 1, List.of(new ItemStack(Items.OAK_PLANKS),
+                    new ItemStack(Items.OAK_PLANKS), new ItemStack(Items.OAK_PLANKS)));
+            if (recipe == null || !(recipe.value() instanceof ShapedRecipe shaped) || !shaped.matches(grid, level)) return;
+            var result = shaped.assemble(grid, level.registryAccess());
+            if (!result.is(Items.OAK_SLAB) || result.getCount() != 6 || body.roomFor("minecraft:oak_slab") < 6) return;
+            if (NewTownBrain.consumeForSite(session, body, plank, 3,
+                    () -> NewTownBrain.settleGive(session, body, "minecraft:oak_slab", 6, "joinery-slabs")))
+                body.give("minecraft:oak_slab", 6);
         }
 
         private void preparePick(LiveBody body, McSettleSession session) {

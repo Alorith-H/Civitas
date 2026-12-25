@@ -168,6 +168,9 @@ public final class NewTownBrain {
     }
 
     public interface Grove {
+        default void furnish(Body worker, McSettleSession session, String item) {
+            worker.activity("等待工地木作");
+        }
         Pos nearestWood(int x, int y, int z);
 
         default Pos timber(Body worker, String log) {
@@ -292,7 +295,8 @@ public final class NewTownBrain {
             workSite(builder, site, session);
         }
         boolean builderJustFinishedBatch = builderBefore > 0 && builder.count(item) == 0;
-        boolean stoneAssigned = COBBLE.equals(item) && people.stream().anyMatch(b -> b != builder && b.count(item) > 0);
+        boolean singleSupplier = COBBLE.equals(item) || furniture(item);
+        boolean assigned = singleSupplier && people.stream().anyMatch(b -> b != builder && b.count(item) > 0);
         // Other workers keep gathering/crafting and hauling into the chest while the
         // builder consumes its current batch. This is what lets the builder run dry,
         // fetch a real batch, and continue without blocking the whole supply chain.
@@ -318,12 +322,12 @@ public final class NewTownBrain {
                 body.activity("等待下一批材料");
                 continue;
             }
-            if (COBBLE.equals(item)) {
-                if (stoneAssigned) {
-                    body.activity("等待采石交接");
+            if (singleSupplier) {
+                if (assigned) {
+                    body.activity("等待材料交接");
                     continue;
                 }
-                stoneAssigned = true;
+                assigned = true;
             }
             String raw = rawFor(item);
             if (body.count(raw) < GATHER_BATCH && body.roomFor(raw) > 0) {
@@ -597,6 +601,14 @@ public final class NewTownBrain {
             body.activity("寻找材料");
             return;
         }
+        if ("minecraft:lectern".equals(item)) {
+            body.activity("工地箱缺讲台，等待镇长补给");
+            return;
+        }
+        if (furniture(item)) {
+            grove.furnish(body, session, item);
+            return;
+        }
         if (COARSE.equals(item)) {
             coarseDirt(session, body, grove);
             return;
@@ -765,7 +777,7 @@ public final class NewTownBrain {
         if (grove == null) {
             return false;
         }
-        if (loose(item) || COARSE.equals(item) || isRock(item)) return false;
+        if (loose(item) || COARSE.equals(item) || isRock(item) || furniture(item) || "minecraft:lectern".equals(item)) return false;
         Pos node = grove.timber(body, logFor(item));
         return node != null;
     }
@@ -803,8 +815,12 @@ public final class NewTownBrain {
         return "minecraft:gravel".equals(item) || "minecraft:sand".equals(item) || DIRT.equals(item);
     }
 
+    private static boolean furniture(String item) {
+        return "minecraft:crafting_table".equals(item) || "minecraft:chest".equals(item) || "minecraft:barrel".equals(item);
+    }
+
     private static String rawFor(String item) {
-        if (loose(item) || COARSE.equals(item)) return item;
+        if (loose(item) || COARSE.equals(item) || furniture(item) || "minecraft:lectern".equals(item)) return item;
         return isRock(item) ? COBBLE : logFor(item);
     }
 

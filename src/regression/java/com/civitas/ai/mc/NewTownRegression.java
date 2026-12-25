@@ -49,7 +49,8 @@ public final class NewTownRegression {
         assert maker.count(plank) == 8 && kit.session.service().backpack("lin").quantity(plank) == 8;
         assert NewTownBrain.consumeForSite(kit.session, maker, plank, 8, () -> true);
         assert maker.count(plank) == 0 && kit.session.service().backpack("lin").quantity(plank) == 0;
-        for (String item : List.of("minecraft:gravel", "minecraft:sand", NewTownBrain.DIRT, NewTownBrain.COBBLE)) {
+        for (String item : List.of("minecraft:gravel", "minecraft:sand", NewTownBrain.DIRT, NewTownBrain.COBBLE,
+                "minecraft:crafting_table", "minecraft:chest", "minecraft:barrel", "minecraft:lectern")) {
             var site = new SiteStub() {
                 @Override public String itemId() { return item; }
             };
