@@ -297,7 +297,8 @@ public final class NewTownBrain {
         boolean builderJustFinishedBatch = builderBefore > 0 && builder.count(item) == 0;
         boolean singleSupplier = COBBLE.equals(item) || furniture(item);
         Body bookCarrier = "minecraft:lectern".equals(item) ? people.stream()
-                .filter(b -> b != builder && (b.count("minecraft:bookshelf") > 0 || b.count("minecraft:book") > 0))
+                .filter(b -> b != builder && (b.count("minecraft:bookshelf") > 0 || b.count("minecraft:book") > 0
+                        || b.count("minecraft:leather") > 0 || b.count("minecraft:paper") > 0 || b.count("minecraft:sugar_cane") > 0))
                 .findFirst().orElse(null) : null;
         boolean assigned = singleSupplier && people.stream().anyMatch(b -> b != builder && b.count(item) > 0);
         // Other workers keep gathering/crafting and hauling into the chest while the

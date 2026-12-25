@@ -665,7 +665,7 @@ public final class NewTownLive {
                     if (lectern && TownStorage.foundationDepot(level, building)) {
                         var mayor = level.getServer().getPlayerList().getPlayer(town.founder);
                         if (mayor != null) mayor.sendSystemMessage(net.minecraft.network.chat.Component.literal(
-                                "§e[Civitas] 也可直接打开工地箱，放入 1 个书架或 3 本普通书，工人会备木料制作讲台。"));
+                                "§e[Civitas] 可直接打开工地箱放 1 个书架、3 本书，或 3 张皮革和 9 张纸（每 3 张纸可换 3 根甘蔗）。"));
                     }
                     board.recordShortageNotice(siteId, body.id(), itemId, 1, now,
                             live.target.pos().getX(), live.target.pos().getY(), live.target.pos().getZ(),
@@ -5935,7 +5935,11 @@ public final class NewTownLive {
                         source = "minecraft:book";
                         amount = 3 - body.count(source);
                     }
-                    if (TownStorage.countSite(level, site, source) < amount || body.roomFor(source) < amount) {
+                    if (TownStorage.countSite(level, site, source) < amount) {
+                        bindBooks(body, site, table, session, amount);
+                        return;
+                    }
+                    if (body.roomFor(source) < amount) {
                         body.activity("工地箱待补讲台、书架或3本书");
                         return;
                     }
@@ -5998,6 +6002,61 @@ public final class NewTownLive {
             if (NewTownBrain.consumeForSite(session, body, plank, 3,
                     () -> NewTownBrain.settleGive(session, body, "minecraft:oak_slab", 6, "joinery-slabs")))
                 body.give("minecraft:oak_slab", 6);
+        }
+
+        private void bindBooks(LiveBody body, BuildingInstance site, BlockPos table, McSettleSession session, int needed) {
+            String book = "minecraft:book", leather = "minecraft:leather", paper = "minecraft:paper", cane = "minecraft:sugar_cane";
+            var depot = new LiveDepot(level, site);
+            int books = depot.count(book);
+            int missing = needed - books;
+            int sheets = body.count(paper) + depot.count(paper);
+            int bundles = body.count(cane) + depot.count(cane);
+            if (missing <= 0 || body.count(leather) + depot.count(leather) < missing
+                    || sheets / 3 + bundles / 3 < missing) {
+                body.activity("工地箱缺书：每本需1皮革和3纸或3甘蔗");
+                return;
+            }
+            boolean makePaper = body.count(paper) < 3 && sheets < 3;
+            String input = makePaper ? cane : paper;
+            String output = makePaper ? paper : book;
+            if (body.roomFor(output) < (makePaper ? 3 : 1)) {
+                body.activity("装订缺背包空间");
+                return;
+            }
+            if (books > 0 || body.count(input) < 3 || body.count(leather) == 0) {
+                String fetch = books > 0 ? book : body.count(input) < 3 ? input : leather;
+                int count = books > 0 ? books : fetch.equals(leather) ? 1 : 3 - body.count(input);
+                var box = new BlockPos(depot.x(), depot.y(), depot.z());
+                if (!CitizenBlocks.inReach(body.citizen, box)) {
+                    body.approachWarehouse(box, now);
+                    body.activity("去工地箱取装订材料");
+                } else if (body.roomFor(fetch) >= count) {
+                    NewTownBrain.fetchExactFromDepotAtReach(session, body, depot, fetch, count);
+                }
+                return;
+            }
+            if (!CitizenBlocks.inReach(body.citizen, table)) {
+                body.approachWarehouse(table, now);
+                body.activity("去工作台装订");
+                return;
+            }
+            var holder = level.getRecipeManager().byKey(ResourceLocation.parse(output)).orElse(null);
+            var grid = makePaper ? CraftingInput.of(3, 1, List.of(new ItemStack(Items.SUGAR_CANE),
+                    new ItemStack(Items.SUGAR_CANE), new ItemStack(Items.SUGAR_CANE)))
+                    : CraftingInput.of(2, 2, List.of(new ItemStack(Items.PAPER), new ItemStack(Items.PAPER),
+                            new ItemStack(Items.PAPER), new ItemStack(Items.LEATHER)));
+            if (holder == null || !(holder.value() instanceof net.minecraft.world.item.crafting.CraftingRecipe recipe)
+                    || !recipe.matches(grid, level) || recipe.getRemainingItems(grid).stream().anyMatch(s -> !s.isEmpty())) return;
+            var made = recipe.assemble(grid, level.registryAccess());
+            if (!made.is(makePaper ? Items.PAPER : Items.BOOK) || made.getCount() != (makePaper ? 3 : 1)) return;
+            if (NewTownBrain.consumeForSite(session, body, input, 3, () -> makePaper
+                    ? NewTownBrain.settleGive(session, body, paper, 3, "make-paper")
+                    : NewTownBrain.consumeForSite(session, body, leather, 1,
+                            () -> NewTownBrain.settleGive(session, body, book, 1, "bind-book")))) {
+                body.give(output, made.getCount());
+                body.activity(makePaper ? "甘蔗制纸" : "装订书籍");
+                Civitas.LOGGER.info("Binding {} output={}", body.id(), made);
+            }
         }
 
         private void preparePick(LiveBody body, McSettleSession session) {
