@@ -189,7 +189,9 @@ public final class NewTownBrain {
 
         Pos nearestRock(int x, int y, int z);
 
-        boolean mineRock(Pos pos);
+        default void gatherRock(Body worker, McSettleSession session, String item) {
+            worker.activity("等待采石工具");
+        }
     }
 
     private NewTownBrain() {
@@ -290,6 +292,7 @@ public final class NewTownBrain {
             workSite(builder, site, session);
         }
         boolean builderJustFinishedBatch = builderBefore > 0 && builder.count(item) == 0;
+        boolean stoneAssigned = COBBLE.equals(item) && people.stream().anyMatch(b -> b != builder && b.count(item) > 0);
         // Other workers keep gathering/crafting and hauling into the chest while the
         // builder consumes its current batch. This is what lets the builder run dry,
         // fetch a real batch, and continue without blocking the whole supply chain.
@@ -314,6 +317,13 @@ public final class NewTownBrain {
             if (builderJustFinishedBatch) {
                 body.activity("等待下一批材料");
                 continue;
+            }
+            if (COBBLE.equals(item)) {
+                if (stoneAssigned) {
+                    body.activity("等待采石交接");
+                    continue;
+                }
+                stoneAssigned = true;
             }
             String raw = rawFor(item);
             if (body.count(raw) < GATHER_BATCH && body.roomFor(raw) > 0) {
@@ -461,7 +471,7 @@ public final class NewTownBrain {
         }
         String fill = body.count(DIRT) > 0 ? DIRT : body.count(COBBLE) > 0 ? COBBLE : null;
         if (fill == null) {
-            gather(session, body, grove, COBBLE);
+            gather(session, body, grove, DIRT);
             return;
         }
         if (distance(body, hole.x(), hole.y(), hole.z()) > 2) {
@@ -595,23 +605,19 @@ public final class NewTownBrain {
             grove.gatherLoose(body, item);
             return;
         }
-        boolean rock = isRock(item);
-        String got = rock ? COBBLE : logFor(item);
+        if (isRock(item)) {
+            grove.gatherRock(body, session, item);
+            return;
+        }
+        String got = logFor(item);
         int chops = 0;
         while (body.count(got) < GATHER_BATCH && body.roomFor(got) > 0) {
-            Pos node = rock ? grove.nearestRock(body.x(), body.y(), body.z())
-                    : grove.timber(body, got);
+            Pos node = grove.timber(body, got);
             if (node == null) {
                 break;
             }
-            if (!rock && !grove.approachTimber(body, node)) return;
-            if (rock && distance(body, node.x(), node.y(), node.z()) > 2) {
-                if (chops > 0) break;
-                body.moveTo(node.x(), node.y(), node.z());
-                body.activity("去采石");
-                return;
-            }
-            boolean broke = rock ? grove.mineRock(node) : grove.chopWood(node);
+            if (!grove.approachTimber(body, node)) return;
+            boolean broke = grove.chopWood(node);
             if (!broke) {
                 if (chops == 0) {
                     body.activity("采集点被占");
@@ -622,11 +628,11 @@ public final class NewTownBrain {
             chops++;
         }
         if (chops > 0) {
-            body.activity(rock ? "采到圆石" : "砍到原木");
+            body.activity("砍到原木");
             return;
         }
         if (body.count(got) <= 0) {
-            body.activity(rock ? "附近没有石头" : "附近没有树");
+            body.activity("附近没有树");
         }
     }
 
@@ -759,9 +765,8 @@ public final class NewTownBrain {
         if (grove == null) {
             return false;
         }
-        if (loose(item) || COARSE.equals(item)) return false; // Hand off actual drops without waiting for a stack.
-        Pos node = isRock(item) ? grove.nearestRock(body.x(), body.y(), body.z())
-                : grove.timber(body, logFor(item));
+        if (loose(item) || COARSE.equals(item) || isRock(item)) return false;
+        Pos node = grove.timber(body, logFor(item));
         return node != null;
     }
 

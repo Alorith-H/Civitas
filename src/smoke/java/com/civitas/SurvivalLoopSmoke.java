@@ -208,6 +208,10 @@ public final class SurvivalLoopSmoke {
                 Civitas.LOGGER.info("WATCH {} {} {} birchLogs={}", ticks, watch, server.overworld().getBlockState(watch), logs);
             }
             var hall = town.buildingList().getFirst();
+            if (Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r133-quarry", "game"))) {
+                quarry(server.overworld(), town, hall);
+                return;
+            }
             if (initial < 0) {
                 initial = hall.placedSteps;
                 if (initial < minimum) throw new AssertionError("lost progress " + initial);
@@ -231,6 +235,12 @@ public final class SurvivalLoopSmoke {
                     var box = com.civitas.town.TownStorage.siteContainer(level, hall);
                     if (box == null) throw new AssertionError("missing container");
                     Civitas.LOGGER.info("STOCK {} {}", ticks, box.getItem(0));
+                    for (var record : town.aliveCitizens()) {
+                        if (level.getEntity(record.entityId) instanceof com.civitas.entity.CitizenEntity worker)
+                            Civitas.LOGGER.info("MINING {} hand={} wear={} cobble={}", worker.getUUID(),
+                                    worker.getMainHandItem(), worker.getMainHandItem().getDamageValue(),
+                                    worker.countItem("minecraft:cobblestone"));
+                    }
                 }
                 if (ticks > duration && (!com.civitas.town.TownStorage.foundationDepot(level, hall) || hall.placedSteps <= initial))
                     throw new AssertionError("equipment/progress tables=" + tables + " " + status);
@@ -284,6 +294,58 @@ public final class SurvivalLoopSmoke {
         Civitas.LOGGER.info("LEVEL worker={} target={} block={} reachable={} cargo={}",
                 worker.blockPosition(), pos, level.getBlockState(pos),
                 com.civitas.entity.CitizenBlocks.inReach(worker, pos), worker.carriedSummary());
+    }
+
+    private BlockPos rock, wrong, repair;
+    private void quarry(net.minecraft.server.level.ServerLevel level, com.civitas.town.Town town,
+                        com.civitas.town.BuildingInstance hall) throws java.io.IOException {
+        var workers = town.aliveCitizens().stream().map(c -> (com.civitas.entity.CitizenEntity)level.getEntity(c.entityId)).toList();
+        var marker = Path.of("quarry-" + resume + ".txt");
+        if (Files.exists(marker)) {
+            var owner = workers.stream().filter(w -> w.getMainHandItem().is(Items.WOODEN_PICKAXE)).findFirst().orElseThrow();
+            if (!Files.readString(marker).equals(owner.getStringUUID()) || owner.getMainHandItem().getDamageValue() != 1
+                    || !level.getBlockState(new BlockPos(129, 70, 169)).is(net.minecraft.world.level.block.Blocks.COBBLESTONE))
+                throw new AssertionError("quarry resume");
+            finish("PASS SURVIVAL QUARRY RESTORED " + owner.getStringUUID() + " wear=1");
+            return;
+        }
+        var chest = com.civitas.town.TownStorage.siteContainer(level, hall);
+        if (ticks == 20) {
+            hall.placedSteps = 238;
+            repair = com.civitas.town.TownStructures.currentBuildTarget(hall).pos();
+            if (!level.getBlockState(repair).is(net.minecraft.world.level.block.Blocks.COBBLESTONE))
+                throw new AssertionError("fixture step " + repair);
+            level.removeBlock(repair, false);
+            chest.clearContent();
+            for (var w : workers) {
+                w.inventory().clearContent();
+                w.setMainHandItem(net.minecraft.world.item.ItemStack.EMPTY);
+                w.setMainHandItem(net.minecraft.world.item.ItemStack.EMPTY);
+                w.addItem(new net.minecraft.world.item.ItemStack(Items.OAK_LOG, 2));
+            }
+            rock = new BlockPos(131, 70, 180);
+            wrong = rock.east();
+            level.setBlockAndUpdate(rock, net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(wrong, net.minecraft.world.level.block.Blocks.ANDESITE.defaultBlockState());
+            level.removeBlock(rock.above(), false);
+            level.removeBlock(wrong.above(), false);
+        }
+        int wear = workers.stream().mapToInt(w -> w.getMainHandItem().getDamageValue()).sum();
+        int mined = chest.countItem(Items.COBBLESTONE) + workers.stream().mapToInt(w -> w.countItem("minecraft:cobblestone")).sum();
+        boolean built = level.getBlockState(repair).is(net.minecraft.world.level.block.Blocks.COBBLESTONE);
+        if (!level.getBlockState(wrong).is(net.minecraft.world.level.block.Blocks.ANDESITE)
+                || wear != mined + (built ? 1 : 0)) throw new AssertionError("wear=" + wear + " stock=" + mined);
+        if (ticks % 100 == 0) Civitas.LOGGER.info("QUARRY {} wear={} tasks={}", ticks, wear, town.aliveCitizens().stream().map(c -> c.activity).toList());
+        if (built && wear == 1) {
+            int wood = workers.stream().mapToInt(w -> 4 * w.countItem("minecraft:oak_log") + w.countItem("minecraft:oak_planks")).sum();
+            int sticks = workers.stream().mapToInt(w -> w.countItem("minecraft:stick")).sum();
+            if (wood != 19 || sticks != 2 || workers.stream().filter(w -> w.getMainHandItem().is(Items.WOODEN_PICKAXE)).count() != 1)
+                throw new AssertionError("tool bill " + wood + "/" + sticks);
+            Files.writeString(marker, workers.stream().filter(w -> w.getMainHandItem().is(Items.WOODEN_PICKAXE)).findFirst().orElseThrow().getStringUUID());
+            stop = 60;
+            finish("PASS SURVIVAL QUARRY repair=" + repair + " wear=1 stock=0 andesite intact wood=19 sticks=2 localStone=" + level.isEmptyBlock(rock));
+        }
+        else if (ticks > 900) throw new AssertionError("quarry timeout " + wear);
     }
 
     private void finish(String result) {

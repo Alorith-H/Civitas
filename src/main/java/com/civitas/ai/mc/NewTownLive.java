@@ -5839,6 +5839,7 @@ public final class NewTownLive {
             if (!(switch (item) {
                 case "minecraft:gravel" -> state.is(Blocks.GRAVEL);
                 case "minecraft:sand" -> state.is(Blocks.SAND);
+                case COBBLE_ITEM -> state.is(Blocks.STONE) || state.is(Blocks.COBBLESTONE);
                 case NewTownBrain.DIRT -> state.is(Blocks.DIRT) || state.is(Blocks.GRASS_BLOCK);
                 default -> false;
             })) return false;
@@ -5873,8 +5874,84 @@ public final class NewTownLive {
         }
 
         @Override
-        public boolean mineRock(NewTownBrain.Pos pos) {
-            return clear(pos);
+        public void gatherRock(NewTownBrain.Body worker, McSettleSession session, String item) {
+            if (!(worker instanceof LiveBody body)) return;
+            if (!COBBLE_ITEM.equals(item)) {
+                body.activity("等待加工石材：" + item);
+                return;
+            }
+            if (!equipUsableMinerPickaxe(body.citizen)) {
+                preparePick(body, session);
+                return;
+            }
+            var node = resource(body, item, true);
+            if (node == null) {
+                body.activity("附近缺少露天圆石或石头");
+                return;
+            }
+            if (!approach(body, node, true)) return;
+            var pos = new BlockPos(node.x(), node.y(), node.z());
+            var tool = body.citizen.getMainHandItem();
+            var state = level.getBlockState(pos);
+            if (pos.equals(body.feet().below()) || !surface(pos, item) || !tool.isCorrectToolForDrops(state)
+                    || body.roomFor(item) < 1 || !level.getEntitiesOfClass(LivingEntity.class, new AABB(pos.above())).isEmpty()) {
+                body.timberRetry.put(pos, now + 100);
+                return;
+            }
+            if (now - body.lastDig < 10) return;
+            int before = body.count(item), damage = tool.getDamageValue();
+            if (CitizenBlocks.destroy(level, body.citizen, pos)) {
+                body.lastDig = now;
+                body.activity("采集露天石料");
+                Civitas.LOGGER.debug("Surface stone {} at {} cobble={} damage={}→{}", state, pos,
+                        body.count(item) - before, damage, tool.getDamageValue());
+            }
+        }
+
+        private void preparePick(LiveBody body, McSettleSession session) {
+            if (!body.citizen.getMainHandItem().isEmpty()) {
+                body.activity("采石需要腾出主手");
+                return;
+            }
+            var site = town.buildings.values().stream().filter(b -> b.status.underWorks() && b.hasSiteChest)
+                    .findFirst().orElse(null);
+            var table = site == null ? null : SitePlots.findWorkBlock(level, site, Blocks.CRAFTING_TABLE, 6);
+            if (table == null) {
+                body.activity("采石缺工作台");
+                return;
+            }
+            var plan = planMinerTool(level, body, List.of(), table);
+            if (plan != null && plan.missing.isEmpty()) {
+                if (!CitizenBlocks.inReach(body.citizen, table)) {
+                    body.approachWarehouse(table, now);
+                    body.activity("去工作台制作木镐");
+                } else if (craftLumberTool(level, body, plan, session)) body.activity("制成木镐");
+                return;
+            }
+            String sticks = "minecraft:stick";
+            for (String wood : List.of("oak", "birch", "spruce", "jungle", "dark_oak", "acacia", "cherry", "mangrove")) {
+                String plank = "minecraft:" + wood + "_planks";
+                if (body.count(sticks) < 2 && body.count(plank) >= 2 && body.roomFor(sticks) >= 4) {
+                    if (NewTownBrain.consumeForSite(session, body, plank, 2,
+                            () -> NewTownBrain.settleGive(session, body, sticks, 4, "pick-sticks"))) body.give(sticks, 4);
+                    return;
+                }
+                String log = NewTownBrain.logFor(plank);
+                if (body.count(log) > 0 && body.roomFor(plank) >= 4) {
+                    if (NewTownBrain.consumeForSite(session, body, log, 1,
+                            () -> NewTownBrain.settleGive(session, body, plank, 4, "pick-planks"))) body.give(plank, 4);
+                    return;
+                }
+            }
+            if (body.roomFor(SitePlots.preferredLog(town)) == 0 || body.roomFor(SitePlots.preferredPlanks(town)) < 4
+                    || body.roomFor(sticks) < 4) {
+                body.activity("制作木镐缺背包空间");
+                return;
+            }
+            var tree = timber(body, SitePlots.preferredLog(town));
+            if (tree == null) body.activity("制作木镐缺原木");
+            else if (approachTimber(body, tree)) CitizenBlocks.destroy(level, body.citizen,
+                    new BlockPos(tree.x(), tree.y(), tree.z()));
         }
 
         private NewTownScan.Probe probe() {
