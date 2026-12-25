@@ -5848,6 +5848,10 @@ public final class NewTownLive {
                 case "minecraft:gravel" -> state.is(Blocks.GRAVEL);
                 case "minecraft:sand" -> state.is(Blocks.SAND);
                 case COBBLE_ITEM -> state.is(Blocks.STONE) || state.is(Blocks.COBBLESTONE);
+                case "minecraft:sugar_cane" -> state.is(Blocks.SUGAR_CANE)
+                        && level.getBlockState(p.below()).is(Blocks.SUGAR_CANE)
+                        && level.getBlockState(p.above()).isAir()
+                        && !McBuildModule.playerLocked(level, p.getX(), p.getY() - 1, p.getZ());
                 case NewTownBrain.DIRT -> state.is(Blocks.DIRT) || state.is(Blocks.GRASS_BLOCK);
                 default -> false;
             })) return false;
@@ -6011,9 +6015,21 @@ public final class NewTownLive {
             int missing = needed - books;
             int sheets = body.count(paper) + depot.count(paper);
             int bundles = body.count(cane) + depot.count(cane);
-            if (missing <= 0 || body.count(leather) + depot.count(leather) < missing
-                    || sheets / 3 + bundles / 3 < missing) {
+            if (missing <= 0 || body.count(leather) + depot.count(leather) < missing) {
                 body.activity("工地箱缺书：每本需1皮革和3纸或3甘蔗");
+                return;
+            }
+            if (sheets / 3 + bundles / 3 < missing) {
+                var tip = resource(body, cane, true);
+                if (tip == null || body.roomFor(cane) < 1) {
+                    body.activity("装订缺纸，请补纸或甘蔗");
+                    return;
+                }
+                if (!approach(body, tip, true)) return;
+                var pos = new BlockPos(tip.x(), tip.y(), tip.z());
+                if (surface(pos, cane) && CitizenBlocks.destroy(level, body.citizen, pos))
+                    body.activity("留根采甘蔗");
+                else body.timberRetry.put(pos, now + 100);
                 return;
             }
             boolean makePaper = body.count(paper) < 3 && sheets < 3;

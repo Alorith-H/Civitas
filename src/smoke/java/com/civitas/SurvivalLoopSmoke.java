@@ -54,7 +54,8 @@ public final class SurvivalLoopSmoke {
     private volatile int reading;
     private volatile BlockPos supplyBox;
     private int bookTick;
-    private final boolean binding = Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r136-binding", "game"));
+    private final boolean harvest = Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r137-cane", "game"));
+    private final boolean binding = harvest || Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r136-binding", "game"));
 
     private void chat(net.neoforged.neoforge.client.event.ClientChatReceivedEvent event) {
         if (event.getMessage().getString().contains("你已经属于一座城镇")) rejected = true;
@@ -258,6 +259,24 @@ public final class SurvivalLoopSmoke {
                 int supplied = binding ? com.civitas.town.TownStorage.countSite(level, hall, "minecraft:leather") : books;
                 int cane = com.civitas.town.TownStorage.countSite(level, hall, "minecraft:sugar_cane");
                 int sheets = com.civitas.town.TownStorage.countSite(level, hall, "minecraft:paper");
+                if (harvest) {
+                    int tips = 0;
+                    for (int x = 129; x <= 131; x++) {
+                        var root = new BlockPos(x, 71, 180);
+                        var reed = net.minecraft.world.level.block.Blocks.SUGAR_CANE;
+                        if (ticks == 20 && !Files.exists(marker)) {
+                            level.setBlockAndUpdate(root.below().south(), net.minecraft.world.level.block.Blocks.WATER.defaultBlockState());
+                            level.setBlockAndUpdate(root.below(), net.minecraft.world.level.block.Blocks.DIRT.defaultBlockState());
+                            level.setBlockAndUpdate(root, reed.defaultBlockState());
+                            level.setBlockAndUpdate(root.above(), reed.defaultBlockState());
+                            level.removeBlock(root.above(2), false);
+                        }
+                        if (!level.getBlockState(root).is(reed)) throw new AssertionError("lost cane root");
+                        if (level.getBlockState(root.above()).is(reed)) tips++;
+                    }
+                    if (built && tips != 2 || bookTick > 0 && ticks <= bookTick + 60 && tips != 3)
+                        throw new AssertionError("cane tips " + tips);
+                }
                 if (Files.exists(marker)) {
                     if (!built || books != 0 || supplied != 0 || binding && (cane != 0 || sheets != 0)
                             || hall.placedSteps < 342) throw new AssertionError("lost desk");
@@ -271,7 +290,7 @@ public final class SurvivalLoopSmoke {
                     player.getInventory().clearContent();
                     if (binding) {
                         var box = com.civitas.town.TownStorage.siteContainer(level, hall);
-                        com.civitas.town.TownStorage.insert(java.util.List.of(box), new net.minecraft.world.item.ItemStack(Items.SUGAR_CANE, 6));
+                        com.civitas.town.TownStorage.insert(java.util.List.of(box), new net.minecraft.world.item.ItemStack(Items.SUGAR_CANE, harvest ? 5 : 6));
                         com.civitas.town.TownStorage.insert(java.util.List.of(box), new net.minecraft.world.item.ItemStack(Items.PAPER, 3));
                     }
                     player.getInventory().setItem(1, new net.minecraft.world.item.ItemStack(binding ? Items.LEATHER : Items.BOOK, 2));
@@ -280,7 +299,7 @@ public final class SurvivalLoopSmoke {
                 }
                 if (reading == 3 && supplied == 2 && bookTick == 0) bookTick = ticks;
                 if (bookTick > 0 && ticks <= bookTick + 60) {
-                    if (supplied != 2 || binding && (cane != 6 || sheets != 3 || books != 0) || built)
+                    if (supplied != 2 || binding && (cane != (harvest ? 5 : 6) || sheets != 3 || books != 0) || built)
                         throw new AssertionError("partial book debit");
                     if (ticks == bookTick + 60) {
                         player.getInventory().setItem(2, new net.minecraft.world.item.ItemStack(binding ? Items.LEATHER : Items.BOOK));
