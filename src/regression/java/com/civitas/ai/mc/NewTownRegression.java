@@ -35,6 +35,7 @@ public final class NewTownRegression {
         newTickBuildsFromABareSite();
         farTreesAreFoundPastTheOldRadius();
         groundIsClearedAndFilledBeforePlacement();
+        clearingUsesLiveReach();
         blockedCellIsDugBeforeItIsPlaced();
         sprintTurnsOffBesideTheWork();
         batchesCraftAndHandOff();
@@ -235,6 +236,28 @@ public final class NewTownRegression {
         List<NewTownScan.Pos> onlyFar = new ArrayList<>();
         NewTownScan.collect(0, 64, 0, distant, onlyFar, new ArrayList<>());
         assert onlyFar.size() == 1 && onlyFar.get(0).x() == 80;
+    }
+
+    private static void clearingUsesLiveReach() {
+        for (boolean visible : new boolean[]{false, true}) {
+            var site = new PrepSite() {
+                @Override
+                public NewTownBrain.Pos clutter() {
+                    return dug ? null : new NewTownBrain.Pos(2, visible ? 68 : 65, 0);
+                }
+
+                @Override
+                public boolean canClear(NewTownBrain.Body body, NewTownBrain.Pos cell) {
+                    return visible;
+                }
+            };
+            Fixture world = Fixture.oneBuilder(site);
+            NewTownBrain.tick(true, world.people, List.of(site), world.grove,
+                    world.owners, world.ledger, world.session, "dev");
+            assert site.dug == visible;
+            assert world.moves == (visible ? 0 : 1);
+            assert world.builder("lin").count(NewTownBrain.DIRT) == (visible ? 1 : 0);
+        }
     }
 
     private static void groundIsClearedAndFilledBeforePlacement() {
@@ -463,7 +486,7 @@ public final class NewTownRegression {
         }
     }
 
-    private static final class PrepSite extends SiteStub {
+    private static class PrepSite extends SiteStub {
         boolean dug;
         boolean filled;
         boolean filledWithDirt;

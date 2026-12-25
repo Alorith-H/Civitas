@@ -74,6 +74,10 @@ public final class NewTownBrain {
                     Math.abs(body.z() - z()))) <= 2;
         }
 
+        default boolean canClear(Body body, Pos cell) {
+            return distance(body, cell.x(), cell.y(), cell.z()) <= 2;
+        }
+
         default boolean needsLeveling() {
             return false;
         }
@@ -418,7 +422,7 @@ public final class NewTownBrain {
                 body.activity("礼让玩家");
                 return;
             }
-            if (distance(body, clutter.x(), clutter.y(), clutter.z()) > 2) {
+            if (!site.canClear(body, clutter)) {
                 body.moveTo(clutter.x(), clutter.y(), clutter.z());
                 body.activity("去整地");
                 return;

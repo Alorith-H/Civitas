@@ -38,6 +38,7 @@ public final class SurvivalLoopSmoke {
     private volatile boolean finished;
     private int ticks, age, wait, stage, stop;
     private BlockPos target;
+    private BlockPos watch;
     private volatile String failure;
     private volatile boolean rejected;
     private boolean sawOverview;
@@ -167,7 +168,14 @@ public final class SurvivalLoopSmoke {
         if (finished || !world.equals(server.getWorldData().getLevelName()) || server.getPlayerList().getPlayers().isEmpty()) return;
         var player = server.getPlayerList().getPlayers().getFirst();
         try {
-            if (++ticks < 20) return;
+            if (++ticks == 1 && resume != null) {
+                Path path = Path.of("watch-" + resume + ".txt");
+                if (Files.exists(path)) {
+                    String[] xyz = Files.readString(path).trim().split(" ");
+                    watch = new BlockPos(Integer.parseInt(xyz[0]), Integer.parseInt(xyz[1]), Integer.parseInt(xyz[2]));
+                }
+            }
+            if (ticks < 20) return;
             if (failure != null || player.hasPermissions(2) || !player.gameMode.isSurvival() || !player.isAlive())
                 throw new AssertionError("survival " + failure);
             var data = TownSavedData.get(server);
@@ -178,6 +186,14 @@ public final class SurvivalLoopSmoke {
             }
             if (CivitasAiSavedData.getIfPresent(server).townMode(town.id) != ControlMode.NEW || data.count() != 1)
                 throw new AssertionError("mode/count");
+            if (watch != null && (ticks == 20 || ticks % 100 == 0)) {
+                int logs = 0;
+                for (var record : town.aliveCitizens()) {
+                    if (server.overworld().getEntity(record.entityId) instanceof com.civitas.entity.CitizenEntity worker)
+                        logs += worker.inventory().countItem(Items.BIRCH_LOG);
+                }
+                Civitas.LOGGER.info("WATCH {} {} {} birchLogs={}", ticks, watch, server.overworld().getBlockState(watch), logs);
+            }
             var hall = town.buildingList().getFirst();
             String status = town.id + " " + hall.id + " " + hall.placedSteps + "/" + hall.totalSteps;
             if (ticks % 100 == 0) Civitas.LOGGER.info("LOOP {} {} chest={} tasks={}", ticks, status, hall.hasSiteChest,
@@ -186,6 +202,9 @@ public final class SurvivalLoopSmoke {
                         return c.activity + "@" + (entity == null ? "missing" : entity.blockPosition().toShortString());
                     }).toList());
             if (ticks % 100 == 0) {
+                var task = com.civitas.town.TownStructures.currentBuildTarget(hall);
+                if (task != null) Civitas.LOGGER.info("NEXT {} {} {} current={} mspt={}", task.itemId(), task.pos(), task.state(),
+                        server.overworld().getBlockState(task.pos()), server.getAverageTickTimeNanos() / 1e6);
                 for (var record : town.aliveCitizens()) {
                     if (record.activity.contains("整地") && !record.activity.startsWith("配合")
                             && server.overworld().getEntity(record.entityId) instanceof com.civitas.entity.CitizenEntity worker)
@@ -196,7 +215,9 @@ public final class SurvivalLoopSmoke {
                 Files.writeString(Path.of("loop-" + run + ".txt"), town.id + " " + hall.id);
                 if (!rejected) throw new AssertionError("duplicate charter not refused");
                 finish("PASS SURVIVAL STOP restart fixture ready " + run + " " + status);
-            } else if (resume != null && ticks > 1250) {
+            } else if (resume != null && ticks > (watch == null ? 1250 : 200)) {
+                if (watch != null && (!server.overworld().isLoaded(watch) || server.overworld().getBlockState(watch).is(BlockTags.LOGS)))
+                    throw new AssertionError("trunk still present " + watch);
                 if (!status.startsWith(Files.readString(Path.of("loop-" + resume + ".txt")))) throw new AssertionError("identity");
                 finish("PASS SURVIVAL RESTART " + resume + " " + status);
             }

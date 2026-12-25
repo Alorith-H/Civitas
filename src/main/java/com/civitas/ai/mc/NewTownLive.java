@@ -5335,6 +5335,13 @@ public final class NewTownLive {
         }
 
         @Override
+        public boolean canClear(NewTownBrain.Body body, NewTownBrain.Pos cell) {
+            if (!(body instanceof LiveBody live)) return false;
+            var pos = new BlockPos(cell.x(), cell.y(), cell.z());
+            return level.hasChunkAt(pos) && CitizenBlocks.inReach(live.citizen, pos);
+        }
+
+        @Override
         public String clutterDrop() {
             return dropAt(survey().clutter);
         }
