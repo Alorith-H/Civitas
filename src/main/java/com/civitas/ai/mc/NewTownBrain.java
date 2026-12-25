@@ -571,6 +571,17 @@ public final class NewTownBrain {
         settleGive(session, body, item, 2, "coarse-back-" + body.id());
     }
 
+    static boolean consumeForSite(McSettleSession session, Body worker, String input, int cost,
+                                  java.util.function.BooleanSupplier place) {
+        if (!settleTake(session, worker, input, cost, "site-kit-" + worker.id())) return false;
+        if (worker.take(input, cost)) {
+            if (place.getAsBoolean()) return true;
+            worker.give(input, cost);
+        }
+        settleGive(session, worker, input, cost, "site-kit-refund-" + worker.id());
+        return false;
+    }
+
     private static void gather(McSettleSession session, Body body, Grove grove, String item) {
         if (grove == null) {
             body.activity("寻找材料");

@@ -38,6 +38,17 @@ public final class NewTownRegression {
         clearingUsesLiveReach();
         rawBatchReachesBuilder();
         coarseDirtRequiresBothInputs();
+        Fixture kit = Fixture.founded();
+        var maker = kit.builder("lin");
+        String plank = "minecraft:birch_planks";
+        maker.give(plank, 7);
+        assert !NewTownBrain.consumeForSite(kit.session, maker, plank, 8, () -> { throw new AssertionError(); });
+        assert maker.count(plank) == 7;
+        maker.give(plank, 1);
+        assert !NewTownBrain.consumeForSite(kit.session, maker, plank, 8, () -> false);
+        assert maker.count(plank) == 8 && kit.session.service().backpack("lin").quantity(plank) == 8;
+        assert NewTownBrain.consumeForSite(kit.session, maker, plank, 8, () -> true);
+        assert maker.count(plank) == 0 && kit.session.service().backpack("lin").quantity(plank) == 0;
         for (String item : List.of("minecraft:gravel", "minecraft:sand", NewTownBrain.DIRT)) {
             var site = new SiteStub() {
                 @Override public String itemId() { return item; }

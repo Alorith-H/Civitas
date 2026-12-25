@@ -366,8 +366,16 @@ public final class NewTownLive {
                 removeLogisticsBoard(level, town.id);
                 removeGatherNoticeBoards(level);
             } else if (sites.size() == 1 && !multiBoardActive && sites.getFirst() instanceof LiveSite liveSite) {
-                crewHandled = tickCrew(level, runtime.owners(), townKey, town, liveSite, sitePeople, ledger, session,
+                var site = liveSite.building;
+                if ((site.status == BuildingStatus.CONSTRUCTION || site.status == BuildingStatus.AWAITING_MATERIALS)
+                        && BuildingType.isKind(site.typeId, "town_hall")
+                        && site.buildTasks.isEmpty() && !site.hasSiteChest && !liveSite.needsLeveling()) {
+                    prepareFoundation(level, town, site, sitePeople, grove, session, runtime, ledger);
+                    crewHandled = true;
+                } else if (!(depot instanceof LiveDepot && TownStorage.foundationDepot(level, site))) {
+                    crewHandled = tickCrew(level, runtime.owners(), townKey, town, liveSite, sitePeople, ledger, session,
                         depot, productionInProgress, mineInProgress);
+                }
             } else {
                 crewHandled = tickMultiSite(level, runtime.owners(), townKey, town, sites, sitePeople, ledger, session,
                         multiBoardActive, lumberInProgress, mineInProgress);
@@ -387,6 +395,83 @@ public final class NewTownLive {
             if (!people.isEmpty()) {
                 McNeedModule.note(level);
             }
+        }
+    }
+
+    // The town tick chooses one maker. Craft and place in one server action so
+    // the only restart states are real inventory and the blocks already built.
+    private static void prepareFoundation(ServerLevel level, Town town, BuildingInstance site,
+                                          List<NewTownBrain.Body> people, LiveGrove grove, McSettleSession session,
+                                          CivitasAiRuntime runtime, McNeedLedger ledger) {
+        LiveBody maker = people.stream().filter(b -> b.job().contains("builder"))
+                .map(b -> (LiveBody)b).min(Comparator.comparing(LiveBody::id)).orElse(null);
+        if (maker == null) return;
+        NewTownBrain.claim(runtime.owners(), maker.id(), town.id.toString());
+        ledger.noteWorker(maker.id());
+        for (var other : people) if (other != maker) other.activity("等待工地设施");
+        if (level.getGameTime() % 5 != 0) return;
+        var side = TownStructures.doorFacing(site.facing).getClockWise();
+        var base = SitePlots.outsideEntrance(site).relative(side, -1);
+        if (!level.isLoaded(base) || !level.isLoaded(base.relative(side, -1))) return;
+        var bench = base.relative(side, -1);
+        var table = new BlockPos(bench.getX(), TownStructures.terrainTop(level, bench.getX(), bench.getZ()), bench.getZ());
+        boolean box = level.getBlockState(table).is(Blocks.CRAFTING_TABLE);
+        var column = box ? base : base.relative(side, -1);
+        var pos = new BlockPos(column.getX(), TownStructures.terrainTop(level, column.getX(), column.getZ()) + 1, column.getZ());
+        var floor = pos.below();
+        if (town.buildings.values().stream().anyMatch(b -> SitePlots.marginContains(b, pos.getX(), pos.getZ()))
+                || McBuildModule.playerLocked(level, pos.getX(), pos.getY(), pos.getZ())
+                || !level.getBlockState(pos).canBeReplaced() || !level.getFluidState(pos).isEmpty()
+                || level.getBlockState(floor).hasBlockEntity() || level.getBlockState(floor).is(Blocks.CRAFTING_TABLE)
+                || !level.getBlockState(floor).isFaceSturdy(level, floor, net.minecraft.core.Direction.UP)
+                || !level.getBlockState(pos.above()).isAir()) {
+            maker.activity("请清理工地入口设施位");
+            return;
+        }
+        int cost = box ? 8 : 4;
+        String plank = SitePlots.preferredPlanks(town);
+        for (String wood : List.of("oak", "birch", "spruce", "jungle", "acacia", "dark_oak", "cherry", "mangrove")) {
+            String candidate = "minecraft:" + wood + "_planks";
+            if (maker.count(candidate) + 4 * maker.count(NewTownBrain.logFor(candidate)) >= cost) {
+                plank = candidate;
+                break;
+            }
+        }
+        if (maker.count(plank) < cost) {
+            String log = NewTownBrain.logFor(plank);
+            if (maker.count(log) > 0 && maker.roomFor(plank) >= 4) {
+                String output = plank;
+                if (NewTownBrain.consumeForSite(session, maker, log, 1,
+                        () -> NewTownBrain.settleGive(session, maker, output, 4, "foundation-planks"))) {
+                    maker.give(output, 4);
+                    maker.activity("锯制工地木板");
+                }
+                return;
+            }
+            var tree = grove.timber(maker, log);
+            if (tree == null || maker.roomFor(log) == 0) maker.activity("工地缺料：" + log);
+            else if (grove.approachTimber(maker, tree))
+                CitizenBlocks.destroy(level, maker.citizen, new BlockPos(tree.x(), tree.y(), tree.z()));
+            return;
+        }
+        var work = box && !CitizenBlocks.inReach(maker.citizen, table) ? table : pos;
+        if (!CitizenBlocks.inReach(maker.citizen, work)) {
+            maker.approachWarehouse(work, level.getGameTime());
+            maker.activity("去工地入口制作设施");
+            return;
+        }
+        if (!level.getEntitiesOfClass(LivingEntity.class, new AABB(pos)).isEmpty()) {
+            maker.moveTo(pos.getX(), pos.getY(), pos.getZ());
+            return;
+        }
+        var state = box ? Blocks.CHEST.defaultBlockState() : Blocks.CRAFTING_TABLE.defaultBlockState();
+        if (NewTownBrain.consumeForSite(session, maker, plank, cost,
+                () -> CitizenBlocks.place(level, maker.citizen, pos, state))) {
+            if (box && level.getBlockEntity(pos) instanceof net.minecraft.world.level.block.entity.ChestBlockEntity chest)
+                TownStorage.registerFoundation(site, chest);
+            TownManager.markDirty(level);
+            maker.activity(box ? "制成并放置工地箱" : "制成并放置工作台");
+            Civitas.LOGGER.info("Foundation {} maker={} spent={}x{} at={}", state, maker.id(), cost, plank, pos);
         }
     }
 

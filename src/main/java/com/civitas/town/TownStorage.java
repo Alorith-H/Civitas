@@ -331,6 +331,18 @@ public final class TownStorage {
     }
 
     private static final String OVERFLOW_SITE = "civitas:overflow_site";
+    private static final String FOUNDATION = "civitas:foundation_site";
+
+    public static void registerFoundation(BuildingInstance site, net.minecraft.world.level.block.entity.ChestBlockEntity chest) {
+        overflowData(chest).putUUID(FOUNDATION, site.id);
+        chest.setChanged();
+        SitePlots.rememberChest(site, chest.getBlockPos());
+    }
+
+    public static boolean foundationDepot(ServerLevel level, BuildingInstance site) {
+        return siteContainer(level, site) instanceof net.minecraft.world.level.block.entity.ChestBlockEntity chest
+                && overflowData(chest).hasUUID(FOUNDATION) && site.id.equals(overflowData(chest).getUUID(FOUNDATION));
+    }
 
     // The offline compiler sees vanilla BlockEntity; NeoForge adds this interface at runtime.
     private static net.minecraft.nbt.CompoundTag overflowData(BlockEntity chest) {

@@ -40,6 +40,7 @@ public final class SurvivalLoopSmoke {
     private BlockPos target;
     private BlockPos watch;
     private int minimum;
+    private boolean depotCheck;
     private int duration = 1250;
     private int initial = -1;
     private BlockPos placed;
@@ -178,7 +179,8 @@ public final class SurvivalLoopSmoke {
                 if (Files.exists(path)) {
                     String[] xyz = Files.readString(path).trim().split(" ");
                     watch = new BlockPos(Integer.parseInt(xyz[0]), Integer.parseInt(xyz[1]), Integer.parseInt(xyz[2]));
-                    if (xyz.length == 9) {
+                    if (xyz.length >= 9) {
+                        depotCheck = xyz.length > 9 && xyz[9].equals("depot");
                         duration = Integer.parseInt(xyz[3]);
                         minimum = Integer.parseInt(xyz[4]);
                         placed = new BlockPos(Integer.parseInt(xyz[5]), Integer.parseInt(xyz[6]), Integer.parseInt(xyz[7]));
@@ -217,6 +219,22 @@ public final class SurvivalLoopSmoke {
                 }
             }
             String status = town.id + " " + hall.id + " " + hall.placedSteps + "/" + hall.totalSteps;
+            if (depotCheck) {
+                var level = server.overworld();
+                if (ticks % 100 == 0) Civitas.LOGGER.info("KIT {} {} tasks={} outside={}", hall.typeId, hall.status,
+                        hall.buildTasks.size(), com.civitas.town.SitePlots.outsideEntrance(hall));
+                int tables = com.civitas.town.SitePlots.countWorkBlocks(level, hall,
+                        net.minecraft.world.level.block.Blocks.CRAFTING_TABLE, 6);
+                if (tables != 1 || !hall.hasSiteChest || !placed.equals(new BlockPos(hall.siteChestX, hall.siteChestY, hall.siteChestZ)))
+                    throw new AssertionError("lost or duplicate equipment");
+                if (ticks == 20 || ticks == duration) {
+                    var box = com.civitas.town.TownStorage.siteContainer(level, hall);
+                    if (box == null) throw new AssertionError("missing container");
+                    Civitas.LOGGER.info("STOCK {} {}", ticks, box.getItem(0));
+                }
+                if (ticks > duration && (!com.civitas.town.TownStorage.foundationDepot(level, hall) || hall.placedSteps <= initial))
+                    throw new AssertionError("equipment/progress tables=" + tables + " " + status);
+            }
             if (ticks % 100 == 0) Civitas.LOGGER.info("LOOP {} {} chest={} tasks={}", ticks, status, hall.hasSiteChest,
                     town.aliveCitizens().stream().map(c -> {
                         var entity = server.overworld().getEntity(c.entityId);
