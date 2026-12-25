@@ -40,6 +40,8 @@ public final class TownScreen extends Screen {
     private int homePage;
     private int planPage;
     private static final int HOUSING = 9;
+    private static final int GATHERINGS = 10;
+    private int gatheringPage;
     private static final int HOME_ROWS = 7;
     private static final int JOB_ROWS = 6;
     private boolean showingDecrees;
@@ -81,7 +83,7 @@ public final class TownScreen extends Screen {
         }
         if (!snapshot.contains("decrees") || !snapshot.getString("townId").equals(this.snapshot.getString("townId"))) {
             showingDecrees = false;
-            if (tab == HOUSING) tab = 0;
+            if (tab == HOUSING || tab == GATHERINGS) tab = 0;
         }
         this.snapshot = snapshot;
         if (snapshot.contains("openTab")) {
@@ -108,7 +110,7 @@ public final class TownScreen extends Screen {
     private void setTab(int tab) {
         showingDecrees = false;
         this.tab = tab;
-        homePage = planPage = 0;
+        gatheringPage = homePage = planPage = 0;
         supplyPage = 0;
         supplyReply = null;
         if (tab == 6) requestSupplies();
@@ -151,6 +153,7 @@ public final class TownScreen extends Screen {
 
         switch (tab) {
             case 0 -> initOverview();
+            case GATHERINGS -> initGatherings();
             case HOUSING -> initHomes();
             case 1 -> initProposals();
             case 2 -> initCitizens();
@@ -464,8 +467,45 @@ public final class TownScreen extends Screen {
         int pages = Math.max(1, (snapshot.getList("citizens", 10).size() + 5) / 6);
         citizenPage = Math.min(citizenPage, pages - 1);
         pager(citizenPage, pages, page -> citizenPage = page);
+        addRenderableWidget(new PanelButton(Component.literal("城镇集会"), b -> {
+            setTab(GATHERINGS);
+            sendAction("gathering", "", "");
+        }).bounds(left + 98, top + panelHeight - 28, 74, 18));
         addRenderableWidget(new PanelButton(Component.literal("刷新状态"), b -> sendAction("refresh", "", ""))
                 .bounds(left + 10, top + panelHeight - 28, 82, 18));
+    }
+
+    private void initGatherings() {
+        var rows = snapshot.getList("gatherings", 10);
+        int pages = Math.max(1, (rows.size() + 6) / 7);
+        gatheringPage = Math.min(gatheringPage, pages - 1);
+        pager(gatheringPage, pages, page -> gatheringPage = page);
+        for (int i = 0; i < 7 && gatheringPage * 7 + i < rows.size(); i++) {
+            var row = rows.getCompound(gatheringPage * 7 + i);
+            addRenderableWidget(new PanelButton(Component.literal("参加集会"),
+                    b -> sendAction("gathering", row.getString("id"), "join"))
+                    .bounds(left + 359, top + 92 + i * 30, 75, 18)).active = row.getBoolean("ready");
+        }
+        addRenderableWidget(new PanelButton(Component.literal("返回名册"), b -> setTab(2))
+                .bounds(left + 10, top + 316, 75, 18));
+        addRenderableWidget(new PanelButton(Component.literal("刷新集会"), b -> sendAction("gathering", "", ""))
+                .bounds(left + 92, top + 316, 75, 18));
+    }
+
+    private void renderGatherings(GuiGraphics g) {
+        var rows = snapshot.getList("gatherings", 10);
+        String status = snapshot.contains("gatherStatus") ? snapshot.getString("gatherStatus") : "请刷新集会";
+        g.drawString(font, "城镇集会    " + status, left + 13, top + 69, GOLD, false);
+        if (rows.isEmpty() && snapshot.contains("gatherings"))
+            g.drawString(font, "暂无运营中的公共场所", left + 13, top + 97, MUTED, false);
+        for (int i = 0; i < 7 && gatheringPage * 7 + i < rows.size(); i++) {
+            var row = rows.getCompound(gatheringPage * 7 + i);
+            int y = top + 97 + i * 30;
+            g.drawString(font, fit(row.getString("name"), 86), left + 13, y, GOLD, false);
+            g.drawString(font, fit(row.getString("pos"), 133), left + 102, y, 0xFFFFFF, false);
+            g.drawString(font, "空闲 " + row.getInt("guests") + "   " + row.getString("state"), left + 240, y, MUTED, false);
+        }
+        g.drawCenteredString(font, (gatheringPage + 1) + " / " + Math.max(1, (rows.size() + 6) / 7), left + 235, top + 321, MUTED);
     }
 
     private void initJobs() {
@@ -844,7 +884,7 @@ public final class TownScreen extends Screen {
             tag.putString("home", plan.contains("id") ? plan.getString("id")
                     : "plan".equals(arg) && !target.isBlank() ? target : snapshot.getString("homeId"));
         }
-        if ("decree".equals(action) || "help_job".equals(action) || "leave_job".equals(action)) {
+        if ("gathering".equals(action) || "decree".equals(action) || "help_job".equals(action) || "leave_job".equals(action)) {
             tag.putString("townId", snapshot.getString("townId"));
         }
         tag.putString("action", action);
@@ -892,6 +932,7 @@ public final class TownScreen extends Screen {
         drawBase(graphics);
         switch (tab) {
             case 0 -> renderOverview(graphics, mouseX, mouseY);
+            case GATHERINGS -> renderGatherings(graphics);
             case HOUSING -> renderHomes(graphics);
             case 1 -> renderProposals(graphics, mouseX, mouseY);
             case 2 -> renderCitizens(graphics, mouseX, mouseY);

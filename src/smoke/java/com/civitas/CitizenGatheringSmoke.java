@@ -59,6 +59,8 @@ public final class CitizenGatheringSmoke {
     private int ticks;
     private volatile int socialStep;
     private int clicked;
+    private volatile int gatheringStep;
+    private int beforeJoin;
     private int phase;
     private int phaseTick;
     private final StringBuilder trace = new StringBuilder();
@@ -98,6 +100,24 @@ public final class CitizenGatheringSmoke {
     private void client(ClientTickEvent.Post event) {
         Minecraft mc = Minecraft.getInstance();
         mc.options.pauseOnLostFocus = false;
+        if (gatheringStep > 0 && mc.screen instanceof com.civitas.client.TownScreen townScreen) {
+            String label = switch (gatheringStep) {
+                case 1 -> "城镇集会";
+                case 2 -> "参加集会";
+                default -> "";
+            };
+            var hit = townScreen.children().stream().filter(net.minecraft.client.gui.components.Button.class::isInstance)
+                    .map(net.minecraft.client.gui.components.Button.class::cast)
+                    .filter(b -> b.active && b.getMessage().getString().equals(label)).findFirst();
+            if (hit.isPresent()) {
+                gatheringStep++;
+                hit.get().onPress();
+            } else if (gatheringStep == 3 && townScreen.children().stream()
+                    .anyMatch(b -> b instanceof net.minecraft.client.gui.components.Button button
+                            && !button.active && button.getMessage().getString().equals("参加集会"))) {
+                gatheringStep = 4;
+            }
+        }
         int step = socialStep;
         if (step > clicked && mc.screen instanceof com.civitas.client.CitizenScreen screen) {
             var button = screen.children().stream().filter(net.minecraft.client.gui.components.Button.class::isInstance)
@@ -235,6 +255,16 @@ public final class CitizenGatheringSmoke {
                 }
                 case 6 -> {
                     joinGathering(player, false);
+                    TownManager.openNearest(player, 2);
+                    gatheringStep = 1;
+                    next();
+                }
+                case 7 -> {
+                    check(phaseTick < 180, "gather GUI timeout " + gatheringStep);
+                    if (gatheringStep != 4) return;
+                    check(CitizenRelations.score(town, leftId, rightId) >= beforeJoin + CitizenGathering.GATHER_GAIN, "GUI gain");
+                    joinGathering(player, true);
+                    note("GUI join, disabled after settlement");
                     int score = CitizenRelations.score(town, leftId, rightId);
                     int gathered = CitizenGathering.gatheredCount(level, town, market);
                     gift(player, false);
@@ -410,11 +440,16 @@ public final class CitizenGatheringSmoke {
             }
             check(member.lastGatheringDay == -1 && entries == town.chronicle.size()
                     && score == CitizenRelations.score(town, leftId, rightId), "invalid gathering");
-            interact(player, "join");
-            check(CitizenRelations.score(town, leftId, rightId) == score + CitizenGathering.GATHER_GAIN,
-                    "gathering gain");
-            entries++;
-            score += CitizenGathering.GATHER_GAIN;
+            var stale = new net.minecraft.nbt.CompoundTag();
+            stale.putString("townId", town.id.toString());
+            stale.putString("action", "gathering");
+            stale.putString("arg", "join");
+            stale.putString("target", UUID.randomUUID().toString());
+            TownManager.handleAction(player, stale);
+            check(member.lastGatheringDay == -1 && entries == town.chronicle.size()
+                    && score == CitizenRelations.score(town, leftId, rightId), "stale gathering");
+            beforeJoin = score;
+            return;
         }
         check(member.lastGatheringDay == day && town.chronicle.stream().filter(e -> key.equals(e.key)).count() == 1,
                 "missing attendance or chronicle");

@@ -1751,6 +1751,10 @@ public final class TownManager {
         String target = tag.getString("target");
         String arg = tag.getString("arg");
         switch (action) {
+            case "gathering" -> {
+                PlayerSocial.gathering(player, town, tag);
+                return;
+            }
             case "site_supply" -> {
                 String message = PlayerSiteSupply.deposit(player, town, tag);
                 var reply = createSnapshot(player, town);

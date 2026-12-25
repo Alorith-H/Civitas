@@ -82,6 +82,45 @@ public final class PlayerSocial {
     }
 
     public static int join(ServerPlayer player) {
+        return join(player, null);
+    }
+
+    private static java.util.List<CitizenRecord> guests(Town town, net.minecraft.server.level.ServerLevel level,
+                                                         BuildingInstance place) {
+        return town.aliveCitizens().stream()
+                .filter(c -> place.id.equals(c.gatherPlaceId) && !CitizenGathering.busy(town, c, level))
+                .filter(c -> CitizenGathering.gatheredAt(level, c, place)).toList();
+    }
+
+    static void gathering(ServerPlayer player, Town town, net.minecraft.nbt.CompoundTag tag) {
+        if (!town.id.toString().equals(tag.getString("townId")) || memberTown(player) != town) return;
+        var level = player.serverLevel();
+        boolean attempt = "join".equals(tag.getString("arg"));
+        boolean joined = attempt && join(player, tag.getString("target")) == 1;
+        var reply = TownManager.createSnapshot(player, town);
+        var list = new net.minecraft.nbt.ListTag();
+        boolean allowed = TownDecrees.gatheringAllowed(town, level.getDayTime());
+        boolean attended = town.members.get(player.getUUID()).lastGatheringDay >= CitizenMigration.minecraftDay(level.getDayTime());
+        for (var place : CitizenGathering.publicPlaces(town)) {
+            var row = new net.minecraft.nbt.CompoundTag();
+            var pos = place.anchorPos();
+            row.putString("id", place.id.toString());
+            row.putString("name", place.typeName());
+            row.putString("pos", pos.toShortString());
+            boolean here = CitizenGathering.atPlace(level, player.blockPosition(), place);
+            int count = guests(town, level, place).size();
+            row.putInt("guests", count);
+            row.putBoolean("ready", allowed && !attended && here && count >= 2);
+            row.putString("state", !here ? "请到场" : count < 2 ? "等候市民" : "已到场");
+            list.add(row);
+        }
+        reply.put("gatherings", list);
+        reply.putString("gatherStatus", joined ? "参加成功，已记入编年" : attended ? "今天已经参加过集会"
+                : !allowed ? "法令或宵禁期间禁止集会" : attempt ? "现场已变化，请重新确认" : "到场后刷新，至少需要两位空闲市民");
+        com.civitas.network.CivitasNetwork.sendSnapshot(player, reply);
+    }
+
+    private static int join(ServerPlayer player, String target) {
         Town town = memberTown(player);
         if (town == null) return 0;
         var level = player.serverLevel();
@@ -95,10 +134,9 @@ public final class PlayerSocial {
         var places = CitizenGathering.publicPlaces(town);
         places.sort(java.util.Comparator.comparingDouble(p -> player.blockPosition().distSqr(p.anchorPos())));
         for (BuildingInstance place : places) {
+            if (target != null && !place.id.toString().equals(target)) continue;
             if (!CitizenGathering.atPlace(level, player.blockPosition(), place)) continue;
-            var guests = town.aliveCitizens().stream()
-                    .filter(c -> place.id.equals(c.gatherPlaceId) && !CitizenGathering.busy(town, c, level))
-                    .filter(c -> CitizenGathering.gatheredAt(level, c, place)).toList();
+            var guests = guests(town, level, place);
             if (guests.size() < 2) continue;
             int improved = 0;
             for (int i = 0; i < guests.size(); i++) {
