@@ -3890,6 +3890,12 @@ public final class NewTownLive {
         private int stuck;
         private BlockPos lastFeet;
         private BlockPos lastWarehouseSource;
+        private final Map<BlockPos, Long> timberRetry = new HashMap<>();
+        private NewTownScan.Memory timberMemory;
+        private String timberItem;
+        private BlockPos timberGoal;
+        private BlockPos timberStand;
+        private long timberUntil;
         private long nextFarmTick;
         private long nextFoodTick;
         private boolean farmTrip;
@@ -5660,6 +5666,54 @@ public final class NewTownLive {
         @Override
         public NewTownBrain.Pos nearestWood(int x, int y, int z) {
             return adapt(memory.nearestWood(now, origin.getX(), origin.getY(), origin.getZ(), probe()));
+        }
+
+        @Override
+        public NewTownBrain.Pos timber(NewTownBrain.Body worker, String log) {
+            if (!(worker instanceof LiveBody body)) return null;
+            if (!log.equals(body.timberItem)) {
+                body.timberMemory = new NewTownScan.Memory();
+                body.timberItem = log;
+                body.timberGoal = null;
+            }
+            body.timberRetry.values().removeIf(t -> now >= t);
+            var source = probe();
+            return adapt(body.timberMemory.timber(now,
+                    new NewTownScan.Pos(origin.getX(), origin.getY(), origin.getZ()),
+                    new NewTownScan.Pos(worker.x(), worker.y(), worker.z()), new NewTownScan.Probe() {
+                public boolean loaded(int x, int y, int z) { return source.loaded(x, y, z); }
+                public boolean rock(int x, int y, int z) { return false; }
+                public boolean wood(int x, int y, int z) {
+                    var p = new BlockPos(x, y, z);
+                    return source.wood(x, y, z) && !body.timberRetry.containsKey(p)
+                            && log.equals(dropId(level.getBlockState(p)))
+                            && !McBuildModule.playerLocked(level, x, y, z);
+                }
+            }));
+        }
+
+        @Override
+        public boolean approachTimber(NewTownBrain.Body worker, NewTownBrain.Pos node) {
+            if (!(worker instanceof LiveBody body)) return false;
+            var pos = new BlockPos(node.x(), node.y(), node.z());
+            if (CitizenBlocks.inReach(body.citizen, pos)) {
+                body.timberGoal = null;
+                return true;
+            }
+            if (!pos.equals(body.timberGoal)) {
+                body.timberGoal = pos;
+                body.timberStand = body.reachableApproach(pos, null);
+                body.timberUntil = now + 80 + (long) Math.sqrt(pos.distSqr(body.feet())) * 15;
+            }
+            if (body.timberStand == null || now >= body.timberUntil) {
+                body.timberRetry.put(pos, now + 200);
+                body.timberGoal = null;
+                body.activity("改找可达树木");
+            } else {
+                body.moveToStand(body.timberStand);
+                body.activity("去砍树");
+            }
+            return false;
         }
 
         @Override

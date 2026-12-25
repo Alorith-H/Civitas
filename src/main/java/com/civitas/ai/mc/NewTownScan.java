@@ -53,7 +53,18 @@ public final class NewTownScan {
             return nearest(rock, x, y, z);
         }
 
+        // Private to one worker and one requested species. Search around town but
+        // rank by worker distance. A wood-only request never scans underground.
+        Pos timber(long now, Pos center, Pos worker, Probe probe) {
+            refresh(now, center.x(), center.y(), center.z(), probe, false);
+            return nearest(wood, worker.x(), worker.y(), worker.z());
+        }
+
         private void refresh(long now, int x, int y, int z, Probe probe) {
+            refresh(now, x, y, z, probe, true);
+        }
+
+        private void refresh(long now, int x, int y, int z, Probe probe, boolean includeRock) {
             if (scannedAt != Long.MIN_VALUE) {
                 wood.removeIf(pos -> !probe.loaded(pos.x(), pos.y(), pos.z())
                         || !probe.wood(pos.x(), pos.y(), pos.z()));
@@ -72,7 +83,7 @@ public final class NewTownScan {
                     woodHold = now;
                 }
             }
-            if (rock.isEmpty() && now >= rockHold) {
+            if (includeRock && rock.isEmpty() && now >= rockHold) {
                 search(x, y, z, probe, false, true);
                 did = true;
                 if (rock.isEmpty()) {

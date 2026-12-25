@@ -36,6 +36,15 @@ public final class NewTownRegression {
         farTreesAreFoundPastTheOldRadius();
         groundIsClearedAndFilledBeforePlacement();
         clearingUsesLiveReach();
+        var grove = new NewTownScan.Memory();
+        var center = new NewTownScan.Pos(0, 64, 0);
+        var worker = new NewTownScan.Pos(10, 64, 0);
+        var trees = new MapProbe();
+        trees.wood.add(pack(1, 64, 0));
+        trees.wood.add(pack(9, 64, 0));
+        assert grove.timber(1, center, worker, trees).x() == 9;
+        trees.wood.remove(pack(9, 64, 0));
+        assert grove.timber(2, center, worker, trees).x() == 1;
         blockedCellIsDugBeforeItIsPlaced();
         sprintTurnsOffBesideTheWork();
         batchesCraftAndHandOff();

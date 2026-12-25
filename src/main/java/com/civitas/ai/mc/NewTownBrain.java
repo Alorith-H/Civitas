@@ -170,6 +170,17 @@ public final class NewTownBrain {
     public interface Grove {
         Pos nearestWood(int x, int y, int z);
 
+        default Pos timber(Body worker, String log) {
+            return nearestWood(worker.x(), worker.y(), worker.z());
+        }
+
+        default boolean approachTimber(Body worker, Pos node) {
+            if (distance(worker, node.x(), node.y(), node.z()) <= 2) return true;
+            worker.moveTo(node.x(), node.y(), node.z());
+            worker.activity("去砍树");
+            return false;
+        }
+
         boolean chopWood(Pos pos);
 
         Pos nearestRock(int x, int y, int z);
@@ -521,16 +532,16 @@ public final class NewTownBrain {
         int chops = 0;
         while (body.count(got) < GATHER_BATCH && body.roomFor(got) > 0) {
             Pos node = rock ? grove.nearestRock(body.x(), body.y(), body.z())
-                    : grove.nearestWood(body.x(), body.y(), body.z());
+                    : grove.timber(body, got);
             if (node == null) {
                 break;
             }
-            if (distance(body, node.x(), node.y(), node.z()) > 2) {
-                if (chops == 0) {
-                    body.moveTo(node.x(), node.y(), node.z());
-                    body.activity(rock ? "去采石" : "去砍树");
-                }
-                break;
+            if (!rock && !grove.approachTimber(body, node)) return;
+            if (rock && distance(body, node.x(), node.y(), node.z()) > 2) {
+                if (chops > 0) break;
+                body.moveTo(node.x(), node.y(), node.z());
+                body.activity("去采石");
+                return;
             }
             boolean broke = rock ? grove.mineRock(node) : grove.chopWood(node);
             if (!broke) {
@@ -681,7 +692,7 @@ public final class NewTownBrain {
             return false;
         }
         Pos node = isRock(item) ? grove.nearestRock(body.x(), body.y(), body.z())
-                : grove.nearestWood(body.x(), body.y(), body.z());
+                : grove.timber(body, logFor(item));
         return node != null;
     }
 

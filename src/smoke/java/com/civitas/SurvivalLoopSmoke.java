@@ -39,6 +39,11 @@ public final class SurvivalLoopSmoke {
     private int ticks, age, wait, stage, stop;
     private BlockPos target;
     private BlockPos watch;
+    private int minimum;
+    private int duration = 1250;
+    private int initial = -1;
+    private BlockPos placed;
+    private String expected;
     private volatile String failure;
     private volatile boolean rejected;
     private boolean sawOverview;
@@ -173,6 +178,12 @@ public final class SurvivalLoopSmoke {
                 if (Files.exists(path)) {
                     String[] xyz = Files.readString(path).trim().split(" ");
                     watch = new BlockPos(Integer.parseInt(xyz[0]), Integer.parseInt(xyz[1]), Integer.parseInt(xyz[2]));
+                    if (xyz.length == 9) {
+                        duration = Integer.parseInt(xyz[3]);
+                        minimum = Integer.parseInt(xyz[4]);
+                        placed = new BlockPos(Integer.parseInt(xyz[5]), Integer.parseInt(xyz[6]), Integer.parseInt(xyz[7]));
+                        expected = xyz[8];
+                    }
                 }
             }
             if (ticks < 20) return;
@@ -195,6 +206,16 @@ public final class SurvivalLoopSmoke {
                 Civitas.LOGGER.info("WATCH {} {} {} birchLogs={}", ticks, watch, server.overworld().getBlockState(watch), logs);
             }
             var hall = town.buildingList().getFirst();
+            if (initial < 0) {
+                initial = hall.placedSteps;
+                if (initial < minimum) throw new AssertionError("lost progress " + initial);
+                if (placed != null) {
+                    var state = server.overworld().getBlockState(placed);
+                    Civitas.LOGGER.info("RESTORED {} {} steps={}", placed, state, initial);
+                    if (!net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString().equals(expected))
+                        throw new AssertionError("lost block " + placed);
+                }
+            }
             String status = town.id + " " + hall.id + " " + hall.placedSteps + "/" + hall.totalSteps;
             if (ticks % 100 == 0) Civitas.LOGGER.info("LOOP {} {} chest={} tasks={}", ticks, status, hall.hasSiteChest,
                     town.aliveCitizens().stream().map(c -> {
@@ -215,7 +236,7 @@ public final class SurvivalLoopSmoke {
                 Files.writeString(Path.of("loop-" + run + ".txt"), town.id + " " + hall.id);
                 if (!rejected) throw new AssertionError("duplicate charter not refused");
                 finish("PASS SURVIVAL STOP restart fixture ready " + run + " " + status);
-            } else if (resume != null && ticks > (watch == null ? 1250 : 200)) {
+            } else if (resume != null && ticks > duration) {
                 if (watch != null && (!server.overworld().isLoaded(watch) || server.overworld().getBlockState(watch).is(BlockTags.LOGS)))
                     throw new AssertionError("trunk still present " + watch);
                 if (!status.startsWith(Files.readString(Path.of("loop-" + resume + ".txt")))) throw new AssertionError("identity");
