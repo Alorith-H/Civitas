@@ -5670,6 +5670,10 @@ public final class NewTownLive {
 
         @Override
         public NewTownBrain.Pos timber(NewTownBrain.Body worker, String log) {
+            return resource(worker, log, false);
+        }
+
+        private NewTownBrain.Pos resource(NewTownBrain.Body worker, String log, boolean loose) {
             if (!(worker instanceof LiveBody body)) return null;
             if (!log.equals(body.timberItem)) {
                 body.timberMemory = new NewTownScan.Memory();
@@ -5685,6 +5689,7 @@ public final class NewTownLive {
                 public boolean rock(int x, int y, int z) { return false; }
                 public boolean wood(int x, int y, int z) {
                     var p = new BlockPos(x, y, z);
+                    if (loose) return !body.timberRetry.containsKey(p) && surface(p, log);
                     return source.wood(x, y, z) && !body.timberRetry.containsKey(p)
                             && log.equals(dropId(level.getBlockState(p)))
                             && !McBuildModule.playerLocked(level, x, y, z);
@@ -5694,6 +5699,10 @@ public final class NewTownLive {
 
         @Override
         public boolean approachTimber(NewTownBrain.Body worker, NewTownBrain.Pos node) {
+            return approach(worker, node, false);
+        }
+
+        private boolean approach(NewTownBrain.Body worker, NewTownBrain.Pos node, boolean loose) {
             if (!(worker instanceof LiveBody body)) return false;
             var pos = new BlockPos(node.x(), node.y(), node.z());
             if (CitizenBlocks.inReach(body.citizen, pos)) {
@@ -5708,12 +5717,56 @@ public final class NewTownLive {
             if (body.timberStand == null || now >= body.timberUntil) {
                 body.timberRetry.put(pos, now + 200);
                 body.timberGoal = null;
-                body.activity("改找可达树木");
+                body.activity(loose ? "改找可达地表材料" : "改找可达树木");
             } else {
                 body.moveToStand(body.timberStand);
-                body.activity("去砍树");
+                body.activity(loose ? "去采地表材料" : "去砍树");
             }
             return false;
+        }
+
+        @Override
+        public void gatherLoose(NewTownBrain.Body worker, String item) {
+            if (!(worker instanceof LiveBody body) || !NewTownBrain.loose(item)) return;
+            var node = resource(worker, item, true);
+            if (node == null) {
+                worker.activity("附近缺少" + switch (item) {
+                    case "minecraft:gravel" -> "砂砾";
+                    case "minecraft:sand" -> "沙子";
+                    default -> "泥土";
+                });
+                return;
+            }
+            if (!approach(worker, node, true)) return;
+            var pos = new BlockPos(node.x(), node.y(), node.z());
+            if (!surface(pos, item) || worker.roomFor(item) < 1) return;
+            if (body.feet().below().equals(pos) || !CitizenBlocks.destroy(level, body.citizen, pos)) {
+                body.timberRetry.put(pos, now + 100);
+                return;
+            }
+            // CitizenBlocks already inserts real loot, including flint instead of gravel.
+            worker.activity("采集地表材料");
+        }
+
+        private boolean surface(BlockPos p, String item) {
+            if (!level.hasChunkAt(p)) return false;
+            BlockState state = level.getBlockState(p);
+            if (!(switch (item) {
+                case "minecraft:gravel" -> state.is(Blocks.GRAVEL);
+                case "minecraft:sand" -> state.is(Blocks.SAND);
+                case NewTownBrain.DIRT -> state.is(Blocks.DIRT) || state.is(Blocks.GRASS_BLOCK);
+                default -> false;
+            })) return false;
+            if (town == null || !level.getBlockState(p.above()).canBeReplaced()
+                    || McBuildModule.playerLocked(level, p.getX(), p.getY(), p.getZ())) return false;
+            long dx = p.getX() - origin.getX(), dz = p.getZ() - origin.getZ();
+            if (dx * dx + dz * dz > (long) town.radius * town.radius) return false;
+            for (var building : town.buildings.values()) {
+                int[] size = building.footprint();
+                if (p.getX() >= building.originX - 1 && p.getX() <= building.originX + size[0]
+                        && p.getZ() >= building.originZ - 1 && p.getZ() <= building.originZ + size[1]) return false;
+            }
+            return true;
         }
 
         @Override

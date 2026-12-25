@@ -36,6 +36,18 @@ public final class NewTownRegression {
         farTreesAreFoundPastTheOldRadius();
         groundIsClearedAndFilledBeforePlacement();
         clearingUsesLiveReach();
+        rawBatchReachesBuilder();
+        coarseDirtRequiresBothInputs();
+        for (String item : List.of("minecraft:gravel", "minecraft:sand", NewTownBrain.DIRT)) {
+            var site = new SiteStub() {
+                @Override public String itemId() { return item; }
+            };
+            Fixture world = Fixture.oneBuilder(site);
+            NewTownBrain.tick(true, world.people, List.of(site), world.grove,
+                    world.owners, world.ledger, world.session, "dev");
+            assert world.moves == 0 && world.grove.standing && !site.placed;
+            assert world.builder("lin").count(item) == 0;
+        }
         var grove = new NewTownScan.Memory();
         var center = new NewTownScan.Pos(0, 64, 0);
         var worker = new NewTownScan.Pos(10, 64, 0);
@@ -245,6 +257,38 @@ public final class NewTownRegression {
         List<NewTownScan.Pos> onlyFar = new ArrayList<>();
         NewTownScan.collect(0, 64, 0, distant, onlyFar, new ArrayList<>());
         assert onlyFar.size() == 1 && onlyFar.get(0).x() == 80;
+    }
+
+    private static void coarseDirtRequiresBothInputs() {
+        var site = new SiteStub() {
+            @Override public String itemId() { return "minecraft:coarse_dirt"; }
+        };
+        Fixture world = Fixture.oneBuilder(site);
+        var worker = world.builder("lin");
+        worker.give(NewTownBrain.DIRT, 2);
+        worker.give("minecraft:gravel", 1);
+        NewTownBrain.tick(true, world.people, List.of(site), world.grove,
+                world.owners, world.ledger, world.session, "dev");
+        assert worker.count(NewTownBrain.DIRT) == 2 && worker.count("minecraft:gravel") == 1;
+        assert worker.count(site.itemId()) == 0 && world.grove.standing;
+        worker.give("minecraft:gravel", 1);
+        NewTownBrain.tick(true, world.people, List.of(site), world.grove,
+                world.owners, world.ledger, world.session, "dev");
+        assert worker.count(NewTownBrain.DIRT) == 0 && worker.count("minecraft:gravel") == 0;
+        assert worker.count(site.itemId()) == 4 && world.grove.standing;
+    }
+
+    private static void rawBatchReachesBuilder() {
+        var site = new SiteStub() {
+            @Override public String itemId() { return "minecraft:oak_log"; }
+        };
+        Fixture world = Fixture.founded();
+        world.builder("lin").give(site.itemId(), 2);
+        world.builder("su").give(site.itemId(), NewTownBrain.GATHER_BATCH);
+        NewTownBrain.tick(true, world.people, List.of(site), world.grove,
+                world.owners, world.ledger, world.session, "dev");
+        assert site.placed && world.builder("su").count(site.itemId()) == 0;
+        assert world.builder("lin").count(site.itemId()) == 1 + NewTownBrain.GATHER_BATCH;
     }
 
     private static void clearingUsesLiveReach() {

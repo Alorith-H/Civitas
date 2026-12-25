@@ -181,6 +181,10 @@ public final class NewTownBrain {
             return false;
         }
 
+        default void gatherLoose(Body worker, String item) {
+            worker.activity("缺少地表材料");
+        }
+
         boolean chopWood(Pos pos);
 
         Pos nearestRock(int x, int y, int z);
@@ -257,8 +261,11 @@ public final class NewTownBrain {
             if (body == builder && (site.obstructed() || builder.count(site.itemId()) > 0 || site.alreadyBuilt())) {
                 continue;
             }
+            // Direct raw materials stop gathering at 16. Waiting for 32 here
+            // would strand a full collection batch while a source still exists.
+            int batch = site.itemId().equals(rawFor(site.itemId())) ? GATHER_BATCH : HANDOFF_BATCH;
             if (body.count(site.itemId()) > 0
-                    && (body.count(site.itemId()) >= HANDOFF_BATCH || !moreMaterial(grove, body, site.itemId()))) {
+                    && (body.count(site.itemId()) >= batch || !moreMaterial(grove, body, site.itemId()))) {
                 if (body != builder) {
                     handOff(session, body, builder, site.itemId());
                 }
@@ -266,7 +273,7 @@ public final class NewTownBrain {
             }
             String raw = rawFor(site.itemId());
             if (body.count(raw) < GATHER_BATCH && body.roomFor(raw) > 0) {
-                gather(body, grove, site.itemId());
+                gather(session, body, grove, site.itemId());
             } else {
                 body.activity("材料够一批");
             }
@@ -310,7 +317,7 @@ public final class NewTownBrain {
             }
             String raw = rawFor(item);
             if (body.count(raw) < GATHER_BATCH && body.roomFor(raw) > 0) {
-                gather(body, grove, item);
+                gather(session, body, grove, item);
             } else {
                 body.activity(body.count(raw) > 0 ? "带回原木" : "等待材料");
             }
@@ -454,7 +461,7 @@ public final class NewTownBrain {
         }
         String fill = body.count(DIRT) > 0 ? DIRT : body.count(COBBLE) > 0 ? COBBLE : null;
         if (fill == null) {
-            gather(body, grove, COBBLE);
+            gather(session, body, grove, COBBLE);
             return;
         }
         if (distance(body, hole.x(), hole.y(), hole.z()) > 2) {
@@ -522,9 +529,59 @@ public final class NewTownBrain {
         body.activity("砌筑");
     }
 
-    private static void gather(Body body, Grove grove, String item) {
+    private static final String GRAVEL = "minecraft:gravel";
+    private static final String COARSE = "minecraft:coarse_dirt";
+
+    private static void coarseDirt(McSettleSession session, Body body, Grove grove) {
+        if (body.roomFor(COARSE) < 4) {
+            body.activity("缺少砂土存放空间");
+            return;
+        }
+        for (String ingredient : List.of(DIRT, GRAVEL)) {
+            if (body.count(ingredient) < 2) {
+                if (body.roomFor(ingredient) > 0) grove.gatherLoose(body, ingredient);
+                else body.activity("背包已满");
+                return;
+            }
+        }
+        // Vanilla 2x2 recipe. Roll back earlier inputs if settlement fails.
+        if (!debitPair(session, body, DIRT)) return;
+        if (!debitPair(session, body, GRAVEL)) {
+            restorePair(session, body, DIRT);
+            return;
+        }
+        if (!settleGive(session, body, COARSE, 4, "coarse-out-" + body.id())) {
+            restorePair(session, body, GRAVEL);
+            restorePair(session, body, DIRT);
+            return;
+        }
+        body.give(COARSE, 4);
+        body.activity("合成砂土");
+    }
+
+    private static boolean debitPair(McSettleSession session, Body body, String item) {
+        if (!settleTake(session, body, item, 2, "coarse-in-" + body.id())) return false;
+        if (body.take(item, 2)) return true;
+        settleGive(session, body, item, 2, "coarse-cancel-" + body.id());
+        return false;
+    }
+
+    private static void restorePair(McSettleSession session, Body body, String item) {
+        body.give(item, 2);
+        settleGive(session, body, item, 2, "coarse-back-" + body.id());
+    }
+
+    private static void gather(McSettleSession session, Body body, Grove grove, String item) {
         if (grove == null) {
             body.activity("寻找材料");
+            return;
+        }
+        if (COARSE.equals(item)) {
+            coarseDirt(session, body, grove);
+            return;
+        }
+        if (loose(item)) {
+            grove.gatherLoose(body, item);
             return;
         }
         boolean rock = isRock(item);
@@ -691,6 +748,7 @@ public final class NewTownBrain {
         if (grove == null) {
             return false;
         }
+        if (loose(item) || COARSE.equals(item)) return false; // Hand off actual drops without waiting for a stack.
         Pos node = isRock(item) ? grove.nearestRock(body.x(), body.y(), body.z())
                 : grove.timber(body, logFor(item));
         return node != null;
@@ -725,7 +783,12 @@ public final class NewTownBrain {
         return item != null && (item.contains("cobble") || item.contains("stone") || item.contains("deepslate"));
     }
 
+    static boolean loose(String item) {
+        return "minecraft:gravel".equals(item) || "minecraft:sand".equals(item) || DIRT.equals(item);
+    }
+
     private static String rawFor(String item) {
+        if (loose(item) || COARSE.equals(item)) return item;
         return isRock(item) ? COBBLE : logFor(item);
     }
 
