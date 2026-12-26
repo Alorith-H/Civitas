@@ -72,7 +72,9 @@ public final class Planner {
             return null;
         }
         candidates.sort(Comparator.comparingDouble(c -> c.score));
-        Candidate best = candidates.get(0);
+        Candidate best = candidates.stream().filter(c -> TownStructures.gradeable(level, type, c.x, c.z, c.facing))
+                .findFirst().orElse(null);
+        if (best == null) return null;
         Proposal proposal = new Proposal(UUID.randomUUID(), type.id(), best.x, best.y, best.z,
                 best.facing, reason, level.getGameTime());
         proposal.materials.putAll(type.buildMaterials());

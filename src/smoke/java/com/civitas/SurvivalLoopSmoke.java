@@ -86,6 +86,10 @@ public final class SurvivalLoopSmoke {
     private volatile int reading;
     private volatile int approval;
     private boolean approveWarehouse, checkWarehouse;
+    private boolean approveHut, checkHut;
+    private boolean replanHut;
+    private int priorTreasury;
+    private java.util.UUID pendingHut, untouchedHouse;
     private boolean probePlanner;
     private boolean warehouseStarted;
     private boolean checkStone;
@@ -352,7 +356,10 @@ public final class SurvivalLoopSmoke {
                             blastCopy = xyz[11].equals("blastCopy");
                             if (blastCopy && !Path.of("").toRealPath().endsWith(Path.of("r166-blast", "game")))
                                 throw new AssertionError("blast requires disposable copy");
-                            checkStone = blastCopy || repairWarehouse || seedCopy || xyz[11].equals("checkStone");
+                            replanHut = xyz[11].equals("replanHut");
+                            approveHut = replanHut || xyz[11].equals("approveHut");
+                            checkHut = approveHut || xyz[11].equals("checkHut");
+                            checkStone = checkHut || blastCopy || repairWarehouse || seedCopy || xyz[11].equals("checkStone");
                             if (checkStone && xyz.length >= 13)
                                 knownDamage = java.util.Arrays.stream(xyz[12].split(",")).map(Integer::valueOf)
                                         .collect(java.util.stream.Collectors.toUnmodifiableSet());
@@ -737,7 +744,47 @@ public final class SurvivalLoopSmoke {
                         approval = 1;
                     }
                     var stores = town.buildingList().stream().filter(b -> b.typeId.toString().equals("civitas:warehouse")).toList();
-                    if (approval == 4 && !town.proposals.containsKey(pendingWarehouse) && stores.size() == 1) approval = 5;
+                    if (checkHut && ticks >= 20) {
+                        var huts = town.buildingList().stream().filter(b -> b.typeId.getPath().endsWith("builder_hut")).toList();
+                        if (stores.size() != 1 || !stores.getFirst().isOperational()
+                                || com.civitas.ai.mc.NewTownAccessSavedData.get(server).find(stores.getFirst().id) != null)
+                            throw new AssertionError("warehouse not ready");
+                        if (approveHut && approval == 0 && ticks >= 30) {
+                            var first = town.proposalList().getFirst();
+                            if (!huts.isEmpty() || !first.typeId.getPath().endsWith("builder_hut"))
+                                throw new AssertionError("unexpected hut proposal");
+                            priorTreasury = town.treasuryYuan;
+                            pendingHut = first.id;
+                            untouchedHouse = town.proposals.values().stream().filter(p -> p.typeId.getPath().equals("house"))
+                                    .findFirst().orElseThrow().id;
+                            approval = 1;
+                        }
+                        if (approval == 4 && !town.proposals.containsKey(pendingHut) && (replanHut || huts.size() == 1)) approval = 5;
+                        if (ticks % 200 == 0 || ticks > duration)
+                            Civitas.LOGGER.info("HUT gui={} sites={}", approval, huts.stream().map(b -> b.id + " " + b.status
+                                    + " " + b.placedSteps + "/" + b.totalSteps + " chest=" + b.hasSiteChest
+                                    + " tasks=" + b.buildTasks.size()).toList());
+                        if (replanHut && ticks > duration) {
+                            var changed = town.proposalList().getFirst();
+                            if (approval < 5 || !huts.isEmpty() || town.treasuryYuan != priorTreasury
+                                    || !town.proposals.containsKey(untouchedHouse) || !changed.typeId.getPath().endsWith("builder_hut")
+                                    || changed.id.equals(pendingHut) || !com.civitas.town.TownStructures.gradeable(
+                                            server.overworld(), changed.type(), changed.originX, changed.originZ, changed.facing))
+                                throw new AssertionError("unsafe replan " + approval);
+                            Civitas.LOGGER.info("Replanned {} -> {} x={} z={} treasury={}", pendingHut,
+                                    changed.id, changed.originX, changed.originZ, town.treasuryYuan);
+                        } else if (ticks > duration || !approveHut && ticks == 20) {
+                            if (huts.size() != 1 || approveHut && (approval < 5 || !town.proposals.containsKey(untouchedHouse)))
+                                throw new AssertionError("hut approval " + approval);
+                            var file = Path.of("hut-" + resume + ".txt");
+                            if (approveHut) Files.writeString(file, huts.getFirst().id.toString());
+                            else if (!Files.readString(file).trim().equals(huts.getFirst().id.toString()))
+                                throw new AssertionError("hut identity changed");
+                            if (!approveHut && huts.getFirst().placedSteps < 11)
+                                throw new AssertionError("hut lost first construction steps");
+                        }
+                    }
+                    if (approveWarehouse && approval == 4 && !town.proposals.containsKey(pendingWarehouse) && stores.size() == 1) approval = 5;
                     if (ticks % 100 == 0 || ticks > duration) Civitas.LOGGER.info("WAREHOUSE gui={} stores={}", approval,
                             stores.stream().map(b -> b.id + " " + b.status + " " + b.placedSteps + "/" + b.totalSteps
                                     + " chest=" + b.hasSiteChest + " tasks=" + b.buildTasks.size()).toList());
@@ -814,7 +861,15 @@ public final class SurvivalLoopSmoke {
                             if (ticks > duration && (store.placedSteps <= index || !server.overworld().getBlockState(sample).is(material)))
                                 throw new AssertionError("not placed " + material);
                         }
-                        if (store.placedSteps < 70 || !com.civitas.town.TownStorage.foundationDepot(server.overworld(), store)
+                        if (store.isOperational()) {
+                            var local = com.civitas.town.TownStorage.containersOf(server.overworld(), store);
+                            var shared = com.civitas.town.TownStorage.warehouseContainers(server.overworld(), town);
+                            boolean access = com.civitas.ai.mc.NewTownAccessSavedData.get(server).find(store.id) != null;
+                            if (store.placedSteps != store.totalSteps || local.isEmpty() || !shared.containsAll(local))
+                                throw new AssertionError("warehouse not connected to storage");
+                            Civitas.LOGGER.info("Warehouse operational containers={} access={} proposals={}", local.size(),
+                                    access, town.proposals.values().stream().map(p -> p.typeId.toString()).toList());
+                        } else if (store.placedSteps < 70 || !com.civitas.town.TownStorage.foundationDepot(server.overworld(), store)
                                 || com.civitas.town.SitePlots.countWorkBlocks(server.overworld(), store,
                                 net.minecraft.world.level.block.Blocks.CRAFTING_TABLE, 6) != 1)
                             throw new AssertionError("warehouse equipment or progress");

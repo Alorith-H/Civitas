@@ -1503,7 +1503,39 @@ public final class TownManager {
             }
             return false;
         }
+        int[] pad = type.rotateSize(proposal.facing);
+        for (int x = proposal.originX >> 4; x <= (proposal.originX + pad[0] - 1) >> 4; x++) {
+            for (int z = proposal.originZ >> 4; z <= (proposal.originZ + pad[1] - 1) >> 4; z++) {
+                if (!level.hasChunk(x, z)) {
+                    if (actor != null) msg(actor, "§e地块未完全加载，请靠近后再批准。原提案保留，未扣款。");
+                    return false;
+                }
+            }
+        }
         TownStructures.removePreview(level, proposal);
+        // Revalidate before charging land. An approval never follows a change of address.
+        if (!TownStructures.gradeable(level, type, proposal.originX, proposal.originZ, proposal.facing)) {
+            Proposal next = null;
+            if (!automated && actor != null) {
+                town.proposals.remove(proposal.id);
+                try {
+                    next = Planner.propose(level, town, type, proposal.reason);
+                } finally {
+                    if (next == null) town.proposals.put(proposal.id, proposal);
+                }
+            }
+            if (next != null) {
+                next.createdTick = proposal.createdTick;
+                town.proposals.put(next.id, next);
+                TownStructures.placePreview(level, next);
+                markDirty(level);
+                msg(actor, "§e原地块无法整平，未扣款。新选址 " + next.originX + ", " + next.originZ + "，请查看后重新批准。");
+            } else {
+                TownStructures.placePreview(level, proposal);
+                if (actor != null) msg(actor, "§c地块过陡，暂无合适新址。原提案保留，未扣款。");
+            }
+            return false;
+        }
         BuildingInstance building = new BuildingInstance(UUID.randomUUID(), type.id(),
                 proposal.originX, proposal.originY, proposal.originZ, proposal.facing,
                 BuildingStatus.AWAITING_MATERIALS);

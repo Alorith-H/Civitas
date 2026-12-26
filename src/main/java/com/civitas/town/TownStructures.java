@@ -814,6 +814,11 @@ public final class TownStructures {
         return max - min <= 4;
     }
 
+    public static boolean gradeable(ServerLevel level, BuildingType type, int originX, int originZ, int facing) {
+        int[] size = type.rotateSize(facing);
+        return terrainSpan(level, originX, originZ, originX + size[0] - 1, originZ + size[1] - 1) <= 4;
+    }
+
     public static int gradeBuildingPad(ServerLevel level, BuildingType type,
                                        int originX, int originY, int originZ, int facing) {
         if (type == null) {
