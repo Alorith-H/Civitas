@@ -7016,7 +7016,7 @@ public final class NewTownLive {
             }
             if (NewTownBrain.fittings(item)) {
                 if ("minecraft:smooth_stone".equals(item)) {
-                    fireStone(body, site, session, new LiveDepot(level, site), true);
+                    fireMaterial(body, site, session, new LiveDepot(level, site), Items.SMOOTH_STONE);
                     return;
                 }
                 fittings(body, site, table, session, item);
@@ -7134,13 +7134,14 @@ public final class NewTownLive {
                 if (body.count("minecraft:stone") < 4) {
                     if (depot.count("minecraft:stone") > 0)
                         takeStock(body, site, session, depot, "minecraft:stone", 4 - body.count("minecraft:stone"));
-                    else fireStone(body, site, session, depot, false);
+                    else fireMaterial(body, site, session, depot, Items.STONE);
                     return;
                 }
                 item = "minecraft:stone_bricks";
             }
             String rows = switch (item) {
                 case "minecraft:stone_bricks" -> "RR/RR";
+                case "minecraft:glass_pane" -> "GGG/GGG";
                 case "minecraft:stone_brick_slab" -> "BBB";
                 case "minecraft:oak_door" -> "PP/PP/PP";
                 case "minecraft:oak_fence" -> "PSP/PSP";
@@ -7164,6 +7165,7 @@ public final class NewTownLive {
                     case 'L' -> Items.OAK_LOG;
                     case 'R' -> Items.STONE;
                     case 'B' -> Items.STONE_BRICKS;
+                    case 'G' -> Items.GLASS;
                     default -> Items.AIR;
                 };
                 cells.add(input == Items.AIR ? ItemStack.EMPTY : new ItemStack(input));
@@ -7175,6 +7177,7 @@ public final class NewTownLive {
                 if (missing <= 0) continue;
                 if (depot.count(input) > 0) takeStock(body, site, session, depot, input, missing);
                 else if (input.equals("minecraft:charcoal")) burnCharcoal(body, site, session, depot);
+                else if (input.equals("minecraft:glass")) fireMaterial(body, site, session, depot, Items.GLASS);
                 else if (input.equals(oak) && body.count(log) > 0) sawLog(body, session, log, oak);
                 else obtainOak(body, site, session, depot);
                 return;
@@ -7294,12 +7297,14 @@ public final class NewTownLive {
                 body.timberRetry.put(p, now + 100);
         }
 
-        private void fireStone(LiveBody body, BuildingInstance site, McSettleSession session, LiveDepot depot, boolean smooth) {
-            String marker = "civitas_stone_site", plank = "minecraft:oak_planks", stone = "minecraft:stone";
-            var host = smooth && town.townHall() != null ? town.townHall() : site;
+        private void fireMaterial(LiveBody body, BuildingInstance site, McSettleSession session, LiveDepot depot, Item result) {
+            boolean smooth = result == Items.SMOOTH_STONE, glass = result == Items.GLASS;
+            String marker = glass ? "civitas_glass_site" : "civitas_stone_site";
+            String plank = "minecraft:oak_planks", stone = "minecraft:stone";
+            var host = (smooth || glass) && town.townHall() != null ? town.townHall() : site;
             var steps = host.type().buildSteps(host.level);
-            int batch = smooth ? 3 : 4;
-            int fuel = smooth ? 2 : 3;
+            int batch = glass ? 6 : smooth ? 3 : 4;
+            int fuel = glass ? 4 : smooth ? 2 : 3;
             String second = "civitas_stone_refire";
             for (int i = 0; i < Math.min(host.placedSteps, steps.size()); i++) {
                 if (!steps.get(i).state().is(Blocks.FURNACE)) continue;
@@ -7310,6 +7315,7 @@ public final class NewTownLive {
                         || !(level.getBlockEntity(p) instanceof net.minecraft.world.level.block.entity.FurnaceBlockEntity kiln)) continue;
                 var data = ((net.neoforged.neoforge.common.extensions.IBlockEntityExtension) kiln).getPersistentData();
                 boolean own = data.hasUUID(marker) && site.id.equals(data.getUUID(marker));
+                if (data.hasUUID(glass ? "civitas_stone_site" : "civitas_glass_site")) continue;
                 if (!own && (!kiln.isEmpty() || data.hasUUID(marker) || data.hasUUID("civitas_charcoal_site")
                         || level.getBlockState(p).getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT))) continue;
                 boolean direct = smooth && body.count(stone) >= batch;
@@ -7317,8 +7323,10 @@ public final class NewTownLive {
                     takeStock(body, site, session, depot, stone, batch - body.count(stone));
                     return;
                 }
-                if (!own && !direct && body.count(COBBLE_ITEM) < batch) {
-                    if (depot.count(COBBLE_ITEM) > 0) takeStock(body, site, session, depot, COBBLE_ITEM, batch - body.count(COBBLE_ITEM));
+                String raw = glass ? "minecraft:sand" : COBBLE_ITEM;
+                if (!own && !direct && body.count(raw) < batch) {
+                    if (depot.count(raw) > 0) takeStock(body, site, session, depot, raw, batch - body.count(raw));
+                    else if (glass) gatherLoose(body, raw);
                     else gatherRock(body, session, COBBLE_ITEM);
                     return;
                 }
@@ -7332,8 +7340,8 @@ public final class NewTownLive {
                     return;
                 }
                 if (!CitizenBlocks.inReach(body.citizen, p)) {
+                    body.activity(glass ? "去熔炉烧玻璃" : "去熔炉烧石料");
                     body.approachWarehouse(p, now);
-                    body.activity("去熔炉烧石料");
                     return;
                 }
                 if (own) {
@@ -7349,35 +7357,35 @@ public final class NewTownLive {
                         });
                         return;
                     }
-                    Item output = data.getBoolean(second) ? Items.SMOOTH_STONE : Items.STONE;
+                    Item output = glass ? Items.GLASS : data.getBoolean(second) ? Items.SMOOTH_STONE : Items.STONE;
                     if (!kiln.getItem(0).isEmpty() || !kiln.getItem(1).isEmpty()
                             || !kiln.getItem(2).is(output) || kiln.getItem(2).getCount() != batch) {
-                        body.activity("等待石料出炉");
+                        body.activity(glass ? "等待玻璃出炉" : "等待石料出炉");
                         return;
                     }
                     String product = itemId(output);
-                    if (body.roomFor(product) < batch || !NewTownBrain.settleGive(session, body, product, batch, "site-stone")) return;
+                    if (body.roomFor(product) < batch || !NewTownBrain.settleGive(session, body, product, batch, glass ? "site-glass" : "site-stone")) return;
                     kiln.removeItem(2, batch);
                     body.give(product, batch);
                     data.remove(marker);
                     data.remove(second);
                     kiln.setChanged();
-                    Civitas.LOGGER.info("Stone collected {} {} count={}", p, product, batch);
+                    Civitas.LOGGER.info("{} collected {} {} count={}", glass ? "Glass" : "Stone", p, product, batch);
                     return;
                 }
-                NewTownBrain.consumeForSite(session, body, direct ? stone : COBBLE_ITEM, batch, () ->
+                NewTownBrain.consumeForSite(session, body, direct ? stone : raw, batch, () ->
                         NewTownBrain.consumeForSite(session, body, plank, fuel, () -> {
-                            kiln.setItem(0, new ItemStack(direct ? Items.STONE : Items.COBBLESTONE, batch));
+                            kiln.setItem(0, new ItemStack(glass ? Items.SAND : direct ? Items.STONE : Items.COBBLESTONE, batch));
                             kiln.setItem(1, new ItemStack(Items.OAK_PLANKS, fuel));
                             data.putBoolean(second, direct);
                             data.putUUID(marker, site.id);
                             kiln.setChanged();
-                            Civitas.LOGGER.info("Stone loaded {} input={} fuel={}", p, kiln.getItem(0), fuel);
+                            Civitas.LOGGER.info("{} loaded {} input={} fuel={}", glass ? "Glass" : "Stone", p, kiln.getItem(0), fuel);
                             return true;
                         }));
                 return;
             }
-            body.activity("石料加工缺空闲熔炉");
+            body.activity(glass ? "玻璃加工缺空闲熔炉" : "石料加工缺空闲熔炉");
         }
 
         private void burnCharcoal(LiveBody body, BuildingInstance site, McSettleSession session, LiveDepot depot) {
@@ -7392,7 +7400,7 @@ public final class NewTownLive {
                         || !(level.getBlockEntity(p) instanceof net.minecraft.world.level.block.entity.FurnaceBlockEntity furnace)) continue;
                 var data = ((net.neoforged.neoforge.common.extensions.IBlockEntityExtension) furnace).getPersistentData();
                 boolean own = data.hasUUID(marker) && site.id.equals(data.getUUID(marker));
-                if (data.hasUUID("civitas_stone_site")) continue;
+                if (data.hasUUID("civitas_stone_site") || data.hasUUID("civitas_glass_site")) continue;
                 if (!own && (!furnace.isEmpty() || level.getBlockState(p).getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT))) continue;
                 if (own && !furnace.isEmpty() && (!furnace.getItem(1).isEmpty()
                         || !(furnace.getItem(0).is(Items.OAK_LOG) && furnace.getItem(0).getCount() == 1 && furnace.getItem(2).isEmpty()

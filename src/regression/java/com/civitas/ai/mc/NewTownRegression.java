@@ -39,6 +39,7 @@ public final class NewTownRegression {
         clearingUsesLiveReach();
         rawBatchReachesBuilder();
         spruceNurseryConsumesBothSpecies();
+        glassPaneRequiresFullBatch();
         surplusNeedsPhysicalPickup();
         var turf = Fixture.founded();
         assert NewTownLive.useDirtForTurf(0, turf.people);
@@ -421,6 +422,21 @@ public final class NewTownRegression {
         assert source.withdrawn == 16 && depot.deposited == 0;
         tick.run();
         assert depot.deposited == 16 && source.withdrawn == 16;
+    }
+
+    private static void glassPaneRequiresFullBatch() {
+        var world = Fixture.founded();
+        var worker = world.builder("zhou");
+        String glass = "minecraft:glass", pane = "minecraft:glass_pane";
+        assert NewTownBrain.fittings(pane);
+        worker.give(glass, 5);
+        var bill = Map.of(glass, 6);
+        assert !NewTownBrain.craftBatch(world.session, worker, bill, pane, 16);
+        assert worker.count(glass) == 5 && worker.count(pane) == 0;
+        worker.give(glass, 1);
+        assert NewTownBrain.craftBatch(world.session, worker, bill, pane, 16);
+        assert !NewTownBrain.craftBatch(world.session, worker, bill, pane, 16);
+        assert worker.count(glass) == 0 && worker.count(pane) == 16;
     }
 
     private static void spruceNurseryConsumesBothSpecies() {

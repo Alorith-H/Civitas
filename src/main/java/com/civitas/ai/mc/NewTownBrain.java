@@ -317,6 +317,19 @@ public final class NewTownBrain {
         int builderBefore = builder.count(item);
         String pine = "minecraft:spruce_planks";
         Body cutter = null;
+        if ("minecraft:glass_pane".equals(item) && builderBefore == 0 && depot.count(item) == 0
+                && !site.alreadyBuilt() && !site.obstructed() && people.stream().noneMatch(b -> b.count(item) > 0)) {
+            String fuel = "minecraft:oak_planks";
+            cutter = people.stream().filter(b -> b != builder && b.roomFor(item) >= 16)
+                    .max(java.util.Comparator.comparingInt(b -> Math.min(6, b.count("minecraft:glass")) * 20
+                            + Math.min(6, b.count("minecraft:sand")) + Math.min(4, b.count(fuel)) * 2))
+                    .orElse(null);
+            if (cutter != null && cutter.count("minecraft:glass") + depot.count("minecraft:glass") < 6) {
+                int missing = 4 - cutter.count(fuel) - depot.count(fuel);
+                if (missing > 0 && builder.count(fuel) >= missing
+                        && depositToDepot(session, builder, depot, fuel, false, missing)) return;
+            }
+        }
         if ("minecraft:spruce_slab".equals(item) && builderBefore == 0 && depot.count(item) == 0
                 && !site.alreadyBuilt() && !site.obstructed() && people.stream().noneMatch(b -> b.count(item) > 0)) {
             cutter = people.stream().filter(b -> b != builder)
@@ -947,6 +960,7 @@ public final class NewTownBrain {
     }
 
     static boolean fittings(String item) {
+        if ("minecraft:glass_pane".equals(item)) return true;
         if ("minecraft:stone_brick_slab".equals(item) || "minecraft:smooth_stone".equals(item)) return true;
         return "minecraft:oak_door".equals(item) || "minecraft:oak_fence".equals(item)
                 || "minecraft:campfire".equals(item) || "minecraft:torch".equals(item);

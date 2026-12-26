@@ -90,6 +90,7 @@ public final class SurvivalLoopSmoke {
     private boolean warehouseStarted;
     private boolean checkStone;
     private boolean seedCopy;
+    private boolean glassCopy;
     private final java.util.List<net.minecraft.world.entity.item.ItemEntity> seedDrops = new java.util.ArrayList<>();
     private java.util.UUID pendingWarehouse;
     private volatile boolean salvage;
@@ -329,10 +330,13 @@ public final class SurvivalLoopSmoke {
                             salvage = xyz[11].equals("salvage");
                             approveWarehouse = xyz[11].equals("approveWarehouse");
                             seedCopy = xyz[11].equals("seedCopy");
+                            glassCopy = xyz[11].equals("glassCopy");
+                            if (glassCopy && !Path.of("").toRealPath().endsWith(Path.of("r160-glass", "game")))
+                                throw new AssertionError("glass fixture requires isolated copy");
                             if (seedCopy && !Path.of("").toRealPath().endsWith(Path.of("r158-seeds", "game")))
                                 throw new AssertionError("seed fixture requires isolated copy");
                             checkStone = seedCopy || xyz[11].equals("checkStone");
-                            warehouseStarted = checkStone || xyz[11].equals("warehouseStarted");
+                            warehouseStarted = checkStone || glassCopy || xyz[11].equals("warehouseStarted");
                             checkWarehouse = warehouseStarted || xyz[11].equals("checkWarehouse");
                             probePlanner = xyz[11].equals("probePlanner");
                             if ((editAccess || accessNegative) && !nestedCopy) throw new AssertionError("nested copy only");
@@ -706,6 +710,18 @@ public final class SurvivalLoopSmoke {
                         Files.writeString(Path.of("warehouse-" + resume + ".txt"), stores.getFirst().id.toString());
                     if (warehouseStarted && (ticks == 20 || ticks > duration)) {
                         var store = stores.getFirst();
+                        if (glassCopy) {
+                            var steps = store.type().buildSteps(store.level);
+                            int index = 0;
+                            while (!steps.get(index).state().is(net.minecraft.world.level.block.Blocks.GLASS_PANE)) index++;
+                            var glassPos = com.civitas.town.TownStructures.targetFor(store, steps.get(index)).pos();
+                            if (ticks == 20 && store.placedSteps < index) store.placedSteps = index;
+                            Civitas.LOGGER.info("Glass fixture target={} placed={} block={}", index, store.placedSteps,
+                                    server.overworld().getBlockState(glassPos));
+                            if (ticks > duration && (store.placedSteps <= index || !server.overworld().getBlockState(glassPos)
+                                    .is(net.minecraft.world.level.block.Blocks.GLASS_PANE)))
+                                throw new AssertionError("glass pane not placed");
+                        }
                         if (store.placedSteps < 70 || !com.civitas.town.TownStorage.foundationDepot(server.overworld(), store)
                                 || com.civitas.town.SitePlots.countWorkBlocks(server.overworld(), store,
                                 net.minecraft.world.level.block.Blocks.CRAFTING_TABLE, 6) != 1)
@@ -724,8 +740,17 @@ public final class SurvivalLoopSmoke {
                             int smooth = 0;
                             var steps = store.type().buildSteps(store.level);
                             int spruce = 0;
+                            int chests = 0, barrels = 0;
                             for (int i = 0; i < store.placedSteps; i++) {
                                 var t = com.civitas.town.TownStructures.targetFor(store, steps.get(i));
+                                if (t != null && (t.state().is(net.minecraft.world.level.block.Blocks.CHEST)
+                                        || t.state().is(net.minecraft.world.level.block.Blocks.BARREL))) {
+                                    if (!server.overworld().getBlockState(t.pos()).is(t.state().getBlock())
+                                            || !(server.overworld().getBlockEntity(t.pos()) instanceof net.minecraft.world.Container))
+                                        throw new AssertionError("lost storage container " + i + " " + t.pos());
+                                    if (t.state().is(net.minecraft.world.level.block.Blocks.CHEST)) chests++;
+                                    else barrels++;
+                                }
                                 if (t != null && t.state().is(net.minecraft.world.level.block.Blocks.SPRUCE_LOG)) {
                                     if (!server.overworld().getBlockState(t.pos()).is(t.state().getBlock()))
                                         throw new AssertionError("lost warehouse spruce log " + i);
@@ -738,6 +763,7 @@ public final class SurvivalLoopSmoke {
                             }
                             Civitas.LOGGER.info("Warehouse smooth stone verified {}", smooth);
                             Civitas.LOGGER.info("Warehouse spruce logs verified {}", spruce);
+                            Civitas.LOGGER.info("Warehouse containers verified chests={} barrels={}", chests, barrels);
                             if (smooth == 0) throw new AssertionError("no smooth stone");
                         }
                         Civitas.LOGGER.info("Warehouse next {}", next == null ? "done" : next.itemId());
