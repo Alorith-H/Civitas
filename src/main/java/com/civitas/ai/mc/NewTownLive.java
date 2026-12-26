@@ -4033,6 +4033,7 @@ public final class NewTownLive {
         private BlockPos timberGoal;
         private BlockPos planting;
         private long plantRetry;
+        private int plotSurvey;
         private net.minecraft.world.entity.item.ItemEntity fallenSeed;
         private long seedScan, seedDeadline, seedPath;
         private BlockPos timberStand;
@@ -6764,21 +6765,32 @@ public final class NewTownLive {
                     <= NewTownScan.MID * NewTownScan.MID) return false;
             if (body.planting == null && now >= body.plantRetry) {
                 body.plantRetry = now + 400;
+                // Offset successive surveys so a missed clearing between rays is not lost forever.
+                int survey = body.plotSurvey++ & 31;
                 for (int i = 0; i < 192; i++) {
-                    double angle = i * Math.PI / 16;
-                    int radius = 25 + 6 * (i / 32);
+                    double angle = (i + (survey % 8) / 8.0) * Math.PI / 16;
+                    int radius = 22 + 6 * (i / 32) + survey / 8;
                     int x = origin.getX() + (int)Math.round(Math.cos(angle) * radius);
                     int z = origin.getZ() + (int)Math.round(Math.sin(angle) * radius);
                     if (!level.hasChunkAt(new BlockPos(x, origin.getY(), z))) continue;
                     BlockPos p = new BlockPos(x, TownStructures.surfaceY(level, x, z), z);
-                    if (openTreePlot(p, sapling) && body.hasReachableApproach(p)) {
+                    if (openTreePlot(p, sapling) && BODIES.getOrDefault(level, Map.of()).values().stream()
+                            .noneMatch(other -> other.planting != null && now <= other.plantRetry
+                                    && other.citizen.isAlive() && Math.abs(other.planting.getX() - x) <= 2
+                                    && Math.abs(other.planting.getZ() - z) <= 2)
+                            && body.hasReachableApproach(p)) {
                         body.planting = p;
+                        Civitas.LOGGER.debug("Tree survey {} {} {}", survey, seed, p);
                         break;
                     }
                 }
             }
             BlockPos p = body.planting;
-            if (p == null) return false;
+            if (p == null) {
+                if (timber != null) return false;
+                body.activity("等待下一次巡查林地");
+                return true;
+            }
             if (now > body.plantRetry || !level.isLoaded(p) || !level.getBlockState(p).isAir()) {
                 body.planting = null;
                 return false;
@@ -7269,8 +7281,9 @@ public final class NewTownLive {
             if (depot.count(log) > 0) takeStock(body, site, session, depot, log, 1);
             else {
                 var tree = timber(body, log);
+                if (renewTimber(body, session, tree, log)) return;
                 if (tree == null) body.activity("工地木作缺橡木");
-                else cutLog(body, tree);
+                else if (approachTimber(body, tree)) harvestLog(body, tree, log);
             }
         }
 
