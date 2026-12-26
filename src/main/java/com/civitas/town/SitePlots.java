@@ -387,10 +387,9 @@ public final class SitePlots {
         if (building == null || building.type() == null || !level.isLoaded(building.corePos())) {
             return;
         }
-        // Keep the street pickup counter open. The compact bakery has no
-        // permanent perimeter; its temporary construction hoarding is removed
-        // by finishPlot.
-        if (BuildingType.isKind(building.typeId, "bakery")) {
+        // Keep street pickup and the police patrol apron open after hoarding comes down.
+        if (BuildingType.isKind(building.typeId, "bakery")
+                || BuildingType.isKind(building.typeId, "police_station")) {
             return;
         }
         boolean created = ensureRingPosts(level, building);
