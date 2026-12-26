@@ -61,6 +61,7 @@ public final class SurvivalLoopSmoke {
     private boolean depotCheck;
     private boolean accessSave, accessResume, accessNegative;
     private boolean editAccess;
+    private boolean waitWool;
     private BlockPos edited;
     private int editStock;
     private String accessItem;
@@ -267,6 +268,7 @@ public final class SurvivalLoopSmoke {
                             accessResume = xyz[11].equals("accessresume");
                             accessNegative = xyz[11].equals("accessnegative");
                             editAccess = xyz[11].equals("accessedit");
+                            waitWool = xyz[11].equals("waitwool");
                             if ((editAccess || accessNegative) && !nestedCopy) throw new AssertionError("nested copy only");
                         }
                     }
@@ -417,6 +419,15 @@ public final class SurvivalLoopSmoke {
                         Civitas.LOGGER.info("Flora {}", flora);
                     }
                     if (minimum >= 457) {
+                        int logs = 0;
+                        for (int i = 476; i < minimum; i++) {
+                            var step = com.civitas.town.TownStructures.targetFor(hall, steps.get(i));
+                            if (!step.state().is(BlockTags.LOGS)) continue;
+                            if (!server.overworld().getBlockState(step.pos()).is(step.state().getBlock()))
+                                throw new AssertionError("lost timber " + i);
+                            logs++;
+                        }
+                        Civitas.LOGGER.info("RESTORED timber count={} through={}", logs, minimum - 1);
                         int flowers = 0;
                         for (int i = 441; i < Math.min(476, minimum); i++) {
                             var fit = com.civitas.town.TownStructures.targetFor(hall, steps.get(i));
@@ -567,6 +578,15 @@ public final class SurvivalLoopSmoke {
                                     worker.countItem("minecraft:paper"), worker.countItem("minecraft:birch_log"));
                     }
                 }
+                if (waitWool) {
+                    int logs = temporaryStock(level, town, hall, "minecraft:oak_log");
+                    if (initialLogs < 0) initialLogs = logs;
+                    if (logs != initialLogs || hall.placedSteps != initial
+                            || temporaryStock(level,town,hall,"minecraft:red_wool") != 0
+                            || !"minecraft:red_wool".equals(com.civitas.town.TownStructures.currentBuildTarget(hall).itemId()))
+                        throw new AssertionError("wool wait changed stock/progress");
+                    if (ticks == duration) Civitas.LOGGER.info("Wool wait logs={} steps={}", logs, initial);
+                }
                 if (waitLectern) {
                     int logs = town.aliveCitizens().stream().mapToInt(c ->
                             ((com.civitas.entity.CitizenEntity)level.getEntity(c.entityId)).countItem("minecraft:oak_log")).sum();
@@ -592,7 +612,7 @@ public final class SurvivalLoopSmoke {
                 }
                 if (ticks > duration && !accessNegative && !accessSave && !accessResume
                         && (!com.civitas.town.TownStorage.foundationDepot(level, hall)
-                        || !waitLectern && !pauseKiln && hall.placedSteps <= initial))
+                        || !waitWool && !waitLectern && !pauseKiln && hall.placedSteps <= initial))
                     throw new AssertionError("equipment/progress tables=" + tables + " " + status);
             }
             if (ticks % 100 == 0) Civitas.LOGGER.info("LOOP {} {} chest={} tasks={}", ticks, status, hall.hasSiteChest,

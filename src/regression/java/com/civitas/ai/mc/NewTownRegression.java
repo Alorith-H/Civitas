@@ -38,6 +38,18 @@ public final class NewTownRegression {
         groundIsClearedAndFilledBeforePlacement();
         clearingUsesLiveReach();
         rawBatchReachesBuilder();
+        Fixture harvest = Fixture.oneBuilder(new SiteStub());
+        var logger = harvest.builder("lin");
+        var actual = new BatchGrove(2, 64, 0) {
+            @Override public boolean harvestLog(NewTownBrain.Body worker, NewTownBrain.Pos pos, String log) {
+                if (left-- != 3) return false;
+                worker.give(log, 1);
+                return true;
+            }
+        };
+        NewTownBrain.tick(true, harvest.people, List.of(new SiteStub()), actual,
+                harvest.owners, harvest.ledger, harvest.session, "dev");
+        assert logger.count("minecraft:oak_log") == 1 : "real loot must not be credited twice";
         coarseDirtRequiresBothInputs();
         accessOwnershipNormalizesAndDeduplicates();
         accessMaterialPreservesTargetBlock();
@@ -95,7 +107,8 @@ public final class NewTownRegression {
         assert maker.count(plank) == 8 && kit.session.service().backpack("lin").quantity(plank) == 8;
         for (String item : List.of("minecraft:gravel", "minecraft:sand", NewTownBrain.DIRT, NewTownBrain.COBBLE,
                 "minecraft:crafting_table", "minecraft:chest", "minecraft:barrel", "minecraft:lectern", "minecraft:furnace",
-                "minecraft:spruce_slab", "minecraft:spruce_planks", "minecraft:poppy", "minecraft:dandelion")) {
+                "minecraft:spruce_slab", "minecraft:spruce_planks", "minecraft:poppy", "minecraft:dandelion",
+                "minecraft:red_wool", "minecraft:glass")) {
             var site = new SiteStub() {
                 @Override public String itemId() { return item; }
             };
@@ -736,7 +749,7 @@ public final class NewTownRegression {
         }
     }
 
-    private static final class BatchGrove implements NewTownBrain.Grove {
+    private static class BatchGrove implements NewTownBrain.Grove {
         final int x;
         final int y;
         final int z;

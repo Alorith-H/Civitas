@@ -6564,6 +6564,27 @@ public final class NewTownLive {
         }
 
         @Override
+        public boolean harvestLog(NewTownBrain.Body worker, NewTownBrain.Pos node, String log) {
+            if (!(worker instanceof LiveBody body)) return false;
+            BlockPos p = new BlockPos(node.x(), node.y(), node.z());
+            if (!level.hasChunkAt(p) || p.equals(body.feet().below())
+                    || !probe().wood(p.getX(), p.getY(), p.getZ())
+                    || !log.equals(dropId(level.getBlockState(p)))
+                    || McBuildModule.playerLocked(level, p.getX(), p.getY(), p.getZ())) {
+                body.timberRetry.put(p, now + 100);
+                return false;
+            }
+            int before = body.count(log);
+            if (!CitizenBlocks.destroy(level, body.citizen, p) || body.count(log) <= before) {
+                body.timberRetry.put(p, now + 100);
+                chopFailed = true;
+                return false;
+            }
+            Civitas.LOGGER.debug("Timber {} {} {} -> {}", p, log, before, body.count(log));
+            return true;
+        }
+
+        @Override
         public boolean chopWood(NewTownBrain.Pos pos) {
             boolean ok = clear(pos);
             if (!ok) {
@@ -6701,10 +6722,11 @@ public final class NewTownLive {
                             () -> NewTownBrain.settleGive(session, body, plank, 4, "joinery-planks"))) body.give(plank, 4);
                     return;
                 }
-                var tree = timber(body, log);
-                if (tree == null) body.activity("工地木作缺橡木");
-                else if (approachTimber(body, tree)) CitizenBlocks.destroy(level, body.citizen,
-                        new BlockPos(tree.x(), tree.y(), tree.z()));
+                var depot = new LiveDepot(level, site);
+                int needed = slab ? 3 : output == Items.BARREL ? 6 : 8;
+                if (depot.count(plank) > 0 && body.count(plank) < needed)
+                    takeStock(body, site, session, depot, plank, needed - body.count(plank));
+                else obtainOak(body, site, session, depot);
                 return;
             }
             if (!CitizenBlocks.inReach(body.citizen, table)) {
@@ -6811,7 +6833,8 @@ public final class NewTownLive {
                     body.tintUntil = now + 600;
                 }
                 if (body.count(oak) < 8) {
-                    if (body.count(log) > 0) sawLog(body, session, log, oak);
+                    if (depot.count(oak) > 0) takeStock(body, site, session, depot, oak, 8 - body.count(oak));
+                    else if (body.count(log) > 0) sawLog(body, session, log, oak);
                     else obtainOak(body, site, session, depot);
                     return;
                 }
@@ -6868,7 +6891,7 @@ public final class NewTownLive {
             if (depot.count(log) > 0) takeStock(body, site, session, depot, log, 1);
             else {
                 var tree = timber(body, log);
-                if (tree == null) body.activity("炭染木板缺橡木");
+                if (tree == null) body.activity("工地木作缺橡木");
                 else cutLog(body, tree);
             }
         }

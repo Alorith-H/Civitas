@@ -199,6 +199,13 @@ public final class NewTownBrain {
 
         boolean chopWood(Pos pos);
 
+        /** Logical groves simulate one drop. Live groves insert actual loot themselves. */
+        default boolean harvestLog(Body worker, Pos pos, String log) {
+            if (!chopWood(pos)) return false;
+            worker.give(log, 1);
+            return true;
+        }
+
         Pos nearestRock(int x, int y, int z);
 
         default void gatherRock(Body worker, McSettleSession session, String item) {
@@ -651,6 +658,10 @@ public final class NewTownBrain {
             return;
         }
         String got = logFor(item);
+        if (!item.equals(got) && !item.endsWith("_planks")) {
+            body.activity("工地箱待补材料 " + item);
+            return;
+        }
         int chops = 0;
         while (body.count(got) < GATHER_BATCH && body.roomFor(got) > 0) {
             Pos node = grove.timber(body, got);
@@ -658,14 +669,13 @@ public final class NewTownBrain {
                 break;
             }
             if (!grove.approachTimber(body, node)) return;
-            boolean broke = grove.chopWood(node);
+            boolean broke = grove.harvestLog(body, node, got);
             if (!broke) {
                 if (chops == 0) {
                     body.activity("采集点被占");
                 }
                 break;
             }
-            body.give(got, 1);
             chops++;
         }
         if (chops > 0) {
