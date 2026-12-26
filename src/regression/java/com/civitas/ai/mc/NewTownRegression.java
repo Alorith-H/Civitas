@@ -41,6 +41,11 @@ public final class NewTownRegression {
         spruceNurseryConsumesBothSpecies();
         splitSpruceStock();
         entranceRepairAccounting();
+        assert NewTownBrain.canPrune(false, 3, true, true);
+        assert !NewTownBrain.canPrune(true, 7, true, true);
+        assert !NewTownBrain.canPrune(false, 2, true, true);
+        assert !NewTownBrain.canPrune(false, 4, false, true);
+        assert !NewTownBrain.canPrune(false, 4, true, false);
         glassPaneRequiresFullBatch();
         surplusNeedsPhysicalPickup();
         var turf = Fixture.founded();

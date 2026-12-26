@@ -991,6 +991,10 @@ public final class NewTownBrain {
 
     static final String RED_WOOL = "minecraft:red_wool", POPPY = "minecraft:poppy", SAPLING = "minecraft:oak_sapling";
 
+    static boolean canPrune(boolean persistent, int distance, boolean openBelow, boolean dry) {
+        return !persistent && distance >= 3 && openBelow && dry;
+    }
+
     static boolean surplusApples(int count, int hunger) {
         return count > 6 && hunger >= 60;
     }

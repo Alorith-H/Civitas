@@ -89,6 +89,9 @@ public final class SurvivalLoopSmoke {
     private boolean probePlanner;
     private boolean warehouseStarted;
     private boolean checkStone;
+    private boolean repairWarehouse;
+    private boolean blastCopy;
+    private int repairStart;
     private java.util.Set<Integer> knownDamage = java.util.Set.of();
     private boolean seedCopy;
     private boolean glassCopy, feltCopy;
@@ -345,7 +348,11 @@ public final class SurvivalLoopSmoke {
                                 throw new AssertionError("glass fixture requires isolated copy");
                             if (seedCopy && !Path.of("").toRealPath().endsWith(Path.of("r158-seeds", "game")))
                                 throw new AssertionError("seed fixture requires isolated copy");
-                            checkStone = seedCopy || xyz[11].equals("checkStone");
+                            repairWarehouse = xyz[11].equals("repairWarehouse");
+                            blastCopy = xyz[11].equals("blastCopy");
+                            if (blastCopy && !Path.of("").toRealPath().endsWith(Path.of("r166-blast", "game")))
+                                throw new AssertionError("blast requires disposable copy");
+                            checkStone = blastCopy || repairWarehouse || seedCopy || xyz[11].equals("checkStone");
                             if (checkStone && xyz.length >= 13)
                                 knownDamage = java.util.Arrays.stream(xyz[12].split(",")).map(Integer::valueOf)
                                         .collect(java.util.stream.Collectors.toUnmodifiableSet());
@@ -741,6 +748,38 @@ public final class SurvivalLoopSmoke {
                         Files.writeString(Path.of("warehouse-" + resume + ".txt"), stores.getFirst().id.toString());
                     if (warehouseStarted && (ticks == 20 || ticks > duration)) {
                         var store = stores.getFirst();
+                        if (blastCopy && ticks == 20) {
+                            var world = server.overworld();
+                            var mob = net.minecraft.world.entity.EntityType.CREEPER.create(world);
+                            var glass = net.minecraft.world.level.block.Blocks.GLASS;
+                            var pane = store.type().buildSteps(store.level).stream()
+                                    .filter(step -> step.state().is(net.minecraft.world.level.block.Blocks.GLASS_PANE))
+                                    .findFirst().orElseThrow();
+                            var window = com.civitas.town.TownStructures.targetFor(store, pane).pos();
+                            var box = new BlockPos(store.siteChestX, store.siteChestY, store.siteChestZ);
+                            if (!store.hasSiteChest || !(world.getBlockEntity(box) instanceof net.minecraft.world.Container))
+                                throw new AssertionError("missing blast test chest");
+                            var outside = window.above(40);
+                            if (!world.isEmptyBlock(outside) || !world.setBlockAndUpdate(outside, glass.defaultBlockState()))
+                                throw new AssertionError("outside setup");
+                            for (var point : java.util.List.of(outside, window, box)) {
+                                var before = world.getBlockState(point);
+                                var entity = world.getBlockEntity(point);
+                                world.explode(mob, point.getX()+0.5, point.getY()+0.5, point.getZ()+0.5,
+                                        3F, net.minecraft.world.level.Level.ExplosionInteraction.MOB);
+                                if (before.isAir() || (point.equals(outside) ? !world.isEmptyBlock(point)
+                                        : !world.getBlockState(point).equals(before) || world.getBlockEntity(point) != entity))
+                                    throw new AssertionError("creeper protection " + point);
+                                Civitas.LOGGER.info("Blast checked {} {} -> {}", point, before, world.getBlockState(point));
+                            }
+                            var control = new BlockPos(store.originX + 3, store.originY + store.type().sizeY() - 1, store.originZ + 3);
+                            if (!world.isEmptyBlock(control) || !world.setBlockAndUpdate(control, glass.defaultBlockState()))
+                                throw new AssertionError("control setup");
+                            world.explode(null, control.getX()+0.5, control.getY()+0.5, control.getZ()+0.5,
+                                    1F, net.minecraft.world.level.Level.ExplosionInteraction.BLOCK);
+                            if (!world.isEmptyBlock(control)) throw new AssertionError("other explosion was blocked");
+                            Civitas.LOGGER.info("Non-creeper blast checked {}", control);
+                        }
                         if (glassCopy || feltCopy) {
                             var material = feltCopy ? net.minecraft.world.level.block.Blocks.WHITE_WOOL
                                     : net.minecraft.world.level.block.Blocks.GLASS_PANE;
@@ -792,15 +831,24 @@ public final class SurvivalLoopSmoke {
                             if (store.placedSteps < 97) throw new AssertionError("warehouse rollback");
                             int smooth = 0;
                             var steps = store.type().buildSteps(store.level);
-                            int spruce = 0, windows = 0, felt = 0;
+                            int spruce = 0, windows = 0, felt = 0, redFelt = 0;
                             int chests = 0, barrels = 0;
+                            if (ticks == 20) repairStart = store.placedSteps;
+                            if (store.placedSteps < repairStart) throw new AssertionError("warehouse prefix shrank");
                             for (int i = 0; i < store.placedSteps; i++) {
                                 var t = com.civitas.town.TownStructures.targetFor(store, steps.get(i));
+                                if (t != null && !t.state().isAir() && server.overworld().getBlockState(t.pos()).isAir()) {
+                                    Civitas.LOGGER.info("Warehouse vacancy {} {} {}", i, t.pos(), t.itemId());
+                                    if (repairWarehouse && ticks == 20) continue;
+                                    throw new AssertionError("warehouse vacancy " + i);
+                                }
                                 if (t != null && (t.state().is(net.minecraft.world.level.block.Blocks.GLASS_PANE)
+                                        || t.state().is(net.minecraft.world.level.block.Blocks.RED_WOOL)
                                         || t.state().is(net.minecraft.world.level.block.Blocks.WHITE_WOOL))) {
                                     if (!server.overworld().getBlockState(t.pos()).is(t.state().getBlock()))
                                         throw new AssertionError("lost window or felt " + i);
                                     if (t.state().is(net.minecraft.world.level.block.Blocks.GLASS_PANE)) windows++;
+                                    else if (t.state().is(net.minecraft.world.level.block.Blocks.RED_WOOL)) redFelt++;
                                     else felt++;
                                 }
                                 if (t != null && (t.state().is(net.minecraft.world.level.block.Blocks.CHEST)
@@ -824,10 +872,11 @@ public final class SurvivalLoopSmoke {
                             Civitas.LOGGER.info("Warehouse smooth stone verified {}", smooth);
                             Civitas.LOGGER.info("Warehouse spruce logs verified {}", spruce);
                             Civitas.LOGGER.info("Warehouse containers verified chests={} barrels={}", chests, barrels);
-                            Civitas.LOGGER.info("Warehouse verified windows={} white={}", windows, felt);
+                            Civitas.LOGGER.info("Warehouse verified windows={} white={} red={}", windows, felt, redFelt);
                             if (smooth == 0) throw new AssertionError("no smooth stone");
                         }
-                        Civitas.LOGGER.info("Warehouse next {}", next == null ? "done" : next.itemId());
+                        Civitas.LOGGER.info("Warehouse next {} mspt={}", next == null ? "done" : next.itemId(),
+                                server.getAverageTickTimeNanos() / 1e6);
                     }
                     if (ticks > duration && (stores.size() != 1 || approveWarehouse && approval < 5))
                         throw new AssertionError("warehouse approval " + approval);
