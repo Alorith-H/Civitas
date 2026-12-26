@@ -818,7 +818,19 @@ public final class SurvivalLoopSmoke {
                                 var h = houses.getFirst();
                                 var stock = com.civitas.town.TownStorage.warehouseContainers(server.overworld(), town);
                                 var dir = Path.of("").toAbsolutePath().normalize();
+                                if (dir.endsWith(Path.of("r181-survival", "game")) && (ticks == 20 || ticks % 2000 == 0)) {
+                                    var world = server.overworld();
+                                    Civitas.LOGGER.info("Replant watch {} {} {} {} compost={}", ticks,
+                                            world.getBlockState(new BlockPos(139, 66, 203)), world.getBlockState(new BlockPos(132, 68, 193)),
+                                            world.getBlockState(new BlockPos(161, 69, 177)), world.getBlockState(new BlockPos(147, 70, 169)));
+                                }
                                 if (ticks == 20 && dir.endsWith(Path.of("r181-survival", "game"))) {
+                                    for (var record : town.aliveCitizens())
+                                        if (server.overworld().getEntity(record.entityId) instanceof com.civitas.entity.CitizenEntity worker)
+                                            Civitas.LOGGER.info("Bed stock {} saplings={} poppy={} meal={} wool={} apples={} cane={}",
+                                                    worker.getUUID(), worker.countItem("minecraft:oak_sapling"), worker.countItem("minecraft:poppy"),
+                                                    worker.countItem("minecraft:bone_meal"), worker.countItem("minecraft:red_wool"),
+                                                    worker.countItem("minecraft:apple"), worker.countItem("minecraft:sugar_cane"));
                                     var world = server.overworld();
                                     int radius = Math.min(town.radius, 96);
                                     int exposed = 0, columns = 0;
@@ -828,6 +840,14 @@ public final class SurvivalLoopSmoke {
                                         if (!world.hasChunkAt(column)) continue;
                                         columns++;
                                         var surface = world.getHeightmapPos(net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE, column).below();
+                                        for (var side : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+                                            var wall = surface.relative(side);
+                                            if (!world.hasChunkAt(wall)) continue;
+                                            for (int dy = 1; dy <= 8; dy++) {
+                                                if (world.getBlockState(wall.above(dy)).is(BlockTags.IRON_ORES))
+                                                    Civitas.LOGGER.info("Cliff iron {} visible from {}", wall.above(dy), surface.above());
+                                            }
+                                        }
                                         if (world.getBlockState(surface).is(BlockTags.IRON_ORES)) {
                                             if (exposed++ == 0) Civitas.LOGGER.info("Surface iron {}", surface);
                                         }
@@ -836,6 +856,45 @@ public final class SurvivalLoopSmoke {
                                             radius, columns, exposed, com.civitas.town.TownStorage.count(stock, "minecraft:raw_iron"),
                                             com.civitas.town.TownStorage.count(stock, "minecraft:iron_ingot"),
                                             player.getInventory().items.stream().filter(s -> !s.isEmpty()).toList());
+                                }
+                                if (dir.endsWith(Path.of("r182-shelf", "game"))) {
+                                    var marker = Path.of("shelf-input-" + resume + ".txt");
+                                    var location = com.civitas.town.TownStructures.targetFor(h, h.type().buildSteps(h.level).get(89)).pos();
+                                    if (ticks == 20 && !Files.exists(marker)) {
+                                        if (h.placedSteps != 89 || com.civitas.town.TownStorage.count(stock, "minecraft:bookshelf") != 0
+                                                || com.civitas.town.TownStorage.insert(stock, new net.minecraft.world.item.ItemStack(
+                                                net.minecraft.world.item.Items.BOOK, 3)) != 0)
+                                            throw new AssertionError("shelf inputs");
+                                        Files.writeString(marker, "3");
+                                    }
+                                    if (ticks > duration) {
+                                        if (!Files.exists(marker) || h.placedSteps <= 89 || !server.overworld().getBlockState(location)
+                                                .is(net.minecraft.world.level.block.Blocks.BOOKSHELF))
+                                            throw new AssertionError("shelf missing " + h.placedSteps);
+                                        Civitas.LOGGER.info("Shelf verified {} oak={} books={}", location,
+                                                com.civitas.town.TownStorage.count(stock, "minecraft:oak_planks"),
+                                                com.civitas.town.TownStorage.count(stock, "minecraft:book"));
+                                    }
+                                }
+                                if (dir.endsWith(Path.of("r182-barrel", "game"))) {
+                                    var marker = Path.of("barrel-input-" + resume + ".txt");
+                                    var world = server.overworld();
+                                    var location = com.civitas.town.TownStructures.targetFor(h, h.type().buildSteps(h.level).get(86)).pos();
+                                    if (ticks == 20 && !Files.exists(marker)) {
+                                        if (h.placedSteps != 86 || com.civitas.town.TownStorage.count(stock, "minecraft:barrel") != 0
+                                                || com.civitas.town.TownStorage.count(stock, "minecraft:oak_planks") != 0
+                                                || com.civitas.town.TownStorage.insert(stock, new net.minecraft.world.item.ItemStack(
+                                                net.minecraft.world.item.Items.OAK_PLANKS, 9)) != 0)
+                                            throw new AssertionError("barrel inputs");
+                                        Files.writeString(marker, "9");
+                                    }
+                                    if (ticks > duration) {
+                                        if (!Files.exists(marker) || h.placedSteps <= 86 || !(world.getBlockEntity(location)
+                                                instanceof net.minecraft.world.level.block.entity.BarrelBlockEntity))
+                                            throw new AssertionError("barrel missing " + h.placedSteps);
+                                        Civitas.LOGGER.info("Barrel verified {} oak={}", location,
+                                                com.civitas.town.TownStorage.count(stock, "minecraft:oak_planks"));
+                                    }
                                 }
                                 boolean readyBed = dir.endsWith(Path.of("r181-ready", "game"));
                                 if (readyBed || dir.endsWith(Path.of("r181-craft", "game"))) {

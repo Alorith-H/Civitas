@@ -480,7 +480,7 @@ public final class NewTownBrain {
             surplus = site.surplus(transfer);
         }
         boolean singleSupplier = surplus != null || COBBLE.equals(item) || furniture(item) || nursery(item);
-        Body bookCarrier = "minecraft:lectern".equals(item) ? people.stream()
+        Body bookCarrier = ("minecraft:lectern".equals(item) || "minecraft:bookshelf".equals(item)) ? people.stream()
                 .filter(b -> b != builder && (b.count("minecraft:bookshelf") > 0 || b.count("minecraft:book") > 0
                         || b.count("minecraft:leather") > 0 || b.count("minecraft:paper") > 0 || b.count("minecraft:sugar_cane") > 0))
                 .findFirst().orElse(null) : null;
@@ -1181,7 +1181,7 @@ public final class NewTownBrain {
 
     private static boolean furniture(String item) {
         return RED_BED.equals(item) || "minecraft:crafting_table".equals(item) || "minecraft:chest".equals(item)
-                || "minecraft:barrel".equals(item) || "minecraft:lectern".equals(item)
+                || "minecraft:barrel".equals(item) || "minecraft:lectern".equals(item) || "minecraft:bookshelf".equals(item)
                 || "minecraft:furnace".equals(item) || "minecraft:spruce_slab".equals(item)
                 || "minecraft:spruce_planks".equals(item) || fittings(item);
     }
