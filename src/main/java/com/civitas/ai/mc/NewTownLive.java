@@ -5834,6 +5834,8 @@ public final class NewTownLive {
             var node = resource(worker, item, true);
             if (node == null) {
                 worker.activity("附近缺少" + switch (item) {
+                    case "minecraft:poppy" -> "虞美人，可送至工地箱";
+                    case "minecraft:dandelion" -> "蒲公英，可送至工地箱";
                     case "minecraft:gravel" -> "砂砾";
                     case "minecraft:sand" -> "沙子";
                     default -> "泥土";
@@ -5848,7 +5850,10 @@ public final class NewTownLive {
                 return;
             }
             // CitizenBlocks already inserts real loot, including flint instead of gravel.
-            worker.activity("采集地表材料");
+            if (NewTownBrain.wildflower(item)) {
+                worker.activity("采集工地花材");
+                Civitas.LOGGER.info("Wildflower {} at {} stock={}", item, pos, worker.count(item));
+            } else worker.activity("采集地表材料");
         }
 
         private boolean surface(BlockPos p, String item) {
@@ -5856,6 +5861,8 @@ public final class NewTownLive {
             BlockState state = level.getBlockState(p);
             if (!(switch (item) {
                 case "minecraft:gravel" -> state.is(Blocks.GRAVEL);
+                case "minecraft:poppy" -> state.is(Blocks.POPPY);
+                case "minecraft:dandelion" -> state.is(Blocks.DANDELION);
                 case "minecraft:sand" -> state.is(Blocks.SAND);
                 case COBBLE_ITEM -> state.is(Blocks.STONE) || state.is(Blocks.COBBLESTONE);
                 case "minecraft:sugar_cane" -> state.is(Blocks.SUGAR_CANE)

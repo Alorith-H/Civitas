@@ -41,6 +41,8 @@ public final class SurvivalLoopSmoke {
     private BlockPos watch;
     private int minimum;
     private boolean pauseKiln, resumeKiln;
+    private int testRate = 20, rateStart;
+    private long startedAt;
 
     private static void checkRecipe(net.minecraft.server.level.ServerLevel level, int width,
                                     net.minecraft.world.item.Item expected, int count,
@@ -57,6 +59,7 @@ public final class SurvivalLoopSmoke {
         Civitas.LOGGER.info("Fitting recipe {}", result);
     }
     private boolean depotCheck;
+    private final boolean creativeCopy = Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r142-creative", "game"));
     private boolean waitLectern;
     private int initialLogs = -1;
     private int duration = 1250;
@@ -244,12 +247,26 @@ public final class SurvivalLoopSmoke {
                         minimum = Integer.parseInt(xyz[4]);
                         placed = new BlockPos(Integer.parseInt(xyz[5]), Integer.parseInt(xyz[6]), Integer.parseInt(xyz[7]));
                         expected = xyz[8];
+                        if (depotCheck && xyz.length == 11)
+                            testRate = Math.clamp(Integer.parseInt(xyz[10]), 20, 200);
                     }
                 }
             }
             if (ticks < 20) return;
-            if (resume != null && !player.isAlive() && ++deadTicks <= 160) return;
-            if (failure != null || player.hasPermissions(2) || !player.gameMode.isSurvival() || !player.isAlive())
+            if (testRate > 20 && startedAt == 0 && player.isAlive()) {
+                server.tickRateManager().setTickRate(testRate);
+                rateStart = ticks;
+                startedAt = System.nanoTime();
+            }
+            if (resume != null && !player.isAlive()) {
+                if (startedAt != 0 && deadTicks == 0) server.tickRateManager().setTickRate(20);
+                if (++deadTicks <= 160) return;
+            } else if (deadTicks > 0) {
+                deadTicks = 0;
+                if (startedAt != 0) server.tickRateManager().setTickRate(testRate);
+            }
+            if (creativeCopy && resume != null && !player.isCreative()) player.setGameMode(GameType.CREATIVE);
+            if (failure != null || player.hasPermissions(2) || (creativeCopy ? !player.isCreative() : !player.gameMode.isSurvival()) || !player.isAlive())
                 throw new AssertionError("survival " + failure);
             var data = TownSavedData.get(server);
             var town = data.findTownOfPlayer(player.getUUID());
@@ -268,6 +285,33 @@ public final class SurvivalLoopSmoke {
                 Civitas.LOGGER.info("WATCH {} {} {} birchLogs={}", ticks, watch, server.overworld().getBlockState(watch), logs);
             }
             var hall = town.buildingList().getFirst();
+            if (creativeCopy && resume != null && hall.placedSteps < hall.totalSteps) {
+                var level = server.overworld();
+                if (initial < 0 && hall.placedSteps == 441 && !Files.exists(Path.of("flower-fixture.txt"))) {
+                    int n = 0;
+                    for (var pos : BlockPos.betweenClosed(town.center.offset(-9,-5,6), town.center.offset(12,5,16))) {
+                        var flower = (n < 10 ? net.minecraft.world.level.block.Blocks.POPPY :
+                                net.minecraft.world.level.block.Blocks.DANDELION).defaultBlockState();
+                        if (level.isEmptyBlock(pos) && flower.canSurvive(level, pos) && level.setBlockAndUpdate(pos, flower)) n++;
+                        if (n == 14) break;
+                    }
+                    Files.writeString(Path.of("flower-fixture.txt"), "" + n);
+                    Civitas.LOGGER.info("CREATIVE planted {} flowers", n);
+                }
+                var target = com.civitas.town.TownStructures.currentBuildTarget(hall);
+                if (target != null && hall.placedSteps >= 457 && ticks % 20 == 0 && hall.hasSiteChest) {
+                    String key = target.itemId();
+                    if (key != null && !key.equals("minecraft:torch") && com.civitas.town.TownStorage.countSite(level,hall,key) == 0) {
+                        var item = net.minecraft.core.registries.BuiltInRegistries.ITEM.get(net.minecraft.resources.ResourceLocation.parse(key));
+                        if (item != Items.AIR) {
+                            int amount = Math.min(4,item.getDefaultMaxStackSize());
+                            int left = com.civitas.town.TownStorage.insert(com.civitas.town.TownStorage.siteContainers(level,hall),
+                                    new net.minecraft.world.item.ItemStack(item, amount));
+                            if (left < amount) Civitas.LOGGER.info("CREATIVE supplied {} x{}", key, amount-left);
+                        }
+                    }
+                }
+            }
             if (binding || Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r135-books", "game"))) {
                 var level = server.overworld();
                 var marker = Path.of("books-" + resume + ".txt");
@@ -339,6 +383,19 @@ public final class SurvivalLoopSmoke {
                 if (initial < minimum) throw new AssertionError("lost progress " + initial);
                 if (depotCheck && minimum >= 333) {
                     var steps = hall.type().buildSteps(hall.level);
+                    if (minimum >= 441 && minimum < 457) {
+                        var level = server.overworld();
+                        var flora = new java.util.HashMap<String,Integer>();
+                        for (var p : BlockPos.betweenClosed(town.center.offset(-96,-16,-96), town.center.offset(96,24,96))) {
+                            if (!level.isLoaded(p)) continue;
+                            var state = level.getBlockState(p);
+                            if (state.is(BlockTags.SMALL_FLOWERS)) {
+                                String key = state.getBlock() + (p.distSqr(town.center) <= 4096 ? " near" : " far");
+                                flora.merge(key, 1, Integer::sum);
+                            }
+                        }
+                        Civitas.LOGGER.info("Flora {}", flora);
+                    }
                     if (minimum >= 367) {
                         var level = server.overworld();
                         var p = Items.OAK_PLANKS;
@@ -349,7 +406,7 @@ public final class SurvivalLoopSmoke {
                         checkRecipe(level, 3, Items.OAK_FENCE, 3, p,s,p,p,s,p);
                         checkRecipe(level, 3, Items.CAMPFIRE, 1, Items.AIR,s,Items.AIR,s,Items.CHARCOAL,s,l,l,l);
                         checkRecipe(level, 1, Items.TORCH, 4, Items.CHARCOAL,s);
-                        for (int i : new int[]{402,422,424,498}) {
+                        for (int i : new int[]{402,422,424,441,443,498}) {
                             if (minimum <= i) continue;
                             var target = com.civitas.town.TownStructures.targetFor(hall, steps.get(i));
                             if (!level.getBlockState(target.pos()).is(target.state().getBlock()))
@@ -460,6 +517,12 @@ public final class SurvivalLoopSmoke {
                 var task = com.civitas.town.TownStructures.currentBuildTarget(hall);
                 if (task != null) Civitas.LOGGER.info("NEXT {} {} {} current={} mspt={}", task.itemId(), task.pos(), task.state(),
                         server.overworld().getBlockState(task.pos()), server.getAverageTickTimeNanos() / 1e6);
+                if (creativeCopy && task != null && ticks % 500 == 0) {
+                    for (var c : town.aliveCitizens()) {
+                        if (server.overworld().getEntity(c.entityId) instanceof com.civitas.entity.CitizenEntity worker)
+                            Civitas.LOGGER.info("CARGO {} {} {}", c.activity, task.itemId(), worker.inventory());
+                    }
+                }
                 for (var record : town.aliveCitizens()) {
                     if (record.activity.contains("整地") && !record.activity.startsWith("配合")
                             && server.overworld().getEntity(record.entityId) instanceof com.civitas.entity.CitizenEntity worker)
@@ -474,10 +537,16 @@ public final class SurvivalLoopSmoke {
                 if (watch != null && (!server.overworld().isLoaded(watch) || server.overworld().getBlockState(watch).is(BlockTags.LOGS)))
                     throw new AssertionError("trunk still present " + watch);
                 if (!status.startsWith(Files.readString(Path.of("loop-" + resume + ".txt")))) throw new AssertionError("identity");
-                finish("PASS SURVIVAL RESTART " + resume + " " + status);
+                finish((creativeCopy ? "PASS CREATIVE COPY " : "PASS SURVIVAL RESTART ") + resume + " " + status);
             }
         } catch (Throwable t) {
             finish("FAIL SURVIVAL " + t);
+        } finally {
+            if (finished && startedAt != 0) {
+                server.tickRateManager().setTickRate(20);
+                Civitas.LOGGER.info("TEST RATE target={} actual={} restored={}", testRate,
+                        (ticks - rateStart) * 1e9 / (System.nanoTime() - startedAt), server.tickRateManager().tickrate());
+            }
         }
     }
 

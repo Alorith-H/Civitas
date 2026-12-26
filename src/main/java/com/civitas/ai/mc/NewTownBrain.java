@@ -295,7 +295,7 @@ public final class NewTownBrain {
             workSite(builder, site, session);
         }
         boolean builderJustFinishedBatch = builderBefore > 0 && builder.count(item) == 0;
-        boolean singleSupplier = COBBLE.equals(item) || furniture(item);
+        boolean singleSupplier = COBBLE.equals(item) || furniture(item) || wildflower(item);
         Body bookCarrier = "minecraft:lectern".equals(item) ? people.stream()
                 .filter(b -> b != builder && (b.count("minecraft:bookshelf") > 0 || b.count("minecraft:book") > 0
                         || b.count("minecraft:leather") > 0 || b.count("minecraft:paper") > 0 || b.count("minecraft:sugar_cane") > 0))
@@ -826,7 +826,11 @@ public final class NewTownBrain {
     }
 
     static boolean loose(String item) {
-        return "minecraft:gravel".equals(item) || "minecraft:sand".equals(item) || DIRT.equals(item);
+        return "minecraft:gravel".equals(item) || "minecraft:sand".equals(item) || DIRT.equals(item) || wildflower(item);
+    }
+
+    static boolean wildflower(String item) {
+        return "minecraft:poppy".equals(item) || "minecraft:dandelion".equals(item);
     }
 
     private static boolean furniture(String item) {
