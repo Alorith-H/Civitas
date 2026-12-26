@@ -384,6 +384,9 @@ public final class NewTownRegression {
         var worker = world.builder("su");
         String stone = "minecraft:stone", brick = "minecraft:stone_bricks", slab = "minecraft:stone_brick_slab";
         assert NewTownBrain.fittings(slab);
+        assert NewTownBrain.fittings("minecraft:smooth_stone");
+        assert !NewTownBrain.fittings("minecraft:smooth_stone_slab");
+        assert com.civitas.town.CitizenGathering.working("等待石料出炉");
         worker.give(stone, 3);
         assert !NewTownBrain.craftBatch(world.session, worker, Map.of(stone, 4), brick, 4);
         assert worker.count(stone) == 3 && worker.count(brick) == 0;

@@ -88,6 +88,7 @@ public final class SurvivalLoopSmoke {
     private boolean approveWarehouse, checkWarehouse;
     private boolean probePlanner;
     private boolean warehouseStarted;
+    private boolean checkStone;
     private java.util.UUID pendingWarehouse;
     private volatile boolean salvage;
     private int salvageTicks;
@@ -325,7 +326,8 @@ public final class SurvivalLoopSmoke {
                             waitWool = xyz[11].equals("waitwool");
                             salvage = xyz[11].equals("salvage");
                             approveWarehouse = xyz[11].equals("approveWarehouse");
-                            warehouseStarted = xyz[11].equals("warehouseStarted");
+                            checkStone = xyz[11].equals("checkStone");
+                            warehouseStarted = checkStone || xyz[11].equals("warehouseStarted");
                             checkWarehouse = warehouseStarted || xyz[11].equals("checkWarehouse");
                             probePlanner = xyz[11].equals("probePlanner");
                             if ((editAccess || accessNegative) && !nestedCopy) throw new AssertionError("nested copy only");
@@ -678,6 +680,20 @@ public final class SurvivalLoopSmoke {
                                 net.minecraft.world.level.block.Blocks.CRAFTING_TABLE, 6) != 1)
                             throw new AssertionError("warehouse equipment or progress");
                         var next = com.civitas.town.TownStructures.currentBuildTarget(store);
+                        if (checkStone) {
+                            if (store.placedSteps < 97) throw new AssertionError("warehouse rollback");
+                            int smooth = 0;
+                            var steps = store.type().buildSteps(store.level);
+                            for (int i = 0; i < store.placedSteps; i++) {
+                                var t = com.civitas.town.TownStructures.targetFor(store, steps.get(i));
+                                if (t == null || !t.state().is(net.minecraft.world.level.block.Blocks.SMOOTH_STONE)) continue;
+                                if (!server.overworld().getBlockState(t.pos()).is(t.state().getBlock()))
+                                    throw new AssertionError("lost smooth stone " + i);
+                                smooth++;
+                            }
+                            Civitas.LOGGER.info("Warehouse smooth stone verified {}", smooth);
+                            if (smooth == 0) throw new AssertionError("no smooth stone");
+                        }
                         Civitas.LOGGER.info("Warehouse next {}", next == null ? "done" : next.itemId());
                     }
                     if (ticks > duration && (stores.size() != 1 || approveWarehouse && approval < 5))
