@@ -815,6 +815,37 @@ public final class SurvivalLoopSmoke {
                         var huts = town.buildingList().stream().filter(b -> b.typeId.getPath().endsWith("builder_hut")).toList();
                         if (checkHouse) {
                             var houses = town.buildingList().stream().filter(b -> b.typeId.getPath().equals("house")).toList();
+                            if (Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r197-proof", "game"))) {
+                                var level = server.overworld();
+                                var store = stores.getFirst();
+                                var tile = com.civitas.town.TownStructures.targetFor(store, store.type().buildSteps(store.level).get(970));
+                                var actor = (com.civitas.entity.CitizenEntity)level.getEntity(java.util.UUID.fromString("492ee4a5-fff2-4548-9a37-d5c23250e314"));
+                                var marker = Path.of("repair-boundary.txt");
+                                var access = com.civitas.ai.mc.NewTownAccessSavedData.get(server).find(store.id);
+                                if (ticks == 20 && !Files.exists(marker)) {
+                                    if (!level.getBlockState(tile.pos()).equals(tile.state()) || !level.removeBlock(tile.pos(),false))
+                                        throw new AssertionError("missing fixture slab");
+                                    actor.addItem(new net.minecraft.world.item.ItemStack(Items.SPRUCE_SLAB));
+                                    Civitas.LOGGER.info("Fixture cobble={} slab={}",actor.countItem("minecraft:cobblestone"),actor.countItem("minecraft:spruce_slab"));
+                                }
+                                if (access != null && !access.owned().isEmpty() && !Files.exists(marker)) {
+                                    Files.writeString(marker, (actor.countItem(access.itemId())+access.owned().size())+" "+access.itemId()+" "+
+                                            access.planned().stream().map(p->Long.toString(p.asLong())).collect(java.util.stream.Collectors.joining(" ")));
+                                    server.tickRateManager().setFrozen(true);
+                                    finish("PASS REPAIR BOUNDARY " + access);
+                                    return;
+                                }
+                                if (ticks == 20 && Files.exists(marker)) Civitas.LOGGER.info("Repair resume {}",access);
+                                if (ticks > duration) {
+                                    var parts = Files.readString(marker).split(" ");
+                                    if (access != null || !level.getBlockState(tile.pos()).equals(tile.state())
+                                            || actor.countItem(parts[1]) != Integer.parseInt(parts[0]) || actor.countItem("minecraft:spruce_slab") != 0)
+                                        throw new AssertionError("repair balance " + actor.inventory());
+                                    for (int j=2;j<parts.length;j++) if (!level.isEmptyBlock(BlockPos.of(Long.parseLong(parts[j]))))
+                                        throw new AssertionError("repair debris");
+                                    Civitas.LOGGER.info("Repair balance verified {}",Files.readString(marker));
+                                }
+                            }
                             if (Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r184-home", "game"))) {
                                 var level = server.overworld();
                                 var home = houses.getFirst();
@@ -843,6 +874,11 @@ public final class SurvivalLoopSmoke {
                                         && (!level.getBlockState(new BlockPos(160,74,151)).is(net.minecraft.world.level.block.Blocks.SPRUCE_PLANKS)
                                         || !level.getBlockState(new BlockPos(161,71,153)).is(net.minecraft.world.level.block.Blocks.SPRUCE_LOG)))
                                     throw new AssertionError("warehouse plank not repaired");
+                                if (ticks > duration && Files.exists(Path.of("expect-store-repair.txt"))) {
+                                    var depot = stores.getFirst();
+                                    var slab = com.civitas.town.TownStructures.targetFor(depot,depot.type().buildSteps(depot.level).get(970));
+                                    if (!level.getBlockState(slab.pos()).equals(slab.state())) throw new AssertionError("warehouse slab mismatch");
+                                }
                                 if (ticks > duration && Files.exists(Path.of("expect-pot.txt"))) {
                                     var hutSite = huts.getFirst();
                                     var cell = com.civitas.town.TownStructures.targetFor(hutSite, hutSite.type().buildSteps(hutSite.level).get(85));
@@ -1267,7 +1303,7 @@ public final class SurvivalLoopSmoke {
                             Civitas.LOGGER.info("Cutter stock tick={} stone={} iron={} progress={}", ticks, stone, iron, hut.placedSteps);
                         }
                         if (stores.size() != 1 || !stores.getFirst().isOperational()
-                                || com.civitas.ai.mc.NewTownAccessSavedData.get(server).find(stores.getFirst().id) != null)
+                                || (ticks > duration || !Files.exists(Path.of("expect-store-repair.txt"))) && com.civitas.ai.mc.NewTownAccessSavedData.get(server).find(stores.getFirst().id) != null)
                             throw new AssertionError("warehouse not ready");
                         if (approveHut && approval == 0 && ticks >= 30) {
                             var first = town.proposalList().getFirst();
@@ -1319,6 +1355,10 @@ public final class SurvivalLoopSmoke {
                                     throw new AssertionError("hut stair missing " + index + " " + t.pos());
                                 if (stairs++ == 0) Civitas.LOGGER.info("Hut stair {} {} {}", index, t.pos(), state);
                             }
+                            Civitas.LOGGER.info("Hut audit {} {}/{} jobs={} chest={} box={} proposals={} history={}", hut.status,hut.placedSteps,hut.totalSteps,
+                                    town.aliveCitizens().stream().map(c->c.jobId).toList(), hut.hasSiteChest,
+                                    com.civitas.town.TownStorage.siteContainer(server.overworld(),hut) != null,
+                                    town.proposalList().stream().map(p->p.typeId).toList(),hut.history.stream().filter(h->"completed".equals(h.event)).count());
                             var nextHut = com.civitas.town.TownStructures.currentBuildTarget(hut);
                             Civitas.LOGGER.info("Hut verified stairs={} benches={} next={}", stairs, benches, nextHut == null ? "done" : nextHut.itemId());
                         }
@@ -1434,7 +1474,7 @@ public final class SurvivalLoopSmoke {
                                 if (t != null && !t.state().isAir() && server.overworld().getBlockState(t.pos()).isAir()) {
                                     Civitas.LOGGER.info("Warehouse vacancy {} {} {}", i, t.pos(), t.itemId());
                                     if (ticks == 20 && Files.exists(Path.of("expect-store-repair.txt"))
-                                            && (i == 684 || i == 404)) continue;
+                                            && (i == 684 || i == 404 || i == 970)) continue;
                                     if (repairWarehouse && ticks == 20) continue;
                                     throw new AssertionError("warehouse vacancy " + i);
                                 }

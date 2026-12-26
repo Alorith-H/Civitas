@@ -87,6 +87,7 @@ public final class NewTownLive {
         BlockPos gap;
         String worker;
         BlockState plank;
+        StepAccess ladder;
     }
     private static final Map<BuildingInstance, TimberSurvey> TIMBER_SURVEYS = new java.util.WeakHashMap<>();
 
@@ -95,6 +96,39 @@ public final class NewTownLive {
         for (var store : town.buildings.values()) {
             if (!store.isOperational() || !BuildingType.isKind(store.typeId, "warehouse")) continue;
             var survey = TIMBER_SURVEYS.computeIfAbsent(store, ignored -> new TimberSurvey());
+            var records = NewTownAccessSavedData.get(level.getServer());
+            var saved = records.find(store.id);
+            if (survey.ladder == null && saved != null) {
+                for (var raw : crew) {
+                    if (!(raw instanceof LiveBody worker) || !worker.citizen.getUUID().equals(saved.builderId())) continue;
+                    for (var step : store.type().buildSteps(store.level)) {
+                        var target = TownStructures.targetFor(store, step);
+                        if (target == null || !target.pos().equals(saved.target())) continue;
+                        survey.gap = target.pos();
+                        survey.worker = worker.id();
+                        survey.plank = target.state();
+                        survey.until = now + 1600;
+                        survey.ladder = StepAccess.resume(level, worker, store, saved, target.pos(), target.state());
+                        break;
+                    }
+                    break;
+                }
+                if (survey.ladder == null && records.find(store.id) != null) continue;
+            }
+            if (survey.ladder != null && (survey.gap == null || now >= survey.until
+                    || !level.isEmptyBlock(survey.gap) || McBuildModule.playerLocked(level,survey.gap.getX(),survey.gap.getY(),survey.gap.getZ()))) {
+                var owner = crew.stream().filter(w -> w.id().equals(survey.worker)).findFirst().orElse(null);
+                if (owner instanceof LiveBody worker) {
+                    crew.remove(worker);
+                    if (survey.ladder.cleanupTick(worker)) {
+                        survey.ladder = null;
+                        survey.gap = null;
+                        survey.until = now + 5;
+                        Civitas.LOGGER.info("Warehouse ladder cleared {}", store.id);
+                    }
+                }
+                return;
+            }
             if (survey.gap == null) {
                 if (now < survey.until) continue;
                 survey.until = now + 5;
@@ -103,7 +137,11 @@ public final class NewTownLive {
                 for (int n = 0; n < 12 && survey.cursor < limit; n++) {
                     var step = steps.get(survey.cursor++);
                     if (!step.state().is(net.minecraft.tags.BlockTags.PLANKS)
-                            && !step.state().is(net.minecraft.tags.BlockTags.LOGS)) continue;
+                            && !step.state().is(net.minecraft.tags.BlockTags.LOGS)
+                            && !(step.state().is(net.minecraft.tags.BlockTags.WOODEN_SLABS)
+                            && step.state().getValue(net.minecraft.world.level.block.SlabBlock.TYPE)
+                            != net.minecraft.world.level.block.state.properties.SlabType.DOUBLE
+                            && step.state().getFluidState().isEmpty())) continue;
                     var t = TownStructures.targetFor(store, step);
                     if (t == null || !level.isLoaded(t.pos()) || !level.isEmptyBlock(t.pos())) continue;
                     var worker = crew.stream().filter(w -> w instanceof LiveBody && w.count(t.itemId()) > 0)
@@ -112,7 +150,7 @@ public final class NewTownLive {
                     survey.gap = t.pos().immutable();
                     survey.worker = worker.id();
                     survey.plank = t.state();
-                    survey.until = now + 500;
+                    survey.until = now + 3000;
                     break;
                 }
                 if (survey.cursor >= limit) survey.cursor = 0;
@@ -130,6 +168,19 @@ public final class NewTownLive {
             }
             crew.remove(body);
             body.activity("修补仓库木结构");
+            if (survey.ladder == null && p.getY() - body.feet().getY() > 4
+                    && store.contains(body.feet()) && now % 40 == 0 && !CitizenBlocks.inReach(body.citizen,p)) {
+                survey.ladder = StepAccess.plan(level, body, store, p, null);
+                if (survey.ladder != null) {
+                    survey.until = now + 1600;
+                    Civitas.LOGGER.info("Repair approach {} {} {} {}",body.feet(),survey.ladder.baseStand,survey.ladder.itemId,survey.ladder.planned);
+                } else if (now % 200 == 0) Civitas.LOGGER.info("Repair no path {} {}",body.feet(),body.citizen.inventory());
+            }
+            if (survey.ladder != null) {
+                boolean busy = survey.ladder.tick(body, null, store, p, material);
+                if (survey.ladder.isFinished()) survey.ladder = null;
+                if (busy) return;
+            }
             if (!CitizenBlocks.inReach(body.citizen, p)) {
                 if (!p.equals(body.pickupBox) || now >= body.pickupRetry) {
                     body.pickupBox = p;
@@ -5645,7 +5696,7 @@ public final class NewTownLive {
         }
 
         private boolean working(LiveBody live, BlockPos currentTarget) {
-            if (!building.status.underWorks() || !target.equals(currentTarget)) {
+            if ((!building.status.underWorks() && !building.isOperational()) || !target.equals(currentTarget)) {
                 beginDescend();
                 return true;
             }
