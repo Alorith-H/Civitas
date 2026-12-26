@@ -347,6 +347,20 @@ public final class NewTownBrain {
             }
             if (missing > 0) cutter = null;
         }
+        if (cutter == null && (pine.equals(item) || "minecraft:spruce_slab".equals(item))) {
+            cutter = people.stream().filter(b -> b != builder && b.roomFor(item) >= 4)
+                    .max(java.util.Comparator.comparingInt(NewTownBrain::spruceStock)).orElse(null);
+        }
+        if ("minecraft:torch".equals(item) && builderBefore == 0 && depot.count(item) == 0
+                && !site.alreadyBuilt() && !site.obstructed() && people.stream().noneMatch(b -> b.count(item) > 0)) {
+            String coal = "minecraft:charcoal";
+            cutter = people.stream().filter(b -> b != builder && b.roomFor(item) >= 4)
+                    .max(java.util.Comparator.comparingInt(b -> (b.count(coal) > 0 ? 4 : 0)
+                            + (b.count("minecraft:stick") > 0 ? 2 : 0) + (b.count("minecraft:oak_log") > 0 ? 1 : 0)))
+                    .orElse(null);
+            if (cutter != null && cutter.count(coal) == 0 && depot.count(coal) == 0 && builder.count(coal) > 0
+                    && depositToDepot(session, builder, depot, coal, false, 1)) return;
+        }
         String binder = feltBinder(item);
         if (binder != null && builderBefore == 0 && depot.count(item) == 0
                 && !site.alreadyBuilt() && !site.obstructed()
@@ -754,6 +768,19 @@ public final class NewTownBrain {
     private static void restorePair(McSettleSession session, Body body, String item) {
         body.give(item, 2);
         settleGive(session, body, item, 2, "coarse-back-" + body.id());
+    }
+
+    static int spruceStock(Body worker) {
+        if (worker.count("minecraft:spruce_log") > 0) return 32;
+        return Math.min(8, worker.count("minecraft:oak_planks"))
+                + (worker.count("minecraft:charcoal") > 0 ? 16 : 0)
+                + Math.min(2, worker.count("minecraft:oak_log"));
+    }
+
+    static int stickFuel(int ticks, int burn, int available) {
+        if (ticks <= 0 || burn <= 0) return 0;
+        int need = 1 + (ticks - 1) / burn;
+        return need <= available && need <= 64 ? need : 0;
     }
 
     static boolean consumeForSite(McSettleSession session, Body worker, String input, int cost,

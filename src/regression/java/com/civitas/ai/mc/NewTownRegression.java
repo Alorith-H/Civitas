@@ -40,6 +40,10 @@ public final class NewTownRegression {
         rawBatchReachesBuilder();
         spruceNurseryConsumesBothSpecies();
         splitSpruceStock();
+        assert NewTownBrain.stickFuel(200, 100, 2) == 2;
+        assert NewTownBrain.stickFuel(201, 100, 3) == 3;
+        assert NewTownBrain.stickFuel(200, 100, 1) == 0;
+        assert NewTownBrain.stickFuel(200, 0, 64) == 0;
         entranceRepairAccounting();
         assert NewTownBrain.canPrune(false, 3, true, true);
         assert !NewTownBrain.canPrune(true, 7, true, true);
@@ -495,6 +499,11 @@ public final class NewTownRegression {
         assert NewTownBrain.supplySpruce(split.session, split.people, carrier, depot);
         assert !NewTownBrain.supplySpruce(split.session, split.people, carrier, depot);
         assert grower.count(NewTownBrain.SAPLING) == 3 && depot.count(NewTownBrain.SAPLING) == 0;
+        grower.give("minecraft:oak_planks", 8);
+        grower.give("minecraft:oak_log", 1);
+        assert NewTownBrain.spruceStock(grower) > NewTownBrain.spruceStock(carrier);
+        carrier.give("minecraft:spruce_log", 1);
+        assert NewTownBrain.spruceStock(carrier) > NewTownBrain.spruceStock(grower);
     }
 
     private static void spruceNurseryConsumesBothSpecies() {

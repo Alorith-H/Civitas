@@ -4035,6 +4035,7 @@ public final class NewTownLive {
         private NewTownScan.Memory timberMemory;
         private final NewTownScan.Memory caneMemory = new NewTownScan.Memory();
         private final NewTownScan.Memory poppyMemory = new NewTownScan.Memory();
+        private final NewTownScan.Memory leafMemory = new NewTownScan.Memory();
         private long pruneAfter;
         private int pruned;
         private boolean needsComposterSlabs;
@@ -6717,14 +6718,16 @@ public final class NewTownLive {
             if (!(worker instanceof LiveBody body)) return null;
             boolean reeds = "minecraft:sugar_cane".equals(log);
             boolean poppy = NewTownBrain.POPPY.equals(log);
-            if (!reeds && !poppy && !log.equals(body.timberItem)) {
+            boolean leaves = "minecraft:oak_leaves".equals(log);
+            if (!reeds && !poppy && !leaves && !log.equals(body.timberItem)) {
                 body.timberMemory = new NewTownScan.Memory();
                 body.timberItem = log;
                 body.timberGoal = null;
             }
             body.timberRetry.values().removeIf(t -> now >= t);
             var source = probe();
-            return adapt((reeds ? body.caneMemory : poppy ? body.poppyMemory : body.timberMemory).timber(now,
+            var memory = reeds ? body.caneMemory : poppy ? body.poppyMemory : leaves ? body.leafMemory : body.timberMemory;
+            return adapt(memory.timber(now,
                     new NewTownScan.Pos(origin.getX(), origin.getY(), origin.getZ()),
                     new NewTownScan.Pos(worker.x(), worker.y(), worker.z()), new NewTownScan.Probe() {
                 public boolean loaded(int x, int y, int z) { return source.loaded(x, y, z); }
@@ -6831,17 +6834,17 @@ public final class NewTownLive {
 
         private void gatherFibre(LiveBody body) {
             if (body.roomFor(NewTownBrain.SAPLING) == 0) {
-                body.activity("工地编毡缺背包空间");
+                body.activity("采苗缺背包空间");
                 return;
             }
             if (recoverSeed(body, Items.OAK_SAPLING)) return;
             if (now < body.pruneAfter) {
-                body.activity("工地编毡等待掉苗");
+                body.activity("等待橡树苗掉落");
                 return;
             }
             var node = resource(body, "minecraft:oak_leaves", false);
             if (node == null || body.citizen.getMainHandItem().is(Items.SHEARS)) {
-                body.activity("编毡缺橡树苗，请补入工地箱");
+                body.activity("附近缺橡树苗，请补入工地箱");
                 return;
             }
             if (!approachTimber(body, node)) return;
@@ -6850,7 +6853,7 @@ public final class NewTownLive {
                 body.timberRetry.put(p, now + 200);
                 return;
             }
-            body.activity("工地编毡修剪橡树");
+            body.activity("修剪橡树采苗");
             body.pruneAfter = now + 20;
             if (++body.pruned >= 12) {
                 body.pruned = 0;
@@ -7558,7 +7561,12 @@ public final class NewTownLive {
             else {
                 var tree = timber(body, log);
                 if (renewTimber(body, session, tree, log)) return;
-                if (tree == null) body.activity("工地木作缺橡木");
+                if (tree == null && body.timberMemory.scans() >= NewTownScan.RINGS.length
+                        && body.count(NewTownBrain.SAPLING) < 2) {
+                    if (depot.count(NewTownBrain.SAPLING) > 0)
+                        takeStock(body, site, session, depot, NewTownBrain.SAPLING, 2 - body.count(NewTownBrain.SAPLING));
+                    else gatherFibre(body);
+                } else if (tree == null) body.activity("等待橡树生长");
                 else if (approachTimber(body, tree)) harvestLog(body, tree, log);
             }
         }
@@ -7684,7 +7692,19 @@ public final class NewTownLive {
                     body.activity("等待工地熔炉腾空");
                     return;
                 }
-                if (furnace.isEmpty() && body.count("minecraft:oak_log") < 2) {
+                int sticks = 0;
+                if (furnace.isEmpty() && body.count("minecraft:stick") > 0) {
+                    var type = net.minecraft.world.item.crafting.RecipeType.SMELTING;
+                    var input = new net.minecraft.world.item.crafting.SingleRecipeInput(new ItemStack(Items.OAK_LOG));
+                    var recipe = level.getRecipeManager().getRecipeFor(type, input, level).orElse(null);
+                    Object stick = new ItemStack(Items.STICK);
+                    if (stick instanceof net.neoforged.neoforge.common.extensions.IItemStackExtension fuelStack
+                            && recipe != null && recipe.value().assemble(input, level.registryAccess()).is(Items.CHARCOAL))
+                        sticks = NewTownBrain.stickFuel(recipe.value().getCookingTime(),
+                                fuelStack.getBurnTime(type),
+                                body.count("minecraft:stick"));
+                }
+                if (furnace.isEmpty() && body.count("minecraft:oak_log") < (sticks > 0 ? 1 : 2)) {
                     obtainOak(body, site, session, depot);
                     return;
                 }
@@ -7707,13 +7727,17 @@ public final class NewTownLive {
                     body.activity("等待木炭出炉");
                     return;
                 }
-                if (NewTownBrain.consumeForSite(session, body, log, 2, () -> {
+                int fuelCount = sticks > 0 ? sticks : 1;
+                var fuel = sticks > 0 ? Items.STICK : Items.OAK_LOG;
+                String fuelId = sticks > 0 ? "minecraft:stick" : log;
+                if (NewTownBrain.consumeForSite(session, body, log, 1, () ->
+                        NewTownBrain.consumeForSite(session, body, fuelId, fuelCount, () -> {
                     furnace.setItem(0, new ItemStack(Items.OAK_LOG));
-                    furnace.setItem(1, new ItemStack(Items.OAK_LOG));
+                    furnace.setItem(1, new ItemStack(fuel, fuelCount));
                     data.putUUID(marker, site.id);
                     furnace.setChanged();
                     return true;
-                })) Civitas.LOGGER.info("Charcoal loaded {} logs=2", p);
+                }))) Civitas.LOGGER.info("Charcoal loaded {} log=1 fuel={} x{}", p, fuelId, fuelCount);
                 return;
             }
             body.activity("烧炭缺空闲熔炉或木炭");
