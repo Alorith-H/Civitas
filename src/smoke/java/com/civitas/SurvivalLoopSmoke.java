@@ -59,6 +59,13 @@ public final class SurvivalLoopSmoke {
         Civitas.LOGGER.info("Fitting recipe {}", result);
     }
     private boolean depotCheck;
+    private boolean accessSave, accessResume, accessNegative;
+    private String accessItem;
+    private java.util.List<BlockPos> accessCells = java.util.List.of();
+    private int accessBalance = -1;
+    private boolean negativePrepared;
+    private int negativeInitial;
+    private java.util.Set<BlockPos> negativeBlocks = java.util.Set.of();
     private final boolean creativeCopy = Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r142-creative", "game"));
     private boolean waitLectern;
     private int initialLogs = -1;
@@ -84,6 +91,7 @@ public final class SurvivalLoopSmoke {
         if (run == null || !"survival-loop".equals(System.getProperty("civitas.smokeScenario"))) return;
         NeoForge.EVENT_BUS.addListener(this::client);
         NeoForge.EVENT_BUS.addListener(this::chat);
+        NeoForge.EVENT_BUS.addListener(this::serverPre);
         NeoForge.EVENT_BUS.addListener(this::server);
     }
 
@@ -247,12 +255,17 @@ public final class SurvivalLoopSmoke {
                         minimum = Integer.parseInt(xyz[4]);
                         placed = new BlockPos(Integer.parseInt(xyz[5]), Integer.parseInt(xyz[6]), Integer.parseInt(xyz[7]));
                         expected = xyz[8];
-                        if (depotCheck && xyz.length == 11)
+                        if (depotCheck && xyz.length >= 11)
                             testRate = Math.clamp(Integer.parseInt(xyz[10]), 20, 200);
+                        if (xyz.length >= 12) {
+                            accessSave = xyz[11].equals("accesssave");
+                            accessResume = xyz[11].equals("accessresume");
+                            accessNegative = xyz[11].equals("accessnegative");
+                        }
                     }
                 }
             }
-            if (ticks < 20) return;
+            if (ticks < 20 && !(accessResume && ticks == 1)) return;
             if (testRate > 20 && startedAt == 0 && player.isAlive()) {
                 server.tickRateManager().setTickRate(testRate);
                 rateStart = ticks;
@@ -460,6 +473,23 @@ public final class SurvivalLoopSmoke {
                 }
             }
             String status = town.id + " " + hall.id + " " + hall.placedSteps + "/" + hall.totalSteps;
+            if (accessResume && ticks == 1) {
+                captureAccessResume(server, town, hall);
+            }
+            if (accessNegative) {
+                negativeAccess(server, town, hall);
+            }
+            if (accessSave) {
+                captureAccessBoundary(server.overworld(), town, hall);
+            }
+            if (accessResume && ticks > 20 && accessBalance >= 0
+                    && com.civitas.ai.mc.NewTownAccessSavedData.get(server).find(hall.id) == null
+                    && hall.placedSteps > initial) {
+                verifyAccessCleaned(server, town, hall);
+                finish("PASS SURVIVAL ACCESS RESUMED " + resume + " " + status
+                        + " balance=" + accessBalance);
+                return;
+            }
             if (depotCheck) {
                 var level = server.overworld();
                 if (ticks % 100 == 0) Civitas.LOGGER.info("KIT {} {} tasks={} outside={}", hall.typeId, hall.status,
@@ -505,7 +535,9 @@ public final class SurvivalLoopSmoke {
                         if (pauseKiln) duration = ticks - 1;
                     }
                 }
-                if (ticks > duration && (!com.civitas.town.TownStorage.foundationDepot(level, hall) || !waitLectern && !pauseKiln && hall.placedSteps <= initial))
+                if (ticks > duration && !accessNegative && !accessSave && !accessResume
+                        && (!com.civitas.town.TownStorage.foundationDepot(level, hall)
+                        || !waitLectern && !pauseKiln && hall.placedSteps <= initial))
                     throw new AssertionError("equipment/progress tables=" + tables + " " + status);
             }
             if (ticks % 100 == 0) Civitas.LOGGER.info("LOOP {} {} chest={} tasks={}", ticks, status, hall.hasSiteChest,
@@ -534,9 +566,15 @@ public final class SurvivalLoopSmoke {
                 if (!rejected) throw new AssertionError("duplicate charter not refused");
                 finish("PASS SURVIVAL STOP restart fixture ready " + run + " " + status);
             } else if (resume != null && ticks > duration) {
+                if (accessSave) throw new AssertionError("access boundary timeout " + hall.placedSteps);
+                if (accessResume) throw new AssertionError("access resume timeout " + hall.placedSteps);
                 if (watch != null && (!server.overworld().isLoaded(watch) || server.overworld().getBlockState(watch).is(BlockTags.LOGS)))
                     throw new AssertionError("trunk still present " + watch);
                 if (!status.startsWith(Files.readString(Path.of("loop-" + resume + ".txt")))) throw new AssertionError("identity");
+                if (accessNegative) {
+                    finish("PASS SURVIVAL ACCESS NEGATIVE " + resume + " " + status);
+                    return;
+                }
                 finish((creativeCopy ? "PASS CREATIVE COPY " : "PASS SURVIVAL RESTART ") + resume + " " + status);
             }
         } catch (Throwable t) {
@@ -548,6 +586,196 @@ public final class SurvivalLoopSmoke {
                         (ticks - rateStart) * 1e9 / (System.nanoTime() - startedAt), server.tickRateManager().tickrate());
             }
         }
+    }
+
+    private void serverPre(ServerTickEvent.Pre event) {
+        var server = event.getServer();
+        if (finished || resume == null || ticks != 0 || negativePrepared
+                || !world.equals(server.getWorldData().getLevelName())
+                || server.getPlayerList().getPlayers().isEmpty()) return;
+        try {
+            Path path = Path.of("watch-" + resume + ".txt");
+            if (!Files.exists(path)) return;
+            String[] xyz = Files.readString(path).trim().split(" ");
+            if (xyz.length < 12 || !xyz[11].equals("accessnegative")) return;
+            var player = server.getPlayerList().getPlayers().getFirst();
+            var town = TownSavedData.get(server).findTownOfPlayer(player.getUUID());
+            if (town == null || town.buildingList().isEmpty()) return;
+            negativeAccess(server, town, town.buildingList().getFirst());
+        } catch (Throwable t) {
+            finish("FAIL SURVIVAL " + t);
+        }
+    }
+
+    private int temporaryStock(net.minecraft.server.level.ServerLevel level,
+                               com.civitas.town.Town town,
+                               com.civitas.town.BuildingInstance hall, String item) {
+        int stock = com.civitas.town.TownStorage.countSite(level, hall, item);
+        for (var record : town.aliveCitizens()) {
+            if (level.getEntity(record.entityId) instanceof com.civitas.entity.CitizenEntity worker)
+                stock += worker.countItem(item);
+        }
+        return stock;
+    }
+
+    private int worldAccessBlocks(net.minecraft.server.level.ServerLevel level,
+                                  java.util.List<BlockPos> cells, String item) {
+        var id = net.minecraft.resources.ResourceLocation.parse(item);
+        var block = net.minecraft.core.registries.BuiltInRegistries.BLOCK.get(id);
+        int count = 0;
+        for (BlockPos cell : cells)
+            if (level.getBlockState(cell).is(block)) count++;
+        return count;
+    }
+
+    private void captureAccessBoundary(net.minecraft.server.level.ServerLevel level,
+                                       com.civitas.town.Town town,
+                                       com.civitas.town.BuildingInstance hall) throws java.io.IOException {
+        var server = level == null ? null : level.getServer();
+        if (server == null) return;
+        var saved = com.civitas.ai.mc.NewTownAccessSavedData.get(server).find(hall.id);
+        var task = com.civitas.town.TownStructures.currentBuildTarget(hall);
+        if (saved == null || task == null || saved.planned().isEmpty()
+                || saved.owned().size() != saved.planned().size()
+                || !task.pos().equals(saved.target())
+                || com.civitas.town.TownStructures.equivalent(level.getBlockState(saved.target()), task.state())) {
+            return;
+        }
+        if (new java.util.HashSet<>(saved.owned()).size() != saved.owned().size()
+                || saved.owned().size() != new java.util.HashSet<>(saved.planned()).size()
+                || !saved.planned().containsAll(saved.owned())) {
+            throw new AssertionError("duplicate access ownership " + saved.owned());
+        }
+        if (com.civitas.ai.mc.NewTownAccessSavedData.get(server).entries().size() != 1)
+            throw new AssertionError("duplicate access entries");
+        int placed = worldAccessBlocks(level, saved.owned(), saved.itemId());
+        if (placed != saved.owned().size())
+            throw new AssertionError("access boundary blocks " + placed + "/" + saved.owned().size());
+        int stock = temporaryStock(level, town, hall, saved.itemId());
+        int balance = stock + placed;
+        String marker = String.join(" ", hall.id.toString(),
+                Integer.toString(saved.target().getX()), Integer.toString(saved.target().getY()),
+                Integer.toString(saved.target().getZ()),
+                Integer.toString(saved.baseStand().getX()), Integer.toString(saved.baseStand().getY()),
+                Integer.toString(saved.baseStand().getZ()),
+                saved.itemId(), Integer.toString(saved.planned().size()),
+                Integer.toString(saved.owned().size()), Integer.toString(balance));
+        Files.writeString(Path.of("access-boundary-" + resume + ".txt"), marker);
+        Civitas.LOGGER.info("ACCESSBOUNDARY {} owned={} stock={} balance={} steps={}",
+                saved.target(), saved.owned(), stock, balance, hall.placedSteps);
+        server.tickRateManager().setTickRate(1);
+        stop = 100;
+        finish("PASS SURVIVAL ACCESS BOUNDARY " + resume + " steps=" + hall.placedSteps
+                + " owned=" + saved.owned().size() + " balance=" + balance);
+        accessSave = false;
+    }
+
+    private void captureAccessResume(net.minecraft.server.MinecraftServer server,
+                                     com.civitas.town.Town town,
+                                     com.civitas.town.BuildingInstance hall) throws java.io.IOException {
+        Path marker = Path.of("access-boundary-" + resume + ".txt");
+        if (!Files.exists(marker)) throw new AssertionError("missing access boundary marker");
+        String[] p = Files.readString(marker).trim().split(" ");
+        if (p.length != 11 || !p[0].equals(hall.id.toString()))
+            throw new AssertionError("bad access marker " + Files.readString(marker));
+        BlockPos target = new BlockPos(Integer.parseInt(p[1]), Integer.parseInt(p[2]), Integer.parseInt(p[3]));
+        BlockPos base = new BlockPos(Integer.parseInt(p[4]), Integer.parseInt(p[5]), Integer.parseInt(p[6]));
+        String item = p[7];
+        int planned = Integer.parseInt(p[8]), owned = Integer.parseInt(p[9]), balance = Integer.parseInt(p[10]);
+        var saved = com.civitas.ai.mc.NewTownAccessSavedData.get(server).find(hall.id);
+        if (saved == null) throw new AssertionError("temporary access not restored after reopen");
+        if (!saved.target().equals(target) || !saved.baseStand().equals(base)
+                || !saved.itemId().equals(item) || saved.planned().size() != planned
+                || saved.owned().size() != owned) {
+            throw new AssertionError("restored access identity " + saved);
+        }
+        var level = server.overworld();
+        int inWorld = worldAccessBlocks(level, saved.planned(), item);
+        int stock = temporaryStock(level, town, hall, item);
+        if (inWorld != owned || stock + inWorld != balance)
+            throw new AssertionError("restored access conservation inWorld=" + inWorld
+                    + " stock=" + stock + " balance=" + balance);
+        accessItem = item;
+        accessCells = java.util.List.copyOf(saved.planned());
+        accessBalance = balance;
+        Civitas.LOGGER.info("ACCESSRESUMED target={} owned={}/{} stock={} balance={}",
+                target, saved.owned().size(), saved.planned().size(), stock, balance);
+    }
+
+    private void verifyAccessCleaned(net.minecraft.server.MinecraftServer server,
+                                     com.civitas.town.Town town,
+                                     com.civitas.town.BuildingInstance hall) throws java.io.IOException {
+        var level = server.overworld();
+        if (com.civitas.ai.mc.NewTownAccessSavedData.get(server).find(hall.id) != null)
+            throw new AssertionError("temporary access record remained");
+        for (BlockPos cell : accessCells) {
+            if (!level.getBlockState(cell).isAir())
+                throw new AssertionError("temporary block remained at " + cell
+                        + " state=" + level.getBlockState(cell));
+        }
+        int stock = temporaryStock(level, town, hall, accessItem);
+        if (stock != accessBalance)
+            throw new AssertionError("temporary material not returned " + stock + "/" + accessBalance);
+        Civitas.LOGGER.info("ACCESSFINAL targetCells={} item={} stock={} balance={} steps={}",
+                accessCells, accessItem, stock, accessBalance, hall.placedSteps);
+    }
+
+    private void negativeAccess(net.minecraft.server.MinecraftServer server,
+                                com.civitas.town.Town town,
+                                com.civitas.town.BuildingInstance hall) {
+        var level = server.overworld();
+        var containers = com.civitas.town.TownStorage.siteContainers(level, hall);
+        if (!negativePrepared) {
+            for (String item : java.util.List.of("minecraft:cobblestone", "minecraft:dirt")) {
+                for (var record : town.aliveCitizens()) {
+                    if (level.getEntity(record.entityId) instanceof com.civitas.entity.CitizenEntity worker) {
+                        int count = worker.countItem(item);
+                        if (count > 0) worker.removeItem(item, count);
+                    }
+                }
+                com.civitas.town.TownStorage.extract(containers, item, Integer.MAX_VALUE);
+            }
+            if (com.civitas.ai.mc.NewTownAccessSavedData.get(server).find(hall.id) != null)
+                throw new AssertionError("negative fixture already has temporary access");
+            if (temporaryStock(level, town, hall, "minecraft:cobblestone") != 0
+                    || temporaryStock(level, town, hall, "minecraft:dirt") != 0) {
+                throw new AssertionError("negative fixture still has temporary material");
+            }
+            negativeInitial = hall.placedSteps;
+            negativeBlocks = negativeSnapshot(level, hall);
+            negativePrepared = true;
+            Civitas.LOGGER.info("ACCESSNEGATIVE prepared steps={} cobble=0 dirt=0 baseline={}",
+                    negativeInitial, negativeBlocks.size());
+            return;
+        }
+        if (hall.placedSteps != negativeInitial)
+            throw new AssertionError("no-material access advanced " + hall.placedSteps + "/" + negativeInitial);
+        if (com.civitas.ai.mc.NewTownAccessSavedData.get(server).find(hall.id) != null)
+            throw new AssertionError("no-material access claimed blocks");
+        int cobble = temporaryStock(level, town, hall, "minecraft:cobblestone");
+        int dirt = temporaryStock(level, town, hall, "minecraft:dirt");
+        if (cobble != 0 || dirt != 0)
+            throw new AssertionError("no-material access gained stock " + cobble + "/" + dirt);
+        java.util.Set<BlockPos> now = negativeSnapshot(level, hall);
+        if (!now.equals(negativeBlocks))
+            throw new AssertionError("no-material access changed blocks " + now);
+    }
+
+    private java.util.Set<BlockPos> negativeSnapshot(net.minecraft.server.level.ServerLevel level,
+                                                       com.civitas.town.BuildingInstance hall) {
+        java.util.Set<BlockPos> found = new java.util.HashSet<>();
+        int[] footprint = hall.footprint();
+        int maxX = hall.originX + footprint[0] - 1;
+        int maxY = hall.originY + hall.type().sizeY() - 1;
+        int maxZ = hall.originZ + footprint[1] - 1;
+        for (BlockPos pos : BlockPos.betweenClosed(hall.originX, hall.originY, hall.originZ,
+                maxX, maxY, maxZ)) {
+            var state = level.getBlockState(pos);
+            if (state.is(net.minecraft.world.level.block.Blocks.COBBLESTONE)
+                    || state.is(net.minecraft.world.level.block.Blocks.DIRT))
+                found.add(pos.immutable());
+        }
+        return java.util.Set.copyOf(found);
     }
 
     // Sample the same site survey used by the live worker, without changing the site.

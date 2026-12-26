@@ -47,6 +47,11 @@ public final class NewTownBrain {
 
         void activity(String text);
 
+        /** Real interaction-reach override for a live worker; fixtures keep the old distance rule. */
+        default boolean atDepot(Depot depot) {
+            return false;
+        }
+
         default int roomFor(String itemId) {
             return Math.max(0, 64 - count(itemId));
         }
@@ -356,7 +361,7 @@ public final class NewTownBrain {
 
     private static boolean depositToDepot(McSettleSession session, Body body, Depot depot,
                                           String item, boolean atDepot) {
-        if (!atDepot && distance(body, depot.x(), depot.y(), depot.z()) > 2) {
+        if (!atDepot && distance(body, depot.x(), depot.y(), depot.z()) > 2 && !body.atDepot(depot)) {
             body.moveTo(depot.x(), depot.y(), depot.z());
             body.activity("搬运材料去工地箱");
             return true;
@@ -378,7 +383,7 @@ public final class NewTownBrain {
     }
 
     static boolean fetchFromDepot(McSettleSession session, Body body, Depot depot, String item) {
-        if (distance(body, depot.x(), depot.y(), depot.z()) > 2) {
+        if (distance(body, depot.x(), depot.y(), depot.z()) > 2 && !body.atDepot(depot)) {
             body.moveTo(depot.x(), depot.y(), depot.z());
             body.activity("去工地箱取料");
             return true;
@@ -420,7 +425,7 @@ public final class NewTownBrain {
         if (body == null || depot == null || item == null || item.isBlank() || requested <= 0) {
             return 0;
         }
-        if (!atDepot && distance(body, depot.x(), depot.y(), depot.z()) > 2) {
+        if (!atDepot && distance(body, depot.x(), depot.y(), depot.z()) > 2 && !body.atDepot(depot)) {
             body.moveTo(depot.x(), depot.y(), depot.z());
             body.activity("去工地箱取料");
             return 0;

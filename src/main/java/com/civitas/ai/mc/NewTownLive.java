@@ -80,7 +80,7 @@ public final class NewTownLive {
     private static final Map<ServerLevel, NewTownScan.Memory> GROVES = new IdentityHashMap<>();
     private static final Map<ServerLevel, Map<UUID, LiveBody>> BODIES = new IdentityHashMap<>();
     private static final Set<String> LEVELLED = new HashSet<>();
-    private static final Map<ServerLevel, Map<String, ScaffoldAccess>> ACCESS = new IdentityHashMap<>();
+    private static final Map<ServerLevel, Map<String, SiteAccess>> ACCESS = new IdentityHashMap<>();
     private static final Map<ServerLevel, Map<String, ApproachWait>> APPROACH_WAIT = new IdentityHashMap<>();
     private static final Map<ServerLevel, Map<UUID, NewTownCrew.Board>> CREW_BOARDS = new IdentityHashMap<>();
     private static final Map<ServerLevel, Map<String, BlockPos>> CREW_SOURCES = new IdentityHashMap<>();
@@ -112,11 +112,25 @@ public final class NewTownLive {
         BlockPos target;
         int placed;
         int nearTicks;
+        long retryUntil;
 
         ApproachWait(BlockPos target, int placed) {
             this.target = target;
             this.placed = placed;
         }
+    }
+
+    private interface SiteAccess {
+        BuildingInstance owner();
+
+        UUID actorId();
+
+        boolean isFinished();
+
+        boolean tick(LiveBody live, NewTownBrain.Depot depot, BuildingInstance building,
+                     BlockPos currentTarget, String currentMaterial);
+
+        boolean cleanupTick(LiveBody live);
     }
 
     private NewTownLive() {
@@ -3476,16 +3490,16 @@ public final class NewTownLive {
     }
 
     private static void cleanupCompletedAccess(ServerLevel level, Map<UUID, LiveBody> bodies) {
-        Map<String, ScaffoldAccess> towers = ACCESS.get(level);
+        Map<String, SiteAccess> towers = ACCESS.get(level);
         if (towers == null || towers.isEmpty()) return;
-        Iterator<Map.Entry<String, ScaffoldAccess>> iterator = towers.entrySet().iterator();
+        Iterator<Map.Entry<String, SiteAccess>> iterator = towers.entrySet().iterator();
         while (iterator.hasNext()) {
-            ScaffoldAccess tower = iterator.next().getValue();
-            if (tower.building != null && tower.building.status != null
-                    && tower.building.status.underWorks()) {
+            SiteAccess tower = iterator.next().getValue();
+            if (tower.owner() != null && tower.owner().status != null
+                    && tower.owner().status.underWorks()) {
                 continue;
             }
-            LiveBody builder = bodies.get(tower.builderId);
+            LiveBody builder = bodies.get(tower.actorId());
             if (builder == null) continue;
             if (tower.cleanupTick(builder)) {
                 iterator.remove();
@@ -4018,6 +4032,8 @@ public final class NewTownLive {
         private BlockPos bakeryPickupBox;
         private BlockPos bakeryPickupStand;
         private long bakeryPickupRetry;
+        private BlockPos failedMoveWork;
+        private long failedMoveUntil;
         private final Map<BlockPos, ReachCache> reachCache = new HashMap<>();
 
         private LiveBody(ServerLevel level, CivitasAiRuntime runtime, CitizenEntity citizen, String townKey) {
@@ -4076,6 +4092,12 @@ public final class NewTownLive {
         }
 
         @Override
+        public boolean atDepot(NewTownBrain.Depot depot) {
+            return depot != null && CitizenBlocks.inReach(citizen,
+                    new BlockPos(depot.x(), depot.y(), depot.z()));
+        }
+
+        @Override
         public int roomFor(String itemId) {
             net.minecraft.resources.ResourceLocation id = net.minecraft.resources.ResourceLocation.tryParse(itemId);
             var item = id == null ? null : net.minecraft.core.registries.BuiltInRegistries.ITEM.get(id);
@@ -4104,6 +4126,10 @@ public final class NewTownLive {
             if (LUMBERJACK_JOB.equals(job()) && routeThroughLumberGate(work)) {
                 return;
             }
+            long now = level.getGameTime();
+            if (work.equals(failedMoveWork) && now < failedMoveUntil) {
+                return;
+            }
             BlockPos approach = approachStand(work);
             if (approach == null && !level.getBlockState(work).isAir()) {
                 // An in-place upgrade replaces an existing solid block. The
@@ -4111,14 +4137,21 @@ public final class NewTownLive {
                 // asking navigation to stand inside the old block.
                 approach = approachStand(work.above());
             }
-            if (approach == null) {
+            if (approach == null && !level.getBlockState(work).isAir()) {
                 // Upper-storey targets have no floor yet. Reach them from a
                 // standable neighbour two blocks away (for example the wall
                 // top), the same true-reach allowance used by Site.inReach.
                 approach = upgradeUpperStand(work);
             }
             if (approach != null) {
+                failedMoveWork = null;
                 moveToStand(approach);
+            } else {
+                // A missing route can stay missing while a temporary access is
+                // being planned or supplied. Re-running several PathNavigation
+                // searches every tick only degrades server MSPT.
+                failedMoveWork = work.immutable();
+                failedMoveUntil = now + 20L;
             }
         }
 
@@ -4133,33 +4166,36 @@ public final class NewTownLive {
             if (CitizenBlocks.inReach(citizen, work)) {
                 return feet;
             }
-            List<BlockPos> candidates = new ArrayList<>();
+            if (!(citizen.onGround() || citizen.isInWater() || citizen.isInLava())) {
+                return null;
+            }
+            LinkedHashSet<BlockPos> candidates = new LinkedHashSet<>();
+            BlockPos farthest = null;
+            int farthestDistance = -1;
             for (int dy = -2; dy <= 2; dy++) {
                 for (int dx = -2; dx <= 2; dx++) {
                     for (int dz = -2; dz <= 2; dz++) {
                         BlockPos candidate = work.offset(dx, dy, dz);
                         if (candidate.equals(feet) || candidate.equals(work)
-                                || !McNavPassage.canStand(level, candidate)) {
+                                || !McNavPassage.canStand(level, candidate)
+                                || !CitizenBlocks.couldReach(candidate, work, 0.6D)) {
                             continue;
                         }
-                        candidates.add(candidate);
+                        candidates.add(candidate.immutable());
+                        int distance = Math.abs(candidate.getX() - feet.getX())
+                                + Math.abs(candidate.getZ() - feet.getZ());
+                        if (distance > farthestDistance) {
+                            farthestDistance = distance;
+                            farthest = candidate;
+                        }
                     }
                 }
             }
-            candidates.sort(java.util.Comparator.comparingDouble(candidate -> {
-                double dx = candidate.getX() - feet.getX();
-                double dy = candidate.getY() - feet.getY();
-                double dz = candidate.getZ() - feet.getZ();
-                return dx * dx + dz * dz + 4.0D * dy * dy;
-            }));
-            if (citizen.onGround() || citizen.isInWater() || citizen.isInLava()) {
-                for (BlockPos candidate : candidates) {
-                    if (pathEndsAt(candidate)) {
-                        return candidate;
-                    }
-                }
-            }
-            return candidates.isEmpty() ? null : candidates.getFirst();
+            if (candidates.isEmpty()) return null;
+            ensurePathRange(farthest);
+            var path = citizen.getNavigation().createPath(candidates, 0);
+            BlockPos end = path == null || path.getEndNode() == null ? null : path.getEndNode().asBlockPos();
+            return candidates.contains(end) ? end : null;
         }
 
         // From a raised torch base the fence top is only half a step up.
@@ -4260,52 +4296,10 @@ public final class NewTownLive {
 
         /** The requested coordinates are a work cell; never stand inside the cell being built. */
         private BlockPos approachStand(BlockPos work) {
-            BlockPos feet = citizen.blockPosition();
-            List<BlockPos> candidates = new ArrayList<>();
-            for (int dy = -2; dy <= 2; dy++) {
-                for (int dx = -4; dx <= 4; dx++) {
-                    for (int dz = -4; dz <= 4; dz++) {
-                        if (Math.abs(dy) > 2 || Math.abs(dx) > 4 || Math.abs(dz) > 4) {
-                            continue;
-                        }
-                        BlockPos candidate = work.offset(dx, dy, dz);
-                        if (candidate.equals(feet) || candidate.equals(work)
-                                || !McNavPassage.canStand(level, candidate)) {
-                            continue;
-                        }
-                        // The stand must have an actual reachable, unobstructed face
-                        // to the work cell; a merely standable neighbor can leave the
-                        // builder looping at the edge of the wall.
-                        if (!CitizenBlocks.couldReach(candidate, work, 0.6D)
-                                || !CitizenBlocks.clearSight(level, candidate, work, citizen)) {
-                            continue;
-                        }
-                        candidates.add(candidate);
-                    }
-                }
-            }
-            // Prefer a stand physically close to the work cell. Legacy depot callers
-            // still require <=2 blocks, while the wider true-reach fallback remains
-            // available only when no nearer stand has a path.
-            candidates.sort(java.util.Comparator
-                    .comparingInt((BlockPos candidate) -> Math.max(
-                            Math.abs(candidate.getX() - work.getX()),
-                            Math.max(Math.abs(candidate.getY() - work.getY()),
-                                    Math.abs(candidate.getZ() - work.getZ()))))
-                    .thenComparingDouble(candidate -> {
-                        double dx = candidate.getX() - feet.getX();
-                        double dy = candidate.getY() - feet.getY();
-                        double dz = candidate.getZ() - feet.getZ();
-                        return dx * dx + dz * dz + 4.0D * dy * dy;
-                    }));
-            if (citizen.onGround() || citizen.isInWater() || citizen.isInLava()) {
-                for (BlockPos candidate : candidates) {
-                    if (pathEndsAt(candidate)) {
-                        return candidate;
-                    }
-                }
-            }
-            return candidates.isEmpty() ? null : candidates.getFirst();
+            // One multi-goal path search replaces up to hundreds of individual
+            // createPath calls and never returns a candidate that navigation
+            // could not actually reach.
+            return reachableApproach(work);
         }
 
         boolean canReachWorkCached(BlockPos work, long now, long leaseTicks) {
@@ -4622,7 +4616,594 @@ public final class NewTownLive {
         }
     }
 
-    static final class ScaffoldAccess {
+    static List<BlockPos> normalizeAccessPlanned(List<BlockPos> planned) {
+        if (planned == null || planned.isEmpty()) return List.of();
+        LinkedHashSet<BlockPos> unique = new LinkedHashSet<>();
+        for (BlockPos pos : planned) {
+            if (pos != null) unique.add(pos.immutable());
+        }
+        return List.copyOf(unique);
+    }
+
+    /** Keeps only recorded blocks that were actually planned, in staircase order. */
+    static List<BlockPos> normalizeAccessOwned(List<BlockPos> planned, List<BlockPos> owned) {
+        if (planned == null || planned.isEmpty() || owned == null || owned.isEmpty()) return List.of();
+        Set<BlockPos> recorded = new HashSet<>();
+        for (BlockPos pos : owned) {
+            if (pos != null) recorded.add(pos.immutable());
+        }
+        List<BlockPos> ordered = new ArrayList<>();
+        for (BlockPos pos : normalizeAccessPlanned(planned)) {
+            if (recorded.contains(pos)) ordered.add(pos);
+        }
+        return List.copyOf(ordered);
+    }
+
+    /**
+     * Chooses one real temporary step material without consuming the last
+     * carried block of the current construction target.
+     */
+    static String selectAccessMaterial(String targetItem,
+                                       int bagCobble, int depotCobble,
+                                       int bagDirt, int depotDirt, int steps) {
+        if (steps <= 0) return null;
+        for (String item : List.of("minecraft:cobblestone", "minecraft:dirt")) {
+            int reserve = item.equals(targetItem) ? 1 : 0;
+            int bag = item.equals("minecraft:cobblestone") ? bagCobble : bagDirt;
+            int depot = item.equals("minecraft:cobblestone") ? depotCobble : depotDirt;
+            if (Math.max(0, bag - reserve) + Math.max(0, depot) >= steps) {
+                return item;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Self-built temporary staircase for upper-storey work.
+     *
+     * <p>Every step is a real cobblestone/dirt block consumed from the worker
+     * or site chest, placed through {@link CitizenBlocks#place}, walked on with
+     * vanilla navigation, and removed top-down with the same material refunded.
+     * The placed cells are recorded in {@link NewTownAccessSavedData}, so a
+     * normal save survives without leaving unowned blocks or refunding a
+     * player-edited block.</p>
+     */
+    private static final class StepAccess implements SiteAccess {
+        private static final int MAX_STEPS = 3;
+        private static final String COBBLE = "minecraft:cobblestone";
+        private static final String DIRT = "minecraft:dirt";
+        private enum Phase { FETCH, BUILD, CLIMB, WORKING, DESCEND }
+
+        private final ServerLevel level;
+        private final BuildingInstance building;
+        private final UUID builderId;
+        private final BlockPos target;
+        private final BlockPos baseStand;
+        private final List<BlockPos> planned;
+        private final List<BlockPos> owned;
+        private final String itemId;
+        private final Block block;
+        private final BlockPos topStand;
+        private Phase phase;
+        private int phaseTicks;
+        private boolean finished;
+
+        private StepAccess(ServerLevel level, BuildingInstance building, UUID builderId,
+                           BlockPos target, BlockPos baseStand, String itemId,
+                           List<BlockPos> planned, List<BlockPos> owned, Phase phase) {
+            this.level = level;
+            this.building = building;
+            this.builderId = builderId;
+            this.target = target.immutable();
+            this.baseStand = baseStand.immutable();
+            this.planned = normalizeAccessPlanned(planned);
+            this.owned = new ArrayList<>(normalizeAccessOwned(this.planned, owned));
+            this.itemId = itemId;
+            this.block = blockFor(itemId);
+            this.topStand = this.planned.getLast().above().immutable();
+            this.phase = phase;
+        }
+
+        @Override
+        public BuildingInstance owner() {
+            return building;
+        }
+
+        @Override
+        public UUID actorId() {
+            return builderId;
+        }
+
+        @Override
+        public boolean isFinished() {
+            return finished;
+        }
+
+        static StepAccess plan(ServerLevel level, LiveBody live, BuildingInstance building,
+                               BlockPos target, NewTownBrain.Depot depot) {
+            if (building == null || building.type() == null || target == null
+                    || !(live.citizen.onGround() || live.citizen.isInWater() || live.citizen.isInLava())) {
+                return null;
+            }
+            Set<BlockPos> blueprint = new HashSet<>();
+            int view = building.status == BuildingStatus.UPGRADING && building.upgradeTarget > 0
+                    ? building.upgradeTarget : building.level;
+            for (BuildingType.BuildStep step : building.type().buildSteps(view)) {
+                TownStructures.BuildTarget plannedTarget = TownStructures.targetFor(building, step);
+                if (plannedTarget != null) blueprint.add(plannedTarget.pos().immutable());
+            }
+            blueprint.add(target.immutable());
+            BlockPos feet = live.feet();
+            List<BlockPos> bases = new ArrayList<>();
+            int minY = Math.max(level.getMinBuildHeight(), target.getY() - MAX_STEPS);
+            for (int y = target.getY() - 1; y >= minY; y--) {
+                for (int dx = -4; dx <= 4; dx++) {
+                    for (int dz = -4; dz <= 4; dz++) {
+                        BlockPos base = new BlockPos(target.getX() + dx, y, target.getZ() + dz);
+                        if (!building.contains(base) || !McNavPassage.canStand(level, base)
+                                || blueprint.contains(base) || blueprint.contains(base.above())
+                                || occupiedByOther(level, live.citizen.getUUID(), base)
+                                || !floorSupports(level, base)) {
+                            continue;
+                        }
+                        int steps = target.getY() - y;
+                        if (steps < 1 || steps > MAX_STEPS
+                                || materialFor(live, depot, building, target, steps) == null) {
+                            continue;
+                        }
+                        bases.add(base);
+                    }
+                }
+            }
+            bases.sort(Comparator.comparingDouble((BlockPos base) -> {
+                double dx = base.getX() - feet.getX();
+                double dz = base.getZ() - feet.getZ();
+                return dx * dx + dz * dz + 3.0D * Math.abs(base.getY() - feet.getY())
+                        + 2.0D * Math.abs(target.getY() - base.getY());
+            }));
+            StepAccess best = null;
+            double bestScore = Double.MAX_VALUE;
+            int checkedBases = 0;
+            for (BlockPos base : bases) {
+                if (!base.equals(feet) && !live.canReachStand(base)) {
+                    continue;
+                }
+                if (++checkedBases > 36) {
+                    break;
+                }
+                int steps = target.getY() - base.getY();
+                String item = materialFor(live, depot, building, target, steps);
+                if (item == null) {
+                    continue;
+                }
+                List<BlockPos> chain = findChain(level, live, building, blueprint, target, base, steps);
+                if (chain == null) {
+                    continue;
+                }
+                BlockPos top = chain.getLast().above();
+                double dx = top.getX() - target.getX();
+                double dz = top.getZ() - target.getZ();
+                double score = (base.equals(feet) ? 0.0D : 20.0D)
+                        + dx * dx + dz * dz + 5.0D * steps;
+                if (score < bestScore) {
+                    bestScore = score;
+                    best = new StepAccess(level, building, live.citizen.getUUID(), target, base, item,
+                            chain, List.of(), Phase.FETCH);
+                }
+            }
+            if (best != null) {
+                Civitas.LOGGER.info("NEWACCESS plan target={} base={} top={} item={} cells={}",
+                        best.target, best.baseStand, best.topStand, best.itemId, best.planned);
+            } else if (live.citizen.tickCount % 80 == 0) {
+                int inside = 0, standable = 0, unplanned = 0, supported = 0, affordable = 0;
+                for (int y = target.getY() - 1; y >= minY; y--) {
+                    for (int dx = -4; dx <= 4; dx++) {
+                        for (int dz = -4; dz <= 4; dz++) {
+                            BlockPos base = new BlockPos(target.getX() + dx, y, target.getZ() + dz);
+                            if (!building.contains(base)) continue;
+                            inside++;
+                            if (!McNavPassage.canStand(level, base)) continue;
+                            standable++;
+                            if (blueprint.contains(base) || blueprint.contains(base.above())
+                                    || occupiedByOther(level, live.citizen.getUUID(), base)) continue;
+                            unplanned++;
+                            if (!floorSupports(level, base)) continue;
+                            supported++;
+                            if (materialFor(live, depot, building, target, target.getY() - y) == null) continue;
+                            affordable++;
+                        }
+                    }
+                }
+                Civitas.LOGGER.info("NEWACCESS none target={} feet={} ground={} inside={} stand={} free={} floor={} afford={} bases={} checked={} cobble={}/{} dirt={}/{} approach={}",
+                        target, feet, live.citizen.onGround(), inside, standable, unplanned, supported,
+                        affordable, bases.size(), checkedBases, live.count(COBBLE),
+                        depot == null ? -1 : depot.count(COBBLE), live.count(DIRT),
+                        depot == null ? -1 : depot.count(DIRT), live.hasReachableApproach(target));
+            }
+            return best;
+        }
+
+        static StepAccess resume(ServerLevel level, LiveBody live, BuildingInstance building,
+                                 NewTownAccessSavedData.Entry saved, BlockPos currentTarget,
+                                 BlockState currentState) {
+            if (saved == null || building == null || !building.id.equals(saved.buildingId())
+                    || !level.dimension().location().toString().equals(saved.dimension())
+                    || blockFor(saved.itemId()) == null || saved.planned().isEmpty()
+                    || !building.contains(saved.baseStand())) {
+                return null;
+            }
+            List<BlockPos> planned = normalizeAccessPlanned(saved.planned());
+            List<BlockPos> owned = new ArrayList<>();
+            for (BlockPos pos : normalizeAccessOwned(planned, saved.owned())) {
+                if (level.getBlockState(pos).is(blockFor(saved.itemId()))) {
+                    owned.add(pos);
+                }
+            }
+            if (owned.isEmpty()) {
+                NewTownAccessSavedData.get(level.getServer()).remove(building.id);
+                return null;
+            }
+            boolean active = saved.target().equals(currentTarget) && currentState != null
+                    && !TownStructures.equivalent(level.getBlockState(saved.target()), currentState);
+            Phase phase;
+            if (!active) {
+                phase = Phase.DESCEND;
+            } else if (owned.size() < saved.planned().size()) {
+                phase = Phase.BUILD;
+            } else {
+                phase = Phase.CLIMB;
+            }
+            StepAccess resumed = new StepAccess(level, building, live.citizen.getUUID(),
+                    saved.target(), saved.baseStand(), saved.itemId(), planned, owned, phase);
+            resumed.remember();
+            Civitas.LOGGER.info("NEWACCESS resume target={} base={} owned={}/{} phase={} builder={}",
+                    resumed.target, resumed.baseStand, resumed.owned.size(), resumed.planned.size(),
+                    resumed.phase, resumed.builderId);
+            return resumed;
+        }
+
+        private static List<BlockPos> findChain(ServerLevel level, LiveBody live, BuildingInstance building,
+                                                Set<BlockPos> blueprint, BlockPos target,
+                                                BlockPos base, int steps) {
+            List<int[]> dirs = List.of(new int[]{1, 0}, new int[]{-1, 0},
+                    new int[]{0, 1}, new int[]{0, -1});
+            List<int[]> ordered = new ArrayList<>(dirs);
+            ordered.sort(Comparator.comparingInt(dir -> {
+                int nx = base.getX() + dir[0], nz = base.getZ() + dir[1];
+                return Math.abs(nx - target.getX()) + Math.abs(nz - target.getZ());
+            }));
+            return findChainStep(level, live, building, blueprint, target, base, steps, 0,
+                    base, new ArrayList<>(), new HashSet<>(), ordered);
+        }
+
+        private static List<BlockPos> findChainStep(ServerLevel level, LiveBody live, BuildingInstance building,
+                                                     Set<BlockPos> blueprint, BlockPos target, BlockPos base,
+                                                     int steps, int depth, BlockPos previous,
+                                                     List<BlockPos> chain, Set<BlockPos> used,
+                                                     List<int[]> dirs) {
+            if (depth == steps) {
+                BlockPos top = chain.getLast().above();
+                if (top.equals(target)
+                        || !passableStandCell(level, top) || !passableStandCell(level, top.above())) {
+                    return null;
+                }
+                if (!CitizenBlocks.couldReach(top, target, 0.6D)
+                        || !CitizenBlocks.clearSight(level, top, target, live.citizen)) {
+                    return null;
+                }
+                return new ArrayList<>(chain);
+            }
+            int y = base.getY() + depth;
+            for (int[] dir : dirs) {
+                BlockPos cell = new BlockPos(previous.getX() + dir[0], y, previous.getZ() + dir[1]);
+                if (!used.add(cell) || !validStepCell(level, live, building, blueprint, cell)) {
+                    used.remove(cell);
+                    continue;
+                }
+                chain.add(cell);
+                List<BlockPos> found = findChainStep(level, live, building, blueprint, target,
+                        base, steps, depth + 1, cell, chain, used, dirs);
+                if (found != null) {
+                    return found;
+                }
+                chain.removeLast();
+                used.remove(cell);
+            }
+            return null;
+        }
+
+        private static boolean validStepCell(ServerLevel level, LiveBody live, BuildingInstance building,
+                                             Set<BlockPos> blueprint, BlockPos cell) {
+            if (!level.hasChunkAt(cell) || !building.contains(cell)
+                    || !level.getBlockState(cell).isAir()
+                    || blueprint.contains(cell)
+                    || McBuildModule.playerLocked(level, cell.getX(), cell.getY(), cell.getZ())
+                    || occupiedByOther(level, live.citizen.getUUID(), cell)) {
+                return false;
+            }
+            // The worker may temporarily stand in a future blueprint cell
+            // while building an earlier step. Those cells are still air in
+            // the world and are released as soon as the access is removed.
+            return passableStandCell(level, cell.above()) && passableStandCell(level, cell.above(2));
+        }
+
+        private static boolean passableStandCell(ServerLevel level, BlockPos pos) {
+            BlockState state = level.getBlockState(pos);
+            return (state.isAir() || state.canBeReplaced()) && state.getFluidState().isEmpty();
+        }
+
+        private static boolean floorSupports(ServerLevel level, BlockPos base) {
+            BlockPos floor = base.below();
+            return level.hasChunkAt(floor)
+                    && level.getBlockState(floor).isFaceSturdy(level, floor,
+                    net.minecraft.core.Direction.UP);
+        }
+
+        private static String materialFor(LiveBody live, NewTownBrain.Depot depot,
+                                          BuildingInstance building, BlockPos target, int steps) {
+            String targetItem = TownStructures.currentBuildTarget(building) == null
+                    ? null : TownStructures.currentBuildTarget(building).itemId();
+            return selectAccessMaterial(targetItem,
+                    live.count(COBBLE), depot == null ? 0 : depot.count(COBBLE),
+                    live.count(DIRT), depot == null ? 0 : depot.count(DIRT), steps);
+        }
+
+        private static Block blockFor(String itemId) {
+            if (COBBLE.equals(itemId)) return Blocks.COBBLESTONE;
+            if (DIRT.equals(itemId)) return Blocks.DIRT;
+            return null;
+        }
+
+        private static boolean occupiedByOther(ServerLevel level, UUID selfId, BlockPos cell) {
+            AABB box = new AABB(cell.getX() + 0.05D, cell.getY() + 0.05D, cell.getZ() + 0.05D,
+                    cell.getX() + 0.95D, cell.getY() + 0.95D, cell.getZ() + 0.95D);
+            for (LivingEntity entity : level.getEntitiesOfClass(LivingEntity.class, box,
+                    entity -> entity.isAlive() && !entity.isSpectator()
+                            && !entity.getUUID().equals(selfId))) {
+                return true;
+            }
+            return false;
+        }
+
+        private void remember() {
+            NewTownAccessSavedData data = NewTownAccessSavedData.get(level.getServer());
+            if (owned.isEmpty()) {
+                data.remove(building.id);
+                return;
+            }
+            data.put(new NewTownAccessSavedData.Entry(building.id, builderId,
+                    level.dimension().location().toString(), target, baseStand, itemId, planned, owned));
+        }
+
+        private boolean matchesOwnedBlock(BlockPos cell) {
+            return block != null && level.getBlockState(cell).is(block);
+        }
+
+        @Override
+        public boolean tick(LiveBody live, NewTownBrain.Depot depot, BuildingInstance building,
+                            BlockPos currentTarget, String currentMaterial) {
+            phaseTicks++;
+            return switch (phase) {
+                case FETCH -> fetch(live, depot);
+                case BUILD -> build(live);
+                case CLIMB -> climb(live);
+                case WORKING -> working(live, currentTarget);
+                case DESCEND -> descend(live);
+            };
+        }
+
+        private boolean fetch(LiveBody live, NewTownBrain.Depot depot) {
+            int remaining = planned.size() - owned.size();
+            int needInBag = Math.max(0, remaining - live.count(itemId));
+            if (needInBag <= 0) {
+                phase = Phase.BUILD;
+                phaseTicks = 0;
+                return true;
+            }
+            if (depot == null || depot.count(itemId) <= 0) {
+                live.activity("等待临时登高材料");
+                if (phaseTicks > 80) {
+                    live.activity("缺临时登高方块");
+                    remember();
+                    finished = true;
+                }
+                return true;
+            }
+            BlockPos chest = new BlockPos(depot.x(), depot.y(), depot.z());
+            if (!CitizenBlocks.inReach(live.citizen, chest)) {
+                live.approachWarehouse(chest, level.getGameTime());
+                live.activity("去工地箱取临时登高方块");
+                if (phaseTicks > 600) {
+                    live.activity("临时登高取料超时");
+                    finished = true;
+                }
+                return true;
+            }
+            int got = depot.withdraw(live, itemId, needInBag);
+            live.activity(got > 0 ? "拿到临时登高方块" : "临时登高方块取不出");
+            if (got > 0 && live.count(itemId) >= remaining) {
+                phase = Phase.BUILD;
+                phaseTicks = 0;
+            }
+            return true;
+        }
+
+        private boolean build(LiveBody live) {
+            int remaining = planned.size() - owned.size();
+            if (live.count(itemId) < remaining) {
+                phase = Phase.FETCH;
+                phaseTicks = 0;
+                return true;
+            }
+            for (int i = 0; i < planned.size(); i++) {
+                BlockPos cell = planned.get(i);
+                if (owned.contains(cell)) {
+                    if (!matchesOwnedBlock(cell)) {
+                        owned.remove(cell);
+                        remember();
+                        Civitas.LOGGER.info("NEWACCESS foreign-change cell={} leftInPlace=true", cell);
+                        beginDescend();
+                        return true;
+                    }
+                    continue;
+                }
+                BlockPos stand = i == 0 ? baseStand : planned.get(i - 1).above();
+                if (!live.feet().equals(stand) || !CitizenBlocks.inReach(live.citizen, cell)) {
+                    if (phaseTicks > 500) {
+                        beginDescend();
+                        return true;
+                    }
+                    live.moveToStand(stand);
+                    live.activity("搭设临时阶梯");
+                    return true;
+                }
+                if (!level.getBlockState(cell).isAir()
+                        || McBuildModule.playerLocked(level, cell.getX(), cell.getY(), cell.getZ())
+                        || occupiedByOther(level, live.citizen.getUUID(), cell)) {
+                    civitasLog("NEWACCESS blocked cell=" + cell + " state=" + level.getBlockState(cell));
+                    beginDescend();
+                    return true;
+                }
+                if (!live.take(itemId, 1)) {
+                    phase = Phase.FETCH;
+                    phaseTicks = 0;
+                    return true;
+                }
+                BlockState placed = block.defaultBlockState();
+                if (!CitizenBlocks.place(level, live.citizen, cell, placed)) {
+                    live.give(itemId, 1);
+                    live.activity("临时阶梯放置失败");
+                    beginDescend();
+                    return true;
+                }
+                owned.add(cell);
+                remember();
+                Civitas.LOGGER.info("NEWACCESS place cell={} item={} owned={}/{} inventory={}",
+                        cell, itemId, owned.size(), planned.size(), live.count(itemId));
+                if (owned.size() >= planned.size()) {
+                    phase = Phase.CLIMB;
+                    phaseTicks = 0;
+                }
+                return true;
+            }
+            phase = Phase.CLIMB;
+            phaseTicks = 0;
+            return true;
+        }
+
+        private boolean climb(LiveBody live) {
+            if (!allOwnedPresent()) {
+                beginDescend();
+                return true;
+            }
+            if (live.feet().equals(topStand) && live.citizen.onGround()) {
+                live.citizen.getNavigation().stop();
+                live.activity("到达上层施工位");
+                phase = Phase.WORKING;
+                phaseTicks = 0;
+                Civitas.LOGGER.info("NEWACCESS top feet={} target={} owned={}",
+                        live.feet(), target, owned.size());
+                return false;
+            }
+            live.moveToStand(topStand);
+            live.activity("沿临时阶梯登高");
+            if (phaseTicks > 600) {
+                beginDescend();
+            }
+            return true;
+        }
+
+        private boolean working(LiveBody live, BlockPos currentTarget) {
+            if (!building.status.underWorks() || !target.equals(currentTarget)) {
+                beginDescend();
+                return true;
+            }
+            // Let the ordinary NEW construction step run from the real upper
+            // stand. The active access stays owned until the target advances.
+            return false;
+        }
+
+        private boolean allOwnedPresent() {
+            if (owned.size() < planned.size()) return false;
+            for (BlockPos cell : owned) {
+                if (!matchesOwnedBlock(cell)) return false;
+            }
+            return true;
+        }
+
+        private void beginDescend() {
+            phase = Phase.DESCEND;
+            phaseTicks = 0;
+            Civitas.LOGGER.info("NEWACCESS descend target={} owned={}/{}", target,
+                    owned.size(), planned.size());
+        }
+
+        @Override
+        public boolean cleanupTick(LiveBody live) {
+            if (!owned.isEmpty()) {
+                if (phase != Phase.DESCEND) {
+                    beginDescend();
+                }
+                phaseTicks++;
+                return descend(live);
+            }
+            finished = true;
+            return true;
+        }
+
+        private boolean descend(LiveBody live) {
+            while (!owned.isEmpty()) {
+                BlockPos cell = owned.getLast();
+                if (!matchesOwnedBlock(cell)) {
+                    owned.remove(cell);
+                    remember();
+                    Civitas.LOGGER.info("NEWACCESS foreign-change cell={} leftInPlace=true", cell);
+                    continue;
+                }
+                if (occupiedByOther(level, live.citizen.getUUID(), cell)) {
+                    live.activity("临时阶梯有人占用");
+                    return false;
+                }
+                BlockPos expected = cell.above();
+                if (!live.feet().equals(expected) || !CitizenBlocks.inReach(live.citizen, cell)) {
+                    if (CitizenBlocks.inReach(live.citizen, cell)) {
+                        // Reachable from the ground without standing on it.
+                    } else {
+                        if (phaseTicks > 1000) {
+                            live.activity("等待返回临时阶梯");
+                            phaseTicks = 0;
+                        }
+                        live.moveToStand(expected);
+                        live.activity("沿临时阶梯回收");
+                        return false;
+                    }
+                }
+                live.citizen.getNavigation().stop();
+                if (!level.destroyBlock(cell, false)) {
+                    live.activity("临时阶梯拆除失败");
+                    return false;
+                }
+                owned.remove(cell);
+                live.give(itemId, 1);
+                remember();
+                live.activity("回收临时阶梯");
+                Civitas.LOGGER.info("NEWACCESS remove cell={} item={} owned={}/{} inventory={}",
+                        cell, itemId, owned.size(), planned.size(), live.count(itemId));
+                return false;
+            }
+            finished = true;
+            NewTownAccessSavedData.get(level.getServer()).remove(building.id);
+            Civitas.LOGGER.info("NEWACCESS done target={} item={} inventory={}", target, itemId,
+                    live.count(itemId));
+            return true;
+        }
+
+        private static void civitasLog(String text) {
+            Civitas.LOGGER.info(text);
+        }
+    }
+
+    static final class ScaffoldAccess implements SiteAccess {
         private static final String SCAFFOLD = "minecraft:scaffolding";
         private enum Phase { FETCH, BUILD, CLIMB, WORKING, RETURN_TO_TOP, DESCEND, GROUND_FETCH, FAILED }
 
@@ -4774,7 +5355,23 @@ public final class NewTownLive {
             return null;
         }
 
-        boolean tick(LiveBody live, NewTownBrain.Depot depot, BuildingInstance building,
+        @Override
+        public BuildingInstance owner() {
+            return building;
+        }
+
+        @Override
+        public UUID actorId() {
+            return builderId;
+        }
+
+        @Override
+        public boolean isFinished() {
+            return finished;
+        }
+
+        @Override
+        public boolean tick(LiveBody live, NewTownBrain.Depot depot, BuildingInstance building,
                      BlockPos currentTarget, String currentMaterial) {
             phaseTicks++;
             switch (phase) {
@@ -4972,7 +5569,8 @@ public final class NewTownLive {
             build(live);
             return true;
         }
-        boolean cleanupTick(LiveBody live) {
+        @Override
+        public boolean cleanupTick(LiveBody live) {
             phaseTicks++;
             if (phase == Phase.DESCEND) {
                 descend(live);
@@ -5317,12 +5915,20 @@ public final class NewTownLive {
             // been safely descended and dismantled. In particular a high step can
             // finish and be followed by a low step; returning early for the low
             // step used to strand the worker on/next to the old column forever.
-            Map<String, ScaffoldAccess> towers = ACCESS.computeIfAbsent(level, ignored -> new HashMap<>());
+            Map<String, SiteAccess> towers = ACCESS.computeIfAbsent(level, ignored -> new HashMap<>());
             String key = building.id.toString();
-            ScaffoldAccess tower = towers.get(key);
+            SiteAccess tower = towers.get(key);
+            if (tower == null) {
+                var saved = NewTownAccessSavedData.get(level.getServer()).find(building.id);
+                StepAccess resumed = StepAccess.resume(level, live, building, saved, target.pos(), target.state());
+                if (resumed != null) {
+                    towers.put(key, resumed);
+                    tower = resumed;
+                }
+            }
             if (tower != null) {
                 boolean handled = tower.tick(live, depot, building, target.pos(), target.itemId());
-                if (tower.finished) {
+                if (tower.isFinished()) {
                     towers.remove(key);
                     APPROACH_WAIT.computeIfAbsent(level, ignored -> new HashMap<>()).remove(key);
                 }
@@ -5342,6 +5948,10 @@ public final class NewTownLive {
             if (wait == null || !wait.target.equals(target.pos()) || wait.placed != placed) {
                 wait = new ApproachWait(target.pos().immutable(), placed);
                 waits.put(key, wait);
+            }
+            long now = level.getGameTime();
+            if (now < wait.retryUntil) {
+                return false;
             }
             if (CitizenBlocks.inReach(live.citizen, target.pos())) {
                 wait.nearTicks = 0;
@@ -5364,16 +5974,24 @@ public final class NewTownLive {
             if (needed == null || needed.isBlank() || live.citizen.countItem(needed) <= 0) {
                 return false;
             }
-            if ((depot == null || depot.count(ScaffoldAccess.SCAFFOLD) <= 0)
-                    && live.citizen.countItem(ScaffoldAccess.SCAFFOLD) <= 0) {
-                return false;
+            SiteAccess planned = null;
+            if ((depot != null && depot.count(ScaffoldAccess.SCAFFOLD) > 0)
+                    || live.citizen.countItem(ScaffoldAccess.SCAFFOLD) > 0) {
+                planned = ScaffoldAccess.plan(level, live, building, target.pos());
+                if (planned != null) {
+                    com.civitas.Civitas.LOGGER.info("SCAFFOLD start target={} column={} base={} top={} cells={}",
+                            target.pos(), ((ScaffoldAccess) planned).column,
+                            ((ScaffoldAccess) planned).baseStand, ((ScaffoldAccess) planned).topY,
+                            ((ScaffoldAccess) planned).cells.size());
+                }
             }
-            ScaffoldAccess planned = ScaffoldAccess.plan(level, live, building, target.pos());
             if (planned == null) {
+                planned = StepAccess.plan(level, live, building, target.pos(), depot);
+            }
+            if (planned == null) {
+                wait.retryUntil = now + 40L;
                 return false;
             }
-            com.civitas.Civitas.LOGGER.info("SCAFFOLD start target={} column={} base={} top={} cells={}",
-                    target.pos(), planned.column, planned.baseStand, planned.topY, planned.cells.size());
             towers.put(key, planned);
             return planned.tick(live, depot, building, target.pos(), target.itemId());
         }

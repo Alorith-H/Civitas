@@ -16,6 +16,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import net.minecraft.core.BlockPos;
 
 /**
@@ -38,6 +39,10 @@ public final class NewTownRegression {
         clearingUsesLiveReach();
         rawBatchReachesBuilder();
         coarseDirtRequiresBothInputs();
+        accessOwnershipNormalizesAndDeduplicates();
+        accessMaterialPreservesTargetBlock();
+        accessSavedDataRoundTrip();
+        depotReachSkipsLongWalk();
         Fixture kit = Fixture.founded();
         var maker = kit.builder("lin");
         String plank = "minecraft:birch_planks";
@@ -330,6 +335,68 @@ public final class NewTownRegression {
                 world.owners, world.ledger, world.session, "dev");
         assert site.placed && world.builder("su").count(site.itemId()) == 0;
         assert world.builder("lin").count(site.itemId()) == 1 + NewTownBrain.GATHER_BATCH;
+    }
+
+    private static void accessOwnershipNormalizesAndDeduplicates() {
+        BlockPos a = new BlockPos(1, 70, 1);
+        BlockPos b = new BlockPos(2, 71, 1);
+        BlockPos c = new BlockPos(3, 72, 1);
+        BlockPos outside = new BlockPos(9, 70, 9);
+        List<BlockPos> planned = List.of(a, b, c, b);
+        assert NewTownLive.normalizeAccessPlanned(planned).equals(List.of(a, b, c));
+        assert NewTownLive.normalizeAccessOwned(planned, List.of(c, a, c, outside))
+                .equals(List.of(a, c));
+        assert NewTownLive.normalizeAccessOwned(planned, List.of(outside)).isEmpty();
+    }
+
+    private static void accessMaterialPreservesTargetBlock() {
+        String cobble = "minecraft:cobblestone";
+        String dirt = "minecraft:dirt";
+        assert NewTownLive.selectAccessMaterial(cobble, 1, 0, 0, 0, 1) == null;
+        assert cobble.equals(NewTownLive.selectAccessMaterial(cobble, 2, 0, 0, 0, 1));
+        assert cobble.equals(NewTownLive.selectAccessMaterial(cobble, 1, 1, 0, 0, 1));
+        assert dirt.equals(NewTownLive.selectAccessMaterial("minecraft:spruce_planks", 0, 0, 2, 0, 2));
+        assert NewTownLive.selectAccessMaterial("minecraft:spruce_planks", 0, 0, 1, 0, 2) == null;
+        assert dirt.equals(NewTownLive.selectAccessMaterial(cobble, 0, 1, 2, 0, 2));
+    }
+
+    private static void accessSavedDataRoundTrip() {
+        UUID building = UUID.fromString("743978f8-f7e4-4318-82fa-5571d392b1f7");
+        UUID builder = UUID.fromString("492ee4a5-fff2-4548-9a37-d5c23250e314");
+        BlockPos target = new BlockPos(119, 74, 156);
+        BlockPos base = new BlockPos(121, 72, 158);
+        List<BlockPos> planned = List.of(new BlockPos(121, 72, 159), new BlockPos(121, 73, 158));
+        List<BlockPos> owned = List.of(planned.getFirst());
+        NewTownAccessSavedData original = new NewTownAccessSavedData();
+        original.put(new NewTownAccessSavedData.Entry(building, builder, "minecraft:overworld",
+                target, base, "minecraft:cobblestone", planned, owned));
+        var tag = original.save(new net.minecraft.nbt.CompoundTag(), null);
+        NewTownAccessSavedData restored = NewTownAccessSavedData.load(tag, null);
+        assert restored.entries().size() == 1;
+        assert original.find(building).equals(restored.find(building));
+        restored.remove(building);
+        assert restored.find(building) == null && restored.entries().isEmpty();
+    }
+
+    private static void depotReachSkipsLongWalk() {
+        Fixture world = Fixture.founded();
+        FakeDepot depot = new FakeDepot(20, 64, 20);
+        Fixture.FakeBody body = world.builder("lin");
+        body.x = 0;
+        body.y = 64;
+        body.z = 0;
+        body.depotReach = true;
+        body.give(NewTownBrain.COBBLE, 3);
+        int moves = world.moves;
+        assert NewTownBrain.depositToDepot(world.session, body, depot, NewTownBrain.COBBLE);
+        assert world.moves == moves && body.count(NewTownBrain.COBBLE) == 0 && depot.count(NewTownBrain.COBBLE) == 3;
+        assert NewTownBrain.fetchExactFromDepot(world.session, body, depot, NewTownBrain.COBBLE, 2) == 2;
+        assert world.moves == moves && body.count(NewTownBrain.COBBLE) == 2 && depot.count(NewTownBrain.COBBLE) == 1;
+        assert NewTownBrain.fetchFromDepot(world.session, body, depot, NewTownBrain.COBBLE);
+        assert world.moves == moves && body.count(NewTownBrain.COBBLE) == 3 && depot.count(NewTownBrain.COBBLE) == 0;
+        body.depotReach = false;
+        assert NewTownBrain.depositToDepot(world.session, body, depot, NewTownBrain.COBBLE);
+        assert world.moves == moves + 1 && body.count(NewTownBrain.COBBLE) == 3 && depot.count(NewTownBrain.COBBLE) == 0;
     }
 
     private static void clearingUsesLiveReach() {
@@ -781,6 +848,7 @@ public final class NewTownRegression {
             int z;
             String activity = "旧状态";
             final Map<String, Integer> bag = new LinkedHashMap<>();
+            boolean depotReach;
 
             FakeBody(String id, String job, int x, int y, int z) {
                 this.id = id;
@@ -838,6 +906,11 @@ public final class NewTownRegression {
                     bag.put(itemId, left);
                 }
                 return true;
+            }
+
+            @Override
+            public boolean atDepot(NewTownBrain.Depot depot) {
+                return depotReach;
             }
 
             @Override
