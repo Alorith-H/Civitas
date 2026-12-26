@@ -52,6 +52,11 @@ public final class NewTownRegression {
         assert logger.count("minecraft:oak_log") == 1 : "real loot must not be credited twice";
         coarseDirtRequiresBothInputs();
         accessOwnershipNormalizesAndDeduplicates();
+        var base = new BlockPos(121,72,158);
+        var stairs = List.of(base.south(), base.south(2).above());
+        assert !NewTownLive.jumpSpace(base, stairs, p -> !p.equals(base.above(2)));
+        assert !NewTownLive.jumpSpace(base, stairs, p -> !p.equals(base.south().above(3)));
+        assert NewTownLive.jumpSpace(base, stairs, p -> !p.equals(base.above(3)));
         accessMaterialPreservesTargetBlock();
         accessSavedDataRoundTrip();
         depotReachSkipsLongWalk();

@@ -4639,6 +4639,15 @@ public final class NewTownLive {
         }
     }
 
+    static boolean jumpSpace(BlockPos base, List<BlockPos> steps, java.util.function.Predicate<BlockPos> open) {
+        BlockPos stand = base;
+        for (BlockPos step : steps) {
+            if (!open.test(stand.above(2))) return false;
+            stand = step.above();
+        }
+        return true;
+    }
+
     static List<BlockPos> normalizeAccessPlanned(List<BlockPos> planned) {
         if (planned == null || planned.isEmpty()) return List.of();
         LinkedHashSet<BlockPos> unique = new LinkedHashSet<>();
@@ -4766,7 +4775,7 @@ public final class NewTownLive {
                         if (!building.contains(base) || !McNavPassage.canStand(level, base)
                                 || blueprint.contains(base) || blueprint.contains(base.above())
                                 || occupiedByOther(level, live.citizen.getUUID(), base)
-                                || !floorSupports(level, base)) {
+                                || !floorSupports(level, base) || !passableStandCell(level, base.above(2))) {
                             continue;
                         }
                         int steps = target.getY() - y;
@@ -4844,7 +4853,7 @@ public final class NewTownLive {
             boolean active = saved.target().equals(currentTarget) && currentState != null
                     && !TownStructures.equivalent(level.getBlockState(saved.target()), currentState);
             Phase phase;
-            if (!active) {
+            if (!active || !jumpSpace(saved.baseStand(), planned, p -> passableStandCell(level, p))) {
                 phase = Phase.DESCEND;
             } else if (owned.size() < planned.size()) {
                 phase = owned.equals(planned.subList(0, owned.size())) ? Phase.BUILD : Phase.DESCEND;
@@ -4881,7 +4890,8 @@ public final class NewTownLive {
                                                      List<int[]> dirs) {
             if (depth == steps) {
                 BlockPos top = chain.getLast().above();
-                if (top.equals(target)
+                if (top.equals(target) || top.above().equals(target)
+                        || !jumpSpace(base, chain, p -> passableStandCell(level, p))
                         || !passableStandCell(level, top) || !passableStandCell(level, top.above())) {
                     return null;
                 }
@@ -5029,6 +5039,10 @@ public final class NewTownLive {
         }
 
         private boolean build(LiveBody live) {
+            if (!jumpSpace(baseStand, planned, p -> passableStandCell(level, p))) {
+                beginDescend();
+                return true;
+            }
             int remaining = planned.size() - owned.size();
             var task = TownStructures.currentBuildTarget(building);
             if (live.count(itemId) < remaining + (task != null && itemId.equals(task.itemId()) ? 1 : 0)) {
