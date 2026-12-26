@@ -90,6 +90,8 @@ public final class SurvivalLoopSmoke {
     private boolean replanHut;
     private boolean cutterCopy, cutterResume;
     private boolean cutterRetry;
+    private boolean ironCopy, ironResume;
+    private volatile int ironGui;
     private int priorTreasury;
     private java.util.UUID pendingHut, untouchedHouse;
     private boolean probePlanner;
@@ -136,6 +138,29 @@ public final class SurvivalLoopSmoke {
             return;
         }
         if (resume != null) {
+            if (ironGui == 1 && mc.player != null && mc.screen == null) {
+                mc.player.connection.sendCommand("civitas gui");
+                ironGui = 2;
+            } else if (ironGui == 2 && mc.screen instanceof com.civitas.client.TownScreen screen) {
+                for (var child : screen.children()) {
+                    if (child instanceof net.minecraft.client.gui.components.Button b && b.active
+                            && b.getMessage().getString().equals("工地")) {
+                        b.onPress();
+                        ironGui = 3;
+                        break;
+                    }
+                }
+            } else if (ironGui == 3 && mc.screen instanceof com.civitas.client.TownScreen screen) {
+                try {
+                    var field = screen.getClass().getDeclaredField("snapshot");
+                    field.setAccessible(true);
+                    var site = ((net.minecraft.nbt.CompoundTag) field.get(screen)).getList("sites", 10).getCompound(0);
+                    if (site.getString("cutterBox").isBlank() || !site.getString("cutterNotice").contains("粗铁")) return;
+                    Civitas.LOGGER.info("Cutter GUI {} {}", site.getString("cutterBox"), site.getString("cutterNotice"));
+                    screen.onClose();
+                    ironGui = 4;
+                } catch (ReflectiveOperationException ex) { throw new IllegalStateException(ex); }
+            }
             if (approval == 1 && mc.player != null && mc.screen == null) {
                 mc.player.connection.sendCommand("civitas gui");
                 approval = 2;
@@ -365,7 +390,11 @@ public final class SurvivalLoopSmoke {
                             cutterResume = cutterRetry || xyz[11].equals("cutterResume");
                             if ((cutterCopy || cutterResume) && !Path.of("").toRealPath().endsWith(Path.of("r174-cutter", "game")))
                                 throw new AssertionError("stonecutter test requires an isolated copy");
-                            checkHut = cutterCopy || cutterResume || approveHut || xyz[11].equals("checkHut");
+                            ironCopy = xyz[11].equals("ironCopy");
+                            ironResume = xyz[11].equals("ironResume");
+                            if ((ironCopy || ironResume) && !Path.of("").toRealPath().endsWith(Path.of("r176-iron", "game")))
+                                throw new AssertionError("iron test requires isolated copy");
+                            checkHut = ironCopy || ironResume || cutterCopy || cutterResume || approveHut || xyz[11].equals("checkHut");
                             checkStone = checkHut || blastCopy || repairWarehouse || seedCopy || xyz[11].equals("checkStone");
                             if (checkStone && xyz.length >= 13)
                                 knownDamage = java.util.Arrays.stream(xyz[12].split(",")).map(Integer::valueOf)
@@ -753,6 +782,23 @@ public final class SurvivalLoopSmoke {
                     var stores = town.buildingList().stream().filter(b -> b.typeId.toString().equals("civitas:warehouse")).toList();
                     if (checkHut && ticks >= 20) {
                         var huts = town.buildingList().stream().filter(b -> b.typeId.getPath().endsWith("builder_hut")).toList();
+                        if (ironCopy && ticks == 30) ironGui = 1;
+                        if (ironCopy && ironGui == 4) {
+                            var stock = com.civitas.town.TownStorage.warehouseContainers(server.overworld(), town);
+                            if (huts.getFirst().placedSteps != 57 || com.civitas.town.TownStorage.count(stock, "minecraft:raw_iron") != 0
+                                    || com.civitas.town.TownStorage.insert(stock, new net.minecraft.world.item.ItemStack(
+                                    net.minecraft.world.item.Items.RAW_IRON, 2)) != 0) throw new AssertionError("iron fixture setup");
+                            ironGui = 5;
+                        }
+                        if ((ironCopy || ironResume) && (ticks > duration || ironResume && ticks == 20)) {
+                            var hut = huts.getFirst();
+                            var stock = com.civitas.town.TownStorage.warehouseContainers(server.overworld(), town);
+                            var pos = com.civitas.town.TownStructures.targetFor(hut, hut.type().buildSteps(hut.level).get(57)).pos();
+                            if (ironCopy && ironGui != 5 || com.civitas.town.TownStorage.count(stock, "minecraft:raw_iron") != 1
+                                    || !server.overworld().getBlockState(pos).is(net.minecraft.world.level.block.Blocks.STONECUTTER))
+                                throw new AssertionError("iron delivery gui=" + ironGui + " steps=" + hut.placedSteps);
+                            Civitas.LOGGER.info("Iron verified raw=1 cutter={}", pos);
+                        }
                         if ((cutterCopy || cutterResume) && (ticks == 20 || ticks == 200 || ticks > duration)) {
                             var stock = com.civitas.town.TownStorage.warehouseContainers(server.overworld(), town);
                             var hut = huts.getFirst();

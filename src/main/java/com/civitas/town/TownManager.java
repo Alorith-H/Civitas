@@ -3377,6 +3377,30 @@ public final class TownManager {
             site.putInt("total", building.status == BuildingStatus.UPGRADING ? building.upgradeTotal : building.totalSteps);
             site.putInt("stores", TownStorage.siteSlots(level, building).size());
             if (canView) PlayerSiteSupply.describe(site, building);
+            if (canView && !building.hasSiteChest && building.status.underWorks()) {
+                var current = TownStructures.currentBuildTarget(building);
+                if (current != null && "minecraft:stonecutter".equals(current.itemId())) {
+                    var boxes = TownStorage.warehouseContainers(level, town);
+                    String notice = "可交切石机，或铁锭 / 粗铁 ×1、石头 ×3";
+                    for (var person : town.aliveCitizens()) {
+                        if (person.entityId != null && level.getEntity(person.entityId) instanceof com.civitas.entity.CitizenEntity worker
+                                && worker.countItem("minecraft:stone") >= 3) {
+                            notice = worker.countItem("minecraft:iron_ingot") + worker.countItem("minecraft:raw_iron")
+                                    + TownStorage.count(boxes, "minecraft:iron_ingot") + TownStorage.count(boxes, "minecraft:raw_iron") > 0
+                                    ? "切石机材料已备" : "切石机缺铁锭或粗铁 ×1";
+                            break;
+                        }
+                    }
+                    site.putString("cutterNotice", TownStorage.count(boxes, "minecraft:stonecutter") > 0
+                            ? "切石机已入库" : notice);
+                    for (var box : boxes) {
+                        if (box instanceof net.minecraft.world.level.block.entity.BlockEntity be) {
+                            site.putString("cutterBox", be.getBlockPos().toShortString());
+                            break;
+                        }
+                    }
+                }
+            }
             WorkRamp ramp = building.ramp;
             if (ramp.active()) {
                 site.putInt("stairs", ramp.size());

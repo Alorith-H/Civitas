@@ -7466,7 +7466,8 @@ public final class NewTownLive {
                             instanceof net.minecraft.world.level.block.entity.FurnaceBlockEntity furnace)) continue;
                     var tag = ((net.neoforged.neoforge.common.extensions.IBlockEntityExtension) furnace).getPersistentData();
                     if (tag.hasUUID("civitas_stone_site") && site.id.equals(tag.getUUID("civitas_stone_site"))) {
-                        fireMaterial(body, site, session, new LiveDepot(level, site), Items.STONE, true);
+                        Item product = tag.getBoolean("civitas_cutter_iron") ? Items.IRON_INGOT : Items.STONE;
+                        fireMaterial(body, site, session, new LiveDepot(level, site), product, true);
                         return false;
                     }
                 }
@@ -7483,13 +7484,21 @@ public final class NewTownLive {
                     fireMaterial(body, site, session, new LiveDepot(level, site), Items.STONE, true);
                     return false;
                 }
-                if (lackIron + lackStone > 0) {
-                    body.activity("仓库待补切石机或" + (lackIron > 0 ? "铁锭×" + lackIron : "")
-                            + (lackStone > 0 ? "石头×" + lackStone : ""));
+                boolean smelt = lackIron == 1 && lackStone == 0 && hall != null && hall.isOperational();
+                if (smelt && body.count("minecraft:raw_iron") > 0) {
+                    fireMaterial(body, site, session, new LiveDepot(level, site), Items.IRON_INGOT, true);
                     return false;
                 }
-                fetch = metal > 0 ? iron : stone;
-                amount = metal > 0 ? metal : rock;
+                if (smelt && TownStorage.count(boxes, "minecraft:raw_iron") > 0) {
+                    fetch = "minecraft:raw_iron";
+                } else if (lackIron + lackStone > 0) {
+                    body.activity("仓库待补切石机或" + (lackIron > 0 ? "铁锭或粗铁×1 " : "")
+                            + (lackStone > 0 ? "石头×" + lackStone : ""));
+                    return false;
+                } else {
+                    fetch = metal > 0 ? iron : stone;
+                    amount = metal > 0 ? metal : rock;
+                }
             }
             if (body.roomFor(fetch) < amount) {
                 body.activity("领取切石机材料缺背包空间");
@@ -7730,8 +7739,9 @@ public final class NewTownLive {
             String plank = "minecraft:oak_planks", stone = "minecraft:stone";
             var host = (smooth || glass || cutter) && town.townHall() != null ? town.townHall() : site;
             var steps = host.type().buildSteps(host.level);
-            int batch = glass ? 6 : smooth || cutter ? 3 : 4;
-            int fuel = glass ? 4 : smooth || cutter ? 2 : 3;
+            boolean iron = result == Items.IRON_INGOT;
+            int batch = iron ? 1 : glass ? 6 : smooth || cutter ? 3 : 4;
+            int fuel = iron ? 1 : glass ? 4 : smooth || cutter ? 2 : 3;
             String second = "civitas_stone_refire";
             for (int i = 0; i < Math.min(host.placedSteps, steps.size()); i++) {
                 if (!steps.get(i).state().is(Blocks.FURNACE)) continue;
@@ -7750,8 +7760,9 @@ public final class NewTownLive {
                     takeStock(body, site, session, depot, stone, batch - body.count(stone));
                     return;
                 }
-                String raw = glass ? "minecraft:sand" : COBBLE_ITEM;
+                String raw = iron ? "minecraft:raw_iron" : glass ? "minecraft:sand" : COBBLE_ITEM;
                 if (!own && !direct && body.count(raw) < batch) {
+                    if (iron) return;
                     if (depot.count(raw) > 0) takeStock(body, site, session, depot, raw, batch - body.count(raw));
                     else if (glass) gatherLoose(body, raw);
                     else gatherRock(body, session, COBBLE_ITEM);
@@ -7767,12 +7778,12 @@ public final class NewTownLive {
                     return;
                 }
                 if (!CitizenBlocks.inReach(body.citizen, p)) {
-                    body.activity(glass ? "去熔炉烧玻璃" : "去熔炉烧石料");
+                    body.activity(iron ? "去大厅熔炼粗铁" : glass ? "去熔炉烧玻璃" : "去熔炉烧石料");
                     body.approachKiln(p, host, now, session);
                     return;
                 }
                 if (own) {
-                    if (kiln.isEmpty()) { data.remove(marker); data.remove(second); kiln.setChanged(); return; }
+                    if (kiln.isEmpty()) { data.remove(marker); data.remove(second); data.remove("civitas_cutter_iron"); kiln.setChanged(); return; }
                     if (refire) {
                         NewTownBrain.consumeForSite(session, body, plank, fuel, () -> {
                             kiln.setItem(0, kiln.removeItem(2, batch));
@@ -7784,10 +7795,10 @@ public final class NewTownLive {
                         });
                         return;
                     }
-                    Item output = glass ? Items.GLASS : data.getBoolean(second) ? Items.SMOOTH_STONE : Items.STONE;
+                    Item output = iron ? Items.IRON_INGOT : glass ? Items.GLASS : data.getBoolean(second) ? Items.SMOOTH_STONE : Items.STONE;
                     if (!kiln.getItem(0).isEmpty() || !kiln.getItem(1).isEmpty()
                             || !kiln.getItem(2).is(output) || kiln.getItem(2).getCount() != batch) {
-                        body.activity(glass ? "等待玻璃出炉" : "等待石料出炉");
+                        body.activity(iron ? "等待铁锭出炉" : glass ? "等待玻璃出炉" : "等待石料出炉");
                         return;
                     }
                     String product = itemId(output);
@@ -7796,18 +7807,20 @@ public final class NewTownLive {
                     body.give(product, batch);
                     data.remove(marker);
                     data.remove(second);
+                    data.remove("civitas_cutter_iron");
                     kiln.setChanged();
-                    Civitas.LOGGER.info("{} collected {} {} count={}", glass ? "Glass" : "Stone", p, product, batch);
+                    Civitas.LOGGER.info("{} collected {} {} count={}", iron ? "Iron" : glass ? "Glass" : "Stone", p, product, batch);
                     return;
                 }
                 NewTownBrain.consumeForSite(session, body, direct ? stone : raw, batch, () ->
                         NewTownBrain.consumeForSite(session, body, plank, fuel, () -> {
-                            kiln.setItem(0, new ItemStack(glass ? Items.SAND : direct ? Items.STONE : Items.COBBLESTONE, batch));
+                            kiln.setItem(0, new ItemStack(iron ? Items.RAW_IRON : glass ? Items.SAND : direct ? Items.STONE : Items.COBBLESTONE, batch));
                             kiln.setItem(1, new ItemStack(Items.OAK_PLANKS, fuel));
                             data.putBoolean(second, direct);
+                            if (iron) data.putBoolean("civitas_cutter_iron", true);
                             data.putUUID(marker, site.id);
                             kiln.setChanged();
-                            Civitas.LOGGER.info("{} loaded {} input={} fuel={}", glass ? "Glass" : "Stone", p, kiln.getItem(0), fuel);
+                            Civitas.LOGGER.info("{} loaded {} input={} fuel={}", iron ? "Iron" : glass ? "Glass" : "Stone", p, kiln.getItem(0), fuel);
                             return true;
                         }));
                 return;
