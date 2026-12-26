@@ -92,6 +92,8 @@ public final class SurvivalLoopSmoke {
     private boolean seedCopy;
     private boolean glassCopy, feltCopy;
     private boolean feltMeal;
+    private boolean compostCopy;
+    private boolean compostStock;
     private final java.util.List<net.minecraft.world.entity.item.ItemEntity> seedDrops = new java.util.ArrayList<>();
     private java.util.UUID pendingWarehouse;
     private volatile boolean salvage;
@@ -333,7 +335,9 @@ public final class SurvivalLoopSmoke {
                             seedCopy = xyz[11].equals("seedCopy");
                             glassCopy = xyz[11].equals("glassCopy");
                             feltMeal = xyz[11].equals("feltMeal");
-                            feltCopy = feltMeal || xyz[11].equals("feltCopy");
+                            compostStock = xyz[11].equals("compostStock");
+                            compostCopy = compostStock || xyz[11].equals("compostCopy");
+                            feltCopy = feltMeal || compostCopy || xyz[11].equals("feltCopy");
                             if (feltCopy && !Path.of("").toRealPath().endsWith(Path.of("r161-felt", "game")))
                                 throw new AssertionError("felt fixture requires isolated copy");
                             if (glassCopy && !Path.of("").toRealPath().endsWith(Path.of("r160-glass", "game")))
@@ -723,22 +727,26 @@ public final class SurvivalLoopSmoke {
                             while (!steps.get(index).state().is(material)) index++;
                             var sample = com.civitas.town.TownStructures.targetFor(store, steps.get(index)).pos();
                             if (ticks == 20 && store.placedSteps < index) store.placedSteps = index;
-                            if (feltMeal && ticks == 20) {
+                            if ((feltMeal || compostStock) && ticks == 20) {
                                 if (store.placedSteps != index + 1 || temporaryStock(server.overworld(), town, store,
                                         "minecraft:bone_meal") != 0) throw new AssertionError("expected stalled red felt");
                                 var box = com.civitas.town.TownStorage.siteContainer(server.overworld(), store);
                                 int slot = 0;
                                 while (slot < box.getContainerSize() && !box.getItem(slot).isEmpty()) slot++;
                                 if (slot == box.getContainerSize()) throw new AssertionError("no empty slot");
-                                box.setItem(slot, Items.BONE_MEAL.getDefaultInstance());
+                                box.setItem(slot, compostStock ? new net.minecraft.world.item.ItemStack(Items.OAK_SAPLING, 32)
+                                        : Items.BONE_MEAL.getDefaultInstance());
                                 box.setChanged();
                             }
-                            if (feltMeal && ticks > duration) {
+                            if ((feltMeal || compostCopy) && ticks > duration) {
                                 var next = com.civitas.town.TownStructures.targetFor(store, steps.get(index + 1));
                                 if (store.placedSteps <= index + 1 || !server.overworld().getBlockState(next.pos())
                                         .is(net.minecraft.world.level.block.Blocks.RED_WOOL)
                                         || temporaryStock(server.overworld(), town, store, "minecraft:bone_meal") != 0)
                                     throw new AssertionError("red felt recovery");
+                                if (compostCopy && com.civitas.town.SitePlots.countWorkBlocks(server.overworld(), store,
+                                        net.minecraft.world.level.block.Blocks.COMPOSTER, 6) != 1)
+                                    throw new AssertionError("expected one composter");
                             }
                             Civitas.LOGGER.info("Material fixture {} target={} placed={} block={}", material, index,
                                     store.placedSteps, server.overworld().getBlockState(sample));

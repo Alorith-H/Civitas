@@ -93,6 +93,9 @@ public final class NewTownRegression {
         depotReachSkipsLongWalk();
         woolTransferOnlyOnDemand();
         whiteFeltRequiresStick();
+        assert !NewTownBrain.surplusApples(6, 100);
+        assert !NewTownBrain.surplusApples(10, 59);
+        assert NewTownBrain.surplusApples(7, 60);
         Fixture kit = Fixture.founded();
         var grower = kit.builder("zhou");
         var bill = Map.of("minecraft:oak_sapling", 2, "minecraft:bone_meal", 1);

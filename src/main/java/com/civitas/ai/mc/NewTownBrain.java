@@ -27,6 +27,8 @@ public final class NewTownBrain {
     }
 
     public interface Body {
+        default boolean needsComposterSlabs() { return false; }
+        default boolean shortOfCompost() { return false; }
         String id();
 
         String job();
@@ -343,10 +345,40 @@ public final class NewTownBrain {
         }
         String binder = feltBinder(item);
         if (binder != null && builderBefore == 0 && depot.count(item) == 0
-                && !site.alreadyBuilt() && !site.obstructed() && depot.count(binder) == 0
+                && !site.alreadyBuilt() && !site.obstructed()
                 && people.stream().noneMatch(b -> b.count(item) > 0)) {
             Body maker = gardener(people, builder, item);
-            if (maker != null && maker.count(binder) == 0
+            if (maker != null && RED_WOOL.equals(item) && maker.shortOfCompost()
+                    && maker.count(POPPY) + depot.count(POPPY) == 0 && depot.count(SAPLING) == 0
+                    && maker.count(SAPLING) <= 7) {
+                for (Body donor : people) {
+                    if (donor != maker && donor.count(SAPLING) > 7) {
+                        depositToDepot(session, donor, depot, SAPLING, false, 1);
+                        return;
+                    }
+                }
+            }
+            if (maker != null && RED_WOOL.equals(item) && maker.needsComposterSlabs()
+                    && maker.count(POPPY) + depot.count(POPPY) == 0) {
+                String slab = "minecraft:oak_slab";
+                int need = 7 - maker.count(slab) - depot.count(slab);
+                if (need > 0) for (Body donor : people) {
+                    if (donor != maker && donor.count(slab) > 0) {
+                        depositToDepot(session, donor, depot, slab, false, need);
+                        return;
+                    }
+                }
+            }
+            if (maker != null && maker.count(SAPLING) + depot.count(SAPLING) < 4) {
+                int need = 4 - maker.count(SAPLING) - depot.count(SAPLING);
+                for (Body donor : people) {
+                    if (donor != maker && donor.count(SAPLING) > 1) {
+                        depositToDepot(session, donor, depot, SAPLING, false, Math.min(need, donor.count(SAPLING) - 1));
+                        return;
+                    }
+                }
+            }
+            if (maker != null && maker.count(binder) == 0 && depot.count(binder) == 0
                     && maker.count(SAPLING) + depot.count(SAPLING) >= 4) {
                 for (Body donor : people) {
                     if (donor.count(binder) > 0) {
@@ -931,7 +963,20 @@ public final class NewTownBrain {
 
     static final String RED_WOOL = "minecraft:red_wool", POPPY = "minecraft:poppy", SAPLING = "minecraft:oak_sapling";
 
+    static boolean surplusApples(int count, int hunger) {
+        return count > 6 && hunger >= 60;
+    }
+
     private static Body gardener(List<Body> people, Body builder, String item) {
+        if (RED_WOOL.equals(item)) {
+            return people.stream().filter(b -> b != builder)
+                    .max(java.util.Comparator.comparingInt((Body b) -> flowerScore(b, item))
+                            .thenComparingInt(b -> Math.min(1, b.count("minecraft:bone_meal") + b.count("minecraft:bone")))
+                            .thenComparingInt(b -> b.count("minecraft:composter"))
+                            .thenComparingInt(b -> Math.max(0, b.count("minecraft:apple") - 6))
+                            .thenComparingInt(b -> Math.min(7, b.count("minecraft:oak_slab")))
+                            .thenComparingInt(b -> Math.min(20, b.count(SAPLING)))).orElse(null);
+        }
         return people.stream().filter(b -> b != builder)
                 .max(java.util.Comparator.comparingInt(b -> flowerScore(b, item))).orElse(null);
     }

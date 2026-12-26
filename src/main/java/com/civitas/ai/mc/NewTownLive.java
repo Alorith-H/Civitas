@@ -4028,11 +4028,18 @@ public final class NewTownLive {
         private final Map<BlockPos, Long> timberRetry = new HashMap<>();
         private NewTownScan.Memory timberMemory;
         private final NewTownScan.Memory caneMemory = new NewTownScan.Memory();
+        private final NewTownScan.Memory poppyMemory = new NewTownScan.Memory();
+        private boolean needsComposterSlabs;
+        private boolean shortOfCompost;
+        @Override public boolean shortOfCompost() { return shortOfCompost; }
+
+        @Override public boolean needsComposterSlabs() { return needsComposterSlabs; }
         private long tintUntil;
         private String timberItem;
         private BlockPos timberGoal;
         private BlockPos planting;
         private long plantRetry;
+        private long compostRetry;
         private int plotSurvey;
         private net.minecraft.world.entity.item.ItemEntity fallenSeed;
         private long seedScan, seedDeadline, seedPath;
@@ -6605,14 +6612,15 @@ public final class NewTownLive {
         private NewTownBrain.Pos resource(NewTownBrain.Body worker, String log, boolean loose) {
             if (!(worker instanceof LiveBody body)) return null;
             boolean reeds = "minecraft:sugar_cane".equals(log);
-            if (!reeds && !log.equals(body.timberItem)) {
+            boolean poppy = NewTownBrain.POPPY.equals(log);
+            if (!reeds && !poppy && !log.equals(body.timberItem)) {
                 body.timberMemory = new NewTownScan.Memory();
                 body.timberItem = log;
                 body.timberGoal = null;
             }
             body.timberRetry.values().removeIf(t -> now >= t);
             var source = probe();
-            return adapt((reeds ? body.caneMemory : body.timberMemory).timber(now,
+            return adapt((reeds ? body.caneMemory : poppy ? body.poppyMemory : body.timberMemory).timber(now,
                     new NewTownScan.Pos(origin.getX(), origin.getY(), origin.getZ()),
                     new NewTownScan.Pos(worker.x(), worker.y(), worker.z()), new NewTownScan.Probe() {
                 public boolean loaded(int x, int y, int z) { return source.loaded(x, y, z); }
@@ -6824,7 +6832,8 @@ public final class NewTownLive {
                 gatherLoose(body, item);
                 return;
             }
-            if (!leaves && !wool && body.timberMemory.scans() < NewTownScan.RINGS.length) {
+            if (!leaves && !wool && (NewTownBrain.POPPY.equals(item) ? body.poppyMemory : body.timberMemory)
+                    .scans() < NewTownScan.RINGS.length) {
                 body.activity("寻找野花");
                 return;
             }
@@ -6838,6 +6847,10 @@ public final class NewTownLive {
             int seeds = wool ? 4 : red ? 2 : 1;
             var depot = new LiveDepot(level, site);
             String binder = wool ? NewTownBrain.feltBinder(item) : leaves ? "minecraft:stick" : meal;
+            if (wool && body.count(seed) + depot.count(seed) < seeds) {
+                if (!recoverSeed(body, Items.OAK_SAPLING)) body.activity("编毡缺橡树苗，请补入工地箱");
+                return;
+            }
             if (NewTownBrain.RED_WOOL.equals(item) && body.count(binder) == 0 && depot.count(binder) == 0) {
                 flowers(body, session, binder, demand);
                 return;
@@ -6849,6 +6862,9 @@ public final class NewTownLive {
                 int n = missing.equals(seed) ? seeds - body.count(seed) : 1;
                 if (depot.count(missing) >= n && body.roomFor(missing) >= n) {
                     takeStock(body, site, session, depot, missing, n);
+                } else if (bone.equals(missing) && NewTownBrain.RED_WOOL.equals(demand)
+                        && BuildingType.isKind(site.typeId, "warehouse")) {
+                    compost(body, session, site, table, depot);
                 } else body.activity(NewTownBrain.RED_WOOL.equals(demand) && red ? "红毡缺花，工地箱可补虞美人或育花用橡树苗和骨粉" :
                         white ? "工地箱待补白色羊毛或4橡树苗、1木棍" :
                         wool ? "工地箱待补红色羊毛或4橡树苗、1虞美人" : leaves ? "工地箱待补橡树叶或橡树苗、木棍" :
@@ -7134,6 +7150,91 @@ public final class NewTownLive {
                 body.give("minecraft:oak_slab", 6);
         }
 
+        private void compost(LiveBody body, McSettleSession session, BuildingInstance site, BlockPos table, LiveDepot depot) {
+            body.needsComposterSlabs = false;
+            body.shortOfCompost = false;
+            var side = TownStructures.doorFacing(site.facing).getClockWise();
+            var pos = table.relative(side, -1);
+            String kit = "minecraft:composter", slab = "minecraft:oak_slab", seed = NewTownBrain.SAPLING;
+            if (!level.isLoaded(pos) || McBuildModule.playerLocked(level, pos.getX(), pos.getY(), pos.getZ())
+                    || town.buildings.values().stream().anyMatch(b -> SitePlots.marginContains(b, pos.getX(), pos.getZ()))) {
+                body.activity("工地堆肥位受保护");
+                return;
+            }
+            var state = level.getBlockState(pos);
+            if (!state.is(Blocks.COMPOSTER)) {
+                if (!state.isAir() || !level.getBlockState(pos.above()).isAir()
+                        || !level.getBlockState(pos.below()).isFaceSturdy(level, pos.below(), net.minecraft.core.Direction.UP)) {
+                    body.activity("工地工作台旁缺堆肥空位");
+                    return;
+                }
+                if (body.count(kit) == 0) {
+                    if (depot.count(kit) > 0) takeStock(body, site, session, depot, kit, 1);
+                    else if (body.count(slab) < 7 && depot.count(slab) > 0)
+                        takeStock(body, site, session, depot, slab, 7 - body.count(slab));
+                    else {
+                        body.needsComposterSlabs = body.count(slab) < 7;
+                        fittings(body, site, table, session, body.needsComposterSlabs ? slab : kit);
+                    }
+                    return;
+                }
+                if (!CitizenBlocks.inReach(body.citizen, pos)) {
+                    body.approachWarehouse(pos, now);
+                    body.activity("去工地放堆肥桶");
+                    return;
+                }
+                NewTownBrain.consumeForSite(session, body, kit, 1,
+                        () -> CitizenBlocks.place(level, body.citizen, pos, Blocks.COMPOSTER.defaultBlockState()));
+                return;
+            }
+            int stage = state.getValue(net.minecraft.world.level.block.ComposterBlock.LEVEL);
+            String cane = "minecraft:sugar_cane";
+            boolean fruit = body.count(cane) == 0
+                    && NewTownBrain.surplusApples(body.count("minecraft:apple"), body.citizen.hunger());
+            if (stage < 7 && body.count(seed) <= 7 && body.count(cane) == 0 && !fruit) {
+                if (depot.count(seed) > 0) {
+                    takeStock(body, site, session, depot, seed, Math.min(8, depot.count(seed)));
+                    return;
+                }
+                var tip = resource(body, cane, true);
+                if (tip != null && body.roomFor(cane) > 0) {
+                    harvestCane(body, tip);
+                    return;
+                }
+                body.shortOfCompost = true;
+                if (!recoverSeed(body, Items.OAK_SAPLING)) body.activity("工地堆肥待补橡树苗或骨粉");
+                return;
+            }
+            if (!CitizenBlocks.inReach(body.citizen, pos)) {
+                body.approachWarehouse(pos, now);
+                body.activity("去工地堆肥");
+                return;
+            }
+            body.activity("工地堆肥 " + stage + "/8");
+            if (stage == 7 || now < body.compostRetry) return;
+            var bin = ((net.minecraft.world.WorldlyContainerHolder) Blocks.COMPOSTER).getContainer(state, level, pos);
+            if (stage == 8) {
+                String meal = "minecraft:bone_meal";
+                if (!bin.getItem(0).is(Items.BONE_MEAL) || body.roomFor(meal) < 1
+                        || !NewTownBrain.settleGive(session, body, meal, 1, "compost")) return;
+                bin.removeItem(0, 1);
+                bin.setChanged();
+                body.give(meal, 1);
+                Civitas.LOGGER.info("Compost collected {}", pos);
+                return;
+            }
+            var material = fruit ? Items.APPLE : body.count(seed) <= 7 ? Items.SUGAR_CANE : Items.OAK_SAPLING;
+            var input = material.getDefaultInstance();
+            if (!bin.canPlaceItemThroughFace(0, input, net.minecraft.core.Direction.UP)) return;
+            NewTownBrain.consumeForSite(session, body, itemId(material), 1, () -> {
+                body.compostRetry = now + 10;
+                bin.setItem(0, input);
+                bin.setChanged();
+                Civitas.LOGGER.debug("Compost fed {} stage={} input={} seedlings={}", pos, stage, material, body.count(seed));
+                return true;
+            });
+        }
+
         private void fittings(LiveBody body, BuildingInstance site, BlockPos table, McSettleSession session, String item) {
             if ("minecraft:stone_brick_slab".equals(item) && body.count("minecraft:stone_bricks") < 3) {
                 var depot = new LiveDepot(level, site);
@@ -7153,6 +7254,8 @@ public final class NewTownLive {
             String rows = switch (item) {
                 case "minecraft:stone_bricks" -> "RR/RR";
                 case "minecraft:glass_pane" -> "GGG/GGG";
+                case "minecraft:oak_slab" -> "PPP";
+                case "minecraft:composter" -> "A A/A A/AAA";
                 case "minecraft:stone_brick_slab" -> "BBB";
                 case "minecraft:oak_door" -> "PP/PP/PP";
                 case "minecraft:oak_fence" -> "PSP/PSP";
@@ -7177,6 +7280,7 @@ public final class NewTownLive {
                     case 'R' -> Items.STONE;
                     case 'B' -> Items.STONE_BRICKS;
                     case 'G' -> Items.GLASS;
+                    case 'A' -> Items.OAK_SLAB;
                     default -> Items.AIR;
                 };
                 cells.add(input == Items.AIR ? ItemStack.EMPTY : new ItemStack(input));
@@ -7457,6 +7561,14 @@ public final class NewTownLive {
             body.activity("烧炭缺空闲熔炉或木炭");
         }
 
+        private void harvestCane(LiveBody body, NewTownBrain.Pos tip) {
+            if (!approach(body, tip, true)) return;
+            var pos = new BlockPos(tip.x(), tip.y(), tip.z());
+            if (surface(pos, "minecraft:sugar_cane") && CitizenBlocks.destroy(level, body.citizen, pos))
+                body.activity("留根采甘蔗");
+            else body.timberRetry.put(pos, now + 100);
+        }
+
         private void bindBooks(LiveBody body, BuildingInstance site, BlockPos table, McSettleSession session, int needed) {
             String book = "minecraft:book", leather = "minecraft:leather", paper = "minecraft:paper", cane = "minecraft:sugar_cane";
             var depot = new LiveDepot(level, site);
@@ -7476,11 +7588,7 @@ public final class NewTownLive {
                     return;
                 }
                 body.bindingShortageSince = -1;
-                if (!approach(body, tip, true)) return;
-                var pos = new BlockPos(tip.x(), tip.y(), tip.z());
-                if (surface(pos, cane) && CitizenBlocks.destroy(level, body.citizen, pos))
-                    body.activity("留根采甘蔗");
-                else body.timberRetry.put(pos, now + 100);
+                harvestCane(body, tip);
                 return;
             }
             body.bindingShortageSince = -1;
