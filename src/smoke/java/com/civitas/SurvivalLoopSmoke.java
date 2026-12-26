@@ -987,7 +987,25 @@ public final class SurvivalLoopSmoke {
                                                 || !level.getBlockState(rug.pos()).is(net.minecraft.world.level.block.Blocks.WHITE_CARPET))
                                             throw new AssertionError("night, carpet, or savings");
                                     }
-                                    if (!Files.exists(receipt) || !resumedWork || huts.getFirst().placedSteps <= 57)
+                                    boolean finishedHut = Files.exists(Path.of("expect-complete.txt"));
+                                    if (finishedHut) {
+                                        var fire = com.civitas.town.TownStructures.targetFor(hut, hut.type().buildSteps(hut.level).get(245));
+                                        var box = com.civitas.town.TownStorage.siteContainer(level,hut);
+                                        if (!hut.isOperational() || hut.placedSteps != 246 || box == null
+                                                || !level.getBlockState(fire.pos()).is(net.minecraft.world.level.block.Blocks.CAMPFIRE)
+                                                || hut.history.stream().filter(h->"completed".equals(h.event)).count()!=1
+                                                || town.aliveCitizens().stream().filter(c->"civitas:builder".equals(c.jobId)).count()!=2
+                                                || town.aliveCitizens().stream().filter(c->"civitas:hauler".equals(c.jobId)).count()!=1
+                                                || town.proposalList().stream().filter(p->p.typeId.getPath().equals("house_double")).count()!=1
+                                                || com.civitas.ai.mc.NewTownAccessSavedData.get(server).find(hut.id)!=null
+                                                || !(level.getEntity(owner.entityId) instanceof com.civitas.entity.CitizenEntity awake)
+                                                || awake.isSleeping() || !("待命".equals(awake.activity()) || resumedWork))
+                                            throw new AssertionError("completed hut or morning duty");
+                                        Civitas.LOGGER.info("Hut verified fire={} duty={} cobble={} campfire={} wage={} savings={}",fire.pos(),awake.activity(),
+                                                com.civitas.town.TownStorage.count(java.util.List.of(box),"minecraft:cobblestone"),
+                                                com.civitas.town.TownStorage.count(java.util.List.of(box),"minecraft:campfire"),town.wageExpense,owner.savings);
+                                    }
+                                    if (!Files.exists(receipt) || (!finishedHut && !resumedWork) || huts.getFirst().placedSteps <= 57)
                                         throw new AssertionError("home cycle incomplete");
                                 }
                                 if (ticks % 500 == 0 || ticks == 20)
@@ -1355,6 +1373,10 @@ public final class SurvivalLoopSmoke {
                                     throw new AssertionError("hut stair missing " + index + " " + t.pos());
                                 if (stairs++ == 0) Civitas.LOGGER.info("Hut stair {} {} {}", index, t.pos(), state);
                             }
+                            for (var c : town.aliveCitizens())
+                                if (server.overworld().getEntity(c.entityId) instanceof com.civitas.entity.CitizenEntity e)
+                                    Civitas.LOGGER.info("Hut worker {} log={} coal={} sticks={} campfire={} job={} savings={}",e.getUUID(),
+                                            e.countItem("minecraft:oak_log"),e.countItem("minecraft:charcoal"),e.countItem("minecraft:stick"),e.countItem("minecraft:campfire"),c.jobId,c.savings);
                             Civitas.LOGGER.info("Hut audit {} {}/{} jobs={} chest={} box={} proposals={} history={}", hut.status,hut.placedSteps,hut.totalSteps,
                                     town.aliveCitizens().stream().map(c->c.jobId).toList(), hut.hasSiteChest,
                                     com.civitas.town.TownStorage.siteContainer(server.overworld(),hut) != null,

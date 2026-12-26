@@ -5016,6 +5016,7 @@ public final class NewTownLive {
             if (!(body instanceof LiveBody live) || requested <= 0) {
                 return 0;
             }
+            if (live.roomFor(itemId) == 0) return 0;
             var containers = TownStorage.siteContainers(level, building);
             int amount = Math.min(requested, TownStorage.count(containers, itemId));
             if (amount <= 0) {
@@ -5131,6 +5132,14 @@ public final class NewTownLive {
                     steps.remember();
                     steps.beginDescend();
                 }
+            }
+        }
+        for (var survey : TIMBER_SURVEYS.values()) {
+            var steps = survey.ladder;
+            if (steps != null && steps.level == level && steps.owned.remove(pos)) {
+                steps.remember();
+                steps.beginDescend();
+                survey.gap = null;
             }
         }
         // A saved tower may still be waiting for its worker to load.

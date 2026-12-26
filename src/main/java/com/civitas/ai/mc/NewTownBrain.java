@@ -657,6 +657,14 @@ public final class NewTownBrain {
             body.activity("去工地箱取料");
             return true;
         }
+        if (body.roomFor(item) == 0 && depot.count(item) > 0) {
+            for (String spare : List.of(COBBLE, "minecraft:gravel", "minecraft:sand", DIRT)) {
+                if (!spare.equals(item) && body.count(spare) > 0) {
+                    body.activity("腾出背包取料");
+                    return depositToDepot(session, body, depot, spare, true, 64);
+                }
+            }
+        }
         int amount = Math.min(depot.count(item), HANDOFF_BATCH);
         if (amount <= 0) {
             return false;
