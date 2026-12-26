@@ -4662,6 +4662,10 @@ public final class NewTownLive {
         return feet.distSqr(work) > 32 * 32 && Math.sqrt(end.distSqr(work)) + 4 <= Math.sqrt(feet.distSqr(work));
     }
 
+    static boolean safeToRemoveStep(int feetY, int stepY, boolean grounded) {
+        return grounded && feetY <= stepY + 1;
+    }
+
     static boolean canStepOffEdge(BlockPos feet, BlockPos stair, java.util.function.Predicate<BlockPos> open,
                                   java.util.function.Predicate<BlockPos> supported) {
         return feet.getY() == stair.getY() + 1 && feet.distManhattan(stair.above()) == 1
@@ -5208,6 +5212,31 @@ public final class NewTownLive {
             return true;
         }
 
+        private BlockPos descentStand;
+        private BlockPos descentCell;
+
+        private boolean restoreLanding(LiveBody live, BlockPos remaining) {
+            if (live.feet().getY() <= remaining.getY() + 1 || live.count(itemId) < 1) return false;
+            for (BlockPos p : planned) {
+                if (p.getY() <= remaining.getY() || p.getY() >= live.feet().getY()
+                        || !building.contains(p) || !level.isLoaded(p) || !level.getBlockState(p).isAir()
+                        || McBuildModule.playerLocked(level, p.getX(), p.getY(), p.getZ())
+                        || occupiedByOther(level, builderId, p) || !CitizenBlocks.inReach(live.citizen, p)
+                        || !passableStandCell(level, p.above()) || !passableStandCell(level, p.above(2))) continue;
+                if (!live.take(itemId, 1)) return false;
+                if (!CitizenBlocks.place(level, live.citizen, p, block.defaultBlockState())) {
+                    live.give(itemId, 1);
+                    return false;
+                }
+                owned.add(p);
+                remember();
+                live.activity("补回下梯落脚点");
+                Civitas.LOGGER.info("NEWACCESS landing {} stock={}", p, live.count(itemId));
+                return true;
+            }
+            return false;
+        }
+
         private boolean descend(LiveBody live) {
             while (!owned.isEmpty()) {
                 BlockPos cell = owned.getLast();
@@ -5232,18 +5261,28 @@ public final class NewTownLive {
                     live.activity("退离受阻梯沿");
                     return false;
                 }
-                if (!live.feet().equals(expected) || !CitizenBlocks.inReach(live.citizen, cell)) {
-                    if (CitizenBlocks.inReach(live.citizen, cell)) {
-                        // Reachable from the ground without standing on it.
-                    } else {
-                        if (phaseTicks > 1000) {
-                            live.activity("等待返回临时阶梯");
-                            phaseTicks = 0;
+                if (live.citizen.onGround() && feet.getY() == expected.getY() && !feet.equals(expected)
+                        && live.canReachStand(expected)) {
+                    live.moveToStand(expected);
+                    live.activity("走回梯面");
+                    return false;
+                }
+                if (!safeToRemoveStep(feet.getY(), cell.getY(), live.citizen.onGround())
+                        || !CitizenBlocks.inReach(live.citizen, cell)) {
+                    if (live.citizen.onGround()) {
+                        if (!cell.equals(descentCell) || phaseTicks % 40 == 0) {
+                            descentCell = cell;
+                            descentStand = expected;
+                            if (!live.canReachStand(expected)) {
+                                if (restoreLanding(live, cell)) return false;
+                                BlockPos side = live.reachableApproach(cell, null, -2, 1);
+                                descentStand = side == null || side.equals(feet) ? baseStand : side;
+                            }
                         }
-                        live.moveToStand(expected);
-                        live.activity("沿临时阶梯回收");
-                        return false;
+                        live.moveToStand(descentStand);
                     }
+                    live.activity("沿临时阶梯回收");
+                    return false;
                 }
                 live.citizen.getNavigation().stop();
                 if (!level.destroyBlock(cell, false)) {
