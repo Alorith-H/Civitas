@@ -463,7 +463,7 @@ public final class SurvivalLoopSmoke {
                         for (int i = 476; i < minimum; i++) {
                             var step = com.civitas.town.TownStructures.targetFor(hall, steps.get(i));
                             if ((i >= 697 && i < 712 || i >= 785 && i <= 788 || i >= 818 && i < 844
-                                    || i >= 884 && i < 901)
+                                    || i >= 884 && i < 901 || i >= 1088 && i < 1099)
                                     && !server.overworld().getBlockState(step.pos()).is(step.state().getBlock()))
                                 throw new AssertionError("lost roof " + i);
                             if (step.state().is(net.minecraft.world.level.block.Blocks.RED_WOOL)

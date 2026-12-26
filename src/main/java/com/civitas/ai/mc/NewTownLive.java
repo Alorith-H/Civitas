@@ -4662,6 +4662,14 @@ public final class NewTownLive {
         return feet.distSqr(work) > 32 * 32 && Math.sqrt(end.distSqr(work)) + 4 <= Math.sqrt(feet.distSqr(work));
     }
 
+    static boolean aboveSitePost(List<BlockPos> posts, BlockPos cell) {
+        for (BlockPos p : posts) {
+            if (cell.getX() == p.getX() && cell.getZ() == p.getZ()
+                    && cell.getY() > p.getY() && cell.getY() <= p.getY() + 7) return true;
+        }
+        return false;
+    }
+
     static boolean safeToRemoveStep(int feetY, int stepY, boolean grounded) {
         return grounded && feetY <= stepY + 1;
     }
@@ -4735,7 +4743,7 @@ public final class NewTownLive {
      * player-edited block.</p>
      */
     private static final class StepAccess implements SiteAccess {
-        private static final int MAX_STEPS = 5;
+        private static final int MAX_STEPS = 7;
         private static final String PLANK = "minecraft:oak_planks";
         private static final String COBBLE = "minecraft:cobblestone";
         private static final String DIRT = "minecraft:dirt";
@@ -4804,8 +4812,8 @@ public final class NewTownLive {
             List<BlockPos> bases = new ArrayList<>();
             int minY = Math.max(level.getMinBuildHeight(), target.getY() - MAX_STEPS - 2);
             for (int y = target.getY() - 1; y >= minY; y--) {
-                for (int dx = -4; dx <= 4; dx++) {
-                    for (int dz = -4; dz <= 4; dz++) {
+                for (int dx = -MAX_STEPS; dx <= MAX_STEPS; dx++) {
+                    for (int dz = -MAX_STEPS; dz <= MAX_STEPS; dz++) {
                         BlockPos base = new BlockPos(target.getX() + dx, y, target.getZ() + dz);
                         if (!building.contains(base) || !McNavPassage.canStand(level, base)
                                 || blueprint.contains(base) || blueprint.contains(base.above())
@@ -4821,10 +4829,18 @@ public final class NewTownLive {
                     }
                 }
             }
+            int[] footprint = building.footprint();
             bases.sort(Comparator.comparingDouble((BlockPos base) -> {
                 double dx = base.getX() - feet.getX();
                 double dz = base.getZ() - feet.getZ();
-                return dx * dx + dz * dz + 3.0D * Math.abs(base.getY() - feet.getY())
+                // A worker returning from the chest can be on the opposite facade.
+                // Keep bases near the target inside the bounded path search.
+                boolean edge = base.getX() == building.originX || base.getZ() == building.originZ
+                        || base.getX() == building.originX + footprint[0] - 1
+                        || base.getZ() == building.originZ + footprint[1] - 1;
+                return (edge && target.getY() - building.originY >= 8 ? -100 : 0)
+                        + 0.02D * (dx * dx + dz * dz) + base.distSqr(target)
+                        + 3.0D * Math.abs(base.getY() - feet.getY())
                         + 2.0D * Math.abs(target.getY() - base.getY());
             }));
             StepAccess best = null;
@@ -4834,9 +4850,10 @@ public final class NewTownLive {
                 if (!base.equals(feet) && !live.canReachStand(base)) {
                     continue;
                 }
-                if (++checkedBases > 36) {
+                if (checkedBases >= 36) {
                     break;
                 }
+                checkedBases++;
                 int rise = target.getY() - base.getY();
                 List<BlockPos> chain = null;
                 String item = null;
@@ -4861,6 +4878,7 @@ public final class NewTownLive {
                             chain, List.of(), Phase.FETCH);
                 }
             }
+            if (best == null) Civitas.LOGGER.debug("Roof miss {} bases={} checked={}", target, bases.size(), checkedBases);
             if (best != null) {
                 Civitas.LOGGER.info("NEWACCESS plan target={} base={} top={} item={} cells={}",
                         best.target, best.baseStand, best.topStand, best.itemId, best.planned);
@@ -4933,8 +4951,9 @@ public final class NewTownLive {
                         || !passableStandCell(level, top) || !passableStandCell(level, top.above())) {
                     return null;
                 }
-                if (!CitizenBlocks.couldReach(top, target, 0.6D)
-                        || !CitizenBlocks.clearSight(level, top, target, live.citizen)) {
+                if ((!CitizenBlocks.couldReach(top, target, 0.6D)
+                        || !CitizenBlocks.clearSight(level, top, target, live.citizen))
+                        && !roofLanding(level, building, top, target)) {
                     return null;
                 }
                 return new ArrayList<>(chain);
@@ -4942,8 +4961,10 @@ public final class NewTownLive {
             int y = base.getY() + depth;
             for (int[] dir : dirs) {
                 BlockPos cell = new BlockPos(previous.getX() + dir[0], y, previous.getZ() + dir[1]);
-                if (!used.add(cell) || !validStepCell(level, live, building, blueprint, cell)) {
-                    used.remove(cell);
+                // Height fixes the depth. Check launch clearance locally so failed
+                // suffixes can be shared by all routes reaching this cell.
+                if (!used.add(cell) || !validStepCell(level, live, building, blueprint, cell)
+                        || depth + 1 < steps && !passableStandCell(level, cell.above(3))) {
                     continue;
                 }
                 chain.add(cell);
@@ -4953,14 +4974,27 @@ public final class NewTownLive {
                     return found;
                 }
                 chain.removeLast();
-                used.remove(cell);
             }
             return null;
         }
 
+        private static boolean roofLanding(ServerLevel level, BuildingInstance building, BlockPos top, BlockPos target) {
+            if (target.getY() - building.originY < 8 || top.getY() < target.getY() - 1) return false;
+            for (var direction : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+                var landing = top.relative(direction);
+                if (!building.contains(landing) || !level.isLoaded(landing)
+                        || !(level.getBlockState(landing).is(net.minecraft.tags.BlockTags.SLABS)
+                        || floorSupports(level, landing.above()))
+                        || !passableStandCell(level, landing.above()) || !passableStandCell(level, landing.above(2))
+                        || !passableStandCell(level, top.above(2))) continue;
+                return true;
+            }
+            return false;
+        }
+
         private static boolean validStepCell(ServerLevel level, LiveBody live, BuildingInstance building,
                                              Set<BlockPos> blueprint, BlockPos cell) {
-            if (!level.hasChunkAt(cell) || !building.contains(cell)
+            if (!level.hasChunkAt(cell) || !(building.contains(cell) || aboveSitePost(building.ringPosts, cell))
                     || !level.getBlockState(cell).isAir()
                     || blueprint.contains(cell)
                     || McBuildModule.playerLocked(level, cell.getX(), cell.getY(), cell.getZ())
@@ -5179,6 +5213,18 @@ public final class NewTownLive {
                 beginDescend();
                 return true;
             }
+            if (!CitizenBlocks.inReach(live.citizen, target)) {
+                if (phaseTicks > 250 || !allOwnedPresent()) {
+                    beginDescend();
+                    return true;
+                }
+                if (phaseTicks % 10 == 1) {
+                    var stand = live.reachableApproach(target);
+                    if (stand != null && stand.getY() >= topStand.getY()) live.moveToStand(stand);
+                }
+                live.activity("沿屋面接近屋脊");
+                return true;
+            }
             // Let the ordinary NEW construction step run from the real upper
             // stand. The active access stays owned until the target advances.
             return false;
@@ -5219,7 +5265,8 @@ public final class NewTownLive {
             if (live.feet().getY() <= remaining.getY() + 1 || live.count(itemId) < 1) return false;
             for (BlockPos p : planned) {
                 if (p.getY() <= remaining.getY() || p.getY() >= live.feet().getY()
-                        || !building.contains(p) || !level.isLoaded(p) || !level.getBlockState(p).isAir()
+                        || !(building.contains(p) || aboveSitePost(building.ringPosts, p))
+                        || !level.isLoaded(p) || !level.getBlockState(p).isAir()
                         || McBuildModule.playerLocked(level, p.getX(), p.getY(), p.getZ())
                         || occupiedByOther(level, builderId, p) || !CitizenBlocks.inReach(live.citizen, p)
                         || !passableStandCell(level, p.above()) || !passableStandCell(level, p.above(2))) continue;

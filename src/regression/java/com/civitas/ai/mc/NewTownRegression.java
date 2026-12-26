@@ -64,6 +64,10 @@ public final class NewTownRegression {
         assert !NewTownLive.jumpSpace(base, stairs, p -> !p.equals(base.south().above(3)));
         assert NewTownLive.jumpSpace(base, stairs, p -> !p.equals(base.above(3)));
         var edge = base.east().below();
+        assert NewTownLive.aboveSitePost(List.of(base), base.above(7));
+        assert !NewTownLive.aboveSitePost(List.of(base), base);
+        assert !NewTownLive.aboveSitePost(List.of(base), base.above(8));
+        assert !NewTownLive.aboveSitePost(List.of(base), base.east().above());
         assert !NewTownLive.safeToRemoveStep(75, 73, true);
         assert !NewTownLive.safeToRemoveStep(74, 73, false);
         assert NewTownLive.safeToRemoveStep(74, 73, true);
