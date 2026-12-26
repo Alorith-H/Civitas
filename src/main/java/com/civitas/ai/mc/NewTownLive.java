@@ -665,7 +665,7 @@ public final class NewTownLive {
                     if (lectern && TownStorage.foundationDepot(level, building)) {
                         var mayor = level.getServer().getPlayerList().getPlayer(town.founder);
                         if (mayor != null) mayor.sendSystemMessage(net.minecraft.network.chat.Component.literal(
-                                "§e[Civitas] 可直接打开工地箱放 1 个书架、3 本书，或 3 张皮革和 9 张纸（每 3 张纸可换 3 根甘蔗）。"));
+                                "§e[Civitas] 工地箱可放 1 个书架、3 本书，或 3 张皮革和 9 张纸（每 3 张纸可换 3 根甘蔗）。缺料时工人会尝试采木，4 橡木原木加 1 白桦原木制 1 皮革，2 白桦原木制 3 纸。"));
                     }
                     board.recordShortageNotice(siteId, body.id(), itemId, 1, now,
                             live.target.pos().getX(), live.target.pos().getY(), live.target.pos().getZ(),
@@ -3985,6 +3985,7 @@ public final class NewTownLive {
         private BlockPos lastWarehouseSource;
         private final Map<BlockPos, Long> timberRetry = new HashMap<>();
         private NewTownScan.Memory timberMemory;
+        private final NewTownScan.Memory caneMemory = new NewTownScan.Memory();
         private String timberItem;
         private BlockPos timberGoal;
         private BlockPos timberStand;
@@ -3998,6 +3999,7 @@ public final class NewTownLive {
         private int mineGoal;
         private boolean mineReturning;
         private long lastDig;
+        private long bindingShortageSince = -1;
         private boolean toolPreparationActive;
         private boolean toolPreparationUnavailable;
         private BlockPos toolWorkbench;
@@ -5768,14 +5770,15 @@ public final class NewTownLive {
 
         private NewTownBrain.Pos resource(NewTownBrain.Body worker, String log, boolean loose) {
             if (!(worker instanceof LiveBody body)) return null;
-            if (!log.equals(body.timberItem)) {
+            boolean reeds = "minecraft:sugar_cane".equals(log);
+            if (!reeds && !log.equals(body.timberItem)) {
                 body.timberMemory = new NewTownScan.Memory();
                 body.timberItem = log;
                 body.timberGoal = null;
             }
             body.timberRetry.values().removeIf(t -> now >= t);
             var source = probe();
-            return adapt(body.timberMemory.timber(now,
+            return adapt((reeds ? body.caneMemory : body.timberMemory).timber(now,
                     new NewTownScan.Pos(origin.getX(), origin.getY(), origin.getZ()),
                     new NewTownScan.Pos(worker.x(), worker.y(), worker.z()), new NewTownScan.Probe() {
                 public boolean loaded(int x, int y, int z) { return source.loaded(x, y, z); }
@@ -5965,6 +5968,24 @@ public final class NewTownLive {
                 return;
             }
             var plan = planTool(level, body, List.of(), table, item, id, output);
+            if (output == Items.FURNACE && plan == null) {
+                var depot = new LiveDepot(level, site);
+                int missing = 8 - body.count(COBBLE_ITEM);
+                if (missing <= 0 || body.roomFor(COBBLE_ITEM) < missing || body.roomFor(item) < 1) {
+                    body.activity("检查熔炉配方或背包空间");
+                } else if (depot.count(COBBLE_ITEM) == 0) {
+                    gatherRock(body, session, COBBLE_ITEM);
+                } else {
+                    var box = new BlockPos(site.siteChestX, site.siteChestY, site.siteChestZ);
+                    if (!CitizenBlocks.inReach(body.citizen, box)) {
+                        body.approachWarehouse(box, now);
+                        body.activity("去工地箱取熔炉石料");
+                    } else {
+                        NewTownBrain.fetchExactFromDepotAtReach(session, body, depot, COBBLE_ITEM, missing);
+                    }
+                }
+                return;
+            }
             boolean slab = output == Items.BARREL && body.count("minecraft:oak_slab") < 2
                     || output == Items.LECTERN && body.count("minecraft:oak_slab") < 4;
             String plank = "minecraft:oak_planks";
@@ -5987,12 +6008,12 @@ public final class NewTownLive {
             }
             if (!CitizenBlocks.inReach(body.citizen, table)) {
                 body.approachWarehouse(table, now);
-                body.activity("去工地工作台做木作");
+                body.activity(output == Items.FURNACE ? "去工作台做熔炉" : "去工地工作台做木作");
                 return;
             }
             if (plan != null) {
                 if (craftLumberTool(level, body, plan, session)) {
-                    body.activity("制成工地木作");
+                    body.activity(output == Items.FURNACE ? "制成熔炉" : "制成工地木作");
                     Civitas.LOGGER.info("Joinery {} paid={} maker={}", item, plan.required, body.id());
                 }
                 return;
@@ -6015,16 +6036,18 @@ public final class NewTownLive {
             int missing = needed - books;
             int sheets = body.count(paper) + depot.count(paper);
             int bundles = body.count(cane) + depot.count(cane);
-            if (missing <= 0 || body.count(leather) + depot.count(leather) < missing) {
-                body.activity("工地箱缺书：每本需1皮革和3纸或3甘蔗");
+            if (missing <= 0) return;
+            if (body.count(leather) + depot.count(leather) < missing) {
+                barkSupply(body, table, session, true);
                 return;
             }
             if (sheets / 3 + bundles / 3 < missing) {
                 var tip = resource(body, cane, true);
                 if (tip == null || body.roomFor(cane) < 1) {
-                    body.activity("装订缺纸，请补纸或甘蔗");
+                    barkSupply(body, table, session, false);
                     return;
                 }
+                body.bindingShortageSince = -1;
                 if (!approach(body, tip, true)) return;
                 var pos = new BlockPos(tip.x(), tip.y(), tip.z());
                 if (surface(pos, cane) && CitizenBlocks.destroy(level, body.citizen, pos))
@@ -6032,6 +6055,7 @@ public final class NewTownLive {
                 else body.timberRetry.put(pos, now + 100);
                 return;
             }
+            body.bindingShortageSince = -1;
             boolean makePaper = body.count(paper) < 3 && sheets < 3;
             String input = makePaper ? cane : paper;
             String output = makePaper ? paper : book;
@@ -6072,6 +6096,56 @@ public final class NewTownLive {
                 body.give(output, made.getCount());
                 body.activity(makePaper ? "甘蔗制纸" : "装订书籍");
                 Civitas.LOGGER.info("Binding {} output={}", body.id(), made);
+            }
+        }
+
+        private void barkSupply(LiveBody body, BlockPos table, McSettleSession session, boolean hide) {
+            // Allow a player deposit and a full cane search before harvesting wood.
+            if (body.bindingShortageSince < 0) body.bindingShortageSince = now;
+            if (now - body.bindingShortageSince < 100) {
+                body.activity(hide ? "等待皮革或备料鞣革" : "寻找甘蔗或备料制纸");
+                return;
+            }
+            String oak = "minecraft:oak_log", birch = "minecraft:birch_log";
+            String output = hide ? "minecraft:leather" : "minecraft:paper";
+            int count = hide ? 1 : 3;
+            var key = ResourceLocation.fromNamespaceAndPath("civitas", hide ? "plant_leather" : "bark_paper");
+            var holder = level.getRecipeManager().byKey(key).orElse(null);
+            var grid = hide ? CraftingInput.of(3, 2, List.of(new ItemStack(Items.OAK_LOG), new ItemStack(Items.OAK_LOG),
+                    new ItemStack(Items.OAK_LOG), new ItemStack(Items.OAK_LOG), new ItemStack(Items.BIRCH_LOG), ItemStack.EMPTY))
+                    : CraftingInput.of(2, 1, List.of(new ItemStack(Items.BIRCH_LOG), new ItemStack(Items.BIRCH_LOG)));
+            if (holder == null || !(holder.value() instanceof net.minecraft.world.item.crafting.ShapelessRecipe recipe)
+                    || !recipe.matches(grid, level) || recipe.getRemainingItems(grid).stream().anyMatch(s -> !s.isEmpty())
+                    || body.roomFor(output) < count) {
+                body.activity("检查装订配方和背包空间");
+                return;
+            }
+            var result = recipe.assemble(grid, level.registryAccess());
+            if (!result.is(hide ? Items.LEATHER : Items.PAPER) || result.getCount() != count) return;
+            String log = hide && body.count(oak) < 4 ? oak : birch;
+            if (body.count(log) < (log.equals(oak) ? 4 : hide ? 1 : 2)) {
+                var tree = timber(body, log);
+                if (tree == null || body.roomFor(log) < 1) body.activity("装订缺料：" + log);
+                else if (approachTimber(body, tree)) {
+                    var p = new BlockPos(tree.x(), tree.y(), tree.z());
+                    if (p.equals(body.feet().below()) || !CitizenBlocks.destroy(level, body.citizen, p))
+                        body.timberRetry.put(p, now + 100);
+                }
+                return;
+            }
+            if (!CitizenBlocks.inReach(body.citizen, table)) {
+                body.approachWarehouse(table, now);
+                body.activity(hide ? "去工作台鞣革" : "去工作台制纸");
+                return;
+            }
+            if (NewTownBrain.consumeForSite(session, body, birch, hide ? 1 : 2,
+                    () -> hide ? NewTownBrain.consumeForSite(session, body, oak, 4,
+                            () -> NewTownBrain.settleGive(session, body, output, count, "plant-leather"))
+                            : NewTownBrain.settleGive(session, body, output, count, "bark-paper"))) {
+                body.give(output, count);
+                body.bindingShortageSince = -1;
+                body.activity(hide ? "植物鞣革" : "白桦树皮制纸");
+                Civitas.LOGGER.info("Binding {} recipe={} result={}", body.id(), key, result);
             }
         }
 

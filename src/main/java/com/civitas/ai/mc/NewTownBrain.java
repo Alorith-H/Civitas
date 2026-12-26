@@ -817,7 +817,8 @@ public final class NewTownBrain {
 
     private static boolean furniture(String item) {
         return "minecraft:crafting_table".equals(item) || "minecraft:chest".equals(item)
-                || "minecraft:barrel".equals(item) || "minecraft:lectern".equals(item);
+                || "minecraft:barrel".equals(item) || "minecraft:lectern".equals(item)
+                || "minecraft:furnace".equals(item);
     }
 
     private static String rawFor(String item) {

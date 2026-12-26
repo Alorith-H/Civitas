@@ -321,6 +321,29 @@ public final class SurvivalLoopSmoke {
                 if (initial < minimum) throw new AssertionError("lost progress " + initial);
                 if (depotCheck && minimum >= 333) {
                     var steps = hall.type().buildSteps(hall.level);
+                    if (minimum >= 342) {
+                        var lectern = com.civitas.town.TownStructures.targetFor(hall, steps.get(341));
+                        if (!"minecraft:lectern".equals(lectern.itemId())
+                                || !server.overworld().getBlockState(lectern.pos()).is(lectern.state().getBlock()))
+                            throw new AssertionError("missing lectern " + lectern.pos());
+                        Civitas.LOGGER.info("RESTORED lectern {}", lectern.pos());
+                    }
+                    if (minimum >= 350) {
+                        var furnace = com.civitas.town.TownStructures.targetFor(hall, steps.get(349));
+                        if (!server.overworld().getBlockState(furnace.pos()).is(net.minecraft.world.level.block.Blocks.FURNACE)
+                                || !(server.overworld().getBlockEntity(furnace.pos()) instanceof net.minecraft.world.level.block.entity.FurnaceBlockEntity))
+                            throw new AssertionError("missing furnace " + furnace.pos());
+                        Civitas.LOGGER.info("RESTORED furnace {}", furnace.pos());
+                        if (initial < 355) {
+                            int spruce = 0;
+                            var level = server.overworld();
+                            int r = Math.min(96, town.radius);
+                            for (var p : BlockPos.betweenClosed(town.center.offset(-r,-10,-r), town.center.offset(r,16,r)))
+                                if (level.isLoaded(p) && level.getBlockState(p).is(net.minecraft.world.level.block.Blocks.SPRUCE_LOG))
+                                    spruce++;
+                            Civitas.LOGGER.info("Loaded spruce logs={} survey radius={}", spruce, r);
+                        }
+                    }
                     for (int i = 330; i < Math.min(334, minimum); i++) {
                         var target = com.civitas.town.TownStructures.targetFor(hall, steps.get(i));
                         var actual = server.overworld().getBlockState(target.pos());
@@ -350,9 +373,10 @@ public final class SurvivalLoopSmoke {
                     Civitas.LOGGER.info("STOCK {} {}", ticks, box.getItem(0));
                     for (var record : town.aliveCitizens()) {
                         if (level.getEntity(record.entityId) instanceof com.civitas.entity.CitizenEntity worker)
-                            Civitas.LOGGER.info("MINING {} hand={} wear={} cobble={}", worker.getUUID(),
+                            Civitas.LOGGER.info("MINING {} hand={} wear={} cobble={} leather={} paper={} birch={}", worker.getUUID(),
                                     worker.getMainHandItem(), worker.getMainHandItem().getDamageValue(),
-                                    worker.countItem("minecraft:cobblestone"));
+                                    worker.countItem("minecraft:cobblestone"), worker.countItem("minecraft:leather"),
+                                    worker.countItem("minecraft:paper"), worker.countItem("minecraft:birch_log"));
                     }
                 }
                 if (waitLectern) {

@@ -53,8 +53,17 @@ public final class NewTownRegression {
         assert !NewTownBrain.consumeForSite(kit.session, maker, "minecraft:paper", 3,
                 () -> NewTownBrain.consumeForSite(kit.session, maker, "minecraft:leather", 1, () -> true));
         assert maker.count("minecraft:paper") == 3 && kit.session.service().backpack("lin").quantity("minecraft:paper") == 3;
+        String birch = "minecraft:birch_log", oak = "minecraft:oak_log";
+        maker.give(birch, 1);
+        maker.give(oak, 3);
+        assert !NewTownBrain.consumeForSite(kit.session, maker, birch, 1,
+                () -> NewTownBrain.consumeForSite(kit.session, maker, oak, 4, () -> { throw new AssertionError(); }));
+        assert maker.count(birch) == 1 && maker.count(oak) == 3;
+        assert kit.session.service().backpack("lin").quantity(birch) == 1;
+        assert !NewTownBrain.consumeForSite(kit.session, maker, birch, 2, () -> { throw new AssertionError(); });
+        assert maker.count(birch) == 1;
         for (String item : List.of("minecraft:gravel", "minecraft:sand", NewTownBrain.DIRT, NewTownBrain.COBBLE,
-                "minecraft:crafting_table", "minecraft:chest", "minecraft:barrel", "minecraft:lectern")) {
+                "minecraft:crafting_table", "minecraft:chest", "minecraft:barrel", "minecraft:lectern", "minecraft:furnace")) {
             var site = new SiteStub() {
                 @Override public String itemId() { return item; }
             };
