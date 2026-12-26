@@ -6451,11 +6451,12 @@ public final class NewTownLive {
         public void flowers(NewTownBrain.Body worker, McSettleSession session, String item) {
             if (!(worker instanceof LiveBody body)) return;
             boolean leaves = item.equals("minecraft:oak_leaves");
-            if (!leaves && resource(body, item, true) != null) {
+            boolean wool = item.equals(NewTownBrain.RED_WOOL);
+            if (!leaves && !wool && resource(body, item, true) != null) {
                 gatherLoose(body, item);
                 return;
             }
-            if (!leaves && body.timberMemory.scans() < NewTownScan.RINGS.length) {
+            if (!leaves && !wool && body.timberMemory.scans() < NewTownScan.RINGS.length) {
                 body.activity("寻找野花");
                 return;
             }
@@ -6466,34 +6467,35 @@ public final class NewTownLive {
             if (table == null) { body.activity("育花缺工地工作台"); return; }
             String seed = "minecraft:oak_sapling", meal = "minecraft:bone_meal", bone = "minecraft:bone";
             boolean red = item.equals("minecraft:poppy");
-            int seeds = red ? 2 : 1;
+            int seeds = wool ? 4 : red ? 2 : 1;
             var depot = new LiveDepot(level, site);
-            String binder = leaves ? "minecraft:stick" : meal;
-            String missing = body.count(seed) < seeds ? seed : leaves ? (body.count(binder) == 0 ? binder : null)
+            String binder = wool ? NewTownBrain.POPPY : leaves ? "minecraft:stick" : meal;
+            String missing = body.count(seed) < seeds ? seed : leaves || wool ? (body.count(binder) == 0 ? binder : null)
                     : body.count(meal) + body.count(bone) == 0
                     ? (depot.count(meal) > 0 ? meal : bone) : null;
             if (missing != null) {
                 int n = missing.equals(seed) ? seeds - body.count(seed) : 1;
                 if (depot.count(missing) >= n && body.roomFor(missing) >= n) {
                     takeStock(body, site, session, depot, missing, n);
-                } else body.activity(leaves ? "工地箱待补橡树叶或橡树苗、木棍" :
+                } else body.activity(wool ? "工地箱待补红色羊毛或4橡树苗、1虞美人" : leaves ? "工地箱待补橡树叶或橡树苗、木棍" :
                         red ? "工地箱待补虞美人或橡树苗、骨粉" : "工地箱待补蒲公英或橡树苗、骨粉");
                 return;
             }
             if (!CitizenBlocks.inReach(body.citizen, table)) {
                 body.approachWarehouse(table, now);
-                body.activity(leaves ? "去工地工作台扎枝叶" : "去工地工作台育花");
+                body.activity(wool ? "去工作台编织红毡" : leaves ? "去工地工作台扎枝叶" : "去工地工作台育花");
                 return;
             }
-            boolean grind = !leaves && body.count(meal) == 0;
+            boolean grind = !leaves && !wool && body.count(meal) == 0;
             List<ItemStack> input = new ArrayList<>();
-            input.add(new ItemStack(grind ? Items.BONE : leaves ? Items.STICK : Items.BONE_MEAL));
+            input.add(new ItemStack(grind ? Items.BONE : wool ? Items.POPPY : leaves ? Items.STICK : Items.BONE_MEAL));
             if (!grind) for (int i = 0; i < seeds; i++) input.add(new ItemStack(Items.OAK_SAPLING));
-            var grid = CraftingInput.of(input.size(), 1, input);
+            if (wool) input.add(ItemStack.EMPTY);
+            var grid = wool ? CraftingInput.of(3, 2, input) : CraftingInput.of(input.size(), 1, input);
             var match = level.getRecipeManager().getRecipeFor(net.minecraft.world.item.crafting.RecipeType.CRAFTING,
                     grid, level).orElse(null);
             String output = grind ? meal : item;
-            int count = grind ? 3 : seeds + 1;
+            int count = grind ? 3 : wool ? 2 : seeds + 1;
             var result = match == null ? ItemStack.EMPTY : match.value().assemble(grid, level.registryAccess());
             if (result.getCount() != count || !result.is(BuiltInRegistries.ITEM.get(ResourceLocation.parse(output)))
                     || match.value().getRemainingItems(grid).stream().anyMatch(s -> !s.isEmpty())) {
@@ -6501,7 +6503,7 @@ public final class NewTownLive {
                 return;
             }
             if (NewTownBrain.craftBatch(session, body, grind ? Map.of(bone, 1) : Map.of(seed, seeds, binder, 1), output, count)) {
-                body.activity(grind ? "研磨骨粉" : leaves ? "捆扎橡树枝叶" : "培育工地花材");
+                body.activity(grind ? "研磨骨粉" : wool ? "编织红毡" : leaves ? "捆扎橡树枝叶" : "培育工地花材");
                 Civitas.LOGGER.info("Nursery {} {} x{} seeds={} bone={} meal={}", body.id(), output, count,
                         body.count(seed), body.count(bone), body.count(meal));
             } else body.activity("检查育花材料和背包空间");

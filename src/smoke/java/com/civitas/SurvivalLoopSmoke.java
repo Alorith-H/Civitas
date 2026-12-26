@@ -270,6 +270,12 @@ public final class SurvivalLoopSmoke {
                             editAccess = xyz[11].equals("accessedit");
                             waitWool = xyz[11].equals("waitwool");
                             if ((editAccess || accessNegative) && !nestedCopy) throw new AssertionError("nested copy only");
+                            if (waitWool && nestedCopy) {
+                                var fixture = TownSavedData.get(server).findTownOfPlayer(player.getUUID());
+                                for (var citizen : fixture.aliveCitizens())
+                                    if (server.overworld().getEntity(citizen.entityId) instanceof com.civitas.entity.CitizenEntity w)
+                                        w.removeItem("minecraft:poppy", w.countItem("minecraft:poppy"));
+                            }
                         }
                     }
                 }
@@ -321,7 +327,7 @@ public final class SurvivalLoopSmoke {
                     Civitas.LOGGER.info("CREATIVE planted {} flowers", n);
                 }
                 var target = com.civitas.town.TownStructures.currentBuildTarget(hall);
-                if (target != null && hall.placedSteps >= 457 && ticks % 20 == 0 && hall.hasSiteChest) {
+                if (!waitWool && target != null && hall.placedSteps >= 457 && ticks % 20 == 0 && hall.hasSiteChest) {
                     String key = target.itemId();
                     if (key != null && !key.equals("minecraft:torch") && com.civitas.town.TownStorage.countSite(level,hall,key) == 0) {
                         var item = net.minecraft.core.registries.BuiltInRegistries.ITEM.get(net.minecraft.resources.ResourceLocation.parse(key));
@@ -422,6 +428,9 @@ public final class SurvivalLoopSmoke {
                         int logs = 0;
                         for (int i = 476; i < minimum; i++) {
                             var step = com.civitas.town.TownStructures.targetFor(hall, steps.get(i));
+                            if (step.state().is(net.minecraft.world.level.block.Blocks.RED_WOOL)
+                                    && !server.overworld().getBlockState(step.pos()).is(step.state().getBlock()))
+                                throw new AssertionError("lost wool " + i);
                             if (!step.state().is(BlockTags.LOGS)) continue;
                             if (!server.overworld().getBlockState(step.pos()).is(step.state().getBlock()))
                                 throw new AssertionError("lost timber " + i);

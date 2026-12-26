@@ -307,6 +307,20 @@ public final class NewTownBrain {
                                          Site site, Grove grove, Depot depot) {
         String item = site.itemId();
         int builderBefore = builder.count(item);
+        if (RED_WOOL.equals(item) && builderBefore == 0 && depot.count(item) == 0
+                && !site.alreadyBuilt() && !site.obstructed() && depot.count(POPPY) == 0
+                && people.stream().noneMatch(b -> b.count(item) > 0)) {
+            Body maker = gardener(people, builder, item);
+            if (maker != null && maker.count(POPPY) == 0
+                    && maker.count(SAPLING) + depot.count(SAPLING) >= 4) {
+                for (Body donor : people) {
+                    if (donor.count(POPPY) > 0) {
+                        depositToDepot(session, donor, depot, POPPY, false, 1);
+                        return;
+                    }
+                }
+            }
+        }
         if (site.alreadyBuilt() || site.obstructed() || builderBefore > 0) {
             workSite(builder, site, session);
         }
@@ -317,8 +331,7 @@ public final class NewTownBrain {
                         || b.count("minecraft:leather") > 0 || b.count("minecraft:paper") > 0 || b.count("minecraft:sugar_cane") > 0))
                 .findFirst().orElse(null) : null;
         boolean assigned = singleSupplier && people.stream().anyMatch(b -> b != builder && b.count(item) > 0);
-        Body gardener = nursery(item) ? people.stream().filter(b -> b != builder)
-                .max(java.util.Comparator.comparingInt(b -> flowerScore(b, item))).orElse(null) : null;
+        Body gardener = nursery(item) ? gardener(people, builder, item) : null;
         // Other workers keep gathering/crafting and hauling into the chest while the
         // builder consumes its current batch. This is what lets the builder run dry,
         // fetch a real batch, and continue without blocking the whole supply chain.
@@ -374,12 +387,17 @@ public final class NewTownBrain {
 
     private static boolean depositToDepot(McSettleSession session, Body body, Depot depot,
                                           String item, boolean atDepot) {
+        return depositToDepot(session, body, depot, item, atDepot, HANDOFF_BATCH);
+    }
+
+    private static boolean depositToDepot(McSettleSession session, Body body, Depot depot,
+                                          String item, boolean atDepot, int limit) {
         if (!atDepot && distance(body, depot.x(), depot.y(), depot.z()) > 2 && !body.atDepot(depot)) {
             body.moveTo(depot.x(), depot.y(), depot.z());
             body.activity("搬运材料去工地箱");
             return true;
         }
-        int amount = Math.min(body.count(item), HANDOFF_BATCH);
+        int amount = Math.min(body.count(item), limit);
         if (amount <= 0) {
             return false;
         }
@@ -854,11 +872,19 @@ public final class NewTownBrain {
         return "minecraft:gravel".equals(item) || "minecraft:sand".equals(item) || DIRT.equals(item) || wildflower(item);
     }
 
+    static final String RED_WOOL = "minecraft:red_wool", POPPY = "minecraft:poppy", SAPLING = "minecraft:oak_sapling";
+
+    private static Body gardener(List<Body> people, Body builder, String item) {
+        return people.stream().filter(b -> b != builder)
+                .max(java.util.Comparator.comparingInt(b -> flowerScore(b, item))).orElse(null);
+    }
+
     private static boolean nursery(String item) {
-        return wildflower(item) || "minecraft:oak_leaves".equals(item);
+        return wildflower(item) || "minecraft:oak_leaves".equals(item) || RED_WOOL.equals(item);
     }
 
     static int flowerScore(Body body, String item) {
+        if (RED_WOOL.equals(item)) return Math.min(4, body.count(SAPLING)) * 2 + Math.min(1, body.count(POPPY));
         if ("minecraft:oak_leaves".equals(item)) return (body.count("minecraft:oak_sapling") > 0 ? 4 : 0)
                 + (body.count("minecraft:stick") > 0 ? 2 : 0) + Math.min(1, body.count("minecraft:oak_sapling") / 8);
         int n = "minecraft:poppy".equals(item) ? 2 : 1;

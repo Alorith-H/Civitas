@@ -55,6 +55,7 @@ public final class NewTownRegression {
         accessMaterialPreservesTargetBlock();
         accessSavedDataRoundTrip();
         depotReachSkipsLongWalk();
+        woolTransferOnlyOnDemand();
         Fixture kit = Fixture.founded();
         var grower = kit.builder("zhou");
         var bill = Map.of("minecraft:oak_sapling", 2, "minecraft:bone_meal", 1);
@@ -400,6 +401,27 @@ public final class NewTownRegression {
         assert original.find(building).equals(restored.find(building));
         restored.remove(building);
         assert restored.find(building) == null && restored.entries().isEmpty();
+    }
+
+    private static void woolTransferOnlyOnDemand() {
+        var world = Fixture.founded();
+        var depot = new FakeDepot(1, 64, 0);
+        var donor = world.builder("lin");
+        var maker = world.builder("su");
+        donor.give(NewTownBrain.POPPY, 2);
+        maker.give(NewTownBrain.SAPLING, 3);
+        var wool = new SiteStub() {
+            @Override public String itemId() { return NewTownBrain.RED_WOOL; }
+        };
+        Runnable tick = () -> NewTownBrain.tick(true, world.people, List.of(wool), world.grove,
+                world.owners, world.ledger, world.session, "dev", depot);
+        tick.run();
+        assert donor.count(NewTownBrain.POPPY) == 2 && depot.deposited == 0;
+        maker.give(NewTownBrain.SAPLING, 1);
+        tick.run();
+        tick.run();
+        assert donor.count(NewTownBrain.POPPY) == 1 && depot.count(NewTownBrain.POPPY) == 1;
+        assert depot.deposited == 1 && maker.count(NewTownBrain.SAPLING) == 4 && !wool.placed;
     }
 
     private static void depotReachSkipsLongWalk() {
