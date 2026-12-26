@@ -6813,8 +6813,13 @@ public final class NewTownLive {
         @Override
         public void flowers(NewTownBrain.Body worker, McSettleSession session, String item) {
             if (!(worker instanceof LiveBody body)) return;
+            flowers(body, session, item, item);
+        }
+
+        private void flowers(LiveBody body, McSettleSession session, String item, String demand) {
             boolean leaves = item.equals("minecraft:oak_leaves");
-            boolean wool = item.equals(NewTownBrain.RED_WOOL);
+            boolean wool = NewTownBrain.feltBinder(item) != null;
+            boolean white = item.equals("minecraft:white_wool");
             if (!leaves && !wool && resource(body, item, true) != null) {
                 gatherLoose(body, item);
                 return;
@@ -6825,14 +6830,18 @@ public final class NewTownLive {
             }
             var site = town.buildings.values().stream().filter(b -> b.status.underWorks() && b.hasSiteChest)
                     .filter(b -> TownStructures.currentBuildTarget(b) != null
-                            && item.equals(TownStructures.currentBuildTarget(b).itemId())).findFirst().orElse(null);
+                            && demand.equals(TownStructures.currentBuildTarget(b).itemId())).findFirst().orElse(null);
             var table = site == null ? null : SitePlots.findWorkBlock(level, site, Blocks.CRAFTING_TABLE, 6);
             if (table == null) { body.activity("育花缺工地工作台"); return; }
             String seed = "minecraft:oak_sapling", meal = "minecraft:bone_meal", bone = "minecraft:bone";
             boolean red = item.equals("minecraft:poppy");
             int seeds = wool ? 4 : red ? 2 : 1;
             var depot = new LiveDepot(level, site);
-            String binder = wool ? NewTownBrain.POPPY : leaves ? "minecraft:stick" : meal;
+            String binder = wool ? NewTownBrain.feltBinder(item) : leaves ? "minecraft:stick" : meal;
+            if (NewTownBrain.RED_WOOL.equals(item) && body.count(binder) == 0 && depot.count(binder) == 0) {
+                flowers(body, session, binder, demand);
+                return;
+            }
             String missing = body.count(seed) < seeds ? seed : leaves || wool ? (body.count(binder) == 0 ? binder : null)
                     : body.count(meal) + body.count(bone) == 0
                     ? (depot.count(meal) > 0 ? meal : bone) : null;
@@ -6840,18 +6849,20 @@ public final class NewTownLive {
                 int n = missing.equals(seed) ? seeds - body.count(seed) : 1;
                 if (depot.count(missing) >= n && body.roomFor(missing) >= n) {
                     takeStock(body, site, session, depot, missing, n);
-                } else body.activity(wool ? "工地箱待补红色羊毛或4橡树苗、1虞美人" : leaves ? "工地箱待补橡树叶或橡树苗、木棍" :
+                } else body.activity(NewTownBrain.RED_WOOL.equals(demand) && red ? "红毡缺花，工地箱可补虞美人或育花用橡树苗和骨粉" :
+                        white ? "工地箱待补白色羊毛或4橡树苗、1木棍" :
+                        wool ? "工地箱待补红色羊毛或4橡树苗、1虞美人" : leaves ? "工地箱待补橡树叶或橡树苗、木棍" :
                         red ? "工地箱待补虞美人或橡树苗、骨粉" : "工地箱待补蒲公英或橡树苗、骨粉");
                 return;
             }
             if (!CitizenBlocks.inReach(body.citizen, table)) {
                 body.approachWarehouse(table, now);
-                body.activity(wool ? "去工作台编织红毡" : leaves ? "去工地工作台扎枝叶" : "去工地工作台育花");
+                body.activity(white ? "去工作台编织白毡" : wool ? "去工作台编织红毡" : leaves ? "去工地工作台扎枝叶" : "去工地工作台育花");
                 return;
             }
             boolean grind = !leaves && !wool && body.count(meal) == 0;
             List<ItemStack> input = new ArrayList<>();
-            input.add(new ItemStack(grind ? Items.BONE : wool ? Items.POPPY : leaves ? Items.STICK : Items.BONE_MEAL));
+            input.add(new ItemStack(grind ? Items.BONE : white || leaves ? Items.STICK : wool ? Items.POPPY : Items.BONE_MEAL));
             if (!grind) for (int i = 0; i < seeds; i++) input.add(new ItemStack(Items.OAK_SAPLING));
             if (wool) input.add(ItemStack.EMPTY);
             var grid = wool ? CraftingInput.of(3, 2, input) : CraftingInput.of(input.size(), 1, input);
@@ -6866,7 +6877,7 @@ public final class NewTownLive {
                 return;
             }
             if (NewTownBrain.craftBatch(session, body, grind ? Map.of(bone, 1) : Map.of(seed, seeds, binder, 1), output, count)) {
-                body.activity(grind ? "研磨骨粉" : wool ? "编织红毡" : leaves ? "捆扎橡树枝叶" : "培育工地花材");
+                body.activity(grind ? "研磨骨粉" : white ? "编织白毡" : wool ? "编织红毡" : leaves ? "捆扎橡树枝叶" : "培育工地花材");
                 Civitas.LOGGER.info("Nursery {} {} x{} seeds={} bone={} meal={}", body.id(), output, count,
                         body.count(seed), body.count(bone), body.count(meal));
             } else body.activity("检查育花材料和背包空间");
@@ -7390,10 +7401,12 @@ public final class NewTownLive {
 
         private void burnCharcoal(LiveBody body, BuildingInstance site, McSettleSession session, LiveDepot depot) {
             String marker = "civitas_charcoal_site";
-            var steps = site.type().buildSteps(site.level);
-            for (int i = 0; i < Math.min(site.placedSteps, steps.size()); i++) {
+            var hall = town.townHall();
+            var host = hall != null && hall.isOperational() && BuildingType.isKind(site.typeId, "warehouse") ? hall : site;
+            var steps = host.type().buildSteps(host.level);
+            for (int i = 0; i < Math.min(host.placedSteps, steps.size()); i++) {
                 if (!steps.get(i).state().is(Blocks.FURNACE)) continue;
-                var target = TownStructures.targetFor(site, steps.get(i));
+                var target = TownStructures.targetFor(host, steps.get(i));
                 if (target == null || !target.state().is(Blocks.FURNACE)) continue;
                 var p = target.pos();
                 if (!level.isLoaded(p) || McBuildModule.playerLocked(level, p.getX(), p.getY(), p.getZ())
@@ -7401,7 +7414,8 @@ public final class NewTownLive {
                 var data = ((net.neoforged.neoforge.common.extensions.IBlockEntityExtension) furnace).getPersistentData();
                 boolean own = data.hasUUID(marker) && site.id.equals(data.getUUID(marker));
                 if (data.hasUUID("civitas_stone_site") || data.hasUUID("civitas_glass_site")) continue;
-                if (!own && (!furnace.isEmpty() || level.getBlockState(p).getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT))) continue;
+                if (!own && (data.hasUUID(marker) || !furnace.isEmpty()
+                        || level.getBlockState(p).getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT))) continue;
                 if (own && !furnace.isEmpty() && (!furnace.getItem(1).isEmpty()
                         || !(furnace.getItem(0).is(Items.OAK_LOG) && furnace.getItem(0).getCount() == 1 && furnace.getItem(2).isEmpty()
                         || furnace.getItem(0).isEmpty() && furnace.getItem(2).is(Items.CHARCOAL) && furnace.getItem(2).getCount() == 1))) {
@@ -7440,7 +7454,7 @@ public final class NewTownLive {
                 })) Civitas.LOGGER.info("Charcoal loaded {} logs=2", p);
                 return;
             }
-            body.activity("炭染缺空闲熔炉或木炭");
+            body.activity("烧炭缺空闲熔炉或木炭");
         }
 
         private void bindBooks(LiveBody body, BuildingInstance site, BlockPos table, McSettleSession session, int needed) {

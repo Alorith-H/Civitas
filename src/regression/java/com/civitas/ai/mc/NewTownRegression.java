@@ -92,6 +92,7 @@ public final class NewTownRegression {
         accessSavedDataRoundTrip();
         depotReachSkipsLongWalk();
         woolTransferOnlyOnDemand();
+        whiteFeltRequiresStick();
         Fixture kit = Fixture.founded();
         var grower = kit.builder("zhou");
         var bill = Map.of("minecraft:oak_sapling", 2, "minecraft:bone_meal", 1);
@@ -527,6 +528,22 @@ public final class NewTownRegression {
         assert builder.count(pine) == 1 && depot.count(pine) == 3 && depot.deposited == 1;
         tick.run();
         assert depot.deposited == 1;
+    }
+
+    private static void whiteFeltRequiresStick() {
+        var world = Fixture.founded();
+        var maker = world.builder("su");
+        String white = "minecraft:white_wool", stick = "minecraft:stick";
+        assert stick.equals(NewTownBrain.feltBinder(white));
+        assert NewTownBrain.POPPY.equals(NewTownBrain.feltBinder(NewTownBrain.RED_WOOL));
+        var bill = Map.of(NewTownBrain.SAPLING, 4, stick, 1);
+        maker.give(NewTownBrain.SAPLING, 4);
+        maker.give(NewTownBrain.POPPY, 1);
+        assert !NewTownBrain.craftBatch(world.session, maker, bill, white, 2);
+        assert maker.count(NewTownBrain.SAPLING) == 4 && maker.count(white) == 0;
+        maker.give(stick, 1);
+        assert NewTownBrain.craftBatch(world.session, maker, bill, white, 2);
+        assert maker.count(NewTownBrain.POPPY) == 1 && maker.count(white) == 2 && maker.count(stick) == 0;
     }
 
     private static void woolTransferOnlyOnDemand() {

@@ -1,0 +1,12 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    { "item": "minecraft:stick" },
+    { "item": "minecraft:oak_sapling" },
+    { "item": "minecraft:oak_sapling" },
+    { "item": "minecraft:oak_sapling" },
+    { "item": "minecraft:oak_sapling" }
+  ],
+  "result": { "id": "minecraft:white_wool", "count": 2 }
+}

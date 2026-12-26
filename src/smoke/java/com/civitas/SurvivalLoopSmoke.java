@@ -90,7 +90,8 @@ public final class SurvivalLoopSmoke {
     private boolean warehouseStarted;
     private boolean checkStone;
     private boolean seedCopy;
-    private boolean glassCopy;
+    private boolean glassCopy, feltCopy;
+    private boolean feltMeal;
     private final java.util.List<net.minecraft.world.entity.item.ItemEntity> seedDrops = new java.util.ArrayList<>();
     private java.util.UUID pendingWarehouse;
     private volatile boolean salvage;
@@ -331,12 +332,16 @@ public final class SurvivalLoopSmoke {
                             approveWarehouse = xyz[11].equals("approveWarehouse");
                             seedCopy = xyz[11].equals("seedCopy");
                             glassCopy = xyz[11].equals("glassCopy");
+                            feltMeal = xyz[11].equals("feltMeal");
+                            feltCopy = feltMeal || xyz[11].equals("feltCopy");
+                            if (feltCopy && !Path.of("").toRealPath().endsWith(Path.of("r161-felt", "game")))
+                                throw new AssertionError("felt fixture requires isolated copy");
                             if (glassCopy && !Path.of("").toRealPath().endsWith(Path.of("r160-glass", "game")))
                                 throw new AssertionError("glass fixture requires isolated copy");
                             if (seedCopy && !Path.of("").toRealPath().endsWith(Path.of("r158-seeds", "game")))
                                 throw new AssertionError("seed fixture requires isolated copy");
                             checkStone = seedCopy || xyz[11].equals("checkStone");
-                            warehouseStarted = checkStone || glassCopy || xyz[11].equals("warehouseStarted");
+                            warehouseStarted = checkStone || glassCopy || feltCopy || xyz[11].equals("warehouseStarted");
                             checkWarehouse = warehouseStarted || xyz[11].equals("checkWarehouse");
                             probePlanner = xyz[11].equals("probePlanner");
                             if ((editAccess || accessNegative) && !nestedCopy) throw new AssertionError("nested copy only");
@@ -710,17 +715,35 @@ public final class SurvivalLoopSmoke {
                         Files.writeString(Path.of("warehouse-" + resume + ".txt"), stores.getFirst().id.toString());
                     if (warehouseStarted && (ticks == 20 || ticks > duration)) {
                         var store = stores.getFirst();
-                        if (glassCopy) {
+                        if (glassCopy || feltCopy) {
+                            var material = feltCopy ? net.minecraft.world.level.block.Blocks.WHITE_WOOL
+                                    : net.minecraft.world.level.block.Blocks.GLASS_PANE;
                             var steps = store.type().buildSteps(store.level);
                             int index = 0;
-                            while (!steps.get(index).state().is(net.minecraft.world.level.block.Blocks.GLASS_PANE)) index++;
-                            var glassPos = com.civitas.town.TownStructures.targetFor(store, steps.get(index)).pos();
+                            while (!steps.get(index).state().is(material)) index++;
+                            var sample = com.civitas.town.TownStructures.targetFor(store, steps.get(index)).pos();
                             if (ticks == 20 && store.placedSteps < index) store.placedSteps = index;
-                            Civitas.LOGGER.info("Glass fixture target={} placed={} block={}", index, store.placedSteps,
-                                    server.overworld().getBlockState(glassPos));
-                            if (ticks > duration && (store.placedSteps <= index || !server.overworld().getBlockState(glassPos)
-                                    .is(net.minecraft.world.level.block.Blocks.GLASS_PANE)))
-                                throw new AssertionError("glass pane not placed");
+                            if (feltMeal && ticks == 20) {
+                                if (store.placedSteps != index + 1 || temporaryStock(server.overworld(), town, store,
+                                        "minecraft:bone_meal") != 0) throw new AssertionError("expected stalled red felt");
+                                var box = com.civitas.town.TownStorage.siteContainer(server.overworld(), store);
+                                int slot = 0;
+                                while (slot < box.getContainerSize() && !box.getItem(slot).isEmpty()) slot++;
+                                if (slot == box.getContainerSize()) throw new AssertionError("no empty slot");
+                                box.setItem(slot, Items.BONE_MEAL.getDefaultInstance());
+                                box.setChanged();
+                            }
+                            if (feltMeal && ticks > duration) {
+                                var next = com.civitas.town.TownStructures.targetFor(store, steps.get(index + 1));
+                                if (store.placedSteps <= index + 1 || !server.overworld().getBlockState(next.pos())
+                                        .is(net.minecraft.world.level.block.Blocks.RED_WOOL)
+                                        || temporaryStock(server.overworld(), town, store, "minecraft:bone_meal") != 0)
+                                    throw new AssertionError("red felt recovery");
+                            }
+                            Civitas.LOGGER.info("Material fixture {} target={} placed={} block={}", material, index,
+                                    store.placedSteps, server.overworld().getBlockState(sample));
+                            if (ticks > duration && (store.placedSteps <= index || !server.overworld().getBlockState(sample).is(material)))
+                                throw new AssertionError("not placed " + material);
                         }
                         if (store.placedSteps < 70 || !com.civitas.town.TownStorage.foundationDepot(server.overworld(), store)
                                 || com.civitas.town.SitePlots.countWorkBlocks(server.overworld(), store,
@@ -739,10 +762,17 @@ public final class SurvivalLoopSmoke {
                             if (store.placedSteps < 97) throw new AssertionError("warehouse rollback");
                             int smooth = 0;
                             var steps = store.type().buildSteps(store.level);
-                            int spruce = 0;
+                            int spruce = 0, windows = 0, felt = 0;
                             int chests = 0, barrels = 0;
                             for (int i = 0; i < store.placedSteps; i++) {
                                 var t = com.civitas.town.TownStructures.targetFor(store, steps.get(i));
+                                if (t != null && (t.state().is(net.minecraft.world.level.block.Blocks.GLASS_PANE)
+                                        || t.state().is(net.minecraft.world.level.block.Blocks.WHITE_WOOL))) {
+                                    if (!server.overworld().getBlockState(t.pos()).is(t.state().getBlock()))
+                                        throw new AssertionError("lost window or felt " + i);
+                                    if (t.state().is(net.minecraft.world.level.block.Blocks.GLASS_PANE)) windows++;
+                                    else felt++;
+                                }
                                 if (t != null && (t.state().is(net.minecraft.world.level.block.Blocks.CHEST)
                                         || t.state().is(net.minecraft.world.level.block.Blocks.BARREL))) {
                                     if (!server.overworld().getBlockState(t.pos()).is(t.state().getBlock())
@@ -764,6 +794,7 @@ public final class SurvivalLoopSmoke {
                             Civitas.LOGGER.info("Warehouse smooth stone verified {}", smooth);
                             Civitas.LOGGER.info("Warehouse spruce logs verified {}", spruce);
                             Civitas.LOGGER.info("Warehouse containers verified chests={} barrels={}", chests, barrels);
+                            Civitas.LOGGER.info("Warehouse verified windows={} white={}", windows, felt);
                             if (smooth == 0) throw new AssertionError("no smooth stone");
                         }
                         Civitas.LOGGER.info("Warehouse next {}", next == null ? "done" : next.itemId());

@@ -341,15 +341,16 @@ public final class NewTownBrain {
             }
             if (missing > 0) cutter = null;
         }
-        if (RED_WOOL.equals(item) && builderBefore == 0 && depot.count(item) == 0
-                && !site.alreadyBuilt() && !site.obstructed() && depot.count(POPPY) == 0
+        String binder = feltBinder(item);
+        if (binder != null && builderBefore == 0 && depot.count(item) == 0
+                && !site.alreadyBuilt() && !site.obstructed() && depot.count(binder) == 0
                 && people.stream().noneMatch(b -> b.count(item) > 0)) {
             Body maker = gardener(people, builder, item);
-            if (maker != null && maker.count(POPPY) == 0
+            if (maker != null && maker.count(binder) == 0
                     && maker.count(SAPLING) + depot.count(SAPLING) >= 4) {
                 for (Body donor : people) {
-                    if (donor.count(POPPY) > 0) {
-                        depositToDepot(session, donor, depot, POPPY, false, 1);
+                    if (donor.count(binder) > 0) {
+                        depositToDepot(session, donor, depot, binder, false, 1);
                         return;
                     }
                 }
@@ -935,12 +936,16 @@ public final class NewTownBrain {
                 .max(java.util.Comparator.comparingInt(b -> flowerScore(b, item))).orElse(null);
     }
 
+    static String feltBinder(String item) {
+        return RED_WOOL.equals(item) ? POPPY : "minecraft:white_wool".equals(item) ? "minecraft:stick" : null;
+    }
+
     private static boolean nursery(String item) {
-        return wildflower(item) || "minecraft:oak_leaves".equals(item) || RED_WOOL.equals(item);
+        return wildflower(item) || "minecraft:oak_leaves".equals(item) || feltBinder(item) != null;
     }
 
     static int flowerScore(Body body, String item) {
-        if (RED_WOOL.equals(item)) return Math.min(4, body.count(SAPLING)) * 2 + Math.min(1, body.count(POPPY));
+        if (feltBinder(item) != null) return Math.min(4, body.count(SAPLING)) * 2 + Math.min(1, body.count(feltBinder(item)));
         if ("minecraft:oak_leaves".equals(item)) return (body.count("minecraft:oak_sapling") > 0 ? 4 : 0)
                 + (body.count("minecraft:stick") > 0 ? 2 : 0) + Math.min(1, body.count("minecraft:oak_sapling") / 8);
         int n = "minecraft:poppy".equals(item) ? 2 : 1;
