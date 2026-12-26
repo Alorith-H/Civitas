@@ -857,6 +857,54 @@ public final class SurvivalLoopSmoke {
                                             com.civitas.town.TownStorage.count(stock, "minecraft:iron_ingot"),
                                             player.getInventory().items.stream().filter(s -> !s.isEmpty()).toList());
                                 }
+                                if (dir.endsWith(Path.of("r183-finish", "game"))) {
+                                    var marker = Path.of("house-kit-" + resume + ".txt");
+                                    var world = server.overworld();
+                                    var steps = h.type().buildSteps(h.level);
+                                    if (ticks == 20 && !Files.exists(marker)) {
+                                        if (h.placedSteps != 92 || !h.hasSiteChest) throw new AssertionError("house kit baseline");
+                                        var boxes = com.civitas.town.TownStorage.siteContainers(world, h);
+                                        var kit = new java.util.LinkedHashMap<String, Integer>();
+                                        for (int i = h.placedSteps; i < steps.size(); i++) {
+                                            var target = com.civitas.town.TownStructures.targetFor(h, steps.get(i));
+                                            if (target != null && target.itemId() != null && !target.itemId().isBlank()
+                                                    && !target.itemId().equals("minecraft:air")) kit.merge(target.itemId(), 1, Integer::sum);
+                                        }
+                                        Civitas.LOGGER.info("House test kit {}", kit);
+                                        for (var entry : kit.entrySet()) {
+                                            var material = net.minecraft.core.registries.BuiltInRegistries.ITEM.get(
+                                                    net.minecraft.resources.ResourceLocation.parse(entry.getKey()));
+                                            if (material == Items.AIR || com.civitas.town.TownStorage.insert(boxes,
+                                                    new net.minecraft.world.item.ItemStack(material, entry.getValue())) != 0)
+                                                throw new AssertionError("house kit capacity " + entry);
+                                        }
+                                        Files.writeString(marker, kit.toString());
+                                    }
+                                    if (ticks % 1000 == 0 || ticks > duration)
+                                        Civitas.LOGGER.info("Finish check {} {} target={}", h.placedSteps, h.status,
+                                                com.civitas.town.TownStructures.currentBuildTarget(h));
+                                    if (ticks > duration) {
+                                        if (!Files.exists(marker) || !h.isOperational() || h.placedSteps != steps.size())
+                                            throw new AssertionError("house incomplete " + h.placedSteps);
+                                        if (h.history.stream().filter(entry -> "completed".equals(entry.event)).count() != 1)
+                                            throw new AssertionError("house completion history");
+                                        var gaps = new java.util.ArrayList<Integer>();
+                                        for (int i = 0; i < steps.size(); i++) {
+                                            var placed = com.civitas.town.TownStructures.targetFor(h, steps.get(i));
+                                            if (placed != null && !placed.state().isAir() && world.getBlockState(placed.pos()).isAir())
+                                                gaps.add(i);
+                                        }
+                                        if (!gaps.isEmpty()) throw new AssertionError("house gaps " + gaps);
+                                        Civitas.LOGGER.info("House verified history=1 gaps=0 freeBed={}",
+                                                com.civitas.town.TownStructures.findFreeBed(world, h));
+                                        var bed = com.civitas.town.TownStructures.targetFor(h, steps.get(85));
+                                        var head = bed.pos().relative(bed.state().getValue(net.minecraft.world.level.block.BedBlock.FACING));
+                                        if (!world.getBlockState(bed.pos()).is(net.minecraft.world.level.block.Blocks.RED_BED)
+                                                || !world.getBlockState(head).is(net.minecraft.world.level.block.Blocks.RED_BED)
+                                                || !world.getBlockState(bed.pos().east()).is(net.minecraft.world.level.block.Blocks.SPRUCE_LOG))
+                                            throw new AssertionError("bed or column lost");
+                                    }
+                                }
                                 if (dir.endsWith(Path.of("r182-shelf", "game"))) {
                                     var marker = Path.of("shelf-input-" + resume + ".txt");
                                     var location = com.civitas.town.TownStructures.targetFor(h, h.type().buildSteps(h.level).get(89)).pos();

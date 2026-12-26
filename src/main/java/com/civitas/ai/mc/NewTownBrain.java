@@ -281,7 +281,8 @@ public final class NewTownBrain {
             working(ledger, people);
             return;
         }
-        if (site.allowsPlankCrafting()) {
+        if (site.allowsPlankCrafting() && site.itemId() != null && site.itemId().endsWith("_planks")
+                && (depot == null || depot.count(site.itemId()) == 0 && builder.count(site.itemId()) == 0)) {
             for (Body body : people) {
                 craftPlanks(session, body, site.itemId());
             }

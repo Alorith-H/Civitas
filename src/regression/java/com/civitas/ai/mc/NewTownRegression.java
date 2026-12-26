@@ -205,6 +205,7 @@ public final class NewTownRegression {
         batchesCraftAndHandOff();
         crewBoardExclusivityDependenciesAndRequests();
         multiSiteLogisticsBoardIsFairAndRecoverable();
+        stockedPlanksPreserveLogs();
         depotPerformsFetchAndHaul();
         playerLockExpires();
         McBuildLedger orders = new McBuildLedger();
@@ -287,6 +288,19 @@ public final class NewTownRegression {
                 world.owners, world.ledger, world.session, "dev");
         assert world.site.placements == 1 : "a second tick placed the same cell again";
         assert "核对已有方块".equals(world.builder("lin").activity);
+    }
+
+    private static void stockedPlanksPreserveLogs() {
+        Fixture world = Fixture.founded();
+        FakeDepot depot = new FakeDepot(1, 64, 10);
+        depot.stock.put("minecraft:oak_planks", 4);
+        var builder = world.people.getFirst();
+        builder.give("minecraft:oak_log", 2);
+        for (int tick = 0; tick < 60 && !world.site.placed; tick++)
+            NewTownBrain.tick(true, world.people, List.of(world.site), world.grove,
+                    world.owners, world.ledger, world.session, "dev", depot);
+        assert world.site.placed && depot.withdrawn > 0;
+        assert builder.count("minecraft:oak_log") == 2;
     }
 
     private static void depotPerformsFetchAndHaul() {

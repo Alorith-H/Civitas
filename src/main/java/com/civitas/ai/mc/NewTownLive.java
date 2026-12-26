@@ -115,6 +115,9 @@ public final class NewTownLive {
         int nearTicks;
         long retryUntil;
 
+        BlockPos roofStand;
+        long standUntil;
+
         ApproachWait(BlockPos target, int placed) {
             this.target = target;
             this.placed = placed;
@@ -6408,6 +6411,22 @@ public final class NewTownLive {
                 waits.put(key, wait);
             }
             long now = level.getGameTime();
+            // A navigation endpoint can be offset from the centre used by clearSight.
+            // Move to a visible stand, then let the usual eye-ray check authorize placement.
+            if (wait.roofStand != null) {
+                if (now >= wait.standUntil || CitizenBlocks.inReach(live.citizen, target.pos())
+                        || live.count(target.itemId()) == 0 || !McNavPassage.canStand(level, wait.roofStand)) {
+                    wait.roofStand = null;
+                } else {
+                    var stand = wait.roofStand;
+                    if (stand.equals(live.feet())) {
+                        live.citizen.getNavigation().stop();
+                        live.citizen.getMoveControl().setWantedPosition(stand.getX() + 0.5, stand.getY(), stand.getZ() + 0.5, 0.4);
+                    } else live.moveToStand(stand);
+                    live.activity("调整屋脊施工站位");
+                    return true;
+                }
+            }
             if (now < wait.retryUntil) {
                 return false;
             }
@@ -6455,6 +6474,19 @@ public final class NewTownLive {
                 planned = StepAccess.plan(level, live, building, target.pos(), depot);
             }
             if (planned == null) {
+                if (near && building.status == BuildingStatus.CONSTRUCTION
+                        && BuildingType.isKind(building.typeId, "house") && target.pos().getY() >= building.originY + 5) {
+                    var goal = target.pos();
+                    for (var pos : BlockPos.betweenClosed(goal.offset(-3, -5, -3), goal.offset(3, -2, 3))) {
+                        if (!level.isLoaded(pos) || !CitizenBlocks.couldReach(pos, goal)
+                                || !McNavPassage.canStand(level, pos) || !CitizenBlocks.clearSight(level, pos, goal, live.citizen)
+                                || !pos.equals(feet) && !live.canReachStand(pos)) continue;
+                        wait.roofStand = pos.immutable();
+                        wait.standUntil = now + 80;
+                        Civitas.LOGGER.debug("Roof approach {} from {} via {}", goal, live.citizen.position(), wait.roofStand);
+                        return true;
+                    }
+                }
                 wait.retryUntil = now + 40L;
                 return false;
             }
