@@ -390,6 +390,11 @@ public final class TownStructures {
      */
     public static int resolveFloorY(ServerLevel level, BuildingType type,
                                     int originX, int originZ, int facing, int hint) {
+        return resolveFloorY(level, type, originX, originZ, facing, hint, null);
+    }
+
+    static int resolveFloorY(ServerLevel level, BuildingType type,
+                             int originX, int originZ, int facing, int hint, java.util.Map<Long,Integer> heights) {
         if (type == null) {
             return hint;
         }
@@ -400,7 +405,13 @@ public final class TownStructures {
                 if (!level.hasChunkAt(new BlockPos(x, hint, z))) {
                     continue;
                 }
-                samples.add(surfaceBlockY(level, x, z));
+                long column = net.minecraft.world.level.ChunkPos.asLong(x, z);
+                Integer y = heights == null ? null : heights.get(column);
+                if (y == null) {
+                    y = surfaceBlockY(level, x, z);
+                    if (heights != null) heights.put(column, y);
+                }
+                samples.add(y);
             }
         }
         if (samples.isEmpty()) {

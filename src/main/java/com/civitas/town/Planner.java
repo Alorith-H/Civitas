@@ -24,6 +24,9 @@ public final class Planner {
         int min = Math.max(rules.minDistanceFromHall(), 8);
         int max = Math.max(min + 4, town.radius - 3);
         List<Candidate> candidates = new ArrayList<>();
+        // World reads are shared only within this synchronous search.
+        var heights = new java.util.HashMap<Long, Integer>();
+        long started = System.nanoTime();
         RandomSource random = level.getRandom();
         // Denser rings and angles so outer-ring gaps still get tried.
         for (int distance = min; distance <= max; distance += 2) {
@@ -48,7 +51,7 @@ public final class Planner {
                         continue;
                     }
                     int originY = TownStructures.resolveFloorY(level, type, originX, originZ, useFacing,
-                            TownStructures.groundY(level, cx, cz));
+                            TownStructures.groundY(level, cx, cz), heights);
                     if (!TownStructures.siteUsable(level, town, type, originX, originY, originZ, useFacing)) {
                         continue;
                     }
@@ -63,6 +66,8 @@ public final class Planner {
                 }
             }
         }
+        com.civitas.Civitas.LOGGER.debug("Planning {} columns={} candidates={} ms={}", type.id(), heights.size(),
+                candidates.size(), (System.nanoTime() - started) / 1e6);
         if (candidates.isEmpty()) {
             return null;
         }

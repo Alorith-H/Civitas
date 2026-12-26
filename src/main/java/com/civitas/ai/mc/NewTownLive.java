@@ -382,7 +382,10 @@ public final class NewTownLive {
             } else if (sites.size() == 1 && !multiBoardActive && sites.getFirst() instanceof LiveSite liveSite) {
                 var site = liveSite.building;
                 if ((site.status == BuildingStatus.CONSTRUCTION || site.status == BuildingStatus.AWAITING_MATERIALS)
-                        && BuildingType.isKind(site.typeId, "town_hall")
+                        && (BuildingType.isKind(site.typeId, "town_hall")
+                            || BuildingType.isKind(site.typeId, "warehouse") && town.townHall() != null
+                            && town.buildings.values().stream().noneMatch(b -> b.isOperational()
+                                    && BuildingType.isKind(b.typeId, "warehouse")))
                         && site.buildTasks.isEmpty() && !site.hasSiteChest && !liveSite.needsLeveling()) {
                     prepareFoundation(level, town, site, sitePeople, grove, session, runtime, ledger);
                     crewHandled = true;
@@ -470,7 +473,14 @@ public final class NewTownLive {
         }
         var work = box && !CitizenBlocks.inReach(maker.citizen, table) ? table : pos;
         if (!CitizenBlocks.inReach(maker.citizen, work)) {
-            maker.approachWarehouse(work, level.getGameTime());
+            if (box) {
+                var stand = maker.reachableApproach(pos, null, -2, 2, false, table);
+                if (stand == null) {
+                    maker.activity("工地箱与工作台缺共同站位");
+                    return;
+                }
+                maker.moveToStand(stand);
+            } else maker.approachWarehouse(work, level.getGameTime());
             maker.activity("去工地入口制作设施");
             return;
         }
@@ -4138,6 +4148,9 @@ public final class NewTownLive {
                 return;
             }
             BlockPos approach = approachStand(work);
+            if (approach == null && level.getBlockState(work).is(BlockTags.LOGS)) {
+                approach = reachableApproach(work, null, -5, -3);
+            }
             if (approach == null && !level.getBlockState(work).isAir()) {
                 // An in-place upgrade replaces an existing solid block. The
                 // worker must approach the cell above or beside it instead of
@@ -4365,10 +4378,14 @@ public final class NewTownLive {
         }
 
         private BlockPos reachableApproach(BlockPos work, BlockPos failed, int minDy, int maxDy, boolean allowLeg) {
+            return reachableApproach(work, failed, minDy, maxDy, allowLeg, null);
+        }
+
+        private BlockPos reachableApproach(BlockPos work, BlockPos failed, int minDy, int maxDy, boolean allowLeg, BlockPos second) {
             if (work == null) {
                 return null;
             }
-            if (CitizenBlocks.inReach(citizen, work)) {
+            if (CitizenBlocks.inReach(citizen, work) && (second == null || CitizenBlocks.inReach(citizen, second))) {
                 return feet();
             }
             if (!(citizen.onGround() || citizen.isInWater() || citizen.isInLava())) {
@@ -4383,6 +4400,8 @@ public final class NewTownLive {
                     for (int dz = -4; dz <= 4; dz++) {
                         BlockPos candidate = work.offset(dx, dy, dz);
                         if (candidate.equals(work) || candidate.equals(failed)
+                                || second != null && (!CitizenBlocks.couldReach(candidate, second, 0.6D)
+                                || !CitizenBlocks.clearSight(level, candidate, second, citizen))
                                 || candidate.equals(currentFeet)
                                 || !McNavPassage.canStand(level, candidate)
                                 || !CitizenBlocks.couldReach(candidate, work, 0.6D)

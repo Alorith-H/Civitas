@@ -38,6 +38,9 @@ public final class NewTownRegression {
         groundIsClearedAndFilledBeforePlacement();
         clearingUsesLiveReach();
         rawBatchReachesBuilder();
+        assert com.civitas.town.CitizenGathering.working("去整地");
+        assert com.civitas.town.CitizenGathering.working("去填坑");
+        assert !com.civitas.town.CitizenGathering.working("在大厅集会");
         stoneBatchConservesInputs();
         slabTransferOnlyOnDemand();
         var start = new BlockPos(201, 67, 246);

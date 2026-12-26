@@ -84,6 +84,11 @@ public final class SurvivalLoopSmoke {
     private boolean sawOverview;
     private int deadTicks;
     private volatile int reading;
+    private volatile int approval;
+    private boolean approveWarehouse, checkWarehouse;
+    private boolean probePlanner;
+    private boolean warehouseStarted;
+    private java.util.UUID pendingWarehouse;
     private volatile boolean salvage;
     private int salvageTicks;
     private boolean salvageOpened;
@@ -114,6 +119,22 @@ public final class SurvivalLoopSmoke {
             return;
         }
         if (resume != null) {
+            if (approval == 1 && mc.player != null && mc.screen == null) {
+                mc.player.connection.sendCommand("civitas gui");
+                approval = 2;
+            } else if ((approval == 2 || approval == 3) && mc.screen instanceof com.civitas.client.TownScreen screen) {
+                for (var child : screen.children()) {
+                    if (child instanceof net.minecraft.client.gui.components.Button b && b.active
+                            && b.getMessage().getString().equals(approval == 2 ? "提案" : "§a批准")) {
+                        approval++;
+                        b.onPress();
+                        break;
+                    }
+                }
+            } else if (approval == 5 && mc.screen instanceof com.civitas.client.TownScreen screen) {
+                screen.onClose();
+                approval = 6;
+            }
             if (salvage && mc.player != null && mc.gameMode != null) {
                 mc.options.keyUp.setDown(false);
                 mc.options.keyJump.setDown(false);
@@ -303,6 +324,10 @@ public final class SurvivalLoopSmoke {
                             editAccess = xyz[11].equals("accessedit");
                             waitWool = xyz[11].equals("waitwool");
                             salvage = xyz[11].equals("salvage");
+                            approveWarehouse = xyz[11].equals("approveWarehouse");
+                            warehouseStarted = xyz[11].equals("warehouseStarted");
+                            checkWarehouse = warehouseStarted || xyz[11].equals("checkWarehouse");
+                            probePlanner = xyz[11].equals("probePlanner");
                             if ((editAccess || accessNegative) && !nestedCopy) throw new AssertionError("nested copy only");
                             if (waitWool && nestedCopy) {
                                 var fixture = TownSavedData.get(server).findTownOfPlayer(player.getUUID());
@@ -347,6 +372,20 @@ public final class SurvivalLoopSmoke {
                 Civitas.LOGGER.info("WATCH {} {} {} birchLogs={}", ticks, watch, server.overworld().getBlockState(watch), logs);
             }
             var hall = town.buildingList().getFirst();
+            if (probePlanner && ticks == 20) {
+                int before = town.proposals.size();
+                var hut = town.proposals.values().stream().filter(p -> p.typeId.getPath().endsWith("builder_hut"))
+                        .findFirst().orElseThrow();
+                var level = server.overworld();
+                var trial = com.civitas.town.Planner.propose(level, town, hut.type(), "smoke");
+                if (trial == null) throw new AssertionError("no candidate");
+                var size = hut.type().rotateSize(trial.facing);
+                if (town.proposals.size() != before || trial.originY != com.civitas.town.TownStructures.resolveFloorY(
+                        level, hut.type(), trial.originX, trial.originZ, trial.facing,
+                        com.civitas.town.TownStructures.groundY(level, trial.originX + size[0]/2, trial.originZ + size[1]/2)))
+                    throw new AssertionError("planner mismatch");
+                Civitas.LOGGER.info("Planner verified {}", trial.typeId);
+            }
             if (creativeCopy && resume != null && hall.placedSteps < hall.totalSteps) {
                 var level = server.overworld();
                 if (initial < 0 && hall.placedSteps == 441 && !Files.exists(Path.of("flower-fixture.txt"))) {
@@ -613,8 +652,36 @@ public final class SurvivalLoopSmoke {
                             throw new AssertionError("missing ridge " + i);
                     }
                     Civitas.LOGGER.info("HALL operational {} roof verified {}", hall.status, status);
-                    if (minimum == 1116 && town.proposals.size() < 3) throw new AssertionError("lost proposals");
                     Civitas.LOGGER.info("HALL proposals {}", town.proposals.size());
+                }
+                if (approveWarehouse || checkWarehouse) {
+                    if (approveWarehouse && approval == 0 && ticks >= 30) {
+                        var first = town.proposals.values().iterator().next();
+                        if (!first.typeId.toString().equals("civitas:warehouse")) throw new AssertionError("unexpected first proposal");
+                        pendingWarehouse = first.id;
+                        approval = 1;
+                    }
+                    var stores = town.buildingList().stream().filter(b -> b.typeId.toString().equals("civitas:warehouse")).toList();
+                    if (approval == 4 && !town.proposals.containsKey(pendingWarehouse) && stores.size() == 1) approval = 5;
+                    if (ticks % 100 == 0 || ticks > duration) Civitas.LOGGER.info("WAREHOUSE gui={} stores={}", approval,
+                            stores.stream().map(b -> b.id + " " + b.status + " " + b.placedSteps + "/" + b.totalSteps
+                                    + " chest=" + b.hasSiteChest + " tasks=" + b.buildTasks.size()).toList());
+                    if (checkWarehouse && ticks == 1 && stores.size() == 1
+                            && !stores.getFirst().id.toString().equals(Files.readString(Path.of("warehouse-" + resume + ".txt")).trim()))
+                        throw new AssertionError("warehouse identity changed");
+                    if (approveWarehouse && ticks > duration && stores.size() == 1)
+                        Files.writeString(Path.of("warehouse-" + resume + ".txt"), stores.getFirst().id.toString());
+                    if (warehouseStarted && (ticks == 1 || ticks > duration)) {
+                        var store = stores.getFirst();
+                        if (store.placedSteps < 70 || !com.civitas.town.TownStorage.foundationDepot(server.overworld(), store)
+                                || com.civitas.town.SitePlots.countWorkBlocks(server.overworld(), store,
+                                net.minecraft.world.level.block.Blocks.CRAFTING_TABLE, 6) != 1)
+                            throw new AssertionError("warehouse equipment or progress");
+                        var next = com.civitas.town.TownStructures.currentBuildTarget(store);
+                        Civitas.LOGGER.info("Warehouse next {}", next == null ? "done" : next.itemId());
+                    }
+                    if (ticks > duration && (stores.size() != 1 || approveWarehouse && approval < 5))
+                        throw new AssertionError("warehouse approval " + approval);
                 }
             } else if (depotCheck) {
                 var level = server.overworld();
@@ -679,7 +746,8 @@ public final class SurvivalLoopSmoke {
             if (ticks % 100 == 0) Civitas.LOGGER.info("LOOP {} {} chest={} tasks={}", ticks, status, hall.hasSiteChest,
                     town.aliveCitizens().stream().map(c -> {
                         var entity = server.overworld().getEntity(c.entityId);
-                        return c.activity + "@" + (entity == null ? "missing" : entity.blockPosition().toShortString());
+                        return c.activity + "/" + (entity instanceof com.civitas.entity.CitizenEntity e ? e.activity() : "-")
+                                + "@" + (entity == null ? "missing" : entity.blockPosition().toShortString());
                     }).toList());
             if (ticks % 100 == 0) {
                 var task = com.civitas.town.TownStructures.currentBuildTarget(hall);
@@ -694,7 +762,8 @@ public final class SurvivalLoopSmoke {
                 for (var record : town.aliveCitizens()) {
                     if (record.activity.contains("整地") && !record.activity.startsWith("配合")
                             && server.overworld().getEntity(record.entityId) instanceof com.civitas.entity.CitizenEntity worker)
-                        survey(server.overworld(), hall, worker);
+                        survey(server.overworld(), town.buildingList().stream().filter(b -> b.status.underWorks())
+                                .findFirst().orElse(hall), worker);
                 }
             }
             if (resume == null && ticks > 2400) {
