@@ -394,6 +394,19 @@ public final class NewTownLive {
             if (sites.isEmpty()) {
                 removeLogisticsBoard(level, town.id);
                 removeGatherNoticeBoards(level);
+            } else if (!multiBoardActive && sites.getFirst() instanceof LiveSite home
+                    && BuildingType.isKind(home.building.typeId, "house")
+                    && home.building.status == BuildingStatus.AWAITING_MATERIALS
+                    && !home.building.hasSiteChest && home.building.buildTasks.isEmpty()
+                    && !home.needsLeveling()) {
+                prepareFoundation(level, town, home.building, sitePeople, grove, session, runtime, ledger);
+                crewHandled = true;
+            } else if (!multiBoardActive && depot instanceof LiveDepot && sites.getFirst() instanceof LiveSite home
+                    && BuildingType.isKind(home.building.typeId, "house")
+                    && TownStorage.foundationDepot(level, home.building) && home.building.buildTasks.isEmpty()
+                    && "minecraft:oak_planks".equals(home.itemId()) && depot.count(home.itemId()) == 0
+                    && fetchHousePlanks(level, town, sitePeople, session, runtime, ledger)) {
+                crewHandled = true;
             } else if (sites.size() == 1 && !multiBoardActive && sites.getFirst() instanceof LiveSite liveSite) {
                 var site = liveSite.building;
                 if ((site.status == BuildingStatus.CONSTRUCTION || site.status == BuildingStatus.AWAITING_MATERIALS)
@@ -415,7 +428,13 @@ public final class NewTownLive {
             if (!crewHandled) {
                 NewTownBrain.tick(true, sitePeople, sites, grove,
                         runtime.owners(), ledger, session, townKey, depot);
-                notifyFallbackLogShortage(level, town, sites, workPeople, grove, depot);
+            }
+            for (var raw : sites) {
+                var live = (LiveSite) raw;
+                if (live.building.status == BuildingStatus.AWAITING_MATERIALS
+                        || !crewHandled && raw == sites.getFirst()) {
+                    notifyFallbackLogShortage(level, town, live, workPeople, grove);
+                }
             }
             if (lumberProduction) {
                 tickDedicatedLumberjacks(level, town, workPeople, grove, session, ledger, runtime.owners(), townKey);
@@ -450,7 +469,10 @@ public final class NewTownLive {
         for (int i = 0; i < sites.size(); i++) {
             var other = (LiveSite) sites.get(i);
             var b = other.building;
-            if (b.status != BuildingStatus.AWAITING_MATERIALS || b.hasSiteChest || !b.buildTasks.isEmpty()) return;
+            boolean waiting = b.status == BuildingStatus.AWAITING_MATERIALS && !b.hasSiteChest;
+            boolean autonomous = (b.status == BuildingStatus.CONSTRUCTION || b.status == BuildingStatus.AWAITING_MATERIALS)
+                    && TownStorage.foundationDepot(level, b);
+            if ((!waiting && !autonomous) || !b.buildTasks.isEmpty()) return;
             if (towers != null && towers.containsKey(other.id()) || saved.find(b.id) != null) {
                 if (i > 0) java.util.Collections.swap(sites, 0, i);
                 return;
@@ -474,6 +496,20 @@ public final class NewTownLive {
                 return;
             }
         }
+    }
+
+    private static boolean fetchHousePlanks(ServerLevel level, Town town, List<NewTownBrain.Body> people,
+                                             McSettleSession session, CivitasAiRuntime runtime, McNeedLedger ledger) {
+        String item = "minecraft:oak_planks";
+        var builder = people.stream().filter(b -> b.job().contains("builder")).map(b -> (LiveBody)b).findFirst().orElse(null);
+        if (builder == null || builder.roomFor(item) == 0 || builder.count(item) > 0) return false;
+        var source = findReachableWarehouseSource(builder, TownStorage.warehouseContainers(level, town), item, level.getGameTime());
+        if (source == null) return false;
+        NewTownBrain.claim(runtime.owners(), builder.id(), town.id.toString());
+        ledger.noteWorker(builder.id());
+        if (approachFarm(builder, source.pos(), "去仓库领取住宅木板"))
+            pickUpSupply(level, source, builder, session, item, Math.min(8, builder.roomFor(item)));
+        return true;
     }
 
     private static void prepareFoundation(ServerLevel level, Town town, BuildingInstance site,
@@ -524,7 +560,22 @@ public final class NewTownLive {
                 }
                 return;
             }
+            var boxes = TownStorage.warehouseContainers(level, town);
+            for (String item : List.of(plank, log)) {
+                if (maker.roomFor(item) <= 0 || TownStorage.count(boxes, item) == 0) continue;
+                var source = findReachableWarehouseSource(maker, boxes, item, level.getGameTime());
+                if (source == null) continue;
+                int need = cost - maker.count(plank);
+                int amount = item.equals(log) ? (need + 3) / 4 : need;
+                if (approachFarm(maker, source.pos(), "去仓库领取工地木料"))
+                    pickUpSupply(level, source, maker, session, item, Math.min(amount, maker.roomFor(item)));
+                return;
+            }
             var tree = grove.timber(maker, log);
+            if (tree == null && "minecraft:oak_log".equals(log)) {
+                grove.obtainOak(maker, site, session, new LiveDepot(level, site));
+                return;
+            }
             if (tree == null || maker.roomFor(log) == 0) maker.activity("工地缺料：" + log);
             else if (grove.approachTimber(maker, tree))
                 CitizenBlocks.destroy(level, maker.citizen, new BlockPos(tree.x(), tree.y(), tree.z()));
@@ -664,40 +715,34 @@ public final class NewTownLive {
      * unreachable/absent source (or an explicit gather failure) after the scan
      * grace period becomes one mayor-visible request.
      */
-    private static void notifyFallbackLogShortage(ServerLevel level, Town town, List<NewTownBrain.Site> rawSites,
-                                                  List<NewTownBrain.Body> people, LiveGrove grove,
-                                                  NewTownBrain.Depot depot) {
-        if (level == null || town == null || rawSites == null || people == null || grove == null) {
-            return;
-        }
-        LiveSite live = null;
-        for (NewTownBrain.Site raw : rawSites) {
-            if (raw instanceof LiveSite candidate && candidate.building != null) {
-                live = candidate;
-                break;
-            }
-        }
-        if (live == null) {
-            removeGatherNoticeBoards(level);
-            return;
-        }
+    private static void notifyFallbackLogShortage(ServerLevel level, Town town, LiveSite live,
+                                                  List<NewTownBrain.Body> people, LiveGrove grove) {
         BuildingInstance building = live.building;
         TownStructures.BuildTarget target = TownStructures.currentBuildTarget(building);
-        if (building.status != BuildingStatus.CONSTRUCTION || target == null
+        if ((building.status != BuildingStatus.CONSTRUCTION && building.status != BuildingStatus.AWAITING_MATERIALS) || target == null
                 || target.itemId() == null || target.itemId().isBlank()) {
             clearGatherWait(level, building.id);
             return;
         }
-        String itemId = target.itemId();
+        boolean cutter = "minecraft:stonecutter".equals(target.itemId()) && !building.hasSiteChest;
+        if (cutter && !WAITING_IRON.containsKey(building)) return;
+        String itemId = cutter ? "minecraft:iron_ingot" : target.itemId();
+        boolean oak = "minecraft:oak_planks".equals(itemId);
         boolean lectern = "minecraft:lectern".equals(itemId);
         boolean spruce = "minecraft:spruce_slab".equals(itemId) || "minecraft:spruce_planks".equals(itemId);
-        if (!lectern && !spruce && !itemId.endsWith("_log") && !itemId.endsWith("_stem")) {
+        if (!cutter && !oak && !lectern && !spruce && !itemId.endsWith("_log") && !itemId.endsWith("_stem")) {
             clearGatherWait(level, building.id);
             return;
         }
         String siteId = building.id.toString();
         NewTownLogistics.Board existingBoard = gatherNoticeBoard(level, building.id, false);
-        boolean stocked = depot != null && depot.count(itemId) > 0;
+        if ((oak || cutter) && level.getGameTime() % 20 != 0) return;
+        var stock = TownStorage.siteAndWarehouse(level, town, building);
+        boolean stocked = cutter && (TownStorage.count(stock, "minecraft:raw_iron") > 0
+                || TownStorage.count(stock, "minecraft:stonecutter") > 0
+                || people.stream().anyMatch(w -> w.count("minecraft:raw_iron") + w.count("minecraft:stonecutter") > 0))
+                || oak && (TownStorage.count(stock, "minecraft:oak_log") > 0
+                || people.stream().anyMatch(w -> w.count("minecraft:oak_log") > 0));
         if (!stocked) {
             for (NewTownBrain.Body raw : people) {
                 if (raw != null && raw.count(itemId) > 0) {
@@ -706,14 +751,15 @@ public final class NewTownLive {
                 }
             }
         }
-        if (stocked || TownStorage.count(TownStorage.warehouseContainers(level, town), itemId) > 0) {
+        if (stocked || TownStorage.count(stock, itemId) > 0) {
             clearGatherWait(level, building.id);
             if (existingBoard != null) {
                 existingBoard.clearRequest(siteId, itemId);
             }
             return;
         }
-        boolean reachable = !lectern && !spruce && !grove.chopFailedThisTick() && hasReachableLog(level, people, grove, itemId);
+        boolean reachable = !cutter && !lectern && !spruce && !grove.chopFailedThisTick()
+                && hasReachableLog(level, people, grove, oak ? "minecraft:oak_log" : itemId);
         if (reachable) {
             clearGatherWait(level, building.id);
             if (existingBoard != null) {
@@ -6442,7 +6488,7 @@ public final class NewTownLive {
             // A NEW site is levelled before its first placement. After a reload the
             // in-memory LEVELLED set is empty, so a partial construction must not
             // re-enter terrain cleanup and mistake already built companions for clutter.
-            if (building.status == BuildingStatus.CONSTRUCTION && building.placedSteps > 0) {
+            if (building.status.underWorks() && building.placedSteps > 0) {
                 LEVELLED.add(key);
                 return false;
             }

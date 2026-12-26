@@ -1122,7 +1122,18 @@ public final class TownManager {
             if (ready) {
                 building.paidMaterials.clear();
                 building.paidMaterials.putAll(type.buildMaterials());
-                TownStructures.startConstruction(level, building);
+                if (building.placedSteps > 0 && building.buildTasks.isEmpty()) {
+                    // NEW crews can already have built a prefix before the chest arrived.
+                    building.status = BuildingStatus.CONSTRUCTION;
+                    building.totalSteps = type.buildSteps(building.level).size();
+                    building.containersReady = false;
+                    if (TownStructures.reconcileBuiltPrefix(level, building)) {
+                        onBuildingCompleted(level, town, building, null);
+                        continue;
+                    }
+                } else {
+                    TownStructures.startConstruction(level, building);
+                }
                 markDirty(level);
                 notifyTown(level, town, missing.isEmpty()
                         ? "§a材料已备齐：" + type.name() + " 开始施工。"
@@ -2882,9 +2893,13 @@ public final class TownManager {
             return "";
         }
         String materials = formatMaterials(new LinkedHashMap<>(Map.of(itemId, missing)));
+        if ("minecraft:iron_ingot".equals(itemId) && !site.hasSiteChest) {
+            materials = "铁锭或粗铁 ×" + missing + "（制作切石机）";
+        }
+        String destination = site.hasSiteChest ? "其工地箱或共享仓库" : "共享仓库";
         String text = "§e[Civitas] 镇长补给请求：" + site.typeName()
                 + " §7(" + site.originX + ", " + site.originY + ", " + site.originZ + ") §e缺 §f"
-                + materials + "§e；请补入其工地箱或共享仓库，补入后会自动续工。";
+                + materials + "§e；请补入" + destination + "，补入后会自动续工。";
         msg(player, text);
         return text;
     }

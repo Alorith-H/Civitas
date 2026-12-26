@@ -806,6 +806,24 @@ public final class SurvivalLoopSmoke {
                         var huts = town.buildingList().stream().filter(b -> b.typeId.getPath().endsWith("builder_hut")).toList();
                         if (checkHouse) {
                             var houses = town.buildingList().stream().filter(b -> b.typeId.getPath().equals("house")).toList();
+                            if (!houses.isEmpty() && (ticks == 20 || ticks % 200 == 0 || ticks > duration)) {
+                                var h = houses.getFirst();
+                                var stock = com.civitas.town.TownStorage.warehouseContainers(server.overworld(), town);
+                                if (Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r179-wood", "game"))) {
+                                    if (h.placedSteps < 34) throw new AssertionError("house rollback");
+                                    if (ticks == 200 && !h.hasSiteChest) {
+                                        if (com.civitas.town.TownStorage.count(stock, "minecraft:oak_planks") != 0
+                                                || com.civitas.town.TownStorage.insert(stock, new net.minecraft.world.item.ItemStack(
+                                                net.minecraft.world.item.Items.OAK_PLANKS, 32)) != 0)
+                                            throw new AssertionError("wood fixture initial stock");
+                                    }
+                                    if (ticks > duration && (!h.hasSiteChest || h.placedSteps <= 34))
+                                        throw new AssertionError("house did not resume " + h.hasSiteChest + " " + h.placedSteps);
+                                }
+                                Civitas.LOGGER.info("House supply status={} chest={} wood={} workers={}", h.status, h.hasSiteChest,
+                                        com.civitas.town.TownStorage.count(stock, "minecraft:oak_planks"),
+                                        town.aliveCitizens().stream().map(c -> c.activity).toList());
+                            }
                             var file = Path.of("house-" + resume + ".txt");
                             if (returnCopy && (ticks == 300 || ticks > duration)) {
                                 var boxes = com.civitas.town.TownStorage.warehouseContainers(server.overworld(), town);
