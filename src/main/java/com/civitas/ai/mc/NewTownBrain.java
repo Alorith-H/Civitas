@@ -193,6 +193,10 @@ public final class NewTownBrain {
             worker.activity("缺少地表材料");
         }
 
+        default void flowers(Body worker, McSettleSession session, String item) {
+            gatherLoose(worker, item);
+        }
+
         boolean chopWood(Pos pos);
 
         Pos nearestRock(int x, int y, int z);
@@ -300,12 +304,14 @@ public final class NewTownBrain {
             workSite(builder, site, session);
         }
         boolean builderJustFinishedBatch = builderBefore > 0 && builder.count(item) == 0;
-        boolean singleSupplier = COBBLE.equals(item) || furniture(item) || wildflower(item);
+        boolean singleSupplier = COBBLE.equals(item) || furniture(item) || nursery(item);
         Body bookCarrier = "minecraft:lectern".equals(item) ? people.stream()
                 .filter(b -> b != builder && (b.count("minecraft:bookshelf") > 0 || b.count("minecraft:book") > 0
                         || b.count("minecraft:leather") > 0 || b.count("minecraft:paper") > 0 || b.count("minecraft:sugar_cane") > 0))
                 .findFirst().orElse(null) : null;
         boolean assigned = singleSupplier && people.stream().anyMatch(b -> b != builder && b.count(item) > 0);
+        Body gardener = nursery(item) ? people.stream().filter(b -> b != builder)
+                .max(java.util.Comparator.comparingInt(b -> flowerScore(b, item))).orElse(null) : null;
         // Other workers keep gathering/crafting and hauling into the chest while the
         // builder consumes its current batch. This is what lets the builder run dry,
         // fetch a real batch, and continue without blocking the whole supply chain.
@@ -332,7 +338,7 @@ public final class NewTownBrain {
                 continue;
             }
             if (singleSupplier) {
-                if (assigned || bookCarrier != null && body != bookCarrier) {
+                if (assigned || bookCarrier != null && body != bookCarrier || gardener != null && body != gardener) {
                     body.activity("等待材料交接");
                     continue;
                 }
@@ -632,6 +638,10 @@ public final class NewTownBrain {
             coarseDirt(session, body, grove);
             return;
         }
+        if (nursery(item)) {
+            grove.flowers(body, session, item);
+            return;
+        }
         if (loose(item)) {
             grove.gatherLoose(body, item);
             return;
@@ -834,6 +844,18 @@ public final class NewTownBrain {
         return "minecraft:gravel".equals(item) || "minecraft:sand".equals(item) || DIRT.equals(item) || wildflower(item);
     }
 
+    private static boolean nursery(String item) {
+        return wildflower(item) || "minecraft:oak_leaves".equals(item);
+    }
+
+    static int flowerScore(Body body, String item) {
+        if ("minecraft:oak_leaves".equals(item)) return (body.count("minecraft:oak_sapling") > 0 ? 4 : 0)
+                + (body.count("minecraft:stick") > 0 ? 2 : 0) + Math.min(1, body.count("minecraft:oak_sapling") / 8);
+        int n = "minecraft:poppy".equals(item) ? 2 : 1;
+        return (body.count("minecraft:oak_sapling") >= n ? 4 : 0)
+                + (body.count("minecraft:bone_meal") > 0 ? 2 : body.count("minecraft:bone") > 0 ? 1 : 0);
+    }
+
     static boolean wildflower(String item) {
         return "minecraft:poppy".equals(item) || "minecraft:dandelion".equals(item);
     }
@@ -851,7 +873,7 @@ public final class NewTownBrain {
     }
 
     private static String rawFor(String item) {
-        if (loose(item) || COARSE.equals(item) || furniture(item)) return item;
+        if (loose(item) || COARSE.equals(item) || furniture(item) || nursery(item)) return item;
         return isRock(item) ? COBBLE : logFor(item);
     }
 

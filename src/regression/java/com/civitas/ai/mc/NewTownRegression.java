@@ -44,6 +44,17 @@ public final class NewTownRegression {
         accessSavedDataRoundTrip();
         depotReachSkipsLongWalk();
         Fixture kit = Fixture.founded();
+        var grower = kit.builder("zhou");
+        var bill = Map.of("minecraft:oak_sapling", 2, "minecraft:bone_meal", 1);
+        grower.give("minecraft:oak_sapling", 2);
+        assert !NewTownBrain.craftBatch(kit.session, grower, bill, "minecraft:poppy", 3);
+        assert grower.count("minecraft:oak_sapling") == 2 && grower.count("minecraft:poppy") == 0;
+        grower.give("minecraft:bone_meal", 1);
+        assert NewTownBrain.flowerScore(grower, "minecraft:poppy") == 6;
+        assert NewTownBrain.craftBatch(kit.session, grower, bill, "minecraft:poppy", 3);
+        assert grower.count("minecraft:oak_sapling") == 0 && grower.count("minecraft:bone_meal") == 0;
+        assert !NewTownBrain.craftBatch(kit.session, grower, bill, "minecraft:poppy", 3);
+        assert grower.count("minecraft:poppy") == 3;
         var maker = kit.builder("lin");
         String plank = "minecraft:birch_planks";
         maker.give(plank, 7);

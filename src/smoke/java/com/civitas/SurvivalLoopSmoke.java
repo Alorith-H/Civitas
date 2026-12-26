@@ -416,6 +416,17 @@ public final class SurvivalLoopSmoke {
                         }
                         Civitas.LOGGER.info("Flora {}", flora);
                     }
+                    if (minimum >= 457) {
+                        int flowers = 0;
+                        for (int i = 441; i < Math.min(476, minimum); i++) {
+                            var fit = com.civitas.town.TownStructures.targetFor(hall, steps.get(i));
+                            if (fit.state().is(BlockTags.SMALL_FLOWERS)) flowers++;
+                            if (!server.overworld().getBlockState(fit.pos()).is(fit.state().getBlock()))
+                                throw new AssertionError("lost garden " + i);
+                        }
+                        if (flowers != 14) throw new AssertionError("garden count " + flowers);
+                        Civitas.LOGGER.info("RESTORED garden flowers={} through={}", flowers, Math.min(476, minimum)-1);
+                    }
                     if (minimum >= 367) {
                         var level = server.overworld();
                         var p = Items.OAK_PLANKS;
