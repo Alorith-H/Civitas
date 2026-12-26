@@ -4049,6 +4049,7 @@ public final class NewTownLive {
         private BlockPos planting;
         private long plantRetry;
         private long spruceRequestUntil;
+        private long nextStonecutterCheck;
         private String birchRequest;
         private int fuelGoal;
         private String fuelSite;
@@ -7215,6 +7216,7 @@ public final class NewTownLive {
             var site = sites.stream().filter(s -> s instanceof LiveSite && demand.equals(s.itemId()))
                     .map(s -> ((LiveSite)s).building).findFirst().orElse(null);
             if (site == null) return;
+            if ("minecraft:stonecutter".equals(item) && !site.hasSiteChest && !stonecutterInputs(body, session)) return;
             if ("minecraft:crafting_table".equals(item)) {
                 String wood = "minecraft:oak_planks";
                 if (body.count(wood) < 4) {
@@ -7448,6 +7450,54 @@ public final class NewTownLive {
             });
         }
 
+        private boolean stonecutterInputs(LiveBody body, McSettleSession session) {
+            String iron = "minecraft:iron_ingot", stone = "minecraft:stone", tool = "minecraft:stonecutter";
+            int metal = Math.max(0, 1 - body.count(iron));
+            int rock = Math.max(0, 3 - body.count(stone));
+            if (metal == 0 && rock == 0) return true;
+            if (now < body.nextStonecutterCheck) return false;
+            body.nextStonecutterCheck = now + 20;
+            var boxes = TownStorage.warehouseContainers(level, town);
+            String fetch = tool;
+            int amount = 1;
+            if (TownStorage.count(boxes, tool) == 0) {
+                int lackIron = Math.max(0, metal - TownStorage.count(boxes, iron));
+                int lackStone = Math.max(0, rock - TownStorage.count(boxes, stone));
+                if (lackIron + lackStone > 0) {
+                    body.activity("仓库待补切石机或" + (lackIron > 0 ? "铁锭×" + lackIron : "")
+                            + (lackStone > 0 ? "石头×" + lackStone : ""));
+                    return false;
+                }
+                fetch = metal > 0 ? iron : stone;
+                amount = metal > 0 ? metal : rock;
+            }
+            if (body.roomFor(fetch) < amount) {
+                body.activity("领取切石机材料缺背包空间");
+                return false;
+            }
+            var source = findReachableWarehouseSource(body, boxes, fetch, now);
+            if (source == null) {
+                for (var box : boxes) {
+                    if (!(box instanceof BlockEntity entity) || TownStorage.count(List.of(box), fetch) <= 0) continue;
+                    var pos = entity.getBlockPos();
+                    var host = town.buildings.values().stream().filter(b -> b.isOperational() && b.contains(pos))
+                            .findFirst().orElse(null);
+                    if (host != null && !host.contains(body.feet())) {
+                        body.approachKiln(pos, host, now, session);
+                        body.activity("绕行仓库入口取切石机材料");
+                        return false;
+                    }
+                }
+                body.activity("切石机材料所在仓库不可达");
+                return false;
+            }
+            if (approachFarm(body, source.pos(), "到仓库领取切石机材料")) {
+                int moved = pickUpSupply(level, source, body, session, fetch, amount);
+                Civitas.LOGGER.info("Stonecutter collected {} x{} at {}", fetch, moved, source.pos());
+            }
+            return false;
+        }
+
         private BlockPos builtBench(BuildingInstance plot) {
             var steps = plot.type().buildSteps(plot.level);
             for (int i = 0; i < Math.min(steps.size(), plot.placedSteps); i++) {
@@ -7476,6 +7526,7 @@ public final class NewTownLive {
                 item = "minecraft:stone_bricks";
             }
             String rows = switch (item) {
+                case "minecraft:stonecutter" -> " I /RRR";
                 case "minecraft:cobblestone_stairs" -> "K  /KK /KKK";
                 case "minecraft:oak_stairs" -> "P  /PP /PPP";
                 case "minecraft:stone_bricks" -> "RR/RR";
@@ -7499,6 +7550,7 @@ public final class NewTownLive {
             var cells = new ArrayList<ItemStack>();
             for (char c : rows.replace("/", "").toCharArray()) {
                 Item input = switch (c) {
+                    case 'I' -> Items.IRON_INGOT;
                     case 'K' -> Items.COBBLESTONE;
                     case 'P' -> Items.OAK_PLANKS;
                     case 'S' -> Items.STICK;
@@ -7518,6 +7570,7 @@ public final class NewTownLive {
                 int missing = cost.getValue() - body.count(input);
                 if (missing <= 0) continue;
                 if (depot.count(input) > 0) takeStock(body, site, session, depot, input, missing);
+                else if ("minecraft:stonecutter".equals(item)) body.activity("工地箱缺切石机材料：" + input);
                 else if (input.equals("minecraft:charcoal")) burnCharcoal(body, site, session, depot);
                 else if (input.equals("minecraft:glass")) fireMaterial(body, site, session, depot, Items.GLASS);
                 else if (input.equals(oak) && body.count(log) > 0) sawLog(body, session, log, oak);

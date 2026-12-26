@@ -88,6 +88,8 @@ public final class SurvivalLoopSmoke {
     private boolean approveWarehouse, checkWarehouse;
     private boolean approveHut, checkHut;
     private boolean replanHut;
+    private boolean cutterCopy, cutterResume;
+    private boolean cutterRetry;
     private int priorTreasury;
     private java.util.UUID pendingHut, untouchedHouse;
     private boolean probePlanner;
@@ -358,7 +360,12 @@ public final class SurvivalLoopSmoke {
                                 throw new AssertionError("blast requires disposable copy");
                             replanHut = xyz[11].equals("replanHut");
                             approveHut = replanHut || xyz[11].equals("approveHut");
-                            checkHut = approveHut || xyz[11].equals("checkHut");
+                            cutterCopy = xyz[11].equals("cutterCopy");
+                            cutterRetry = xyz[11].equals("cutterRetry");
+                            cutterResume = cutterRetry || xyz[11].equals("cutterResume");
+                            if ((cutterCopy || cutterResume) && !Path.of("").toRealPath().endsWith(Path.of("r174-cutter", "game")))
+                                throw new AssertionError("stonecutter test requires an isolated copy");
+                            checkHut = cutterCopy || cutterResume || approveHut || xyz[11].equals("checkHut");
                             checkStone = checkHut || blastCopy || repairWarehouse || seedCopy || xyz[11].equals("checkStone");
                             if (checkStone && xyz.length >= 13)
                                 knownDamage = java.util.Arrays.stream(xyz[12].split(",")).map(Integer::valueOf)
@@ -746,6 +753,27 @@ public final class SurvivalLoopSmoke {
                     var stores = town.buildingList().stream().filter(b -> b.typeId.toString().equals("civitas:warehouse")).toList();
                     if (checkHut && ticks >= 20) {
                         var huts = town.buildingList().stream().filter(b -> b.typeId.getPath().endsWith("builder_hut")).toList();
+                        if ((cutterCopy || cutterResume) && (ticks == 20 || ticks == 200 || ticks > duration)) {
+                            var stock = com.civitas.town.TownStorage.warehouseContainers(server.overworld(), town);
+                            var hut = huts.getFirst();
+                            int stone = com.civitas.town.TownStorage.count(stock, "minecraft:stone");
+                            int iron = com.civitas.town.TownStorage.count(stock, "minecraft:iron_ingot");
+                            if (cutterRetry && ticks <= 200) {
+                                if (stone > 4 || iron > 2) throw new AssertionError("cutter stock grew");
+                            } else if (cutterCopy && ticks <= 200) {
+                                if (hut.placedSteps != 57 || iron != 0 || stone != (ticks == 20 ? 0 : 4))
+                                    throw new AssertionError("partial recipe changed stock or progress");
+                                var stack = ticks == 20 ? new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.STONE, 4)
+                                        : new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.IRON_INGOT, 2);
+                                if (com.civitas.town.TownStorage.insert(stock, stack) != 0) throw new AssertionError("fixture storage full");
+                            } else {
+                                var pos = com.civitas.town.TownStructures.targetFor(hut, hut.type().buildSteps(hut.level).get(57)).pos();
+                                if (stone != 1 || iron != 1 || hut.placedSteps <= 57
+                                        || !server.overworld().getBlockState(pos).is(net.minecraft.world.level.block.Blocks.STONECUTTER))
+                                    throw new AssertionError("stonecutter settlement stone=" + stone + " iron=" + iron + " progress=" + hut.placedSteps);
+                            }
+                            Civitas.LOGGER.info("Cutter stock tick={} stone={} iron={} progress={}", ticks, stone, iron, hut.placedSteps);
+                        }
                         if (stores.size() != 1 || !stores.getFirst().isOperational()
                                 || com.civitas.ai.mc.NewTownAccessSavedData.get(server).find(stores.getFirst().id) != null)
                             throw new AssertionError("warehouse not ready");

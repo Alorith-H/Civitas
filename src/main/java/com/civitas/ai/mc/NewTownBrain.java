@@ -296,8 +296,9 @@ public final class NewTownBrain {
                 if (carrier != null) handOff(session, carrier, builder, item);
                 else {
                     Body maker = people.stream().filter(b -> b.roomFor(item) > 0)
-                            .max(java.util.Comparator.comparingInt(b -> b.count("minecraft:oak_planks")
-                                    + 4 * b.count("minecraft:oak_log"))).orElse(null);
+                            .max(java.util.Comparator.comparingInt(b -> "minecraft:stonecutter".equals(item)
+                                    ? Math.min(1, b.count("minecraft:iron_ingot")) * 4 + Math.min(3, b.count("minecraft:stone"))
+                                    : b.count("minecraft:oak_planks") + 4 * b.count("minecraft:oak_log"))).orElse(null);
                     if (maker != null) gather(session, maker, grove, item);
                     else builder.activity("工地配件缺背包空间");
                 }
@@ -1176,6 +1177,7 @@ public final class NewTownBrain {
     }
 
     static boolean fittings(String item) {
+        if ("minecraft:stonecutter".equals(item)) return true;
         if (stairInput(item) != null || "minecraft:oak_slab".equals(item)) return true;
         if ("minecraft:glass_pane".equals(item)) return true;
         if ("minecraft:stone_brick_slab".equals(item) || "minecraft:smooth_stone".equals(item)) return true;
