@@ -419,14 +419,16 @@ public final class NewTownBrain {
                 && !site.obstructed() && cutter.needsBirchFuel(site.id())
                 && people.stream().noneMatch(b -> b.count(item) > 0)
                 && supplyBirch(session, people, cutter, depot)) return;
-        if (RED_BED.equals(item)) cutter = people.stream().filter(b -> b != builder && b.roomFor(item) > 0)
+        if (RED_BED.equals(item) || WHITE_CARPET.equals(item)) cutter = people.stream().filter(b -> b != builder && b.roomFor(item) > 0)
                 .min(java.util.Comparator.comparing(Body::id)).orElse(null);
         boolean bed = RED_BED.equals(item);
-        String binder = feltBinder(bed ? RED_WOOL : item);
+        boolean carpet = WHITE_CARPET.equals(item);
+        String binder = feltBinder(bed ? RED_WOOL : carpet ? "minecraft:white_wool" : item);
         if (binder != null && builderBefore == 0 && depot.count(item) == 0
                 && !site.alreadyBuilt() && !site.obstructed()
                 && people.stream().noneMatch(b -> b.count(item) > 0)) {
-            Body maker = bed ? cutter : gardener(people, builder, item);
+            Body maker = bed || carpet ? cutter : gardener(people, builder, item);
+            if (carpet && maker != null && maker.count("minecraft:white_wool") + depot.count("minecraft:white_wool") >= 2) maker = null;
             if (bed && maker != null && (maker.count(RED_WOOL) + depot.count(RED_WOOL) >= 3)) maker = null;
             if (maker != null && (bed || RED_WOOL.equals(item)) && maker.shortOfCompost()
                     && maker.count(POPPY) + depot.count(POPPY) == 0 && depot.count(SAPLING) == 0
@@ -1134,6 +1136,7 @@ public final class NewTownBrain {
         return "minecraft:gravel".equals(item) || "minecraft:sand".equals(item) || DIRT.equals(item) || wildflower(item);
     }
 
+    static final String WHITE_CARPET = "minecraft:white_carpet";
     static final String RED_BED = "minecraft:red_bed";
     static final String RED_WOOL = "minecraft:red_wool", POPPY = "minecraft:poppy", SAPLING = "minecraft:oak_sapling";
 
@@ -1181,7 +1184,7 @@ public final class NewTownBrain {
     }
 
     private static boolean furniture(String item) {
-        return RED_BED.equals(item) || "minecraft:crafting_table".equals(item) || "minecraft:chest".equals(item)
+        return WHITE_CARPET.equals(item) || RED_BED.equals(item) || "minecraft:crafting_table".equals(item) || "minecraft:chest".equals(item)
                 || "minecraft:barrel".equals(item) || "minecraft:lectern".equals(item) || "minecraft:bookshelf".equals(item)
                 || "minecraft:furnace".equals(item) || "minecraft:spruce_slab".equals(item)
                 || "minecraft:spruce_planks".equals(item) || fittings(item);

@@ -122,7 +122,12 @@ public final class SurvivalLoopSmoke {
     private final boolean harvest = Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r137-cane", "game"));
     private final boolean binding = harvest || Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r136-binding", "game"));
 
+    private volatile boolean hutRequested;
+    private int sleptTicks;
+    private boolean resumedWork;
     private void chat(net.neoforged.neoforge.client.event.ClientChatReceivedEvent event) {
+        var text = event.getMessage().getString();
+        if (text.contains("镇长补给请求") && text.contains("建筑工小屋") && text.contains("铁锭")) hutRequested = true;
         if (event.getMessage().getString().contains("你已经属于一座城镇")) rejected = true;
     }
 
@@ -808,6 +813,66 @@ public final class SurvivalLoopSmoke {
                         var huts = town.buildingList().stream().filter(b -> b.typeId.getPath().endsWith("builder_hut")).toList();
                         if (checkHouse) {
                             var houses = town.buildingList().stream().filter(b -> b.typeId.getPath().equals("house")).toList();
+                            if (Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r184-home", "game"))) {
+                                var level = server.overworld();
+                                var home = houses.getFirst();
+                                var receipt = Path.of("requested-iron-" + resume + ".txt");
+                                if (ticks == 20 && (!Files.exists(receipt) || Files.exists(Path.of("check-night.txt")))) level.setDayTime(level.getDayTime() / 24000 * 24000 + 13500);
+                                var owner = town.citizens.get(home.ownerId);
+                                if (ticks >= 20 && (owner == null || !home.id.equals(owner.homeId) || !home.landPaid
+                                        || town.homeOccupancy().getOrDefault(home.id, 0) != 1 || town.wageExpense != 6160))
+                                    throw new AssertionError("home ownership or settlement");
+                                if (ticks >= 20 && level.getEntity(home.ownerId) instanceof com.civitas.entity.CitizenEntity resident) {
+                                    if (!home.id.equals(resident.homeId())) throw new AssertionError("resident mismatch");
+                                    if (resident.isSleeping()) {
+                                        if (!resident.getSleepingPos().orElseThrow().equals(new BlockPos(158,70,164)))
+                                            throw new AssertionError("wrong bed");
+                                        if (++sleptTicks == 100) {
+                                            Civitas.LOGGER.info("Home sleep verified {}", resident.getSleepingPos());
+                                            level.setDayTime((level.getDayTime()/24000 + 1)*24000 + 1000);
+                                        }
+                                    } else if (sleptTicks >= 100 || Files.exists(receipt) && !Files.exists(Path.of("check-night.txt"))) {
+                                        if (resident.activity().contains("工地") || resident.activity().contains("交接") || resident.activity().contains("砍树") || resident.activity().contains("采苗")
+                                                || resident.activity().contains("砌筑") || resident.activity().contains("切石机")) resumedWork = true;
+                                        if (hutRequested && !Files.exists(receipt)) {
+                                            var boxes = com.civitas.town.TownStorage.warehouseContainers(level, town);
+                                            if (com.civitas.town.TownStorage.count(boxes, "minecraft:iron_ingot") != 0
+                                                    || com.civitas.town.TownStorage.insert(boxes, new net.minecraft.world.item.ItemStack(Items.IRON_INGOT)) != 0)
+                                                throw new AssertionError("iron supply");
+                                            Files.writeString(receipt, home.ownerId.toString());
+                                            Civitas.LOGGER.info("Mayor request supplied iron=1");
+                                        }
+                                    }
+                                }
+                                if (ticks > duration) {
+                                    for (var c : town.aliveCitizens())
+                                        if (level.getEntity(c.entityId) instanceof com.civitas.entity.CitizenEntity e)
+                                            Civitas.LOGGER.info("Home stock {} saplings={} sticks={} wool={} carpet={} energy={} savings={}",
+                                                    e.getUUID(), e.countItem("minecraft:oak_sapling"), e.countItem("minecraft:stick"),
+                                                    e.countItem("minecraft:white_wool"), e.countItem("minecraft:white_carpet"), e.energy(), c.savings);
+                                    Civitas.LOGGER.info("Home check sleep={} work={} request={} hut={}", sleptTicks, resumedWork, hutRequested, huts.getFirst().placedSteps);
+                                    var hut = huts.getFirst();
+                                    var cell = com.civitas.town.TownStructures.targetFor(hut, hut.type().buildSteps(hut.level).get(57));
+                                    if (!level.getBlockState(cell.pos()).is(net.minecraft.world.level.block.Blocks.STONECUTTER)
+                                            || !Files.readString(receipt).equals(home.ownerId.toString())
+                                            || home.history.stream().filter(entry -> "completed".equals(entry.event)).count() != 1)
+                                        throw new AssertionError("cutter or ownership lost");
+                                    if (Files.exists(Path.of("check-night.txt"))) {
+                                        var rug = com.civitas.town.TownStructures.targetFor(hut, hut.type().buildSteps(hut.level).get(64));
+                                        if (sleptTicks < 100 || !hut.hasSiteChest || hut.placedSteps <= 64 || owner.savings != 34695
+                                                || !level.getBlockState(rug.pos()).is(net.minecraft.world.level.block.Blocks.WHITE_CARPET))
+                                            throw new AssertionError("night, carpet, or savings");
+                                    }
+                                    if (!Files.exists(receipt) || !resumedWork || huts.getFirst().placedSteps <= 57)
+                                        throw new AssertionError("home cycle incomplete");
+                                }
+                                if (ticks % 500 == 0 || ticks == 20)
+                                    for (var c : town.aliveCitizens())
+                                        if (level.getEntity(c.entityId) instanceof com.civitas.entity.CitizenEntity e)
+                                            Civitas.LOGGER.info("Resident {} owner={} home={} entity={} tenure={} sleep={} pos={} act={}",
+                                                    level.getDayTime()%24000, c.entityId.equals(home.ownerId), home.id.equals(c.homeId),
+                                                    home.id.equals(e.homeId()), c.tenure, e.isSleeping(), e.blockPosition(), e.activity());
+                            }
                             boolean mixed = Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r180-mixed", "game"));
                             if (mixed && !houses.isEmpty() && ticks >= 20 && houses.getFirst().placedSteps == 83) {
                                 var boxes = com.civitas.town.TownStorage.warehouseContainers(server.overworld(), town);

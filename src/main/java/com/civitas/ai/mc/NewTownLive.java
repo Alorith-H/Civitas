@@ -263,6 +263,55 @@ public final class NewTownLive {
         }
     }
 
+    private static boolean homeRest(ServerLevel level, Town town, LiveBody body, long now, McSettleSession session) {
+        var citizen = body.citizen;
+        var home = citizen.homeId() == null ? null : town.buildings.get(citizen.homeId());
+        boolean night = com.civitas.ai.mc.need.McNeedWorld.night(level.getDayTime());
+        if (home == null || !BuildingType.isKind(home.typeId, "house") || !citizen.getUUID().equals(home.ownerId)) return false;
+        if (citizen.isSleeping()) {
+            if (!night || !home.isOperational()) {
+                citizen.stopSleeping();
+                body.activity("起床");
+                return false;
+            }
+            if (now % 20 == 0) citizen.setEnergy(Math.min(100, citizen.energy() + 4));
+            body.activity("在家睡觉");
+            return true;
+        }
+        if (!night || !home.isOperational()
+                || citizen.isPassenger()
+                || com.civitas.town.PoliceDuty.POLICE_JOB.equals(body.job())) return false;
+        if (now < body.nextBedCheck) return body.homebound;
+        body.nextBedCheck = now + 10;
+        body.homebound = false;
+        var foot = TownStructures.findFreeBed(level, home);
+        if (foot == null) return false;
+        var state = level.getBlockState(foot);
+        var head = level.getBlockState(foot.relative(state.getValue(BedBlock.FACING)));
+        if (!head.is(state.getBlock()) || head.getValue(BedBlock.PART) != BedPart.HEAD
+                || head.getValue(BedBlock.FACING) != state.getValue(BedBlock.FACING)
+                || head.getValue(BedBlock.OCCUPIED) || state.getValue(BedBlock.OCCUPIED)) return false;
+        body.homebound = true;
+        if (citizen.distanceToSqr(net.minecraft.world.phys.Vec3.atCenterOf(foot)) <= 9 && CitizenBlocks.inReach(citizen, foot)) {
+            citizen.getNavigation().stop();
+            citizen.startSleeping(foot);
+            body.activity("在家睡觉");
+        } else {
+            if (home.contains(body.feet())) {
+                BlockPos best = null;
+                for (var p : BlockPos.betweenClosed(foot.offset(-2, 0, -2), foot.offset(2, 0, 2))) {
+                    if (p.distSqr(foot) > 4 || !home.contains(p) || !McNavPassage.canStand(level, p)
+                            || !CitizenBlocks.clearSight(level, p, foot, citizen) || !body.canReachStand(p)) continue;
+                    if (best == null || p.distSqr(foot) < best.distSqr(foot)) best = p.immutable();
+                }
+                if (best != null) body.moveToStand(best);
+                else body.moveTo(foot.getX(), foot.getY(), foot.getZ());
+            } else body.approachKiln(foot, home, now, session);
+            body.activity("回家休息");
+        }
+        return true;
+    }
+
     public static void tick(ServerLevel level, CivitasAiRuntime runtime) {
         if (level == null || runtime == null || !runtime.drivesThisLevel()) {
             return;
@@ -297,7 +346,7 @@ public final class NewTownLive {
                         body = new LiveBody(level, runtime, citizen, townKey);
                         bodies.put(citizen.getUUID(), body);
                     }
-                    people.add(body);
+                    if (!homeRest(level, town, body, now, session)) people.add(body);
                 }
             }
             // A hungry citizen spends this tick on a real meal (or waiting for
@@ -398,7 +447,8 @@ public final class NewTownLive {
                 removeLogisticsBoard(level, town.id);
                 removeGatherNoticeBoards(level);
             } else if (!multiBoardActive && sites.getFirst() instanceof LiveSite home
-                    && BuildingType.isKind(home.building.typeId, "house")
+                    && (BuildingType.isKind(home.building.typeId, "house")
+                        || BuildingType.isKind(home.building.typeId, "builder_hut") && "minecraft:white_carpet".equals(home.itemId()))
                     && home.building.status == BuildingStatus.AWAITING_MATERIALS
                     && !home.building.hasSiteChest && home.building.buildTasks.isEmpty()
                     && !home.needsLeveling()) {
@@ -4179,6 +4229,8 @@ public final class NewTownLive {
             return site.equals(birchRequest) && level.getGameTime() < birchUntil;
         }
         @Override public boolean seekingSpruce() { return level.getGameTime() < spruceRequestUntil; }
+        private boolean homebound;
+        private long nextBedCheck;
         private long compostRetry;
         private int plotSurvey;
         private net.minecraft.world.entity.item.ItemEntity fallenSeed;
@@ -7494,6 +7546,28 @@ public final class NewTownLive {
                 table = SitePlots.findWorkBlock(level, town.warehouse(), Blocks.CRAFTING_TABLE, 6);
             if (table == null || McBuildModule.playerLocked(level, table.getX(), table.getY(), table.getZ())) {
                 body.activity("木作缺工地工作台");
+                return;
+            }
+            if (NewTownBrain.WHITE_CARPET.equals(item) && site.hasSiteChest) {
+                var boxes = TownStorage.siteAndWarehouse(level, town, site);
+                if (fetchFurnitureSupply(body, session, boxes, item, 1)) return;
+                String wool = "minecraft:white_wool";
+                if (body.count(wool) < 2) {
+                    if (fetchFurnitureSupply(body, session, boxes, wool, 2 - body.count(wool))
+                            || fetchFurnitureSupply(body, session, boxes, NewTownBrain.SAPLING, 4 - body.count(NewTownBrain.SAPLING))
+                            || fetchFurnitureSupply(body, session, boxes, "minecraft:stick", 1 - body.count("minecraft:stick"))) return;
+                    flowers(body, session, wool, item);
+                    return;
+                }
+                if (!approachFarm(body, table, "去工地工作台编织地毯")) return;
+                var grid = CraftingInput.of(2, 1, List.of(new ItemStack(Items.WHITE_WOOL), new ItemStack(Items.WHITE_WOOL)));
+                var recipe = level.getRecipeManager().getRecipeFor(net.minecraft.world.item.crafting.RecipeType.CRAFTING,
+                        grid, level).orElse(null);
+                if (recipe == null || recipe.value().getRemainingItems(grid).stream().anyMatch(s -> !s.isEmpty())) return;
+                var result = recipe.value().assemble(grid, level.registryAccess());
+                if (result.is(Items.WHITE_CARPET) && result.getCount() == 3
+                        && NewTownBrain.craftBatch(session, body, Map.of(wool, 2), item, 3))
+                    Civitas.LOGGER.info("Hut carpet {} wool=2 output=3", site.id);
                 return;
             }
             if (NewTownBrain.fittings(item)) {
