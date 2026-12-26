@@ -692,14 +692,21 @@ public final class SurvivalLoopSmoke {
                             if (store.placedSteps < 97) throw new AssertionError("warehouse rollback");
                             int smooth = 0;
                             var steps = store.type().buildSteps(store.level);
+                            int spruce = 0;
                             for (int i = 0; i < store.placedSteps; i++) {
                                 var t = com.civitas.town.TownStructures.targetFor(store, steps.get(i));
+                                if (t != null && t.state().is(net.minecraft.world.level.block.Blocks.SPRUCE_LOG)) {
+                                    if (!server.overworld().getBlockState(t.pos()).is(t.state().getBlock()))
+                                        throw new AssertionError("lost warehouse spruce log " + i);
+                                    spruce++;
+                                }
                                 if (t == null || !t.state().is(net.minecraft.world.level.block.Blocks.SMOOTH_STONE)) continue;
                                 if (!server.overworld().getBlockState(t.pos()).is(t.state().getBlock()))
                                     throw new AssertionError("lost smooth stone " + i);
                                 smooth++;
                             }
                             Civitas.LOGGER.info("Warehouse smooth stone verified {}", smooth);
+                            Civitas.LOGGER.info("Warehouse spruce logs verified {}", spruce);
                             if (smooth == 0) throw new AssertionError("no smooth stone");
                         }
                         Civitas.LOGGER.info("Warehouse next {}", next == null ? "done" : next.itemId());

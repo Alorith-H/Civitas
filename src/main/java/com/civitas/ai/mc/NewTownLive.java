@@ -4031,6 +4031,8 @@ public final class NewTownLive {
         private long tintUntil;
         private String timberItem;
         private BlockPos timberGoal;
+        private BlockPos planting;
+        private long plantRetry;
         private BlockPos timberStand;
         private long timberUntil;
         private long nextFarmTick;
@@ -6637,6 +6639,8 @@ public final class NewTownLive {
             if (!pos.equals(body.timberGoal)) {
                 body.timberGoal = pos;
                 body.timberStand = body.reachableApproach(pos, null);
+                if (!loose && body.timberStand == null)
+                    body.timberStand = body.reachableApproach(pos, null, -5, -3);
                 body.timberUntil = now + 80 + (long) Math.sqrt(pos.distSqr(body.feet())) * 15;
             }
             if (body.timberStand == null || now >= body.timberUntil) {
@@ -6648,6 +6652,104 @@ public final class NewTownLive {
                 body.activity(loose ? "去采地表材料" : "去砍树");
             }
             return false;
+        }
+
+        private boolean openTreePlot(BlockPos p, Block sapling) {
+            if (!level.isLoaded(p) || !level.getBlockState(p).isAir()
+                    || !surface(p.below(), NewTownBrain.DIRT) || !level.canSeeSky(p)
+                    || McBuildModule.playerLocked(level, p.getX(), p.getY(), p.getZ())) return false;
+            for (var b : town.buildings.values()) {
+                int[] size = b.footprint();
+                if (nearPlot(p, b.originX, b.originZ, size)) return false;
+            }
+            for (var proposal : town.proposals.values()) {
+                if (proposal.type() == null || nearPlot(p, proposal.originX, proposal.originZ,
+                        proposal.type().rotateSize(proposal.facing))) return false;
+            }
+            for (var q : BlockPos.betweenClosed(p.offset(-2, 0, -2), p.offset(2, 6, 2))) {
+                if (!level.isLoaded(q)) return false;
+                var state = level.getBlockState(q);
+                if (!state.isAir() && !state.is(Blocks.SHORT_GRASS) && !state.is(Blocks.TALL_GRASS)) return false;
+            }
+            return sapling.defaultBlockState().canSurvive(level, p);
+        }
+
+        private boolean nearPlot(BlockPos p, int x, int z, int[] size) {
+            return p.getX() >= x - 6 && p.getX() < x + size[0] + 6
+                    && p.getZ() >= z - 6 && p.getZ() < z + size[1] + 6;
+        }
+
+        @Override
+        public boolean renewTimber(NewTownBrain.Body raw, McSettleSession session, NewTownBrain.Pos timber, String log) {
+            boolean pine = "minecraft:spruce_log".equals(log);
+            if (!pine && !"minecraft:oak_log".equals(log)) return false;
+            Block sapling = pine ? Blocks.SPRUCE_SAPLING : Blocks.OAK_SAPLING;
+            String seed = pine ? "minecraft:spruce_sapling" : NewTownBrain.SAPLING;
+            if (!(raw instanceof LiveBody body) || town.lumberCamp() != null
+                    || body.timberMemory == null || body.timberMemory.scans() < NewTownScan.RINGS.length) return false;
+            if (pine && timber != null) return false;
+            if (!pine && body.count(seed) <= 1) return false;
+            if (pine && body.count(seed) == 0) {
+                if (body.count(NewTownBrain.SAPLING) < 3 || body.count("minecraft:birch_sapling") < 1
+                        || body.roomFor(seed) < 2 || now < body.plantRetry) return false;
+                var site = town.buildings.values().stream().filter(b -> b.status.underWorks()
+                        && TownStorage.foundationDepot(level, b) && TownStructures.currentBuildTarget(b) != null
+                        && log.equals(TownStructures.currentBuildTarget(b).itemId())).findFirst().orElse(null);
+                var table = site == null ? null : SitePlots.findWorkBlock(level, site, Blocks.CRAFTING_TABLE, 6);
+                if (table == null) return false;
+                if (!CitizenBlocks.inReach(body.citizen, table)) {
+                    body.approachWarehouse(table, now);
+                    body.activity("去工地育苗");
+                    return true;
+                }
+                var grid = CraftingInput.of(3, 1, List.of(new ItemStack(Items.OAK_SAPLING),
+                        new ItemStack(Items.OAK_SAPLING), new ItemStack(Items.BIRCH_SAPLING)));
+                var match = level.getRecipeManager().getRecipeFor(net.minecraft.world.item.crafting.RecipeType.CRAFTING,
+                        grid, level).orElse(null);
+                if (match == null || match.value().getRemainingItems(grid).stream().anyMatch(s -> !s.isEmpty())) return false;
+                var result = match.value().assemble(grid, level.registryAccess());
+                if (!result.is(Items.SPRUCE_SAPLING) || result.getCount() != 2
+                        || !NewTownBrain.craftBatch(session, body, Map.of(NewTownBrain.SAPLING, 2,
+                        "minecraft:birch_sapling", 1), seed, 2)) return false;
+                Civitas.LOGGER.info("Spruce nursery {} seedlings=2", body.id());
+                return true;
+            }
+            if (body.planting == null && timber != null && origin.distSqr(new BlockPos(timber.x(), timber.y(), timber.z()))
+                    <= NewTownScan.MID * NewTownScan.MID) return false;
+            if (body.planting == null && now >= body.plantRetry) {
+                body.plantRetry = now + 400;
+                for (int i = 0; i < 192; i++) {
+                    double angle = i * Math.PI / 16;
+                    int radius = 25 + 6 * (i / 32);
+                    int x = origin.getX() + (int)Math.round(Math.cos(angle) * radius);
+                    int z = origin.getZ() + (int)Math.round(Math.sin(angle) * radius);
+                    if (!level.hasChunkAt(new BlockPos(x, origin.getY(), z))) continue;
+                    BlockPos p = new BlockPos(x, TownStructures.surfaceY(level, x, z), z);
+                    if (openTreePlot(p, sapling) && body.hasReachableApproach(p)) {
+                        body.planting = p;
+                        break;
+                    }
+                }
+            }
+            BlockPos p = body.planting;
+            if (p == null) return false;
+            if (now > body.plantRetry || !level.isLoaded(p) || !level.getBlockState(p).isAir()) {
+                body.planting = null;
+                return false;
+            }
+            if (!CitizenBlocks.inReach(body.citizen, p)) {
+                body.approachWarehouse(p, now);
+                body.activity(pine ? "去补种云杉" : "去补种橡树");
+                return true;
+            }
+            body.planting = null;
+            if (!openTreePlot(p, sapling)) return false;
+            if (!NewTownBrain.consumeForSite(session, body, seed, 1, () ->
+                    CitizenBlocks.place(level, body.citizen, p, sapling.defaultBlockState()))) return false;
+            body.activity(pine ? "补种云杉" : "补种橡树");
+            body.plantRetry = now + 2400;
+            Civitas.LOGGER.info("Planted {} {} left={}", seed, p, body.count(seed));
+            return true;
         }
 
         @Override
@@ -6761,6 +6863,8 @@ public final class NewTownLive {
             long dx = p.getX() - origin.getX(), dz = p.getZ() - origin.getZ();
             if (dx * dx + dz * dz > (long) town.radius * town.radius) return false;
             for (var building : town.buildings.values()) {
+                if (building.hasSiteChest && Math.abs(p.getX() - building.siteChestX) <= 3
+                        && Math.abs(p.getZ() - building.siteChestZ) <= 3) return false;
                 int[] size = building.footprint();
                 if (p.getX() >= building.originX - 1 && p.getX() <= building.originX + size[0]
                         && p.getZ() >= building.originZ - 1 && p.getZ() <= building.originZ + size[1]) return false;

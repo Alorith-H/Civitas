@@ -113,7 +113,8 @@ public final class CitizenGathering {
             return false;
         }
         return activity.contains("整地") || activity.contains("填坑") || activity.contains("清理地面")
-                || activity.contains("熔炉") || activity.contains("出炉")
+                || activity.contains("熔炉") || activity.contains("出炉") || activity.contains("补种")
+                || activity.contains("采地表材料") || activity.contains("可达树木")
                 || activity.contains("砌筑") || activity.contains("临时阶梯") || activity.contains("屋脊")
                 || activity.contains("施工") || activity.contains("工地") || activity.contains("建造")
                 || activity.contains("搬运") || activity.contains("农田") || activity.contains("砍")

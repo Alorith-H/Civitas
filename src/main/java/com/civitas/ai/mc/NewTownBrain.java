@@ -205,6 +205,8 @@ public final class NewTownBrain {
 
         boolean chopWood(Pos pos);
 
+        default boolean renewTimber(Body worker, McSettleSession session, Pos timber, String log) { return false; }
+
         /** Logical groves simulate one drop. Live groves insert actual loot themselves. */
         default boolean harvestLog(Body worker, Pos pos, String log) {
             if (!chopWood(pos)) return false;
@@ -723,6 +725,7 @@ public final class NewTownBrain {
         int chops = 0;
         while (body.count(got) < GATHER_BATCH && body.roomFor(got) > 0) {
             Pos node = grove.timber(body, got);
+            if (body.count(got) == 0 && grove.renewTimber(body, session, node, got)) return;
             if (node == null) {
                 break;
             }

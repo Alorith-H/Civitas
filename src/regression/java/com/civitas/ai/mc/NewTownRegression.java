@@ -38,6 +38,7 @@ public final class NewTownRegression {
         groundIsClearedAndFilledBeforePlacement();
         clearingUsesLiveReach();
         rawBatchReachesBuilder();
+        spruceNurseryConsumesBothSpecies();
         surplusNeedsPhysicalPickup();
         var turf = Fixture.founded();
         assert NewTownLive.useDirtForTurf(0, turf.people);
@@ -420,6 +421,20 @@ public final class NewTownRegression {
         assert source.withdrawn == 16 && depot.deposited == 0;
         tick.run();
         assert depot.deposited == 16 && source.withdrawn == 16;
+    }
+
+    private static void spruceNurseryConsumesBothSpecies() {
+        var world = Fixture.founded();
+        var worker = world.builder("zhou");
+        String oak = "minecraft:oak_sapling", birch = "minecraft:birch_sapling", spruce = "minecraft:spruce_sapling";
+        var bill = Map.of(oak, 2, birch, 1);
+        worker.give(oak, 2);
+        assert !NewTownBrain.craftBatch(world.session, worker, bill, spruce, 2);
+        assert worker.count(oak) == 2 && worker.count(spruce) == 0;
+        worker.give(birch, 1);
+        assert NewTownBrain.craftBatch(world.session, worker, bill, spruce, 2);
+        assert !NewTownBrain.craftBatch(world.session, worker, bill, spruce, 2);
+        assert worker.count(oak) == 0 && worker.count(birch) == 0 && worker.count(spruce) == 2;
     }
 
     private static void rawBatchReachesBuilder() {
