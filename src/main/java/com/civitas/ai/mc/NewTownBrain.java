@@ -288,6 +288,27 @@ public final class NewTownBrain {
             working(ledger, people);
             return;
         }
+        if (stairInput(site.itemId()) != null && !site.alreadyBuilt() && !site.obstructed()) {
+            String stair = site.itemId(), input = stairInput(stair);
+            if (builder.count(stair) > 0) workSite(builder, site, session);
+            else {
+                Body carrier = people.stream().filter(b -> b.count(stair) > 0).findFirst().orElse(null);
+                if (carrier != null) handOff(session, carrier, builder, stair);
+                else {
+                    Body maker = people.stream().filter(b -> b.roomFor(stair) >= 4)
+                            .max(java.util.Comparator.comparingInt(b -> b.count(input))).orElse(null);
+                    if (maker == null) builder.activity("楼梯成品缺背包空间");
+                    else if (maker.count(input) >= 6) gather(session, maker, grove, stair);
+                    else {
+                        Body donor = people.stream().filter(b -> b != maker && b.count(input) > 0).findFirst().orElse(null);
+                        if (donor != null && maker.roomFor(input) > 0) handOff(session, donor, maker, input, 6 - maker.count(input));
+                        else if (craftPlanks(session, maker, input) == 0) gather(session, maker, grove, input);
+                    }
+                }
+            }
+            working(ledger, people);
+            return;
+        }
         if (site.alreadyBuilt() || site.obstructed() || builder.count(site.itemId()) > 0) {
             workSite(builder, site, session);
         }
@@ -910,13 +931,17 @@ public final class NewTownBrain {
     }
 
     private static void handOff(McSettleSession session, Body from, Body to, String item) {
+        handOff(session, from, to, item, HANDOFF_BATCH);
+    }
+
+    private static void handOff(McSettleSession session, Body from, Body to, String item, int limit) {
         if (distance(from, to.x(), to.y(), to.z()) > 2) {
             from.moveTo(to.x(), to.y(), to.z());
             from.activity("把材料交给工匠");
             to.activity("等材料");
             return;
         }
-        int amount = Math.min(from.count(item), HANDOFF_BATCH);
+        int amount = Math.min(from.count(item), limit);
         amount = Math.min(amount, to.roomFor(item));
         if (amount <= 0) {
             return;
@@ -1128,7 +1153,13 @@ public final class NewTownBrain {
                 || "minecraft:spruce_planks".equals(item) || fittings(item);
     }
 
+    static String stairInput(String item) {
+        if ("minecraft:cobblestone_stairs".equals(item)) return COBBLE;
+        return "minecraft:oak_stairs".equals(item) ? "minecraft:oak_planks" : null;
+    }
+
     static boolean fittings(String item) {
+        if (stairInput(item) != null) return true;
         if ("minecraft:glass_pane".equals(item)) return true;
         if ("minecraft:stone_brick_slab".equals(item) || "minecraft:smooth_stone".equals(item)) return true;
         return "minecraft:oak_door".equals(item) || "minecraft:oak_fence".equals(item)

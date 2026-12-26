@@ -7207,6 +7207,44 @@ public final class NewTownLive {
         @Override
         public void furnish(NewTownBrain.Body worker, McSettleSession session, String item) {
             if (!(worker instanceof LiveBody body)) return;
+            if (NewTownBrain.stairInput(item) != null) {
+                String stairs = item;
+                var plot = town.buildings.values().stream().filter(b -> b.status.underWorks())
+                        .filter(b -> {
+                            var next = TownStructures.currentBuildTarget(b);
+                            return next != null && stairs.equals(next.itemId());
+                        }).findFirst().orElse(null);
+                if (plot == null) return;
+                String input = NewTownBrain.stairInput(item);
+                if (body.count(input) < 6) {
+                    if (plot.hasSiteChest && TownStorage.countSite(level, plot, input) > 0)
+                        takeStock(body, plot, session, new LiveDepot(level, plot), input, 6 - body.count(input));
+                    else if (input.equals(COBBLE_ITEM)) gatherRock(body, session, input);
+                    else if (body.count("minecraft:oak_log") > 0) sawLog(body, session, "minecraft:oak_log", input);
+                    else obtainOak(body, plot, session, new LiveDepot(level, plot));
+                    return;
+                }
+                var bench = SitePlots.findWorkBlock(level, plot, Blocks.CRAFTING_TABLE, 6);
+                var hall = town.townHall();
+                if (bench == null && hall != null && hall.isOperational()) {
+                    for (var step : hall.type().buildSteps(hall.level)) {
+                        if (!step.state().is(Blocks.CRAFTING_TABLE)) continue;
+                        var built = TownStructures.targetFor(hall, step);
+                        if (built == null || !level.isLoaded(built.pos())
+                                || !level.getBlockState(built.pos()).is(Blocks.CRAFTING_TABLE)) continue;
+                        bench = built.pos();
+                        break;
+                    }
+                }
+                if (bench == null && town.warehouse() != null && town.warehouse().isOperational())
+                    bench = SitePlots.findWorkBlock(level, town.warehouse(), Blocks.CRAFTING_TABLE, 6);
+                if (bench == null || McBuildModule.playerLocked(level, bench.getX(), bench.getY(), bench.getZ())) {
+                    body.activity("楼梯加工缺可用工作台");
+                    return;
+                }
+                fittings(body, plot, bench, session, item);
+                return;
+            }
             var site = town.buildings.values().stream().filter(b -> b.status.underWorks() && b.hasSiteChest)
                     .findFirst().orElse(null);
             var table = site == null ? null : SitePlots.findWorkBlock(level, site, Blocks.CRAFTING_TABLE, 6);
@@ -7425,6 +7463,8 @@ public final class NewTownLive {
                 item = "minecraft:stone_bricks";
             }
             String rows = switch (item) {
+                case "minecraft:cobblestone_stairs" -> "K  /KK /KKK";
+                case "minecraft:oak_stairs" -> "P  /PP /PPP";
                 case "minecraft:stone_bricks" -> "RR/RR";
                 case "minecraft:glass_pane" -> "GGG/GGG";
                 case "minecraft:oak_slab" -> "PPP";
@@ -7446,6 +7486,7 @@ public final class NewTownLive {
             var cells = new ArrayList<ItemStack>();
             for (char c : rows.replace("/", "").toCharArray()) {
                 Item input = switch (c) {
+                    case 'K' -> Items.COBBLESTONE;
                     case 'P' -> Items.OAK_PLANKS;
                     case 'S' -> Items.STICK;
                     case 'C' -> Items.CHARCOAL;
@@ -7471,7 +7512,9 @@ public final class NewTownLive {
                 return;
             }
             if (!CitizenBlocks.inReach(body.citizen, table)) {
-                body.approachWarehouse(table, now);
+                if (NewTownBrain.stairInput(item) != null && town.townHall() != null && town.townHall().contains(table))
+                    body.approachKiln(table, town.townHall(), now, session);
+                else body.approachWarehouse(table, now);
                 body.activity("去工作台制作工地配件");
                 return;
             }

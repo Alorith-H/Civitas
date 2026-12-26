@@ -782,6 +782,19 @@ public final class SurvivalLoopSmoke {
                                 throw new AssertionError("hut identity changed");
                             if (!approveHut && huts.getFirst().placedSteps < 11)
                                 throw new AssertionError("hut lost first construction steps");
+                            var hut = huts.getFirst();
+                            var steps = hut.type().buildSteps(hut.level);
+                            int stairs = 0;
+                            for (int index = 0; index < hut.placedSteps; index++) {
+                                var t = com.civitas.town.TownStructures.targetFor(hut, steps.get(index));
+                                if (t == null || !(t.state().getBlock() instanceof net.minecraft.world.level.block.StairBlock)) continue;
+                                var state = server.overworld().getBlockState(t.pos());
+                                if (!state.is(t.state().getBlock()))
+                                    throw new AssertionError("hut stair missing " + index + " " + t.pos());
+                                if (stairs++ == 0) Civitas.LOGGER.info("Hut stair {} {} {}", index, t.pos(), state);
+                            }
+                            var nextHut = com.civitas.town.TownStructures.currentBuildTarget(hut);
+                            Civitas.LOGGER.info("Hut verified stairs={} next={}", stairs, nextHut == null ? "done" : nextHut.itemId());
                         }
                     }
                     if (approveWarehouse && approval == 4 && !town.proposals.containsKey(pendingWarehouse) && stores.size() == 1) approval = 5;

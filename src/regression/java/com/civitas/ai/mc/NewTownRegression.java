@@ -40,6 +40,10 @@ public final class NewTownRegression {
         rawBatchReachesBuilder();
         spruceNurseryConsumesBothSpecies();
         splitSpruceStock();
+        stairBatchWithoutDepot();
+        assert NewTownBrain.COBBLE.equals(NewTownBrain.stairInput("minecraft:cobblestone_stairs"));
+        assert "minecraft:oak_planks".equals(NewTownBrain.stairInput("minecraft:oak_stairs"));
+        assert NewTownBrain.stairInput("minecraft:stone_stairs") == null;
         assert NewTownBrain.stickFuel(200, 100, 2) == 2;
         assert NewTownBrain.stickFuel(201, 100, 3) == 3;
         assert NewTownBrain.stickFuel(200, 100, 1) == 0;
@@ -464,6 +468,34 @@ public final class NewTownRegression {
         assert NewTownBrain.consumeForSite(world.session, worker, dirt, 1, () -> true);
         assert !NewTownBrain.consumeForSite(world.session, worker, dirt, 1, () -> { throw new AssertionError(); });
         assert worker.count(dirt) == 0 && world.session.service().backpack("lin").quantity(dirt) == 0;
+    }
+
+    private static void stairBatchWithoutDepot() {
+        var world = Fixture.founded();
+        String stairs = "minecraft:cobblestone_stairs";
+        var target = new SiteStub() { @Override public String itemId() { return stairs; } };
+        var grove = new FakeGrove() {
+            @Override public void furnish(NewTownBrain.Body maker, McSettleSession session, String item) {
+                assert item.equals(stairs);
+                assert NewTownBrain.craftBatch(session, maker, Map.of(NewTownBrain.COBBLE, 6), stairs, 4);
+            }
+        };
+        var mason = world.builder("su");
+        var builder = world.builder("lin");
+        mason.give(NewTownBrain.COBBLE, 5);
+        Runnable tick = () -> NewTownBrain.tick(true, world.people, List.of(target), grove,
+                world.owners, world.ledger, world.session, "dev");
+        tick.run();
+        assert !target.placed && mason.count(stairs) == 0 && mason.count(NewTownBrain.COBBLE) == 5;
+        builder.give(NewTownBrain.COBBLE, 3);
+        tick.run();
+        assert builder.count(NewTownBrain.COBBLE) == 2 && mason.count(NewTownBrain.COBBLE) == 6;
+        tick.run();
+        assert mason.count(stairs) == 4 && mason.count(NewTownBrain.COBBLE) == 0;
+        tick.run();
+        assert builder.count(stairs) == 4 && mason.count(stairs) == 0;
+        tick.run();
+        assert target.placed && builder.count(stairs) == 3;
     }
 
     private static void splitSpruceStock() {
@@ -1256,7 +1288,7 @@ public final class NewTownRegression {
         }
     }
 
-    private static final class FakeGrove implements NewTownBrain.Grove {
+    private static class FakeGrove implements NewTownBrain.Grove {
         boolean standing = true;
 
         @Override
