@@ -435,6 +435,16 @@ public final class NewTownBrain {
                         "minecraft:clay_ball", 3 - cutter.count("minecraft:clay_ball"))) return;
             }
         }
+        if (LANTERN.equals(item)) {
+            cutter = people.stream().filter(b -> b != builder && b.roomFor(item) > 0)
+                    .max(java.util.Comparator.comparingInt((Body b) -> b.count("minecraft:iron_ingot") * 9
+                            + b.count("minecraft:iron_nugget")).thenComparing(Body::id)).orElse(null);
+            if (cutter != null && builderBefore == 0 && depot.count(item) == 0 && !site.alreadyBuilt()
+                    && !site.obstructed() && people.stream().noneMatch(b -> b.count(item) > 0)
+                    && cutter.count("minecraft:iron_nugget") < 8
+                    && (supplyBatch(session, people, cutter, depot, "minecraft:iron_nugget", 8 - cutter.count("minecraft:iron_nugget"))
+                    || supplyBatch(session, people, cutter, depot, "minecraft:iron_ingot", 1 - cutter.count("minecraft:iron_ingot")))) return;
+        }
         if (ANVIL.equals(item)) cutter = people.stream().filter(b -> b != builder && b.roomFor(item) > 0)
                 .max(java.util.Comparator.comparingInt((Body b) -> b.count("minecraft:iron_block") * 9
                         + b.count("minecraft:iron_ingot")).thenComparing(Body::id)).orElse(null);
@@ -1155,6 +1165,7 @@ public final class NewTownBrain {
         return "minecraft:gravel".equals(item) || "minecraft:sand".equals(item) || DIRT.equals(item) || wildflower(item);
     }
 
+    static final String LANTERN = "minecraft:lantern";
     static final String ANVIL = "minecraft:anvil";
     static final String WHITE_CARPET = "minecraft:white_carpet";
     static final String RED_BED = "minecraft:red_bed";
@@ -1216,7 +1227,7 @@ public final class NewTownBrain {
     }
 
     static boolean fittings(String item) {
-        if ("minecraft:stonecutter".equals(item) || "minecraft:flower_pot".equals(item)
+        if (LANTERN.equals(item) || "minecraft:stonecutter".equals(item) || "minecraft:flower_pot".equals(item)
                 || "minecraft:grindstone".equals(item) || "minecraft:stone_slab".equals(item)) return true;
         if (stairInput(item) != null || "minecraft:oak_slab".equals(item)) return true;
         if ("minecraft:glass_pane".equals(item)) return true;

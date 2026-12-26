@@ -122,11 +122,12 @@ public final class SurvivalLoopSmoke {
     private final boolean harvest = Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r137-cane", "game"));
     private final boolean binding = harvest || Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r136-binding", "game"));
 
-    private volatile boolean hutRequested, anvilRequested;
+    private volatile boolean hutRequested, anvilRequested, lanternRequested;
     private int sleptTicks;
     private boolean resumedWork;
     private void chat(net.neoforged.neoforge.client.event.ClientChatReceivedEvent event) {
         var text = event.getMessage().getString();
+        if (text.contains("镇长补给请求") && text.contains("建筑工小屋") && text.contains("铁锭 ×1（制作灯笼")) lanternRequested = true;
         if (text.contains("镇长补给请求") && text.contains("建筑工小屋") && text.contains("铁锭 ×31（制作铁砧")) anvilRequested = true;
         if (text.contains("镇长补给请求") && text.contains("建筑工小屋") && text.contains("制作切石机")) hutRequested = true;
         if (event.getMessage().getString().contains("你已经属于一座城镇")) rejected = true;
@@ -849,6 +850,36 @@ public final class SurvivalLoopSmoke {
                                     Civitas.LOGGER.info("Pot check {} {} prefix={}", cell.pos(), state, hutSite.placedSteps);
                                     if (hutSite.placedSteps <= 85 || !state.is(net.minecraft.world.level.block.Blocks.POTTED_POPPY))
                                         throw new AssertionError("potted poppy incomplete");
+                                }
+                                if (Files.exists(Path.of("expect-lantern.txt"))) {
+                                    var paid = Path.of("lantern-iron-" + resume + ".txt");
+                                    var hutSite = huts.getFirst();
+                                    int index = hutSite.placedSteps;
+                                    var stepsForHut = hutSite.type().buildSteps(hutSite.level);
+                                    var receiptForStep = index == 104 ? paid : Path.of("lantern-iron-" + resume + "-" + index + ".txt");
+                                    if (lanternRequested && index >= 104 && index < stepsForHut.size()
+                                            && stepsForHut.get(index).state().is(net.minecraft.world.level.block.Blocks.LANTERN)
+                                            && !Files.exists(receiptForStep)) {
+                                        lanternRequested = false;
+                                        var boxes = com.civitas.town.TownStorage.warehouseContainers(level, town);
+                                        if (com.civitas.town.TownStorage.count(boxes, "minecraft:iron_ingot") > 0
+                                                || com.civitas.town.TownStorage.insert(boxes, new net.minecraft.world.item.ItemStack(Items.IRON_INGOT)) != 0)
+                                            throw new AssertionError("lantern supply");
+                                        Files.writeString(receiptForStep,"1");
+                                        Civitas.LOGGER.info("Mayor lantern supplied 1 step={}", index);
+                                    }
+                                    if (ticks > duration) {
+                                        var cell = com.civitas.town.TownStructures.targetFor(hutSite, hutSite.type().buildSteps(hutSite.level).get(104));
+                                        if (!Files.exists(paid) || hutSite.placedSteps <= 104 || !level.getBlockState(cell.pos()).is(net.minecraft.world.level.block.Blocks.LANTERN))
+                                            throw new AssertionError("lantern incomplete");
+                                        for (int j = 104; j < index; j++) {
+                                            if (!stepsForHut.get(j).state().is(net.minecraft.world.level.block.Blocks.LANTERN)) continue;
+                                            var lamp = com.civitas.town.TownStructures.targetFor(hutSite, stepsForHut.get(j));
+                                            if (!level.getBlockState(lamp.pos()).is(net.minecraft.world.level.block.Blocks.LANTERN))
+                                                throw new AssertionError("lost lantern " + j);
+                                            Civitas.LOGGER.info("Lantern verified {} {}",j,lamp.pos());
+                                        }
+                                    }
                                 }
                                 var anvilReceipt = Path.of("anvil-iron-" + resume + ".txt");
                                 if (anvilRequested && !Files.exists(anvilReceipt)) {

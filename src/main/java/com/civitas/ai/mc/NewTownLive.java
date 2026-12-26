@@ -875,19 +875,24 @@ public final class NewTownLive {
         if (cutter && !WAITING_IRON.containsKey(building)) return;
         String itemId = cutter ? "minecraft:iron_ingot" : live.itemId();
         boolean oak = "minecraft:oak_planks".equals(itemId);
+        boolean lantern = NewTownBrain.LANTERN.equals(itemId) && building.hasSiteChest;
         boolean anvil = NewTownBrain.ANVIL.equals(itemId) && building.hasSiteChest;
         boolean bed = NewTownBrain.RED_BED.equals(itemId);
         boolean lectern = "minecraft:lectern".equals(itemId);
         boolean spruce = "minecraft:spruce_slab".equals(itemId) || "minecraft:spruce_planks".equals(itemId);
-        if (!anvil && !bed && !cutter && !oak && !lectern && !spruce && !itemId.endsWith("_log") && !itemId.endsWith("_stem")) {
+        if (!lantern && !anvil && !bed && !cutter && !oak && !lectern && !spruce && !itemId.endsWith("_log") && !itemId.endsWith("_stem")) {
             clearGatherWait(level, building.id);
             return;
         }
         String siteId = building.id.toString();
         NewTownLogistics.Board existingBoard = gatherNoticeBoard(level, building.id, false);
-        if ((anvil || bed || oak || cutter) && level.getGameTime() % 20 != 0) return;
+        if ((lantern || anvil || bed || oak || cutter) && level.getGameTime() % 20 != 0) return;
         var stock = TownStorage.siteAndWarehouse(level, town, building);
         int missing = 1;
+        if (lantern && (TownStorage.count(stock, "minecraft:iron_ingot") > 0
+                || people.stream().anyMatch(w -> w.count("minecraft:iron_ingot") > 0)
+                || TownStorage.count(stock, "minecraft:iron_nugget")
+                + people.stream().mapToInt(w -> w.count("minecraft:iron_nugget")).sum() >= 8)) missing = 0;
         if (anvil) {
             int blocks = TownStorage.count(stock, "minecraft:iron_block");
             int ingots = TownStorage.count(stock, "minecraft:iron_ingot");
@@ -925,7 +930,7 @@ public final class NewTownLive {
             }
             return;
         }
-        boolean reachable = !anvil && !bed && !cutter && !lectern && !spruce && !grove.chopFailedThisTick()
+        boolean reachable = !lantern && !anvil && !bed && !cutter && !lectern && !spruce && !grove.chopFailedThisTick()
                 && hasReachableLog(level, people, grove, oak ? "minecraft:oak_log" : itemId);
         if (reachable) {
             clearGatherWait(level, building.id);
@@ -8229,6 +8234,20 @@ public final class NewTownLive {
         }
 
         private void fittings(LiveBody body, BuildingInstance site, BlockPos table, McSettleSession session, String item) {
+            if (NewTownBrain.LANTERN.equals(item)) {
+                var boxes = TownStorage.siteAndWarehouse(level, town, site);
+                String nugget = "minecraft:iron_nugget", iron = "minecraft:iron_ingot", torch = "minecraft:torch";
+                if (fetchFurnitureSupply(body, session, boxes, item, 1)) return;
+                if (body.count(nugget) < 8) {
+                    if (fetchFurnitureSupply(body, session, boxes, nugget, 8 - body.count(nugget))
+                            || fetchFurnitureSupply(body, session, boxes, iron, 1 - body.count(iron))) return;
+                    if (body.count(iron) == 0) { body.activity("灯笼缺铁锭，请补入工地箱"); return; }
+                    item = nugget;
+                } else if (body.count(torch) == 0) {
+                    if (fetchFurnitureSupply(body, session, boxes, torch, 1)) return;
+                    item = torch;
+                }
+            }
             if ("minecraft:grindstone".equals(item) && body.count("minecraft:stone_slab") == 0) {
                 var stock = new LiveDepot(level, site);
                 if (stock.count("minecraft:stone_slab") > 0) {
@@ -8253,6 +8272,8 @@ public final class NewTownLive {
                 item = "minecraft:stone_bricks";
             }
             String rows = switch (item) {
+                case NewTownBrain.LANTERN -> "NNN/NFN/NNN";
+                case "minecraft:iron_nugget" -> "I";
                 case HOE -> "PP/S /S ";
                 case "minecraft:flower_pot" -> "J J/ J ";
                 case "minecraft:grindstone" -> "STS/P P";
@@ -8281,6 +8302,8 @@ public final class NewTownLive {
             var cells = new ArrayList<ItemStack>();
             for (char c : rows.replace("/", "").toCharArray()) {
                 Item input = switch (c) {
+                    case 'N' -> Items.IRON_NUGGET;
+                    case 'F' -> Items.TORCH;
                     case 'J' -> Items.BRICK;
                     case 'T' -> Items.STONE_SLAB;
                     case 'I' -> Items.IRON_INGOT;
@@ -8323,7 +8346,9 @@ public final class NewTownLive {
             var grid = CraftingInput.of(width, cells.size() / width, cells);
             var holder = level.getRecipeManager().getRecipeFor(
                     net.minecraft.world.item.crafting.RecipeType.CRAFTING, grid, level).orElse(null);
-            if (holder == null || !(holder.value() instanceof ShapedRecipe recipe) || !recipe.matches(grid, level)
+            if (holder == null) { body.activity("检查配件配方：" + item); return; }
+            var recipe = holder.value();
+            if (!(recipe instanceof ShapedRecipe || "minecraft:iron_nugget".equals(item)) || !recipe.matches(grid, level)
                     || recipe.getRemainingItems(grid).stream().anyMatch(s -> !s.isEmpty())) {
                 body.activity("检查配件配方：" + item);
                 return;
@@ -8539,7 +8564,8 @@ public final class NewTownLive {
             body.birchRequest = null;
             body.fuelSite = null;
             var hall = town.townHall();
-            var host = hall != null && hall.isOperational() && BuildingType.isKind(site.typeId, "warehouse") ? hall : site;
+            var host = hall != null && hall.isOperational() && (BuildingType.isKind(site.typeId, "warehouse")
+                    || BuildingType.isKind(site.typeId, "builder_hut")) ? hall : site;
             var steps = host.type().buildSteps(host.level);
             for (int i = 0; i < Math.min(host.placedSteps, steps.size()); i++) {
                 if (!steps.get(i).state().is(Blocks.FURNACE)) continue;
