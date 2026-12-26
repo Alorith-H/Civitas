@@ -117,7 +117,7 @@ public final class CitizenGathering {
                 || activity.contains("采地表材料") || activity.contains("可达树木")
                 || activity.contains("砌筑") || activity.contains("临时阶梯") || activity.contains("屋脊")
                 || activity.contains("施工") || activity.contains("工地") || activity.contains("建造")
-                || activity.contains("搬运") || activity.contains("农田") || activity.contains("砍")
+                || activity.contains("去仓库领取住宅木料") || activity.contains("搬运") || activity.contains("农田") || activity.contains("砍")
                 || activity.contains("挖") || activity.contains("合成") || activity.contains("前往工作")
                 || activity.contains("接取工作") || activity.contains("巡逻") || activity.contains("执勤");
     }

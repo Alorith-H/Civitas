@@ -79,6 +79,7 @@ public final class NewTownRegression {
         assert !NewTownLive.useDirtForTurf(0, turf.people);
         assert com.civitas.town.CitizenGathering.working("去整地");
         assert com.civitas.town.CitizenGathering.working("去填坑");
+        assert com.civitas.town.CitizenGathering.working("去仓库领取住宅木料");
         assert !com.civitas.town.CitizenGathering.working("在大厅集会");
         stoneBatchConservesInputs();
         slabTransferOnlyOnDemand();

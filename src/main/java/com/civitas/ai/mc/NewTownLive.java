@@ -404,8 +404,9 @@ public final class NewTownLive {
             } else if (!multiBoardActive && depot instanceof LiveDepot && sites.getFirst() instanceof LiveSite home
                     && BuildingType.isKind(home.building.typeId, "house")
                     && TownStorage.foundationDepot(level, home.building) && home.building.buildTasks.isEmpty()
-                    && "minecraft:oak_planks".equals(home.itemId()) && depot.count(home.itemId()) == 0
-                    && fetchHousePlanks(level, town, sitePeople, session, runtime, ledger)) {
+                    && ("minecraft:oak_planks".equals(home.itemId()) || home.itemId().endsWith("_log"))
+                    && depot.count(home.itemId()) == 0
+                    && fetchHouseTimber(level, town, home.itemId(), sitePeople, session, runtime, ledger)) {
                 crewHandled = true;
             } else if (sites.size() == 1 && !multiBoardActive && sites.getFirst() instanceof LiveSite liveSite) {
                 var site = liveSite.building;
@@ -498,17 +499,25 @@ public final class NewTownLive {
         }
     }
 
-    private static boolean fetchHousePlanks(ServerLevel level, Town town, List<NewTownBrain.Body> people,
+    private static boolean fetchHouseTimber(ServerLevel level, Town town, String item, List<NewTownBrain.Body> people,
                                              McSettleSession session, CivitasAiRuntime runtime, McNeedLedger ledger) {
-        String item = "minecraft:oak_planks";
         var builder = people.stream().filter(b -> b.job().contains("builder")).map(b -> (LiveBody)b).findFirst().orElse(null);
-        if (builder == null || builder.roomFor(item) == 0 || builder.count(item) > 0) return false;
-        var source = findReachableWarehouseSource(builder, TownStorage.warehouseContainers(level, town), item, level.getGameTime());
+        String log = item.endsWith("_log") ? item : NewTownBrain.logFor(item);
+        if (builder == null || builder.roomFor(item) == 0 || builder.count(item) > 0 || builder.count(log) > 0)
+            return false;
+        var boxes = TownStorage.warehouseContainers(level, town);
+        var source = findReachableWarehouseSource(builder, boxes, item, level.getGameTime());
+        int batch = item.equals(log) ? 1 : 8;
+        if (source == null && !item.equals(log) && builder.roomFor(item) >= 4 && builder.roomFor(log) > 0) {
+            item = log;
+            batch = 1;
+            source = findReachableWarehouseSource(builder, boxes, item, level.getGameTime());
+        }
         if (source == null) return false;
         NewTownBrain.claim(runtime.owners(), builder.id(), town.id.toString());
         ledger.noteWorker(builder.id());
-        if (approachFarm(builder, source.pos(), "去仓库领取住宅木板"))
-            pickUpSupply(level, source, builder, session, item, Math.min(8, builder.roomFor(item)));
+        if (approachFarm(builder, source.pos(), "去仓库领取住宅木料"))
+            pickUpSupply(level, source, builder, session, item, Math.min(batch, builder.roomFor(item)));
         return true;
     }
 

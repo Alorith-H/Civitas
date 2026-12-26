@@ -806,9 +806,41 @@ public final class SurvivalLoopSmoke {
                         var huts = town.buildingList().stream().filter(b -> b.typeId.getPath().endsWith("builder_hut")).toList();
                         if (checkHouse) {
                             var houses = town.buildingList().stream().filter(b -> b.typeId.getPath().equals("house")).toList();
+                            boolean mixed = Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r180-mixed", "game"));
+                            if (mixed && !houses.isEmpty() && ticks >= 20 && houses.getFirst().placedSteps == 83) {
+                                var boxes = com.civitas.town.TownStorage.warehouseContainers(server.overworld(), town);
+                                if (com.civitas.town.TownStorage.count(boxes, "minecraft:spruce_log") != 1)
+                                    throw new AssertionError("spruce taken during oak step");
+                            }
                             if (!houses.isEmpty() && (ticks == 20 || ticks % 200 == 0 || ticks > duration)) {
                                 var h = houses.getFirst();
                                 var stock = com.civitas.town.TownStorage.warehouseContainers(server.overworld(), town);
+                                boolean trunk = Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r180-trunk", "game"));
+
+                                if (mixed || trunk || Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r180-log", "game"))) {
+                                    int start = mixed ? 83 : trunk ? 77 : 54;
+                                    int logsInStore = com.civitas.town.TownStorage.count(stock, "minecraft:oak_log");
+                                    if (mixed && h.placedSteps > start) {
+                                        var target = com.civitas.town.TownStructures.targetFor(h, h.type().buildSteps(h.level).get(start));
+                                        if (!server.overworld().getBlockState(target.pos()).is(net.minecraft.world.level.block.Blocks.OAK_LOG))
+                                            throw new AssertionError("oak missing at " + target.pos());
+                                        Civitas.LOGGER.info("Timber check steps={} oak={} spruce={} next={}", h.placedSteps, logsInStore,
+                                                com.civitas.town.TownStorage.count(stock, "minecraft:spruce_log"),
+                                                com.civitas.town.TownStructures.currentBuildTarget(h));
+                                    }
+                                    var supplied = Path.of("oak-supplied-" + resume + ".txt");
+                                    if (ticks == 20 && !Files.exists(supplied)) {
+                                        if (!h.hasSiteChest || h.placedSteps != start || logsInStore != 0
+                                                || com.civitas.town.TownStorage.count(stock, "minecraft:oak_planks") != 0
+                                                || com.civitas.town.TownStorage.insert(stock, new net.minecraft.world.item.ItemStack(
+                                                net.minecraft.world.item.Items.OAK_LOG, 1)) != 0)
+                                            throw new AssertionError("log fixture initial stock");
+                                        Files.writeString(supplied, Integer.toString(start));
+                                    }
+                                    if (ticks > duration && (!Files.exists(supplied) || logsInStore != 0
+                                            || h.placedSteps < start + (mixed || trunk ? 1 : 4)))
+                                        throw new AssertionError("log delivery " + logsInStore + " steps=" + h.placedSteps);
+                                }
                                 if (Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r179-wood", "game"))) {
                                     if (h.placedSteps < 34) throw new AssertionError("house rollback");
                                     if (ticks == 200 && !h.hasSiteChest) {
