@@ -89,6 +89,8 @@ public final class SurvivalLoopSmoke {
     private boolean probePlanner;
     private boolean warehouseStarted;
     private boolean checkStone;
+    private boolean seedCopy;
+    private final java.util.List<net.minecraft.world.entity.item.ItemEntity> seedDrops = new java.util.ArrayList<>();
     private java.util.UUID pendingWarehouse;
     private volatile boolean salvage;
     private int salvageTicks;
@@ -326,7 +328,10 @@ public final class SurvivalLoopSmoke {
                             waitWool = xyz[11].equals("waitwool");
                             salvage = xyz[11].equals("salvage");
                             approveWarehouse = xyz[11].equals("approveWarehouse");
-                            checkStone = xyz[11].equals("checkStone");
+                            seedCopy = xyz[11].equals("seedCopy");
+                            if (seedCopy && !Path.of("").toRealPath().endsWith(Path.of("r158-seeds", "game")))
+                                throw new AssertionError("seed fixture requires isolated copy");
+                            checkStone = seedCopy || xyz[11].equals("checkStone");
                             warehouseStarted = checkStone || xyz[11].equals("warehouseStarted");
                             checkWarehouse = warehouseStarted || xyz[11].equals("checkWarehouse");
                             probePlanner = xyz[11].equals("probePlanner");
@@ -374,6 +379,32 @@ public final class SurvivalLoopSmoke {
                 Civitas.LOGGER.info("WATCH {} {} {} birchLogs={}", ticks, watch, server.overworld().getBlockState(watch), logs);
             }
             var hall = town.buildingList().getFirst();
+            if (seedCopy && ticks == 20) {
+                var level = server.overworld();
+                for (var record : town.aliveCitizens())
+                    if (level.getEntity(record.entityId) instanceof com.civitas.entity.CitizenEntity w)
+                        w.removeItem("minecraft:spruce_sapling", w.countItem("minecraft:spruce_sapling"));
+                for (int i = 0; i < 3; i++) {
+                    var stack = Items.SPRUCE_SAPLING.getDefaultInstance();
+                    if (i == 0) stack.set(net.minecraft.core.component.DataComponents.CUSTOM_NAME,
+                            net.minecraft.network.chat.Component.literal("Reserved"));
+                    var drop = new net.minecraft.world.entity.item.ItemEntity(level, 151.5, 69.1, 180.5, stack);
+                    if (i == 1) {
+                        drop.setThrower(player);
+                        drop.setPos(148.5, 71.1, 180.5);
+                    }
+                    drop.setDeltaMovement(0, 0, 0);
+                    if (!level.addFreshEntity(drop)) throw new AssertionError("seed spawn");
+                    seedDrops.add(drop);
+                }
+            }
+            if (seedCopy && ticks > duration) {
+                for (int i = 0; i < 2; i++)
+                    if (!seedDrops.get(i).isAlive() || seedDrops.get(i).getItem().getCount() != 1)
+                        throw new AssertionError("protected seed lost " + i);
+                if (seedDrops.get(2).isAlive()) throw new AssertionError("unclaimed seed");
+                Civitas.LOGGER.info("Seed copy recovered loose seed, named and player drops intact");
+            }
             if (probePlanner && ticks == 20) {
                 int before = town.proposals.size();
                 var hut = town.proposals.values().stream().filter(p -> p.typeId.getPath().endsWith("builder_hut"))
@@ -668,12 +699,12 @@ public final class SurvivalLoopSmoke {
                     if (ticks % 100 == 0 || ticks > duration) Civitas.LOGGER.info("WAREHOUSE gui={} stores={}", approval,
                             stores.stream().map(b -> b.id + " " + b.status + " " + b.placedSteps + "/" + b.totalSteps
                                     + " chest=" + b.hasSiteChest + " tasks=" + b.buildTasks.size()).toList());
-                    if (checkWarehouse && ticks == 1 && stores.size() == 1
+                    if (checkWarehouse && ticks == 20 && stores.size() == 1
                             && !stores.getFirst().id.toString().equals(Files.readString(Path.of("warehouse-" + resume + ".txt")).trim()))
                         throw new AssertionError("warehouse identity changed");
                     if (approveWarehouse && ticks > duration && stores.size() == 1)
                         Files.writeString(Path.of("warehouse-" + resume + ".txt"), stores.getFirst().id.toString());
-                    if (warehouseStarted && (ticks == 1 || ticks > duration)) {
+                    if (warehouseStarted && (ticks == 20 || ticks > duration)) {
                         var store = stores.getFirst();
                         if (store.placedSteps < 70 || !com.civitas.town.TownStorage.foundationDepot(server.overworld(), store)
                                 || com.civitas.town.SitePlots.countWorkBlocks(server.overworld(), store,

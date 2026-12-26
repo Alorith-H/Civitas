@@ -166,7 +166,7 @@ public final class CitizenEntity extends PathfinderMob {
             }
             // Ignore player-dropped building supplies, but never ignore edible
             // drops: a starving citizen must be able to pick up a nearby loaf.
-            if (CitizenBlocks.isPlayerDrop(item) && !CitizenBlocks.edible(stack)) {
+            if (isReserved(stack) || (CitizenBlocks.isPlayerDrop(item) && !CitizenBlocks.edible(stack))) {
                 continue;
             }
             int before = stack.getCount();

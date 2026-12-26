@@ -4033,6 +4033,8 @@ public final class NewTownLive {
         private BlockPos timberGoal;
         private BlockPos planting;
         private long plantRetry;
+        private net.minecraft.world.entity.item.ItemEntity fallenSeed;
+        private long seedScan, seedDeadline, seedPath;
         private BlockPos timberStand;
         private long timberUntil;
         private long nextFarmTick;
@@ -6654,6 +6656,47 @@ public final class NewTownLive {
             return false;
         }
 
+        private boolean recoverSeed(LiveBody body, Item seed) {
+            var citizen = body.citizen;
+            if (body.fallenSeed == null && now >= body.seedScan) {
+                body.seedScan = now + 40;
+                body.fallenSeed = level.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
+                        new AABB(origin).inflate(56, 16, 56), e -> availableSeed(e, seed)
+                                && BODIES.getOrDefault(level, Map.of()).values().stream().noneMatch(other ->
+                                other.fallenSeed == e && now < other.seedDeadline && other.citizen.isAlive()))
+                        .stream().min(java.util.Comparator.comparingDouble(e -> citizen.distanceToSqr(e))).orElse(null);
+                body.seedDeadline = now + 300;
+                body.seedPath = now;
+            }
+            var drop = body.fallenSeed;
+            if (drop == null) return false;
+            if (now >= body.seedDeadline || drop.level() != level || !availableSeed(drop, seed)) {
+                body.fallenSeed = null;
+                body.seedScan = now + (now >= body.seedDeadline ? 400 : 20);
+                return false;
+            }
+            // Walk to the drop. CitizenEntity's normal pickup owns the entire inventory transaction.
+            if (now >= body.seedPath && citizen.distanceToSqr(drop) > 1) {
+                body.seedPath = now + 40;
+                if (!citizen.getNavigation().moveTo(drop.getX(), drop.getY(), drop.getZ(), 1.0)) {
+                    body.fallenSeed = null;
+                    body.seedScan = now + 200;
+                    return false;
+                }
+                Civitas.LOGGER.debug("Recover seed {} {} {}", body.id(), drop.getItem(), drop.blockPosition());
+            }
+            body.activity("为补种回收树苗");
+            return true;
+        }
+
+        private boolean availableSeed(net.minecraft.world.entity.item.ItemEntity drop, Item seed) {
+            var p = drop.blockPosition();
+            return drop.isAlive() && !drop.hasPickUpDelay() && drop.getItem().is(seed)
+                    && !CitizenEntity.isReserved(drop.getItem())
+                    && drop.getOwner() == null && drop.onGround() && level.isLoaded(p)
+                    && p.distSqr(origin) <= 56 * 56 && !McBuildModule.playerLocked(level, p.getX(), p.getY(), p.getZ());
+        }
+
         private boolean openTreePlot(BlockPos p, Block sapling) {
             if (!level.isLoaded(p) || !level.getBlockState(p).isAir()
                     || !surface(p.below(), NewTownBrain.DIRT) || !level.canSeeSky(p)
@@ -6688,6 +6731,9 @@ public final class NewTownLive {
             if (!(raw instanceof LiveBody body) || town.lumberCamp() != null
                     || body.timberMemory == null || body.timberMemory.scans() < NewTownScan.RINGS.length) return false;
             if (pine && timber != null) return false;
+            if (timber == null && body.count(seed) == 0 && body.roomFor(seed) > 0
+                    && recoverSeed(body, sapling.asItem())) return true;
+            body.fallenSeed = null;
             if (!pine && body.count(seed) <= 1) return false;
             if (pine && body.count(seed) == 0) {
                 if (body.count(NewTownBrain.SAPLING) < 3 || body.count("minecraft:birch_sapling") < 1
