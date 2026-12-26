@@ -87,6 +87,8 @@ public final class NewTownBrain {
             return distance(body, cell.x(), cell.y(), cell.z()) <= 2;
         }
 
+        default Depot surplus(String item) { return null; }
+
         default boolean needsLeveling() {
             return false;
         }
@@ -342,7 +344,15 @@ public final class NewTownBrain {
             workSite(builder, site, session);
         }
         boolean builderJustFinishedBatch = builderBefore > 0 && builder.count(item) == 0;
-        boolean singleSupplier = COBBLE.equals(item) || furniture(item) || nursery(item);
+        Depot surplus = builderBefore == 0 && depot.count(item) == 0 && !site.alreadyBuilt() && !site.obstructed()
+                ? site.surplus(item) : null;
+        String transfer = item;
+        if (surplus == null && "minecraft:oak_planks".equals(item) && builderBefore == 0
+                && depot.count(item) == 0 && !site.alreadyBuilt() && !site.obstructed()) {
+            transfer = logFor(item);
+            surplus = site.surplus(transfer);
+        }
+        boolean singleSupplier = surplus != null || COBBLE.equals(item) || furniture(item) || nursery(item);
         Body bookCarrier = "minecraft:lectern".equals(item) ? people.stream()
                 .filter(b -> b != builder && (b.count("minecraft:bookshelf") > 0 || b.count("minecraft:book") > 0
                         || b.count("minecraft:leather") > 0 || b.count("minecraft:paper") > 0 || b.count("minecraft:sugar_cane") > 0))
@@ -374,6 +384,7 @@ public final class NewTownBrain {
                 body.activity("等待下一批材料");
                 continue;
             }
+            if (surplus != null && (body.roomFor(transfer) <= 0 || body.roomFor(item) < (transfer.equals(item) ? 1 : 4))) continue;
             if (singleSupplier) {
                 if (assigned || cutter != null && body != cutter
                         || bookCarrier != null && body != bookCarrier || gardener != null && body != gardener) {
@@ -381,6 +392,17 @@ public final class NewTownBrain {
                     continue;
                 }
                 assigned = true;
+            }
+            if (surplus != null) {
+                if (!body.atDepot(surplus)) {
+                    body.approachDepot(surplus);
+                    body.activity("去大厅工地箱取余料");
+                } else {
+                    int limit = transfer.equals(item) ? GATHER_BATCH : Math.min(GATHER_BATCH / 4, body.roomFor(item) / 4);
+                    int moved = fetchExactFromDepotAtReach(session, body, surplus, transfer, Math.min(limit, body.roomFor(transfer)));
+                    if (moved > 0) body.activity("搬运大厅余料");
+                }
+                continue;
             }
             String raw = rawFor(item);
             if (body.count(raw) < GATHER_BATCH && body.roomFor(raw) > 0) {

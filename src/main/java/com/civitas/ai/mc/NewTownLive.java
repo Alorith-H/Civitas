@@ -348,6 +348,14 @@ public final class NewTownLive {
                 if (target == null || target.itemId() == null || target.itemId().isBlank()) {
                     continue;
                 }
+                if (building.status == BuildingStatus.CONSTRUCTION && building.buildTasks.isEmpty()
+                        && target.state().is(Blocks.GRASS_BLOCK) && TownStorage.foundationDepot(level, building)
+                        && useDirtForTurf(TownStorage.countSite(level, building, "minecraft:grass_block"), workPeople)) {
+                    // The blueprint already accepts soil. Place the actual paid dirt,
+                    // leaving turf growth to vanilla instead of minting grass blocks.
+                    target = new TownStructures.BuildTarget(target.pos(), Blocks.DIRT.defaultBlockState(),
+                            NewTownBrain.DIRT, false);
+                }
                 McBuildModule.noteSite(level, building.id.toString(), target.itemId());
                 sites.add(new LiveSite(level, town, building, target));
             }
@@ -413,6 +421,10 @@ public final class NewTownLive {
                 McNeedModule.note(level);
             }
         }
+    }
+
+    static boolean useDirtForTurf(int stock, List<NewTownBrain.Body> workers) {
+        return stock == 0 && workers.stream().noneMatch(b -> b.count("minecraft:grass_block") > 0);
     }
 
     // The town tick chooses one maker. Craft and place in one server action so
@@ -5987,6 +5999,18 @@ public final class NewTownLive {
     }
 
     private static final class LiveSite implements NewTownBrain.Site {
+        @Override
+        public NewTownBrain.Depot surplus(String item) {
+            if (!BuildingType.isKind(building.typeId, "warehouse")
+                    || !"minecraft:oak_planks".equals(item) && !"minecraft:oak_log".equals(item)
+                    || !TownStorage.foundationDepot(level, building)) return null;
+            var hall = town.townHall();
+            if (hall == null || !TownStorage.foundationDepot(level, hall)
+                    || McBuildModule.playerLocked(level, hall.siteChestX, hall.siteChestY, hall.siteChestZ)) return null;
+            var source = new LiveDepot(level, hall);
+            return source.count(item) > 0 ? source : null;
+        }
+
         private final ServerLevel level;
         private final Town town;
         private final BuildingInstance building;

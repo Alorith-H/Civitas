@@ -681,6 +681,14 @@ public final class SurvivalLoopSmoke {
                             throw new AssertionError("warehouse equipment or progress");
                         var next = com.civitas.town.TownStructures.currentBuildTarget(store);
                         if (checkStone) {
+                            if (store.placedSteps > 121) {
+                                var soil = com.civitas.town.TownStructures.targetFor(store, store.type().buildSteps(store.level).get(121));
+                                var actual = server.overworld().getBlockState(soil.pos());
+                                if (!soil.state().is(net.minecraft.world.level.block.Blocks.GRASS_BLOCK)
+                                        || !com.civitas.town.TownStructures.equivalent(actual, soil.state()))
+                                    throw new AssertionError("lost warehouse soil");
+                                Civitas.LOGGER.info("Warehouse soil {} {}", soil.pos(), actual);
+                            }
                             if (store.placedSteps < 97) throw new AssertionError("warehouse rollback");
                             int smooth = 0;
                             var steps = store.type().buildSteps(store.level);

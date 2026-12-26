@@ -38,6 +38,12 @@ public final class NewTownRegression {
         groundIsClearedAndFilledBeforePlacement();
         clearingUsesLiveReach();
         rawBatchReachesBuilder();
+        surplusNeedsPhysicalPickup();
+        var turf = Fixture.founded();
+        assert NewTownLive.useDirtForTurf(0, turf.people);
+        assert !NewTownLive.useDirtForTurf(1, turf.people);
+        turf.builder("su").give("minecraft:grass_block", 1);
+        assert !NewTownLive.useDirtForTurf(0, turf.people);
         assert com.civitas.town.CitizenGathering.working("去整地");
         assert com.civitas.town.CitizenGathering.working("去填坑");
         assert !com.civitas.town.CitizenGathering.working("在大厅集会");
@@ -395,6 +401,25 @@ public final class NewTownRegression {
         assert NewTownBrain.craftBatch(world.session, worker, Map.of(brick, 3), slab, 6);
         assert !NewTownBrain.craftBatch(world.session, worker, Map.of(brick, 3), slab, 6);
         assert worker.count(stone) == 0 && worker.count(brick) == 1 && worker.count(slab) == 6;
+    }
+
+    private static void surplusNeedsPhysicalPickup() {
+        var world = Fixture.founded();
+        var source = new FakeDepot(20, 64, 20);
+        var site = new SiteStub() {
+            @Override public NewTownBrain.Depot surplus(String item) { return source; }
+        };
+        var depot = new FakeDepot(1, 64, 0);
+        source.stock.put(site.itemId(), 32);
+        Runnable tick = () -> NewTownBrain.tick(true, world.people, List.of(site), world.grove,
+                world.owners, world.ledger, world.session, "dev", depot);
+        tick.run();
+        assert source.withdrawn == 0 && depot.deposited == 0;
+        for (var worker : world.people) ((Fixture.FakeBody) worker).depotReach = true;
+        tick.run();
+        assert source.withdrawn == 16 && depot.deposited == 0;
+        tick.run();
+        assert depot.deposited == 16 && source.withdrawn == 16;
     }
 
     private static void rawBatchReachesBuilder() {
