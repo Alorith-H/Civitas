@@ -4373,13 +4373,51 @@ public final class NewTownLive {
             }
         }
 
-        private void approachKiln(BlockPos kiln, BuildingInstance host, long now) {
+        private boolean mendEntrance(BuildingInstance host, McSettleSession session) {
+            if (!host.isOperational() || !BuildingType.isKind(host.typeId, "town_hall")) return false;
+            var gate = SitePlots.perimeterEntrance(host);
+            var out = TownStructures.doorFacing(host.facing);
+            var base = feet().relative(out.getOpposite());
+            if (!level.isLoaded(base)) return false;
+            var step = level.getBlockState(base).isAir() ? base : base.above();
+            if (!SitePlots.isEntrance(host, step.getX(), step.getZ()) || Math.abs(step.getY() - gate.getY()) > 4
+                    || !level.isLoaded(step) || !CitizenBlocks.inReach(citizen, step)) return false;
+            var landing = step.relative(out.getOpposite()).above(2);
+            if (step.getY() > feet().getY()) {
+                var side = step.relative(out.getClockWise());
+                if (!canReachStand(side) && !canReachStand(step.relative(out.getCounterClockWise()))) return false;
+            }
+            if (!level.isLoaded(landing) || !McNavPassage.canStand(level, landing)
+                    || !level.getBlockState(step.below()).isFaceSturdy(level, step.below(), net.minecraft.core.Direction.UP)
+                    || level.getBlockState(step.below()).hasBlockEntity()
+                    || !level.getEntitiesOfClass(LivingEntity.class, new AABB(step)).isEmpty()) return false;
+            for (int dy = -1; dy <= 2; dy++) {
+                var p = step.above(dy);
+                if ((dy >= 0 && !level.getBlockState(p).isAir())
+                        || McBuildModule.playerLocked(level, p.getX(), p.getY(), p.getZ())) return false;
+            }
+            for (var block : List.of(Blocks.DIRT, Blocks.COARSE_DIRT, Blocks.COBBLESTONE)) {
+                String id = itemId(block.asItem());
+                if (count(id) == 0) continue;
+                if (!NewTownBrain.consumeForSite(session, this, id, 1,
+                        () -> CitizenBlocks.place(level, citizen, step, block.defaultBlockState()))) return false;
+                pickupRetry = 0;
+                activity("修补大厅入口台阶");
+                Civitas.LOGGER.info("Hall entrance repaired {} paid={} worker={}", step, id, citizen.getUUID());
+                return true;
+            }
+            activity("大厅入口缺一级台阶，请补泥土或圆石");
+            return false;
+        }
+
+        private void approachKiln(BlockPos kiln, BuildingInstance host, long now, McSettleSession session) {
             boolean retry = !kiln.equals(pickupBox) || now >= pickupRetry;
             approachWarehouse(kiln, now);
             if (!retry || pickupStand != null || !citizen.onGround() || host.contains(feet())) return;
             // A short straight-line distance to a furnace behind the perimeter can
             // exhaust the path budget. Route along the outside to the front first.
             var front = SitePlots.outsideEntrance(host);
+            if (feet().distSqr(front.atY(feet().getY())) <= 1 && mendEntrance(host, session)) return;
             var edge = TownStructures.doorFacing(host.facing).getAxis() == net.minecraft.core.Direction.Axis.Z
                     ? new BlockPos(feet().getX(), front.getY(), front.getZ())
                     : new BlockPos(front.getX(), front.getY(), feet().getZ());
@@ -6978,6 +7016,9 @@ public final class NewTownLive {
             for (var building : town.buildings.values()) {
                 if (building.hasSiteChest && Math.abs(p.getX() - building.siteChestX) <= 3
                         && Math.abs(p.getZ() - building.siteChestZ) <= 3) return false;
+                var entrance = SitePlots.outsideEntrance(building);
+                if (Math.abs(p.getX() - entrance.getX()) <= 2 && Math.abs(p.getZ() - entrance.getZ()) <= 2)
+                    return false;
                 int[] size = building.footprint();
                 if (p.getX() >= building.originX - 1 && p.getX() <= building.originX + size[0]
                         && p.getZ() >= building.originZ - 1 && p.getZ() <= building.originZ + size[1]) return false;
@@ -7484,7 +7525,7 @@ public final class NewTownLive {
                 }
                 if (!CitizenBlocks.inReach(body.citizen, p)) {
                     body.activity(glass ? "去熔炉烧玻璃" : "去熔炉烧石料");
-                    body.approachKiln(p, host, now);
+                    body.approachKiln(p, host, now, session);
                     return;
                 }
                 if (own) {
@@ -7559,7 +7600,7 @@ public final class NewTownLive {
                     return;
                 }
                 if (!CitizenBlocks.inReach(body.citizen, p)) {
-                    body.approachKiln(p, host, now);
+                    body.approachKiln(p, host, now, session);
                     body.activity("去大厅熔炉烧木炭");
                     return;
                 }

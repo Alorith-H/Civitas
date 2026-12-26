@@ -40,6 +40,7 @@ public final class NewTownRegression {
         rawBatchReachesBuilder();
         spruceNurseryConsumesBothSpecies();
         splitSpruceStock();
+        entranceRepairAccounting();
         glassPaneRequiresFullBatch();
         surplusNeedsPhysicalPickup();
         var turf = Fixture.founded();
@@ -442,6 +443,18 @@ public final class NewTownRegression {
         assert NewTownBrain.craftBatch(world.session, worker, bill, pane, 16);
         assert !NewTownBrain.craftBatch(world.session, worker, bill, pane, 16);
         assert worker.count(glass) == 0 && worker.count(pane) == 16;
+    }
+
+    private static void entranceRepairAccounting() {
+        var world = Fixture.founded();
+        var worker = world.builder("lin");
+        String dirt = "minecraft:coarse_dirt";
+        worker.give(dirt, 1);
+        assert !NewTownBrain.consumeForSite(world.session, worker, dirt, 1, () -> false);
+        assert worker.count(dirt) == 1;
+        assert NewTownBrain.consumeForSite(world.session, worker, dirt, 1, () -> true);
+        assert !NewTownBrain.consumeForSite(world.session, worker, dirt, 1, () -> { throw new AssertionError(); });
+        assert worker.count(dirt) == 0 && world.session.service().backpack("lin").quantity(dirt) == 0;
     }
 
     private static void splitSpruceStock() {

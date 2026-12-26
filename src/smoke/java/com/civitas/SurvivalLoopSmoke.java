@@ -89,6 +89,7 @@ public final class SurvivalLoopSmoke {
     private boolean probePlanner;
     private boolean warehouseStarted;
     private boolean checkStone;
+    private java.util.Set<Integer> knownDamage = java.util.Set.of();
     private boolean seedCopy;
     private boolean glassCopy, feltCopy;
     private boolean feltMeal;
@@ -345,6 +346,9 @@ public final class SurvivalLoopSmoke {
                             if (seedCopy && !Path.of("").toRealPath().endsWith(Path.of("r158-seeds", "game")))
                                 throw new AssertionError("seed fixture requires isolated copy");
                             checkStone = seedCopy || xyz[11].equals("checkStone");
+                            if (checkStone && xyz.length >= 13)
+                                knownDamage = java.util.Arrays.stream(xyz[12].split(",")).map(Integer::valueOf)
+                                        .collect(java.util.stream.Collectors.toUnmodifiableSet());
                             warehouseStarted = checkStone || glassCopy || feltCopy || xyz[11].equals("warehouseStarted");
                             checkWarehouse = warehouseStarted || xyz[11].equals("checkWarehouse");
                             probePlanner = xyz[11].equals("probePlanner");
@@ -555,6 +559,7 @@ public final class SurvivalLoopSmoke {
                                     && !server.overworld().getBlockState(step.pos()).is(step.state().getBlock()))
                                 throw new AssertionError("lost wool " + i);
                             if (!step.state().is(BlockTags.LOGS)) continue;
+                            if (knownDamage.contains(i) && server.overworld().getBlockState(step.pos()).isAir()) continue;
                             if (!server.overworld().getBlockState(step.pos()).is(step.state().getBlock()))
                                 throw new AssertionError("lost timber " + i);
                             logs++;
@@ -564,6 +569,7 @@ public final class SurvivalLoopSmoke {
                         for (int i = 441; i < Math.min(476, minimum); i++) {
                             var fit = com.civitas.town.TownStructures.targetFor(hall, steps.get(i));
                             if (fit.state().is(BlockTags.SMALL_FLOWERS)) flowers++;
+                            if (knownDamage.contains(i) && server.overworld().getBlockState(fit.pos()).isAir()) continue;
                             if (!server.overworld().getBlockState(fit.pos()).is(fit.state().getBlock()))
                                 throw new AssertionError("lost garden " + i);
                         }
@@ -689,6 +695,22 @@ public final class SurvivalLoopSmoke {
                 return;
             }
             if (depotCheck && hall.status.operational()) {
+                if (checkStone && (ticks == 20 || ticks > duration)) {
+                    var plan = hall.type().buildSteps(hall.level);
+                    var missing = new java.util.TreeSet<Integer>();
+                    for (int i = 0; i < plan.size(); i++) {
+                        var t = com.civitas.town.TownStructures.targetFor(hall, plan.get(i));
+                        if (t != null && server.overworld().getBlockState(t.pos()).isAir()) missing.add(i);
+                    }
+                    Civitas.LOGGER.info("Hall vacancies {}", missing);
+                    if (!knownDamage.containsAll(missing)) throw new AssertionError("new hall damage " + missing);
+                    if (!knownDamage.isEmpty() && placed != null) {
+                        var actual = server.overworld().getBlockState(placed);
+                        if (!net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(actual.getBlock()).toString().equals(expected))
+                            throw new AssertionError("lost access repair " + placed + " " + actual);
+                        Civitas.LOGGER.info("Entrance verified {} {}", placed, actual);
+                    }
+                }
                 if (hall.placedSteps != hall.totalSteps || hall.totalSteps != 1116) throw new AssertionError("unfinished hall");
                 if (ticks == 1 || ticks > duration) {
                     var steps = hall.type().buildSteps(hall.level);
