@@ -297,7 +297,7 @@ public final class NewTownBrain {
                 else {
                     Body maker = people.stream().filter(b -> b.roomFor(item) > 0)
                             .max(java.util.Comparator.comparingInt(b -> "minecraft:stonecutter".equals(item)
-                                    ? Math.min(1, b.count("minecraft:iron_ingot")) * 4 + Math.min(3, b.count("minecraft:stone"))
+                                    ? cutterStock(b)
                                     : b.count("minecraft:oak_planks") + 4 * b.count("minecraft:oak_log"))).orElse(null);
                     if (maker != null) gather(session, maker, grove, item);
                     else builder.activity("工地配件缺背包空间");
@@ -852,6 +852,13 @@ public final class NewTownBrain {
             if (donor != maker && donor.count(birch) > 0)
                 return depositToDepot(session, donor, depot, birch, false, 1);
         return false;
+    }
+
+    static int cutterStock(Body worker) {
+        return Math.min(3, worker.count("minecraft:stone")) * 16
+                + Math.min(1, worker.count("minecraft:iron_ingot")) * 8
+                + Math.min(3, worker.count(COBBLE))
+                + Math.min(2, worker.count("minecraft:oak_planks") + 4 * worker.count("minecraft:oak_log"));
     }
 
     static int spruceStock(Body worker) {

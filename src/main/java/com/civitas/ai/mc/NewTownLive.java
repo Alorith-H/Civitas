@@ -7216,7 +7216,7 @@ public final class NewTownLive {
             var site = sites.stream().filter(s -> s instanceof LiveSite && demand.equals(s.itemId()))
                     .map(s -> ((LiveSite)s).building).findFirst().orElse(null);
             if (site == null) return;
-            if ("minecraft:stonecutter".equals(item) && !site.hasSiteChest && !stonecutterInputs(body, session)) return;
+            if ("minecraft:stonecutter".equals(item) && !site.hasSiteChest && !stonecutterInputs(body, site, session)) return;
             if ("minecraft:crafting_table".equals(item)) {
                 String wood = "minecraft:oak_planks";
                 if (body.count(wood) < 4) {
@@ -7450,19 +7450,39 @@ public final class NewTownLive {
             });
         }
 
-        private boolean stonecutterInputs(LiveBody body, McSettleSession session) {
+        private boolean stonecutterInputs(LiveBody body, BuildingInstance site, McSettleSession session) {
             String iron = "minecraft:iron_ingot", stone = "minecraft:stone", tool = "minecraft:stonecutter";
             int metal = Math.max(0, 1 - body.count(iron));
             int rock = Math.max(0, 3 - body.count(stone));
             if (metal == 0 && rock == 0) return true;
             if (now < body.nextStonecutterCheck) return false;
             body.nextStonecutterCheck = now + 20;
+            var hall = town.townHall();
+            if (hall != null && hall.isOperational()) {
+                for (var step : hall.type().buildSteps(hall.level)) {
+                    if (!step.state().is(Blocks.FURNACE)) continue;
+                    var cell = TownStructures.targetFor(hall, step);
+                    if (cell == null || !level.isLoaded(cell.pos()) || !(level.getBlockEntity(cell.pos())
+                            instanceof net.minecraft.world.level.block.entity.FurnaceBlockEntity furnace)) continue;
+                    var tag = ((net.neoforged.neoforge.common.extensions.IBlockEntityExtension) furnace).getPersistentData();
+                    if (tag.hasUUID("civitas_stone_site") && site.id.equals(tag.getUUID("civitas_stone_site"))) {
+                        fireMaterial(body, site, session, new LiveDepot(level, site), Items.STONE, true);
+                        return false;
+                    }
+                }
+            }
             var boxes = TownStorage.warehouseContainers(level, town);
             String fetch = tool;
             int amount = 1;
             if (TownStorage.count(boxes, tool) == 0) {
                 int lackIron = Math.max(0, metal - TownStorage.count(boxes, iron));
                 int lackStone = Math.max(0, rock - TownStorage.count(boxes, stone));
+                if (lackStone == 3 && hall != null && hall.isOperational() && body.roomFor(stone) >= 3
+                        && body.count(COBBLE_ITEM) >= 3 && (body.count("minecraft:oak_planks") >= 2
+                        || body.count("minecraft:oak_log") > 0 && body.roomFor("minecraft:oak_planks") >= 4)) {
+                    fireMaterial(body, site, session, new LiveDepot(level, site), Items.STONE, true);
+                    return false;
+                }
                 if (lackIron + lackStone > 0) {
                     body.activity("仓库待补切石机或" + (lackIron > 0 ? "铁锭×" + lackIron : "")
                             + (lackStone > 0 ? "石头×" + lackStone : ""));
@@ -7700,13 +7720,18 @@ public final class NewTownLive {
         }
 
         private void fireMaterial(LiveBody body, BuildingInstance site, McSettleSession session, LiveDepot depot, Item result) {
+            fireMaterial(body, site, session, depot, result, false);
+        }
+
+        private void fireMaterial(LiveBody body, BuildingInstance site, McSettleSession session, LiveDepot depot,
+                                  Item result, boolean cutter) {
             boolean smooth = result == Items.SMOOTH_STONE, glass = result == Items.GLASS;
             String marker = glass ? "civitas_glass_site" : "civitas_stone_site";
             String plank = "minecraft:oak_planks", stone = "minecraft:stone";
-            var host = (smooth || glass) && town.townHall() != null ? town.townHall() : site;
+            var host = (smooth || glass || cutter) && town.townHall() != null ? town.townHall() : site;
             var steps = host.type().buildSteps(host.level);
-            int batch = glass ? 6 : smooth ? 3 : 4;
-            int fuel = glass ? 4 : smooth ? 2 : 3;
+            int batch = glass ? 6 : smooth || cutter ? 3 : 4;
+            int fuel = glass ? 4 : smooth || cutter ? 2 : 3;
             String second = "civitas_stone_refire";
             for (int i = 0; i < Math.min(host.placedSteps, steps.size()); i++) {
                 if (!steps.get(i).state().is(Blocks.FURNACE)) continue;

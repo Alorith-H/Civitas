@@ -42,6 +42,14 @@ public final class NewTownRegression {
         splitSpruceStock();
         stairBatchWithoutDepot();
         oneBenchWithoutDepot();
+        var kilnCrew = Fixture.founded();
+        var kilnWorker = kilnCrew.builder("lin");
+        var spare = kilnCrew.builder("su");
+        kilnWorker.give(NewTownBrain.COBBLE, 3);
+        kilnWorker.give("minecraft:oak_log", 1);
+        assert NewTownBrain.cutterStock(kilnWorker) > NewTownBrain.cutterStock(spare);
+        spare.give("minecraft:stone", 3);
+        assert NewTownBrain.cutterStock(spare) > NewTownBrain.cutterStock(kilnWorker);
         assert NewTownBrain.COBBLE.equals(NewTownBrain.stairInput("minecraft:cobblestone_stairs"));
         assert "minecraft:oak_planks".equals(NewTownBrain.stairInput("minecraft:oak_stairs"));
         assert NewTownBrain.stairInput("minecraft:stone_stairs") == null;
