@@ -817,6 +817,39 @@ public final class SurvivalLoopSmoke {
                             if (Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r184-home", "game"))) {
                                 var level = server.overworld();
                                 var home = houses.getFirst();
+                                if ((ticks == 20 || ticks % 1000 == 0) && huts.getFirst().placedSteps >= 85) {
+                                    if (ticks == 20 || ticks % 5000 == 0) {
+                                        for (var c : town.aliveCitizens()) {
+                                            var entity = level.getEntity(c.entityId);
+                                            if (entity == null) continue;
+                                            var plotData = ((net.neoforged.neoforge.common.extensions.IEntityExtension)entity).getPersistentData();
+                                            for (long cell : plotData.getLongArray("civitas_seed_plot_" + huts.getFirst().id)) {
+                                                var pos = BlockPos.of(cell);
+                                                Civitas.LOGGER.info("Seed check {} {} {}", pos,level.getBlockState(pos),level.getBlockState(pos.above()));
+                                            }
+                                        }
+                                    }
+                                    var bin = com.civitas.town.SitePlots.findWorkBlock(level, huts.getFirst(),
+                                            net.minecraft.world.level.block.Blocks.COMPOSTER, 8);
+                                    for (var c : town.aliveCitizens())
+                                        if (level.getEntity(c.entityId) instanceof com.civitas.entity.CitizenEntity e)
+                                            Civitas.LOGGER.info("Forage {} bin={} oak={} seeds={} meal={} flower={} air={} hp={}",
+                                                    e.getUUID(), bin == null ? "absent" : level.getBlockState(bin),
+                                                    e.countItem("minecraft:oak_sapling"), e.countItem("minecraft:wheat_seeds"),
+                                                    e.countItem("minecraft:bone_meal"), e.countItem("minecraft:poppy"), e.getAirSupply(), e.getHealth());
+                                }
+                                if (ticks > duration && Files.exists(Path.of("expect-store-repair.txt"))
+                                        && (!level.getBlockState(new BlockPos(160,74,151)).is(net.minecraft.world.level.block.Blocks.SPRUCE_PLANKS)
+                                        || !level.getBlockState(new BlockPos(161,71,153)).is(net.minecraft.world.level.block.Blocks.SPRUCE_LOG)))
+                                    throw new AssertionError("warehouse plank not repaired");
+                                if (ticks > duration && Files.exists(Path.of("expect-pot.txt"))) {
+                                    var hutSite = huts.getFirst();
+                                    var cell = com.civitas.town.TownStructures.targetFor(hutSite, hutSite.type().buildSteps(hutSite.level).get(85));
+                                    var state = level.getBlockState(cell.pos());
+                                    Civitas.LOGGER.info("Pot check {} {} prefix={}", cell.pos(), state, hutSite.placedSteps);
+                                    if (hutSite.placedSteps <= 85 || !state.is(net.minecraft.world.level.block.Blocks.POTTED_POPPY))
+                                        throw new AssertionError("potted poppy incomplete");
+                                }
                                 var anvilReceipt = Path.of("anvil-iron-" + resume + ".txt");
                                 if (anvilRequested && !Files.exists(anvilReceipt)) {
                                     var boxes = com.civitas.town.TownStorage.warehouseContainers(level, town);
@@ -1369,6 +1402,8 @@ public final class SurvivalLoopSmoke {
                                 var t = com.civitas.town.TownStructures.targetFor(store, steps.get(i));
                                 if (t != null && !t.state().isAir() && server.overworld().getBlockState(t.pos()).isAir()) {
                                     Civitas.LOGGER.info("Warehouse vacancy {} {} {}", i, t.pos(), t.itemId());
+                                    if (ticks == 20 && Files.exists(Path.of("expect-store-repair.txt"))
+                                            && (i == 684 || i == 404)) continue;
                                     if (repairWarehouse && ticks == 20) continue;
                                     throw new AssertionError("warehouse vacancy " + i);
                                 }

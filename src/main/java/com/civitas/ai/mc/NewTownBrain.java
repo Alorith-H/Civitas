@@ -419,6 +419,22 @@ public final class NewTownBrain {
                 && !site.obstructed() && cutter.needsBirchFuel(site.id())
                 && people.stream().noneMatch(b -> b.count(item) > 0)
                 && supplyBirch(session, people, cutter, depot)) return;
+        if ("minecraft:flower_pot".equals(item) || "minecraft:grindstone".equals(item)) {
+            boolean pot = "minecraft:flower_pot".equals(item);
+            cutter = people.stream().filter(b -> b != builder && b.roomFor(item) > 0)
+                    .max(java.util.Comparator.comparingInt((Body b) -> pot
+                            ? b.count("minecraft:brick") * 4 + b.count("minecraft:clay_ball")
+                            : b.count("minecraft:stone_slab") * 3 + b.count("minecraft:stone"))
+                            .thenComparing(Body::id)).orElse(null);
+            if (cutter != null && builderBefore == 0 && depot.count(item) == 0 && !site.alreadyBuilt()
+                    && !site.obstructed() && people.stream().noneMatch(b -> b.count(item) > 0)) {
+                String part = pot ? "minecraft:brick" : "minecraft:stone_slab";
+                int shortfall = (pot ? 3 : 1) - cutter.count(part);
+                if (supplyBatch(session, people, cutter, depot, part, shortfall)) return;
+                if (pot && shortfall > 0 && supplyBatch(session, people, cutter, depot,
+                        "minecraft:clay_ball", 3 - cutter.count("minecraft:clay_ball"))) return;
+            }
+        }
         if (ANVIL.equals(item)) cutter = people.stream().filter(b -> b != builder && b.roomFor(item) > 0)
                 .max(java.util.Comparator.comparingInt((Body b) -> b.count("minecraft:iron_block") * 9
                         + b.count("minecraft:iron_ingot")).thenComparing(Body::id)).orElse(null);
@@ -1200,7 +1216,8 @@ public final class NewTownBrain {
     }
 
     static boolean fittings(String item) {
-        if ("minecraft:stonecutter".equals(item) || "minecraft:grindstone".equals(item) || "minecraft:stone_slab".equals(item)) return true;
+        if ("minecraft:stonecutter".equals(item) || "minecraft:flower_pot".equals(item)
+                || "minecraft:grindstone".equals(item) || "minecraft:stone_slab".equals(item)) return true;
         if (stairInput(item) != null || "minecraft:oak_slab".equals(item)) return true;
         if ("minecraft:glass_pane".equals(item)) return true;
         if ("minecraft:stone_brick_slab".equals(item) || "minecraft:smooth_stone".equals(item)) return true;

@@ -81,6 +81,75 @@ public final class NewTownLive {
     private static final Map<ServerLevel, Map<UUID, LiveBody>> BODIES = new IdentityHashMap<>();
     private static final Set<String> LEVELLED = new HashSet<>();
     private static final Map<ServerLevel, Map<String, SiteAccess>> ACCESS = new IdentityHashMap<>();
+    private static final class TimberSurvey {
+        int cursor;
+        long until;
+        BlockPos gap;
+        String worker;
+        BlockState plank;
+    }
+    private static final Map<BuildingInstance, TimberSurvey> TIMBER_SURVEYS = new java.util.WeakHashMap<>();
+
+    private static void mendWarehouse(ServerLevel level, Town town, List<NewTownBrain.Body> crew,
+                                      McSettleSession session, long now) {
+        for (var store : town.buildings.values()) {
+            if (!store.isOperational() || !BuildingType.isKind(store.typeId, "warehouse")) continue;
+            var survey = TIMBER_SURVEYS.computeIfAbsent(store, ignored -> new TimberSurvey());
+            if (survey.gap == null) {
+                if (now < survey.until) continue;
+                survey.until = now + 5;
+                var steps = store.type().buildSteps(store.level);
+                int limit = Math.min(store.placedSteps, steps.size());
+                for (int n = 0; n < 12 && survey.cursor < limit; n++) {
+                    var step = steps.get(survey.cursor++);
+                    if (!step.state().is(net.minecraft.tags.BlockTags.PLANKS)
+                            && !step.state().is(net.minecraft.tags.BlockTags.LOGS)) continue;
+                    var t = TownStructures.targetFor(store, step);
+                    if (t == null || !level.isLoaded(t.pos()) || !level.isEmptyBlock(t.pos())) continue;
+                    var worker = crew.stream().filter(w -> w instanceof LiveBody && w.count(t.itemId()) > 0)
+                            .findFirst().orElse(null);
+                    if (worker == null) continue;
+                    survey.gap = t.pos().immutable();
+                    survey.worker = worker.id();
+                    survey.plank = t.state();
+                    survey.until = now + 500;
+                    break;
+                }
+                if (survey.cursor >= limit) survey.cursor = 0;
+            }
+            var p = survey.gap;
+            if (p == null) continue;
+            String material = itemId(survey.plank.getBlock().asItem());
+            var assigned = crew.stream().filter(w -> w.id().equals(survey.worker)).findFirst().orElse(null);
+            if (!(assigned instanceof LiveBody body) || now >= survey.until || body.count(material) < 1
+                    || !level.isLoaded(p) || !level.isEmptyBlock(p)
+                    || McBuildModule.playerLocked(level,p.getX(),p.getY(),p.getZ())) {
+                survey.gap = null;
+                survey.until = now + 5;
+                continue;
+            }
+            crew.remove(body);
+            body.activity("修补仓库木结构");
+            if (!CitizenBlocks.inReach(body.citizen, p)) {
+                if (!p.equals(body.pickupBox) || now >= body.pickupRetry) {
+                    body.pickupBox = p;
+                    body.pickupStand = body.reachableApproach(p, null, -4, 2, true);
+                    body.pickupRetry = now + 40;
+                }
+                if (body.pickupStand != null) body.moveToStand(body.pickupStand);
+                else if (!store.contains(body.feet())) body.routeThroughGate(store, true);
+            }
+            else if (level.getEntitiesOfClass(LivingEntity.class, new AABB(p)).isEmpty()
+                    && NewTownBrain.consumeForSite(session, body, material, 1,
+                    () -> CitizenBlocks.place(level, body.citizen, p, survey.plank))) {
+                Civitas.LOGGER.info("Warehouse mended {} paid={} left={} worker={}", p, material, body.count(material), body.id());
+                survey.gap = null;
+                survey.until = now + 5;
+            }
+            return;
+        }
+    }
+
     private static final Map<BuildingInstance, Long> WAITING_IRON = new java.util.WeakHashMap<>();
     private static final Map<ServerLevel, Map<String, ApproachWait>> APPROACH_WAIT = new IdentityHashMap<>();
     private static final Map<ServerLevel, Map<UUID, NewTownCrew.Board>> CREW_BOARDS = new IdentityHashMap<>();
@@ -387,6 +456,7 @@ public final class NewTownLive {
                     workPeople.add(raw);
                 }
             }
+            mendWarehouse(level, town, workPeople, session, now);
             List<NewTownBrain.Site> sites = new ArrayList<>();
             for (BuildingInstance building : town.buildings.values()) {
                 if (building == null || building.status == null || !building.status.underWorks()) {
@@ -434,6 +504,21 @@ public final class NewTownLive {
             List<NewTownBrain.Body> sitePeople = withoutDedicatedProducers(workPeople, lumberProduction, mineProduction);
             assignFarmWork(level, town, sitePeople, session, sites.isEmpty());
             LiveGrove grove = new LiveGrove(level, town, memory, origin, level.getGameTime(), sites);
+            // Finish harvesting the marked seed nursery even after the flower order advances.
+            if (sitePeople.size() > 1) {
+                for (var hut : town.buildings.values()) {
+                    if (!BuildingType.isKind(hut.typeId, "builder_hut")) continue;
+                    sitePeople = new ArrayList<>(sitePeople);
+                    for (var person : sitePeople) {
+                        if (person instanceof LiveBody gardener && gardener.count(SEEDS) < 4
+                                && grove.seedPlot(gardener, session, hut, null)) {
+                            sitePeople.remove(person);
+                            workPeople.remove(person);
+                            break;
+                        }
+                    }
+                }
+            }
             Set<String> lumberInProgress = lumberProduction
                     ? dedicatedLumberInProgressItems(level, town, workPeople, grove) : Set.of();
             Set<String> mineInProgress = mineProduction
@@ -788,7 +873,7 @@ public final class NewTownLive {
         }
         boolean cutter = "minecraft:stonecutter".equals(target.itemId()) && !building.hasSiteChest;
         if (cutter && !WAITING_IRON.containsKey(building)) return;
-        String itemId = cutter ? "minecraft:iron_ingot" : target.itemId();
+        String itemId = cutter ? "minecraft:iron_ingot" : live.itemId();
         boolean oak = "minecraft:oak_planks".equals(itemId);
         boolean anvil = NewTownBrain.ANVIL.equals(itemId) && building.hasSiteChest;
         boolean bed = NewTownBrain.RED_BED.equals(itemId);
@@ -4212,6 +4297,15 @@ public final class NewTownLive {
         private final NewTownScan.Memory caneMemory = new NewTownScan.Memory();
         private final NewTownScan.Memory poppyMemory = new NewTownScan.Memory();
         private final NewTownScan.Memory leafMemory = new NewTownScan.Memory();
+        private int clayColumn;
+        private long clayRetry;
+        private BlockPos clayTarget;
+        private long clayDeadline;
+        private int forageReserve = -1;
+        private long forageAfter;
+        private long plotRetry;
+        private final NewTownScan.Memory grassMemory = new NewTownScan.Memory();
+        private final NewTownScan.Memory compostLeaves = new NewTownScan.Memory();
         private long pruneAfter;
         private int pruned;
         private boolean needsComposterSlabs;
@@ -4637,6 +4731,10 @@ public final class NewTownLive {
         }
 
         private void approachKiln(BlockPos kiln, BuildingInstance host, long now, McSettleSession session) {
+            if (citizen.isInWater()) {
+                moveToStand(SitePlots.outsideEntrance(host));
+                return;
+            }
             boolean retry = !kiln.equals(pickupBox) || now >= pickupRetry;
             approachWarehouse(kiln, now);
             if (!retry || pickupStand != null || !citizen.onGround() || host.contains(feet())) return;
@@ -6349,7 +6447,8 @@ public final class NewTownLive {
             this.level = level;
             this.town = town;
             this.building = building;
-            this.target = target;
+            this.target = target.state().is(Blocks.POTTED_POPPY) && level.hasChunkAt(target.pos())
+                    ? target.forExisting(level.getBlockState(target.pos())) : target;
         }
 
         @Override
@@ -6675,6 +6774,7 @@ public final class NewTownLive {
                 return false;
             }
             BlockState state = level.getBlockState(target.pos());
+            if (target.state().is(Blocks.POTTED_POPPY) && state.is(Blocks.FLOWER_POT)) return false;
             return !state.isAir() && !protectedBlock(building, target.pos(), state)
                     && !TownStructures.isUpgradeReplaceable(building, target.pos(), state, target.state());
         }
@@ -6970,15 +7070,16 @@ public final class NewTownLive {
             if (!(worker instanceof LiveBody body)) return null;
             boolean reeds = "minecraft:sugar_cane".equals(log);
             boolean poppy = NewTownBrain.POPPY.equals(log);
-            boolean leaves = "minecraft:oak_leaves".equals(log);
-            if (!reeds && !poppy && !leaves && !log.equals(body.timberItem)) {
+            boolean compost = "compost-leaves".equals(log);
+            boolean leaves = compost || "minecraft:oak_leaves".equals(log);
+            if (!reeds && !poppy && !leaves && !SEEDS.equals(log) && !log.equals(body.timberItem)) {
                 body.timberMemory = new NewTownScan.Memory();
                 body.timberItem = log;
                 body.timberGoal = null;
             }
             body.timberRetry.values().removeIf(t -> now >= t);
             var source = probe();
-            var memory = reeds ? body.caneMemory : poppy ? body.poppyMemory : leaves ? body.leafMemory : body.timberMemory;
+            var memory = compost ? body.compostLeaves : SEEDS.equals(log) ? body.grassMemory : reeds ? body.caneMemory : poppy ? body.poppyMemory : leaves ? body.leafMemory : body.timberMemory;
             return adapt(memory.timber(now,
                     new NewTownScan.Pos(origin.getX(), origin.getY(), origin.getZ()),
                     new NewTownScan.Pos(worker.x(), worker.y(), worker.z()), new NewTownScan.Probe() {
@@ -6986,8 +7087,7 @@ public final class NewTownLive {
                 public boolean rock(int x, int y, int z) { return false; }
                 public boolean wood(int x, int y, int z) {
                     var p = new BlockPos(x, y, z);
-                    if ("minecraft:oak_leaves".equals(log))
-                        return !body.timberRetry.containsKey(p) && prunable(p);
+                    if (leaves) return !body.timberRetry.containsKey(p) && prunable(p, compost);
                     if (loose) return !body.timberRetry.containsKey(p) && surface(p, log);
                     return source.wood(x, y, z) && !body.timberRetry.containsKey(p)
                             && log.equals(dropId(level.getBlockState(p)))
@@ -7067,10 +7167,11 @@ public final class NewTownLive {
                     && p.distSqr(origin) <= 56 * 56 && !McBuildModule.playerLocked(level, p.getX(), p.getY(), p.getZ());
         }
 
-        private boolean prunable(BlockPos p) {
+        private boolean prunable(BlockPos p, boolean compost) {
             if (!level.isLoaded(p)) return false;
             var state = level.getBlockState(p);
-            if (!state.is(Blocks.OAK_LEAVES) || !NewTownBrain.canPrune(
+            boolean valid = compost ? state.is(Blocks.SPRUCE_LEAVES) || state.is(Blocks.BIRCH_LEAVES) : state.is(Blocks.OAK_LEAVES);
+            if (!valid || !NewTownBrain.canPrune(
                     state.getValue(net.minecraft.world.level.block.LeavesBlock.PERSISTENT),
                     state.getValue(net.minecraft.world.level.block.LeavesBlock.DISTANCE),
                     level.getBlockState(p.below()).isAir(), level.getFluidState(p).isEmpty())) return false;
@@ -7085,6 +7186,10 @@ public final class NewTownLive {
         }
 
         private void gatherFibre(LiveBody body) {
+            gatherFibre(body, false);
+        }
+
+        private void gatherFibre(LiveBody body, boolean compost) {
             if (body.roomFor(NewTownBrain.SAPLING) == 0) {
                 body.activity("采苗缺背包空间");
                 return;
@@ -7095,17 +7200,20 @@ public final class NewTownLive {
                 return;
             }
             var node = resource(body, "minecraft:oak_leaves", false);
+            boolean alternate = compost && node == null && body.leafMemory.scans() >= NewTownScan.RINGS.length
+                    && body.roomFor("minecraft:spruce_sapling") > 0 && body.roomFor("minecraft:birch_sapling") > 0;
+            if (alternate) node = resource(body, "compost-leaves", false);
             if (node == null || body.citizen.getMainHandItem().is(Items.SHEARS)) {
                 body.activity("附近缺橡树苗，请补入工地箱");
                 return;
             }
             if (!approachTimber(body, node)) return;
             var p = new BlockPos(node.x(), node.y(), node.z());
-            if (!prunable(p) || p.equals(body.feet().below()) || !CitizenBlocks.destroy(level, body.citizen, p)) {
+            if (!prunable(p, alternate) || p.equals(body.feet().below()) || !CitizenBlocks.destroy(level, body.citizen, p)) {
                 body.timberRetry.put(p, now + 200);
                 return;
             }
-            body.activity("修剪橡树采苗");
+            body.activity(alternate ? "修剪云杉或白桦采苗" : "修剪橡树采苗");
             body.pruneAfter = now + 20;
             if (++body.pruned >= 12) {
                 body.pruned = 0;
@@ -7264,9 +7372,8 @@ public final class NewTownLive {
                 body.activity("寻找野花");
                 return;
             }
-            var site = town.buildings.values().stream().filter(b -> b.status.underWorks() && b.hasSiteChest)
-                    .filter(b -> TownStructures.currentBuildTarget(b) != null
-                            && demand.equals(TownStructures.currentBuildTarget(b).itemId())).findFirst().orElse(null);
+            var site = sites.stream().filter(s -> s instanceof LiveSite && demand.equals(s.itemId()))
+                    .map(s -> ((LiveSite)s).building).filter(b -> b.hasSiteChest).findFirst().orElse(null);
             var table = site == null ? null : SitePlots.findWorkBlock(level, site, Blocks.CRAFTING_TABLE, 6);
             if (table == null) { body.activity("育花缺工地工作台"); return; }
             String seed = "minecraft:oak_sapling", meal = "minecraft:bone_meal", bone = "minecraft:bone";
@@ -7289,7 +7396,9 @@ public final class NewTownLive {
                 int n = missing.equals(seed) ? seeds - body.count(seed) : 1;
                 if (depot.count(missing) >= n && body.roomFor(missing) >= n) {
                     takeStock(body, site, session, depot, missing, n);
-                } else if (bone.equals(missing) && (NewTownBrain.RED_BED.equals(demand)
+                } else if (seed.equals(missing) && NewTownBrain.POPPY.equals(demand)) {
+                    gatherFibre(body);
+                } else if (bone.equals(missing) && (NewTownBrain.POPPY.equals(demand) || NewTownBrain.RED_BED.equals(demand)
                         || NewTownBrain.RED_WOOL.equals(demand) && BuildingType.isKind(site.typeId, "warehouse"))) {
                     compost(body, session, site, table, depot);
                 } else body.activity(NewTownBrain.RED_WOOL.equals(demand) && red ? "红毡缺花，工地箱可补虞美人或育花用橡树苗和骨粉" :
@@ -7328,21 +7437,24 @@ public final class NewTownLive {
 
         @Override
         public void gatherLoose(NewTownBrain.Body worker, String item) {
-            if (!(worker instanceof LiveBody body) || !NewTownBrain.loose(item)) return;
-            var node = resource(worker, item, true);
+            if (!(worker instanceof LiveBody body) || (!NewTownBrain.loose(item) && !"minecraft:clay_ball".equals(item))) return;
+            var node = "minecraft:clay_ball".equals(item) ? riverClay(body, item) : resource(worker, item, true);
             if (node == null) {
                 worker.activity("附近缺少" + switch (item) {
                     case "minecraft:poppy" -> "虞美人，可送至工地箱";
                     case "minecraft:dandelion" -> "蒲公英，可送至工地箱";
                     case "minecraft:gravel" -> "砂砾";
                     case "minecraft:sand" -> "沙子";
+                    case "minecraft:clay_ball" -> "黏土球，可送至工地箱";
                     default -> "泥土";
                 });
                 return;
             }
-            if (!approach(worker, node, true)) return;
             var pos = new BlockPos(node.x(), node.y(), node.z());
-            if (!surface(pos, item) || worker.roomFor(item) < 1) return;
+            if ("minecraft:clay_ball".equals(item)) {
+                if (!approachClay(body, pos)) return;
+            } else if (!approach(worker, node, true)) return;
+            if (!surface(pos, item) || worker.roomFor(item) < ("minecraft:clay_ball".equals(item) ? 4 : 1)) return;
             if (body.feet().below().equals(pos) || !CitizenBlocks.destroy(level, body.citizen, pos)) {
                 body.timberRetry.put(pos, now + 100);
                 return;
@@ -7354,6 +7466,71 @@ public final class NewTownLive {
             } else worker.activity("采集地表材料");
         }
 
+        private boolean approachClay(LiveBody body, BlockPos p) {
+            var citizen = body.citizen;
+            if (CitizenBlocks.inReach(citizen, p)) return true;
+            int top = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE, p.getX(), p.getZ());
+            if (top <= p.getY() + 2) return approach(body, new NewTownBrain.Pos(p.getX(),p.getY(),p.getZ()), true);
+            if (now >= body.clayDeadline || citizen.getAirSupply() < 180) {
+                body.timberRetry.put(p, now + 600);
+                body.clayTarget = null;
+                body.activity("返回水面换气");
+                return false;
+            }
+            double dx = p.getX() + .5 - citizen.getX(), dz = p.getZ() + .5 - citizen.getZ();
+            if (!citizen.isInWater() || dx * dx + dz * dz > 2.25) {
+                body.moveToStand(new BlockPos(p.getX(), top - 1, p.getZ()));
+                body.activity("去河面采黏土");
+                return false;
+            }
+            citizen.getNavigation().stop();
+            citizen.setDeltaMovement(dx * .12, -.18, dz * .12);
+            body.activity("潜水采黏土");
+            return false;
+        }
+
+        private NewTownBrain.Pos riverClay(LiveBody body, String item) {
+            body.timberRetry.values().removeIf(t -> now >= t);
+            var target = body.clayTarget;
+            if (target != null && !body.timberRetry.containsKey(target) && surface(target, item))
+                return new NewTownBrain.Pos(target.getX(), target.getY(), target.getZ());
+            body.clayTarget = null;
+            if (now < body.clayRetry) return null;
+            int r = Math.min(town.radius, NewTownScan.FAR), width = 2 * r + 1;
+            for (int i = 0; i < 256; i++) {
+                if (body.clayColumn >= width * width) {
+                    body.clayColumn = 0;
+                    body.clayRetry = now + 600;
+                    break;
+                }
+                int column = body.clayColumn++;
+                int dx = column % width - r, dz = column / width - r;
+                if (dx * dx + dz * dz > r * r) continue;
+                int x = origin.getX() + dx, z = origin.getZ() + dz;
+                if (!level.hasChunkAt(new BlockPos(x, origin.getY(), z))) continue;
+                int y = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.OCEAN_FLOOR, x, z) - 1;
+                var p = new BlockPos(x, y, z);
+                if (body.timberRetry.containsKey(p) || !surface(p, item)) continue;
+                int top = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE, x, z);
+                if (top > y + 12) continue;
+                boolean clear = true;
+                for (int h = y + 1; h < top; h++) {
+                    var above = new BlockPos(x, h, z);
+                    if (!level.getFluidState(above).is(net.minecraft.tags.FluidTags.WATER)
+                            || !level.getBlockState(above).getCollisionShape(level, above).isEmpty()) {
+                        clear = false;
+                        break;
+                    }
+                }
+                if (!clear) continue;
+                body.clayDeadline = now + 1000;
+                body.clayTarget = p;
+                Civitas.LOGGER.debug("Clay bank {}", p);
+                return new NewTownBrain.Pos(x, y, z);
+            }
+            return null;
+        }
+
         private boolean surface(BlockPos p, String item) {
             if (!level.hasChunkAt(p)) return false;
             BlockState state = level.getBlockState(p);
@@ -7362,6 +7539,14 @@ public final class NewTownLive {
                 case "minecraft:poppy" -> state.is(Blocks.POPPY);
                 case "minecraft:dandelion" -> state.is(Blocks.DANDELION);
                 case "minecraft:sand" -> state.is(Blocks.SAND);
+                case "minecraft:clay_ball" -> state.is(Blocks.CLAY);
+                case SEEDS -> (state.is(Blocks.SHORT_GRASS) || state.is(Blocks.TALL_GRASS)
+                        && level.getBlockState(p.above()).is(Blocks.TALL_GRASS)
+                        && !McBuildModule.playerLocked(level, p.getX(), p.getY()+1, p.getZ()))
+                        && level.getBlockState(p.below()).is(Blocks.GRASS_BLOCK)
+                        && !McBuildModule.playerLocked(level, p.getX(), p.getY()-1, p.getZ())
+                        && town.proposals.values().stream().noneMatch(b -> b.type() == null ||
+                        nearPlot(p, b.originX, b.originZ, b.type().rotateSize(b.facing)));
                 case COBBLE_ITEM -> state.is(Blocks.STONE) || state.is(Blocks.COBBLESTONE);
                 case "minecraft:sugar_cane" -> state.is(Blocks.SUGAR_CANE)
                         && level.getBlockState(p.below()).is(Blocks.SUGAR_CANE)
@@ -7753,6 +7938,88 @@ public final class NewTownLive {
                 body.give("minecraft:oak_slab", 6);
         }
 
+        // Keep the small seed plot separate from commercial farms. Only harvest marked cells.
+        private boolean seedPlot(LiveBody body, McSettleSession session, BuildingInstance site, BlockPos table) {
+            var data = ((net.neoforged.neoforge.common.extensions.IEntityExtension) (net.minecraft.world.entity.Entity) body.citizen).getPersistentData();
+            String key = "civitas_seed_plot_" + site.id;
+            var cells = data.getLongArray(key);
+            if (cells.length == 0) {
+                if (table == null || body.count(SEEDS) < 4 || now < body.plotRetry) return false;
+                body.plotRetry = now + 600;
+                var plots = new ArrayList<BlockPos>();
+                for (var p : BlockPos.spiralAround(table, 32, net.minecraft.core.Direction.EAST, net.minecraft.core.Direction.SOUTH)) {
+                    if (!level.hasChunkAt(p)) continue;
+                    var land = level.getHeightmapPos(net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE,p).below();
+                    if (!level.getBlockState(land).is(Blocks.GRASS_BLOCK) || !surface(land, NewTownBrain.DIRT)
+                            || !level.getBlockState(land.above()).isAir() || !plotSafe(land)
+                            || plots.stream().anyMatch(q -> q.equals(land))) continue;
+                    boolean water = false;
+                    for (var q : BlockPos.betweenClosed(land.offset(-4,0,-4),land.offset(4,1,4)))
+                        if (level.hasChunkAt(q) && level.getFluidState(q).is(net.minecraft.tags.FluidTags.WATER)) { water = true; break; }
+                    if (!water || body.reachableApproach(land) == null) continue;
+                    plots.add(land);
+                    if (plots.size() == 3) break;
+                }
+                if (plots.isEmpty()) return false;
+                cells = plots.stream().mapToLong(BlockPos::asLong).toArray();
+                data.putLongArray(key, cells);
+                body.forageReserve = Math.max(1, body.forageReserve - cells.length);
+                Civitas.LOGGER.info("Seed plots {} {}", body.id(), plots);
+            }
+            for (long packed : cells) {
+                var soil = BlockPos.of(packed);
+                if (!level.isLoaded(soil) || !plotSafe(soil)) continue;
+                var pos = soil.above();
+                var state = level.getBlockState(pos);
+                boolean tilled = level.getBlockState(soil).is(Blocks.FARMLAND);
+                if (tilled && state.is(Blocks.WHEAT) && ((net.minecraft.world.level.block.CropBlock) Blocks.WHEAT).isMaxAge(state)) {
+                    if (body.roomFor(SEEDS) < 4 || body.roomFor(WHEAT) < 1) return false;
+                    if (!CitizenBlocks.inReach(body.citizen, pos)) {
+                        body.approachWarehouse(pos, now);
+                        body.activity("去收繁种小麦");
+                        return true;
+                    }
+                    if (CitizenBlocks.destroy(level, body.citizen, pos)) {
+                        sow(level, body, session, pos);
+                        Civitas.LOGGER.info("Seed harvest {} wheat={} seed={} resown={}", pos, body.count(WHEAT), body.count(SEEDS), level.getBlockState(pos));
+                    }
+                    return true;
+                }
+                if (table == null || !state.isAir() || body.count(SEEDS) <= 1) continue;
+                if (!tilled && (!level.getBlockState(soil).is(Blocks.GRASS_BLOCK) || !surface(soil, NewTownBrain.DIRT))) continue;
+                if (!tilled && body.count(HOE) == 0) {
+                    fittings(body, site, table, session, HOE);
+                    return true;
+                }
+                if (!CitizenBlocks.inReach(body.citizen, soil)) {
+                    body.approachWarehouse(soil, now);
+                    body.activity("去水边繁种");
+                    return true;
+                }
+                if (!tilled) {
+                    var hoe = body.citizen.removeItem(HOE, 1);
+                    if (hoe.isEmpty()) return false;
+                    if (level.setBlockAndUpdate(soil, Blocks.FARMLAND.defaultBlockState()))
+                        hoe.hurtAndBreak(1, level, null, ignored -> {});
+                    if (!hoe.isEmpty()) body.citizen.addItem(hoe);
+                }
+                if (level.getBlockState(soil).is(Blocks.FARMLAND)) {
+                    sow(level, body, session, pos);
+                    Civitas.LOGGER.info("Seed sow {} state={} seed={}", pos, level.getBlockState(pos), body.count(SEEDS));
+                }
+                return true;
+            }
+            return false;
+        }
+
+        private boolean plotSafe(BlockPos p) {
+            return !McBuildModule.playerLocked(level,p.getX(),p.getY(),p.getZ())
+                    && !McBuildModule.playerLocked(level,p.getX(),p.getY()+1,p.getZ())
+                    && town.buildings.values().stream().noneMatch(b -> nearPlot(p,b.originX,b.originZ,b.footprint()))
+                    && town.proposals.values().stream().noneMatch(b -> b.type() == null ||
+                    nearPlot(p,b.originX,b.originZ,b.type().rotateSize(b.facing)));
+        }
+
         private void compost(LiveBody body, McSettleSession session, BuildingInstance site, BlockPos table, LiveDepot depot) {
             body.needsComposterSlabs = false;
             body.shortOfCompost = false;
@@ -7794,7 +8061,32 @@ public final class NewTownLive {
             String cane = "minecraft:sugar_cane";
             boolean fruit = body.count(cane) == 0
                     && NewTownBrain.surplusApples(body.count("minecraft:apple"), body.citizen.hunger());
-            if (stage < 7 && body.count(seed) <= 7 && body.count(cane) == 0 && !fruit) {
+            boolean pot = BuildingType.isKind(site.typeId, "builder_hut");
+            if (pot && body.forageReserve < 0) {
+                var data = ((net.neoforged.neoforge.common.extensions.IEntityExtension) (net.minecraft.world.entity.Entity) body.citizen).getPersistentData();
+                int plots = data.getLongArray("civitas_seed_plot_" + site.id).length;
+                body.forageReserve = plots == 0 ? Math.max(4, body.count(SEEDS)) : Math.max(1, 4 - plots);
+            }
+            if (pot && stage < 7 && body.count(seed) >= 2 && body.count(seed) <= 4
+                    && body.count(SEEDS) <= body.forageReserve && seedPlot(body, session, site, table)) return;
+            Item spare = !pot ? null : body.count("minecraft:spruce_sapling") > 1 ? Items.SPRUCE_SAPLING
+                    : body.count("minecraft:birch_sapling") > 1 ? Items.BIRCH_SAPLING : null;
+            int surplus = pot ? body.count(SEEDS) - body.forageReserve : 0;
+            if (stage < 7 && spare == null && body.count(seed) <= 4 && body.count(cane) == 0 && !fruit && surplus < 6
+                    && pot && body.count(seed) >= 2 && body.roomFor(SEEDS) > 0
+                    && (surplus <= 0 || !CitizenBlocks.inReach(body.citizen, pos))) {
+                var grass = resource(body, SEEDS, true);
+                if (grass != null) {
+                    body.activity("采野草留种堆肥");
+                    if (now < body.forageAfter || !approach(body, grass, true)) return;
+                    var patch = new BlockPos(grass.x(), grass.y(), grass.z());
+                    if (!surface(patch, SEEDS) || !CitizenBlocks.destroy(level, body.citizen, patch))
+                        body.timberRetry.put(patch, now + 200);
+                    body.forageAfter = now + 10;
+                    return;
+                }
+            }
+            if (stage < 7 && spare == null && body.count(seed) <= (pot ? 4 : 7) && body.count(cane) == 0 && !fruit && surplus <= 0) {
                 if (depot.count(seed) > 0) {
                     takeStock(body, site, session, depot, seed, Math.min(8, depot.count(seed)));
                     return;
@@ -7805,14 +8097,14 @@ public final class NewTownLive {
                     return;
                 }
                 body.shortOfCompost = true;
-                if (BuildingType.isKind(site.typeId, "house")) {
+                if (BuildingType.isKind(site.typeId, "house") || BuildingType.isKind(site.typeId, "builder_hut")) {
                     // Existing trunks do not imply that there are leaves left to prune.
-                    if (body.count(seed) > 4 && town.lumberCamp() == null
+                    if (body.count(seed) > (pot ? 3 : 4) && town.lumberCamp() == null
                             && (body.planting != null || now >= body.plantRetry
                             && body.leafMemory.scans() >= NewTownScan.RINGS.length
                             && resource(body, "minecraft:oak_leaves", false) == null)
                             && plantTree(body, session, null, Blocks.OAK_SAPLING, seed, false)) return;
-                    gatherFibre(body);
+                    gatherFibre(body, pot);
                 }
                 else if (!recoverSeed(body, Items.OAK_SAPLING)) body.activity("工地堆肥待补橡树苗或骨粉");
                 return;
@@ -7835,7 +8127,7 @@ public final class NewTownLive {
                 Civitas.LOGGER.info("Compost collected {}", pos);
                 return;
             }
-            var material = fruit ? Items.APPLE : body.count(seed) <= 7 ? Items.SUGAR_CANE : Items.OAK_SAPLING;
+            var material = spare != null ? spare : surplus > 0 ? Items.WHEAT_SEEDS : fruit ? Items.APPLE : body.count(seed) <= (pot ? 4 : 7) ? Items.SUGAR_CANE : Items.OAK_SAPLING;
             var input = material.getDefaultInstance();
             if (!bin.canPlaceItemThroughFace(0, input, net.minecraft.core.Direction.UP)) return;
             NewTownBrain.consumeForSite(session, body, itemId(material), 1, () -> {
@@ -7961,6 +8253,8 @@ public final class NewTownLive {
                 item = "minecraft:stone_bricks";
             }
             String rows = switch (item) {
+                case HOE -> "PP/S /S ";
+                case "minecraft:flower_pot" -> "J J/ J ";
                 case "minecraft:grindstone" -> "STS/P P";
                 case "minecraft:stone_slab" -> "RRR";
                 case "minecraft:stonecutter" -> " I /RRR";
@@ -7987,6 +8281,7 @@ public final class NewTownLive {
             var cells = new ArrayList<ItemStack>();
             for (char c : rows.replace("/", "").toCharArray()) {
                 Item input = switch (c) {
+                    case 'J' -> Items.BRICK;
                     case 'T' -> Items.STONE_SLAB;
                     case 'I' -> Items.IRON_INGOT;
                     case 'K' -> Items.COBBLESTONE;
@@ -8009,6 +8304,7 @@ public final class NewTownLive {
                 if (missing <= 0) continue;
                 if (depot.count(input) > 0) takeStock(body, site, session, depot, input, missing);
                 else if ("minecraft:stonecutter".equals(item)) body.activity("工地箱缺切石机材料：" + input);
+                else if (input.equals("minecraft:brick")) fireMaterial(body, site, session, depot, Items.BRICK, true);
                 else if (input.equals("minecraft:stone")) fireMaterial(body, site, session, depot, Items.STONE, true);
                 else if (input.equals("minecraft:charcoal")) burnCharcoal(body, site, session, depot);
                 else if (input.equals("minecraft:glass")) fireMaterial(body, site, session, depot, Items.GLASS);
@@ -8149,7 +8445,7 @@ public final class NewTownLive {
             String plank = "minecraft:oak_planks", stone = "minecraft:stone";
             var host = (smooth || glass || cutter) && town.townHall() != null ? town.townHall() : site;
             var steps = host.type().buildSteps(host.level);
-            boolean iron = result == Items.IRON_INGOT;
+            boolean iron = result == Items.IRON_INGOT, brick = result == Items.BRICK;
             int batch = iron ? 1 : glass ? 6 : smooth || cutter ? 3 : 4;
             int fuel = iron ? 1 : glass ? 4 : smooth || cutter ? 2 : 3;
             String second = "civitas_stone_refire";
@@ -8170,11 +8466,11 @@ public final class NewTownLive {
                     takeStock(body, site, session, depot, stone, batch - body.count(stone));
                     return;
                 }
-                String raw = iron ? "minecraft:raw_iron" : glass ? "minecraft:sand" : COBBLE_ITEM;
+                String raw = iron ? "minecraft:raw_iron" : glass ? "minecraft:sand" : brick ? "minecraft:clay_ball" : COBBLE_ITEM;
                 if (!own && !direct && body.count(raw) < batch) {
                     if (iron) return;
                     if (depot.count(raw) > 0) takeStock(body, site, session, depot, raw, batch - body.count(raw));
-                    else if (glass) gatherLoose(body, raw);
+                    else if (glass || brick) gatherLoose(body, raw);
                     else gatherRock(body, session, COBBLE_ITEM);
                     return;
                 }
@@ -8188,7 +8484,7 @@ public final class NewTownLive {
                     return;
                 }
                 if (!CitizenBlocks.inReach(body.citizen, p)) {
-                    body.activity(iron ? "去大厅熔炼粗铁" : glass ? "去熔炉烧玻璃" : "去熔炉烧石料");
+                    body.activity(brick ? "去大厅烧砖" : iron ? "去大厅熔炼粗铁" : glass ? "去熔炉烧玻璃" : "去熔炉烧石料");
                     body.approachKiln(p, host, now, session);
                     return;
                 }
@@ -8205,10 +8501,10 @@ public final class NewTownLive {
                         });
                         return;
                     }
-                    Item output = iron ? Items.IRON_INGOT : glass ? Items.GLASS : data.getBoolean(second) ? Items.SMOOTH_STONE : Items.STONE;
+                    Item output = brick ? Items.BRICK : iron ? Items.IRON_INGOT : glass ? Items.GLASS : data.getBoolean(second) ? Items.SMOOTH_STONE : Items.STONE;
                     if (!kiln.getItem(0).isEmpty() || !kiln.getItem(1).isEmpty()
                             || !kiln.getItem(2).is(output) || kiln.getItem(2).getCount() != batch) {
-                        body.activity(iron ? "等待铁锭出炉" : glass ? "等待玻璃出炉" : "等待石料出炉");
+                        body.activity(brick ? "等待砖出炉" : iron ? "等待铁锭出炉" : glass ? "等待玻璃出炉" : "等待石料出炉");
                         return;
                     }
                     String product = itemId(output);
@@ -8219,18 +8515,18 @@ public final class NewTownLive {
                     data.remove(second);
                     data.remove("civitas_cutter_iron");
                     kiln.setChanged();
-                    Civitas.LOGGER.info("{} collected {} {} count={}", iron ? "Iron" : glass ? "Glass" : "Stone", p, product, batch);
+                    Civitas.LOGGER.info("{} collected {} {} count={}", brick ? "Brick" : iron ? "Iron" : glass ? "Glass" : "Stone", p, product, batch);
                     return;
                 }
                 NewTownBrain.consumeForSite(session, body, direct ? stone : raw, batch, () ->
                         NewTownBrain.consumeForSite(session, body, plank, fuel, () -> {
-                            kiln.setItem(0, new ItemStack(iron ? Items.RAW_IRON : glass ? Items.SAND : direct ? Items.STONE : Items.COBBLESTONE, batch));
+                            kiln.setItem(0, new ItemStack(brick ? Items.CLAY_BALL : iron ? Items.RAW_IRON : glass ? Items.SAND : direct ? Items.STONE : Items.COBBLESTONE, batch));
                             kiln.setItem(1, new ItemStack(Items.OAK_PLANKS, fuel));
                             data.putBoolean(second, direct);
                             if (iron) data.putBoolean("civitas_cutter_iron", true);
                             data.putUUID(marker, site.id);
                             kiln.setChanged();
-                            Civitas.LOGGER.info("{} loaded {} input={} fuel={}", iron ? "Iron" : glass ? "Glass" : "Stone", p, kiln.getItem(0), fuel);
+                            Civitas.LOGGER.info("{} loaded {} input={} fuel={}", brick ? "Brick" : iron ? "Iron" : glass ? "Glass" : "Stone", p, kiln.getItem(0), fuel);
                             return true;
                         }));
                 return;
