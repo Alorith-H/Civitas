@@ -480,6 +480,21 @@ public final class NewTownRegression {
         assert NewTownBrain.supplySpruce(world.session, world.people, builder, depot);
         assert !NewTownBrain.supplySpruce(world.session, world.people, builder, depot);
         assert maker.count(birch) == 1 && depot.count(birch) == 0 && depot.deposited == 1;
+
+        var split = Fixture.founded();
+        var carrier = split.builder("lin");
+        var grower = split.builder("su");
+        carrier.depotReach = grower.depotReach = grower.seeking = true;
+        carrier.give(NewTownBrain.SAPLING, 2);
+        grower.give(birch, 1);
+        assert !NewTownBrain.supplySpruce(split.session, split.people, carrier, depot);
+        assert carrier.count(NewTownBrain.SAPLING) == 2 && depot.count(NewTownBrain.SAPLING) == 0;
+        carrier.give(NewTownBrain.SAPLING, 2);
+        assert NewTownBrain.supplySpruce(split.session, split.people, carrier, depot);
+        assert carrier.count(NewTownBrain.SAPLING) == 1 && depot.count(NewTownBrain.SAPLING) == 3;
+        assert NewTownBrain.supplySpruce(split.session, split.people, carrier, depot);
+        assert !NewTownBrain.supplySpruce(split.session, split.people, carrier, depot);
+        assert grower.count(NewTownBrain.SAPLING) == 3 && depot.count(NewTownBrain.SAPLING) == 0;
     }
 
     private static void spruceNurseryConsumesBothSpecies() {

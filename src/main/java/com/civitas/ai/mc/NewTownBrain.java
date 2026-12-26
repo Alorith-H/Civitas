@@ -479,9 +479,24 @@ public final class NewTownBrain {
             return true;
         }
         if (builder.count(spruce) > 0) return depositToDepot(session, builder, depot, spruce, false, 1);
-        if (maker.count(SAPLING) < 3 || maker.count(birch) != 0 || maker.roomFor(birch) == 0
-                || people.stream().anyMatch(b -> b != builder && b.count(SAPLING) >= 3 && b.count(birch) > 0
+        if (people.stream().anyMatch(b -> b != builder && b.count(SAPLING) >= 3 && b.count(birch) > 0
                         && b.roomFor(spruce) >= 2)) return false;
+        int need = 3 - maker.count(SAPLING);
+        if (need > 0) {
+            if (maker.roomFor(SAPLING) < need || (maker.count(birch) == 0 && maker.roomFor(birch) == 0)
+                    || depot.count(birch) == 0 && people.stream().noneMatch(b -> b.count(birch) > 0)
+                    || depot.count(SAPLING) + people.stream().mapToInt(b -> b.count(SAPLING)).sum() < 3)
+                return false;
+            if (depot.count(SAPLING) > 0) {
+                fetchExactFromDepot(session, maker, depot, SAPLING, Math.min(need, depot.count(SAPLING)));
+                return true;
+            }
+            for (Body donor : people)
+                if (donor != maker && donor.count(SAPLING) > 0)
+                    return depositToDepot(session, donor, depot, SAPLING, false, need);
+            return false;
+        }
+        if (maker.count(birch) != 0 || maker.roomFor(birch) == 0) return false;
         if (depot.count(birch) > 0) {
             fetchExactFromDepot(session, maker, depot, birch, 1);
             return true;
