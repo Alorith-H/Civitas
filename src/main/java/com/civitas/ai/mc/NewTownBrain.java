@@ -288,6 +288,23 @@ public final class NewTownBrain {
             working(ledger, people);
             return;
         }
+        if (furniture(site.itemId()) && stairInput(site.itemId()) == null && !site.alreadyBuilt() && !site.obstructed()) {
+            String item = site.itemId();
+            if (builder.count(item) > 0) workSite(builder, site, session);
+            else {
+                Body carrier = people.stream().filter(b -> b.count(item) > 0).findFirst().orElse(null);
+                if (carrier != null) handOff(session, carrier, builder, item);
+                else {
+                    Body maker = people.stream().filter(b -> b.roomFor(item) > 0)
+                            .max(java.util.Comparator.comparingInt(b -> b.count("minecraft:oak_planks")
+                                    + 4 * b.count("minecraft:oak_log"))).orElse(null);
+                    if (maker != null) gather(session, maker, grove, item);
+                    else builder.activity("工地配件缺背包空间");
+                }
+            }
+            working(ledger, people);
+            return;
+        }
         if (stairInput(site.itemId()) != null && !site.alreadyBuilt() && !site.obstructed()) {
             String stair = site.itemId(), input = stairInput(stair);
             if (builder.count(stair) > 0) workSite(builder, site, session);
@@ -1159,7 +1176,7 @@ public final class NewTownBrain {
     }
 
     static boolean fittings(String item) {
-        if (stairInput(item) != null) return true;
+        if (stairInput(item) != null || "minecraft:oak_slab".equals(item)) return true;
         if ("minecraft:glass_pane".equals(item)) return true;
         if ("minecraft:stone_brick_slab".equals(item) || "minecraft:smooth_stone".equals(item)) return true;
         return "minecraft:oak_door".equals(item) || "minecraft:oak_fence".equals(item)

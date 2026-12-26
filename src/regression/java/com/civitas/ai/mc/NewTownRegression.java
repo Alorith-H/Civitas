@@ -41,6 +41,7 @@ public final class NewTownRegression {
         spruceNurseryConsumesBothSpecies();
         splitSpruceStock();
         stairBatchWithoutDepot();
+        oneBenchWithoutDepot();
         assert NewTownBrain.COBBLE.equals(NewTownBrain.stairInput("minecraft:cobblestone_stairs"));
         assert "minecraft:oak_planks".equals(NewTownBrain.stairInput("minecraft:oak_stairs"));
         assert NewTownBrain.stairInput("minecraft:stone_stairs") == null;
@@ -468,6 +469,26 @@ public final class NewTownRegression {
         assert NewTownBrain.consumeForSite(world.session, worker, dirt, 1, () -> true);
         assert !NewTownBrain.consumeForSite(world.session, worker, dirt, 1, () -> { throw new AssertionError(); });
         assert worker.count(dirt) == 0 && world.session.service().backpack("lin").quantity(dirt) == 0;
+    }
+
+    private static void oneBenchWithoutDepot() {
+        var world = Fixture.founded();
+        String bench = "minecraft:crafting_table", wood = "minecraft:oak_planks";
+        var target = new SiteStub() { @Override public String itemId() { return bench; } };
+        var grove = new FakeGrove() {
+            int calls;
+            @Override public void furnish(NewTownBrain.Body maker, McSettleSession session, String item) {
+                calls++;
+                assert NewTownBrain.craftBatch(session, maker, Map.of(wood, 4), bench, 1);
+            }
+        };
+        world.builder("lin").give(wood, 4);
+        world.builder("su").give(wood, 8);
+        for (int i = 0; i < 3; i++) NewTownBrain.tick(true, world.people, List.of(target), grove,
+                world.owners, world.ledger, world.session, "dev");
+        assert grove.calls == 1 && target.placed;
+        assert world.builder("lin").count(wood) == 4 && world.builder("su").count(wood) == 4;
+        assert world.people.stream().noneMatch(b -> b.count(bench) > 0);
     }
 
     private static void stairBatchWithoutDepot() {

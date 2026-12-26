@@ -785,8 +785,14 @@ public final class SurvivalLoopSmoke {
                             var hut = huts.getFirst();
                             var steps = hut.type().buildSteps(hut.level);
                             int stairs = 0;
+                            int benches = 0;
                             for (int index = 0; index < hut.placedSteps; index++) {
                                 var t = com.civitas.town.TownStructures.targetFor(hut, steps.get(index));
+                                if (t != null && t.state().is(net.minecraft.world.level.block.Blocks.CRAFTING_TABLE)) {
+                                    if (!server.overworld().getBlockState(t.pos()).is(net.minecraft.world.level.block.Blocks.CRAFTING_TABLE))
+                                        throw new AssertionError("lost hut workbench " + t.pos());
+                                    benches++;
+                                }
                                 if (t == null || !(t.state().getBlock() instanceof net.minecraft.world.level.block.StairBlock)) continue;
                                 var state = server.overworld().getBlockState(t.pos());
                                 if (!state.is(t.state().getBlock()))
@@ -794,7 +800,7 @@ public final class SurvivalLoopSmoke {
                                 if (stairs++ == 0) Civitas.LOGGER.info("Hut stair {} {} {}", index, t.pos(), state);
                             }
                             var nextHut = com.civitas.town.TownStructures.currentBuildTarget(hut);
-                            Civitas.LOGGER.info("Hut verified stairs={} next={}", stairs, nextHut == null ? "done" : nextHut.itemId());
+                            Civitas.LOGGER.info("Hut verified stairs={} benches={} next={}", stairs, benches, nextHut == null ? "done" : nextHut.itemId());
                         }
                     }
                     if (approveWarehouse && approval == 4 && !town.proposals.containsKey(pendingWarehouse) && stores.size() == 1) approval = 5;

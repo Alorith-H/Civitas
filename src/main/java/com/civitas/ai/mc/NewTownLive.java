@@ -378,7 +378,7 @@ public final class NewTownLive {
             boolean mineProduction = hasDedicatedMineWorkplace(level, town);
             List<NewTownBrain.Body> sitePeople = withoutDedicatedProducers(workPeople, lumberProduction, mineProduction);
             assignFarmWork(level, town, sitePeople, session, sites.isEmpty());
-            LiveGrove grove = new LiveGrove(level, town, memory, origin, level.getGameTime());
+            LiveGrove grove = new LiveGrove(level, town, memory, origin, level.getGameTime(), sites);
             Set<String> lumberInProgress = lumberProduction
                     ? dedicatedLumberInProgressItems(level, town, workPeople, grove) : Set.of();
             Set<String> mineInProgress = mineProduction
@@ -6708,7 +6708,11 @@ public final class NewTownLive {
         private final long now;
         private boolean chopFailed;
 
-        private LiveGrove(ServerLevel level, Town town, NewTownScan.Memory memory, BlockPos origin, long now) {
+        private final List<NewTownBrain.Site> sites;
+
+        private LiveGrove(ServerLevel level, Town town, NewTownScan.Memory memory, BlockPos origin, long now,
+                          List<NewTownBrain.Site> sites) {
+            this.sites = sites;
             this.level = level;
             this.town = town;
             this.memory = memory;
@@ -7207,14 +7211,30 @@ public final class NewTownLive {
         @Override
         public void furnish(NewTownBrain.Body worker, McSettleSession session, String item) {
             if (!(worker instanceof LiveBody body)) return;
+            String demand = item;
+            var site = sites.stream().filter(s -> s instanceof LiveSite && demand.equals(s.itemId()))
+                    .map(s -> ((LiveSite)s).building).findFirst().orElse(null);
+            if (site == null) return;
+            if ("minecraft:crafting_table".equals(item)) {
+                String wood = "minecraft:oak_planks";
+                if (body.count(wood) < 4) {
+                    if (body.count("minecraft:oak_log") > 0) sawLog(body, session, "minecraft:oak_log", wood);
+                    else obtainOak(body, site, session, new LiveDepot(level, site));
+                    return;
+                }
+                var grid = CraftingInput.of(2, 2, java.util.stream.IntStream.range(0, 4)
+                        .mapToObj(i -> new ItemStack(Items.OAK_PLANKS)).toList());
+                var recipe = level.getRecipeManager().getRecipeFor(
+                        net.minecraft.world.item.crafting.RecipeType.CRAFTING, grid, level).orElse(null);
+                if (recipe == null || recipe.value().getRemainingItems(grid).stream().anyMatch(s -> !s.isEmpty())) return;
+                var result = recipe.value().assemble(grid, level.registryAccess());
+                if (result.is(Items.CRAFTING_TABLE) && result.getCount() == 1
+                        && NewTownBrain.craftBatch(session, body, Map.of(wood, 4), item, 1))
+                    Civitas.LOGGER.info("Pocket workbench maker={} spent=4 oak_planks", body.id());
+                return;
+            }
             if (NewTownBrain.stairInput(item) != null) {
-                String stairs = item;
-                var plot = town.buildings.values().stream().filter(b -> b.status.underWorks())
-                        .filter(b -> {
-                            var next = TownStructures.currentBuildTarget(b);
-                            return next != null && stairs.equals(next.itemId());
-                        }).findFirst().orElse(null);
-                if (plot == null) return;
+                var plot = site;
                 String input = NewTownBrain.stairInput(item);
                 if (body.count(input) < 6) {
                     if (plot.hasSiteChest && TownStorage.countSite(level, plot, input) > 0)
@@ -7224,31 +7244,13 @@ public final class NewTownLive {
                     else obtainOak(body, plot, session, new LiveDepot(level, plot));
                     return;
                 }
-                var bench = SitePlots.findWorkBlock(level, plot, Blocks.CRAFTING_TABLE, 6);
-                var hall = town.townHall();
-                if (bench == null && hall != null && hall.isOperational()) {
-                    for (var step : hall.type().buildSteps(hall.level)) {
-                        if (!step.state().is(Blocks.CRAFTING_TABLE)) continue;
-                        var built = TownStructures.targetFor(hall, step);
-                        if (built == null || !level.isLoaded(built.pos())
-                                || !level.getBlockState(built.pos()).is(Blocks.CRAFTING_TABLE)) continue;
-                        bench = built.pos();
-                        break;
-                    }
-                }
-                if (bench == null && town.warehouse() != null && town.warehouse().isOperational())
-                    bench = SitePlots.findWorkBlock(level, town.warehouse(), Blocks.CRAFTING_TABLE, 6);
-                if (bench == null || McBuildModule.playerLocked(level, bench.getX(), bench.getY(), bench.getZ())) {
-                    body.activity("楼梯加工缺可用工作台");
-                    return;
-                }
-                fittings(body, plot, bench, session, item);
-                return;
             }
-            var site = town.buildings.values().stream().filter(b -> b.status.underWorks() && b.hasSiteChest)
-                    .findFirst().orElse(null);
-            var table = site == null ? null : SitePlots.findWorkBlock(level, site, Blocks.CRAFTING_TABLE, 6);
-            if (table == null) {
+            var table = site.hasSiteChest ? SitePlots.findWorkBlock(level, site, Blocks.CRAFTING_TABLE, 6) : builtBench(site);
+            if (table == null) table = site.hasSiteChest ? builtBench(site) : SitePlots.findWorkBlock(level, site, Blocks.CRAFTING_TABLE, 6);
+            if (table == null && town.townHall() != null && town.townHall().isOperational()) table = builtBench(town.townHall());
+            if (table == null && town.warehouse() != null && town.warehouse().isOperational())
+                table = SitePlots.findWorkBlock(level, town.warehouse(), Blocks.CRAFTING_TABLE, 6);
+            if (table == null || McBuildModule.playerLocked(level, table.getX(), table.getY(), table.getZ())) {
                 body.activity("木作缺工地工作台");
                 return;
             }
@@ -7446,6 +7448,17 @@ public final class NewTownLive {
             });
         }
 
+        private BlockPos builtBench(BuildingInstance plot) {
+            var steps = plot.type().buildSteps(plot.level);
+            for (int i = 0; i < Math.min(steps.size(), plot.placedSteps); i++) {
+                if (!steps.get(i).state().is(Blocks.CRAFTING_TABLE)) continue;
+                var built = TownStructures.targetFor(plot, steps.get(i));
+                if (built != null && level.isLoaded(built.pos()) && level.getBlockState(built.pos()).is(Blocks.CRAFTING_TABLE))
+                    return built.pos();
+            }
+            return null;
+        }
+
         private void fittings(LiveBody body, BuildingInstance site, BlockPos table, McSettleSession session, String item) {
             if ("minecraft:stone_brick_slab".equals(item) && body.count("minecraft:stone_bricks") < 3) {
                 var depot = new LiveDepot(level, site);
@@ -7512,7 +7525,7 @@ public final class NewTownLive {
                 return;
             }
             if (!CitizenBlocks.inReach(body.citizen, table)) {
-                if (NewTownBrain.stairInput(item) != null && town.townHall() != null && town.townHall().contains(table))
+                if (town.townHall() != null && town.townHall().contains(table))
                     body.approachKiln(table, town.townHall(), now, session);
                 else body.approachWarehouse(table, now);
                 body.activity("去工作台制作工地配件");
