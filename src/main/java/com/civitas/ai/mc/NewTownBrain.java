@@ -30,6 +30,8 @@ public final class NewTownBrain {
         default boolean needsComposterSlabs() { return false; }
         default boolean shortOfCompost() { return false; }
         default boolean seekingSpruce() { return false; }
+        default boolean needsBirchFuel(String site) { return false; }
+        default int missingSticks(String site) { return 0; }
         String id();
 
         String job();
@@ -350,6 +352,11 @@ public final class NewTownBrain {
         if (cutter == null && (pine.equals(item) || "minecraft:spruce_slab".equals(item))) {
             cutter = people.stream().filter(b -> b != builder && b.roomFor(item) >= 4)
                     .max(java.util.Comparator.comparingInt(NewTownBrain::spruceStock)).orElse(null);
+            String oak = "minecraft:oak_planks";
+            if (cutter != null && builderBefore == 0 && depot.count(item) == 0 && !site.alreadyBuilt()
+                    && !site.obstructed() && people.stream().noneMatch(b -> b.count(item) > 0)
+                    && cutter.count("minecraft:spruce_log") == 0 && depot.count("minecraft:spruce_log") == 0
+                    && supplyBatch(session, people, cutter, depot, oak, 8 - cutter.count(oak))) return;
         }
         if ("minecraft:torch".equals(item) && builderBefore == 0 && depot.count(item) == 0
                 && !site.alreadyBuilt() && !site.obstructed() && people.stream().noneMatch(b -> b.count(item) > 0)) {
@@ -361,6 +368,14 @@ public final class NewTownBrain {
             if (cutter != null && cutter.count(coal) == 0 && depot.count(coal) == 0 && builder.count(coal) > 0
                     && depositToDepot(session, builder, depot, coal, false, 1)) return;
         }
+        if (cutter != null && builderBefore == 0 && depot.count(item) == 0 && !site.alreadyBuilt()
+                && !site.obstructed() && cutter.missingSticks(site.id()) > 0
+                && people.stream().noneMatch(b -> b.count(item) > 0)
+                && supplySticks(session, people, cutter, depot, cutter.missingSticks(site.id()))) return;
+        if (cutter != null && builderBefore == 0 && depot.count(item) == 0 && !site.alreadyBuilt()
+                && !site.obstructed() && cutter.needsBirchFuel(site.id())
+                && people.stream().noneMatch(b -> b.count(item) > 0)
+                && supplyBirch(session, people, cutter, depot)) return;
         String binder = feltBinder(item);
         if (binder != null && builderBefore == 0 && depot.count(item) == 0
                 && !site.alreadyBuilt() && !site.obstructed()
@@ -768,6 +783,36 @@ public final class NewTownBrain {
     private static void restorePair(McSettleSession session, Body body, String item) {
         body.give(item, 2);
         settleGive(session, body, item, 2, "coarse-back-" + body.id());
+    }
+
+    static boolean supplySticks(McSettleSession session, List<Body> people, Body maker, Depot depot, int need) {
+        return depot.count("minecraft:charcoal") == 0 && maker.count("minecraft:charcoal") == 0
+                && supplyBatch(session, people, maker, depot, "minecraft:stick", need);
+    }
+
+    static boolean supplyBatch(McSettleSession session, List<Body> people, Body maker, Depot depot, String item, int need) {
+        if (need <= 0 || maker.roomFor(item) < need) return false;
+        int stock = depot.count(item);
+        if (stock + people.stream().filter(b -> b != maker).mapToInt(b -> b.count(item)).sum() < need) return false;
+        if (stock > 0) {
+            fetchExactFromDepot(session, maker, depot, item, Math.min(stock, need));
+            return true;
+        }
+        for (Body donor : people)
+            if (donor != maker && donor.count(item) > 0)
+                return depositToDepot(session, donor, depot, item, false, need);
+        return false;
+    }
+
+    static boolean supplyBirch(McSettleSession session, List<Body> people, Body maker, Depot depot) {
+        String birch = "minecraft:birch_log";
+        if (maker.count(birch) > 0 || maker.roomFor(birch) == 0 || depot.count(birch) > 0
+                || maker.count("minecraft:oak_log") > 0 || maker.count("minecraft:charcoal") > 0
+                || depot.count("minecraft:charcoal") > 0) return false;
+        for (Body donor : people)
+            if (donor != maker && donor.count(birch) > 0)
+                return depositToDepot(session, donor, depot, birch, false, 1);
+        return false;
     }
 
     static int spruceStock(Body worker) {

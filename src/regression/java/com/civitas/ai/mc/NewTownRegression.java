@@ -504,6 +504,33 @@ public final class NewTownRegression {
         assert NewTownBrain.spruceStock(grower) > NewTownBrain.spruceStock(carrier);
         carrier.give("minecraft:spruce_log", 1);
         assert NewTownBrain.spruceStock(carrier) > NewTownBrain.spruceStock(grower);
+        var kiln = Fixture.founded();
+        var source = kiln.builder("lin");
+        var burner = kiln.builder("su");
+        source.depotReach = burner.depotReach = true;
+        String wood = "minecraft:birch_log";
+        assert !NewTownBrain.supplyBirch(kiln.session, kiln.people, burner, depot);
+        source.give(wood, 5);
+        assert NewTownBrain.supplyBirch(kiln.session, kiln.people, burner, depot);
+        assert !NewTownBrain.supplyBirch(kiln.session, kiln.people, burner, depot);
+        assert source.count(wood) == 4 && depot.count(wood) == 1;
+        assert NewTownBrain.fetchExactFromDepot(kiln.session, burner, depot, wood, 1) == 1;
+        assert !NewTownBrain.supplyBirch(kiln.session, kiln.people, burner, depot);
+        String stick = "minecraft:stick";
+        source.give(stick, 1);
+        assert !NewTownBrain.supplySticks(kiln.session, kiln.people, burner, depot, 2);
+        source.give(stick, 6);
+        assert NewTownBrain.supplySticks(kiln.session, kiln.people, burner, depot, 2);
+        assert source.count(stick) == 5 && depot.count(stick) == 2;
+        assert NewTownBrain.supplySticks(kiln.session, kiln.people, burner, depot, 2);
+        assert burner.count(stick) == 2 && depot.count(stick) == 0;
+        assert !NewTownBrain.supplySticks(kiln.session, kiln.people, burner, depot, 0);
+        String oak = "minecraft:oak_planks";
+        source.give(oak, 10);
+        burner.give(oak, 2);
+        assert NewTownBrain.supplyBatch(kiln.session, kiln.people, burner, depot, oak, 6);
+        assert NewTownBrain.supplyBatch(kiln.session, kiln.people, burner, depot, oak, 6);
+        assert burner.count(oak) == 8 && source.count(oak) == 4 && depot.count(oak) == 0;
     }
 
     private static void spruceNurseryConsumesBothSpecies() {

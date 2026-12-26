@@ -4049,6 +4049,18 @@ public final class NewTownLive {
         private BlockPos planting;
         private long plantRetry;
         private long spruceRequestUntil;
+        private String birchRequest;
+        private int fuelGoal;
+        private String fuelSite;
+        private long fuelUntil;
+        @Override public int missingSticks(String site) {
+            return site.equals(fuelSite) && level.getGameTime() < fuelUntil
+                    ? Math.max(0, fuelGoal - count("minecraft:stick")) : 0;
+        }
+        private long birchUntil;
+        @Override public boolean needsBirchFuel(String site) {
+            return site.equals(birchRequest) && level.getGameTime() < birchUntil;
+        }
         @Override public boolean seekingSpruce() { return level.getGameTime() < spruceRequestUntil; }
         private long compostRetry;
         private int plotSurvey;
@@ -7671,6 +7683,8 @@ public final class NewTownLive {
 
         private void burnCharcoal(LiveBody body, BuildingInstance site, McSettleSession session, LiveDepot depot) {
             String marker = "civitas_charcoal_site";
+            body.birchRequest = null;
+            body.fuelSite = null;
             var hall = town.townHall();
             var host = hall != null && hall.isOperational() && BuildingType.isKind(site.typeId, "warehouse") ? hall : site;
             var steps = host.type().buildSteps(host.level);
@@ -7687,24 +7701,42 @@ public final class NewTownLive {
                 if (!own && (data.hasUUID(marker) || !furnace.isEmpty()
                         || level.getBlockState(p).getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT))) continue;
                 if (own && !furnace.isEmpty() && (!furnace.getItem(1).isEmpty()
-                        || !(furnace.getItem(0).is(Items.OAK_LOG) && furnace.getItem(0).getCount() == 1 && furnace.getItem(2).isEmpty()
+                        || !((furnace.getItem(0).is(Items.OAK_LOG) || furnace.getItem(0).is(Items.BIRCH_LOG))
+                        && furnace.getItem(0).getCount() == 1 && furnace.getItem(2).isEmpty()
                         || furnace.getItem(0).isEmpty() && furnace.getItem(2).is(Items.CHARCOAL) && furnace.getItem(2).getCount() == 1))) {
                     body.activity("等待工地熔炉腾空");
                     return;
                 }
                 int sticks = 0;
-                if (furnace.isEmpty() && body.count("minecraft:stick") > 0) {
+                boolean birch = body.count("minecraft:oak_log") == 0 && depot.count("minecraft:oak_log") == 0;
+                if (furnace.isEmpty()) {
                     var type = net.minecraft.world.item.crafting.RecipeType.SMELTING;
-                    var input = new net.minecraft.world.item.crafting.SingleRecipeInput(new ItemStack(Items.OAK_LOG));
+                    var input = new net.minecraft.world.item.crafting.SingleRecipeInput(
+                            new ItemStack(birch ? Items.BIRCH_LOG : Items.OAK_LOG));
                     var recipe = level.getRecipeManager().getRecipeFor(type, input, level).orElse(null);
                     Object stick = new ItemStack(Items.STICK);
                     if (stick instanceof net.neoforged.neoforge.common.extensions.IItemStackExtension fuelStack
-                            && recipe != null && recipe.value().assemble(input, level.registryAccess()).is(Items.CHARCOAL))
+                            && recipe != null && recipe.value().assemble(input, level.registryAccess()).is(Items.CHARCOAL)) {
                         sticks = NewTownBrain.stickFuel(recipe.value().getCookingTime(),
-                                fuelStack.getBurnTime(type),
-                                body.count("minecraft:stick"));
+                                fuelStack.getBurnTime(type), 64);
+                        if (sticks > body.count("minecraft:stick")) {
+                            body.fuelGoal = sticks;
+                            body.fuelSite = site.id.toString();
+                            body.fuelUntil = now + 200;
+                            sticks = 0;
+                        }
+                    }
                 }
-                if (furnace.isEmpty() && body.count("minecraft:oak_log") < (sticks > 0 ? 1 : 2)) {
+                if (birch && sticks > 0 && body.count("minecraft:birch_log") == 0) {
+                    if (depot.count("minecraft:birch_log") > 0 && body.roomFor("minecraft:birch_log") > 0) {
+                        takeStock(body, site, session, depot, "minecraft:birch_log", 1);
+                        return;
+                    }
+                    body.birchRequest = site.id.toString();
+                    body.birchUntil = now + 200;
+                }
+                boolean useBirch = birch && sticks > 0 && body.count("minecraft:birch_log") > 0;
+                if (furnace.isEmpty() && !useBirch && body.count("minecraft:oak_log") < (sticks > 0 ? 1 : 2)) {
                     obtainOak(body, site, session, depot);
                     return;
                 }
@@ -7713,7 +7745,7 @@ public final class NewTownLive {
                     body.activity("去大厅熔炉烧木炭");
                     return;
                 }
-                String log = "minecraft:oak_log", coal = "minecraft:charcoal";
+                String log = useBirch ? "minecraft:birch_log" : "minecraft:oak_log", coal = "minecraft:charcoal";
                 if (own && furnace.getItem(2).is(Items.CHARCOAL) && furnace.getItem(2).getCount() == 1) {
                     if (body.roomFor(coal) < 1 || !NewTownBrain.settleGive(session, body, coal, 1, "furnace-charcoal")) return;
                     furnace.removeItem(2, 1);
@@ -7732,12 +7764,15 @@ public final class NewTownLive {
                 String fuelId = sticks > 0 ? "minecraft:stick" : log;
                 if (NewTownBrain.consumeForSite(session, body, log, 1, () ->
                         NewTownBrain.consumeForSite(session, body, fuelId, fuelCount, () -> {
-                    furnace.setItem(0, new ItemStack(Items.OAK_LOG));
+                    furnace.setItem(0, new ItemStack(useBirch ? Items.BIRCH_LOG : Items.OAK_LOG));
                     furnace.setItem(1, new ItemStack(fuel, fuelCount));
                     data.putUUID(marker, site.id);
                     furnace.setChanged();
                     return true;
-                }))) Civitas.LOGGER.info("Charcoal loaded {} log=1 fuel={} x{}", p, fuelId, fuelCount);
+                }))) {
+                    body.fuelSite = null;
+                    Civitas.LOGGER.info("Charcoal loaded {} log={} fuel={} x{}", p, log, fuelId, fuelCount);
+                }
                 return;
             }
             body.activity("烧炭缺空闲熔炉或木炭");
