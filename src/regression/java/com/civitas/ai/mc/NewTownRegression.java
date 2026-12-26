@@ -42,6 +42,13 @@ public final class NewTownRegression {
         splitSpruceStock();
         stairBatchWithoutDepot();
         oneBenchWithoutDepot();
+        String cutter = "minecraft:stonecutter";
+        assert NewTownLive.mayYieldForIron(cutter, true, false, false, false);
+        assert !NewTownLive.mayYieldForIron(cutter, false, false, false, false);
+        assert !NewTownLive.mayYieldForIron(cutter, true, true, false, false);
+        assert !NewTownLive.mayYieldForIron(cutter, true, false, true, false);
+        assert !NewTownLive.mayYieldForIron(cutter, true, false, false, true);
+        assert !NewTownLive.mayYieldForIron("minecraft:torch", true, false, false, false);
         var kilnCrew = Fixture.founded();
         var kilnWorker = kilnCrew.builder("lin");
         var spare = kilnCrew.builder("su");

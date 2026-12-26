@@ -91,7 +91,13 @@ public final class SurvivalLoopSmoke {
     private boolean cutterCopy, cutterResume;
     private boolean cutterRetry;
     private boolean ironCopy, ironResume;
+    private boolean returnCopy, resumeReturn;
     private volatile int ironGui;
+    private boolean approveHouse, checkHouse;
+    private volatile int landPrice;
+    private java.util.UUID pendingHouse;
+    private long beforeSavings;
+    private long beforeWages;
     private int priorTreasury;
     private java.util.UUID pendingHut, untouchedHouse;
     private boolean probePlanner;
@@ -168,6 +174,16 @@ public final class SurvivalLoopSmoke {
                 for (var child : screen.children()) {
                     if (child instanceof net.minecraft.client.gui.components.Button b && b.active
                             && b.getMessage().getString().equals(approval == 2 ? "提案" : "§a批准")) {
+                        if (approveHouse && approval == 3) {
+                            try {
+                                var field = screen.getClass().getDeclaredField("snapshot");
+                                field.setAccessible(true);
+                                var first = ((net.minecraft.nbt.CompoundTag) field.get(screen)).getList("proposals", 10).getCompound(0);
+                                if (!first.getUUID("id").equals(pendingHouse) || first.getInt("landPrice") != landPrice
+                                        || !first.getBoolean("landBuyer") || first.getBoolean("landVaultFull")) return;
+                                Civitas.LOGGER.info("Residential GUI area={} price={}", first.getInt("landArea"), landPrice);
+                            } catch (ReflectiveOperationException ex) { throw new IllegalStateException(ex); }
+                        }
                         approval++;
                         b.onPress();
                         break;
@@ -394,7 +410,13 @@ public final class SurvivalLoopSmoke {
                             ironResume = xyz[11].equals("ironResume");
                             if ((ironCopy || ironResume) && !Path.of("").toRealPath().endsWith(Path.of("r176-iron", "game")))
                                 throw new AssertionError("iron test requires isolated copy");
-                            checkHut = ironCopy || ironResume || cutterCopy || cutterResume || approveHut || xyz[11].equals("checkHut");
+                            approveHouse = xyz[11].equals("approveHouse");
+                            resumeReturn = xyz[11].equals("resumeReturn");
+                            returnCopy = resumeReturn || xyz[11].equals("returnCopy");
+                            if (returnCopy && !Path.of("").toRealPath().endsWith(Path.of("r178-return", "game")))
+                                throw new AssertionError("return test requires isolated copy");
+                            checkHouse = returnCopy || approveHouse || xyz[11].equals("checkHouse");
+                            checkHut = checkHouse || ironCopy || ironResume || cutterCopy || cutterResume || approveHut || xyz[11].equals("checkHut");
                             checkStone = checkHut || blastCopy || repairWarehouse || seedCopy || xyz[11].equals("checkStone");
                             if (checkStone && xyz.length >= 13)
                                 knownDamage = java.util.Arrays.stream(xyz[12].split(",")).map(Integer::valueOf)
@@ -782,6 +804,66 @@ public final class SurvivalLoopSmoke {
                     var stores = town.buildingList().stream().filter(b -> b.typeId.toString().equals("civitas:warehouse")).toList();
                     if (checkHut && ticks >= 20) {
                         var huts = town.buildingList().stream().filter(b -> b.typeId.getPath().endsWith("builder_hut")).toList();
+                        if (checkHouse) {
+                            var houses = town.buildingList().stream().filter(b -> b.typeId.getPath().equals("house")).toList();
+                            var file = Path.of("house-" + resume + ".txt");
+                            if (returnCopy && (ticks == 300 || ticks > duration)) {
+                                var boxes = com.civitas.town.TownStorage.warehouseContainers(server.overworld(), town);
+                                var hut = huts.getFirst();
+                                int iron = com.civitas.town.TownStorage.count(boxes, "minecraft:iron_ingot");
+                                if (houses.getFirst().placedSteps < 34) throw new AssertionError("house rollback");
+                                if (ticks == 300 && resumeReturn) {
+                                    if (iron != 1) throw new AssertionError("duplicated iron pickup");
+                                } else if (ticks == 300) {
+                                    if (iron != 0 || hut.placedSteps != 57 || com.civitas.town.TownStorage.insert(boxes,
+                                            new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.IRON_INGOT, 2)) != 0)
+                                        throw new AssertionError("return copy initial state");
+                                } else {
+                                    var pos = com.civitas.town.TownStructures.targetFor(hut, hut.type().buildSteps(hut.level).get(57)).pos();
+                                    if (iron != 1 || hut.placedSteps <= 57
+                                            || !server.overworld().getBlockState(pos).is(net.minecraft.world.level.block.Blocks.STONECUTTER))
+                                        throw new AssertionError("hut did not resume");
+                                }
+                                Civitas.LOGGER.info("Return test iron={} hut={} house={}", iron, hut.placedSteps, houses.getFirst().placedSteps);
+                            }
+                            if (approveHouse && approval == 0 && ticks >= 30) {
+                                var home = town.proposalList().getFirst();
+                                if (!houses.isEmpty() || !home.typeId.getPath().equals("house"))
+                                    throw new AssertionError("unexpected residential offer");
+                                pendingHouse = home.id;
+                                landPrice = com.civitas.town.TownEconomy.landCost(home.type());
+                                priorTreasury = town.treasuryYuan;
+                                beforeSavings = town.aliveCitizens().stream().mapToLong(c -> c.savings).sum();
+                                beforeWages = town.wageExpense;
+                                approval = 1;
+                            }
+                            if (approval == 4 && !town.proposals.containsKey(pendingHouse)) {
+                                long wages = town.wageExpense - beforeWages;
+                                long paid = beforeSavings - town.aliveCitizens().stream().mapToLong(c -> c.savings).sum() + wages;
+                                Civitas.LOGGER.info("Residential settlement paid={} credited={} wages={} houses={}", paid,
+                                        town.treasuryYuan - priorTreasury + wages, wages, houses.size());
+                                if (houses.isEmpty() && paid == 0 && town.treasuryYuan == priorTreasury) {
+                                    approval = 5;
+                                } else {
+                                    if (houses.size() != 1 || !houses.getFirst().landPaid || houses.getFirst().ownerId == null
+                                            || paid != landPrice || town.treasuryYuan - priorTreasury + wages != landPrice)
+                                        throw new AssertionError("land settlement");
+                                    Files.writeString(file, houses.getFirst().id.toString());
+                                    approval = 5;
+                                }
+                            }
+                            if (ticks % 200 == 0 || ticks > duration) Civitas.LOGGER.info("HOUSE gui={} balance={} homes={}",
+                                    approval, town.treasuryYuan, houses.stream().map(b -> b.id + " " + b.placedSteps + "/" + b.totalSteps).toList());
+                            if (ticks > duration || !approveHouse && ticks == 20) {
+                                if (houses.size() != 1 || !houses.getFirst().landPaid || houses.getFirst().ownerId == null
+                                        || !houses.getFirst().id.toString().equals(Files.readString(file).trim()))
+                                    throw new AssertionError("house identity or approval " + approval);
+                                var house = houses.getFirst();
+                                var nextHome = com.civitas.town.TownStructures.currentBuildTarget(house);
+                                Civitas.LOGGER.info("House paid owner={} steps={} next={} wages={}", house.ownerId, house.placedSteps,
+                                        nextHome == null ? "done" : nextHome.itemId(), town.wageExpense);
+                            }
+                        }
                         if (ironCopy && ticks == 30) ironGui = 1;
                         if (ironCopy && ironGui == 4) {
                             var stock = com.civitas.town.TownStorage.warehouseContainers(server.overworld(), town);
@@ -833,7 +915,7 @@ public final class SurvivalLoopSmoke {
                                     .findFirst().orElseThrow().id;
                             approval = 1;
                         }
-                        if (approval == 4 && !town.proposals.containsKey(pendingHut) && (replanHut || huts.size() == 1)) approval = 5;
+                        if (approveHut && approval == 4 && !town.proposals.containsKey(pendingHut) && (replanHut || huts.size() == 1)) approval = 5;
                         if (ticks % 200 == 0 || ticks > duration)
                             Civitas.LOGGER.info("HUT gui={} sites={}", approval, huts.stream().map(b -> b.id + " " + b.status
                                     + " " + b.placedSteps + "/" + b.totalSteps + " chest=" + b.hasSiteChest

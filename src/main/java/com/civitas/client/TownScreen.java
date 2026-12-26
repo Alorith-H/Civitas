@@ -1105,8 +1105,14 @@ public final class TownScreen extends Screen {
             String materialStatus = proposal.getBoolean("enough")
                     ? "§a材料充足" : "§c缺少 " + proposal.getString("missing");
             graphics.drawString(font, fit(materialStatus, 409), x + 4, y + 49, 0xFFFFFF, false);
-            graphics.drawString(font, "§7提案 " + (i + 1) + "/" + proposals.size()
-                    + (snapshot.getBoolean("canManage") ? "" : "（无审批权限）"), x + 4, y + 62, 0x777777, false);
+            String caption = "§7提案 " + (i + 1) + "/" + proposals.size()
+                    + (snapshot.getBoolean("canManage") ? "" : "（无审批权限）");
+            if (proposal.contains("landPrice")) {
+                String buyer = proposal.getBoolean("landVaultFull") ? "§c金库已满"
+                        : proposal.getBoolean("landBuyer") ? "§a购地市民支付至金库" : "§c暂无市民付得起";
+                caption = "§6宅地 " + proposal.getInt("landArea") + " 格 · 地价 " + proposal.getInt("landPrice") + " 元  " + buyer;
+            }
+            graphics.drawString(font, fit(caption, panelWidth - 174), x + 4, y + 66, 0x777777, false);
             y += 94;
         }
         if (pages > 1) {

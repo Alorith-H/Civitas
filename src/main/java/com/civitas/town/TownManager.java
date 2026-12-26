@@ -1543,6 +1543,11 @@ public final class TownManager {
         building.createdTick = level.getGameTime();
         if (type.effectiveHousing(1) > 0 && !type.lodging()) {
             int cost = TownEconomy.landCost(type);
+            if (town.treasuryYuan > Integer.MAX_VALUE - cost) {
+                if (actor != null) msg(actor, "§c金库余额将超出上限，未收取地价。");
+                TownStructures.placePreview(level, proposal);
+                return false;
+            }
             java.util.List<CitizenRecord> buyers = TownEconomy.pickLandBuyers(town, cost);
             if (buyers.isEmpty() || !TownEconomy.chargeLand(level, town, building, buyers)) {
                 if (actor != null) {
@@ -3323,6 +3328,14 @@ public final class TownManager {
             entry.putInt("z", proposal.originZ);
             entry.putString("facing", proposal.facingName());
             entry.putString("reason", proposal.reason);
+            var proposedType = proposal.type();
+            if (canView && proposedType != null && proposedType.effectiveHousing(1) > 0 && !proposedType.lodging()) {
+                int price = TownEconomy.landCost(proposedType);
+                entry.putInt("landPrice", price);
+                entry.putInt("landArea", proposedType.footprintArea());
+                entry.putBoolean("landBuyer", !TownEconomy.pickLandBuyers(town, price).isEmpty());
+                entry.putBoolean("landVaultFull", town.treasuryYuan > Integer.MAX_VALUE - price);
+            }
             Map<String, Integer> missing = missingMaterials(level, town, proposal.materials);
             entry.putBoolean("enough", missing.isEmpty());
             entry.putString("missing", formatMaterials(missing));

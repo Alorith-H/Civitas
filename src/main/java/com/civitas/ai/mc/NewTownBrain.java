@@ -49,6 +49,9 @@ public final class NewTownBrain {
         boolean take(String itemId, int count);
 
         void moveTo(int x, int y, int z);
+        default void approachRecipient(Body other) {
+            moveTo(other.x(), other.y(), other.z());
+        }
 
         default void approachDepot(Depot depot) {
             moveTo(depot.x(), depot.y(), depot.z());
@@ -961,7 +964,7 @@ public final class NewTownBrain {
 
     private static void handOff(McSettleSession session, Body from, Body to, String item, int limit) {
         if (distance(from, to.x(), to.y(), to.z()) > 2) {
-            from.moveTo(to.x(), to.y(), to.z());
+            from.approachRecipient(to);
             from.activity("把材料交给工匠");
             to.activity("等材料");
             return;

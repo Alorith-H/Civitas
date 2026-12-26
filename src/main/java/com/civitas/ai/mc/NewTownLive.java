@@ -81,6 +81,7 @@ public final class NewTownLive {
     private static final Map<ServerLevel, Map<UUID, LiveBody>> BODIES = new IdentityHashMap<>();
     private static final Set<String> LEVELLED = new HashSet<>();
     private static final Map<ServerLevel, Map<String, SiteAccess>> ACCESS = new IdentityHashMap<>();
+    private static final Map<BuildingInstance, Long> WAITING_IRON = new java.util.WeakHashMap<>();
     private static final Map<ServerLevel, Map<String, ApproachWait>> APPROACH_WAIT = new IdentityHashMap<>();
     private static final Map<ServerLevel, Map<UUID, NewTownCrew.Board>> CREW_BOARDS = new IdentityHashMap<>();
     private static final Map<ServerLevel, Map<String, BlockPos>> CREW_SOURCES = new IdentityHashMap<>();
@@ -365,6 +366,8 @@ public final class NewTownLive {
             }
             BlockPos origin = town.center != null ? town.center
                     : people.isEmpty() ? BlockPos.ZERO : ((LiveBody) people.get(0)).feet();
+            if (sites.size() > 1 && logisticsBoard(level, town.id, false) == null)
+                scheduleUnboxed(level, town, sites, workPeople, now);
             NewTownBrain.Depot depot = null;
             if (!sites.isEmpty() && sites.getFirst() instanceof LiveSite liveSite) {
                 if (liveSite.building.status == BuildingStatus.UPGRADING) {
@@ -433,6 +436,46 @@ public final class NewTownLive {
 
     // The town tick chooses one maker. Craft and place in one server action so
     // the only restart states are real inventory and the blocks already built.
+    static boolean mayYieldForIron(String target, boolean waiting, boolean hasBox, boolean tasks, boolean access) {
+        return waiting && !hasBox && !tasks && !access && "minecraft:stonecutter".equals(target);
+    }
+
+    private static void scheduleUnboxed(ServerLevel level, Town town, List<NewTownBrain.Site> sites,
+                                        List<NewTownBrain.Body> people, long now) {
+        var head = (LiveSite) sites.getFirst();
+        var plot = head.building;
+        if (plot.status != BuildingStatus.AWAITING_MATERIALS || plot.hasSiteChest || !plot.buildTasks.isEmpty()) return;
+        var towers = ACCESS.get(level);
+        var saved = NewTownAccessSavedData.get(level.getServer());
+        for (int i = 0; i < sites.size(); i++) {
+            var other = (LiveSite) sites.get(i);
+            var b = other.building;
+            if (b.status != BuildingStatus.AWAITING_MATERIALS || b.hasSiteChest || !b.buildTasks.isEmpty()) return;
+            if (towers != null && towers.containsKey(other.id()) || saved.find(b.id) != null) {
+                if (i > 0) java.util.Collections.swap(sites, 0, i);
+                return;
+            }
+        }
+        var retry = WAITING_IRON.get(plot);
+        if (!mayYieldForIron(head.itemId(), retry != null, plot.hasSiteChest, !plot.buildTasks.isEmpty(), false)) return;
+        if (now >= retry) {
+            var boxes = TownStorage.warehouseContainers(level, town);
+            for (String item : List.of("minecraft:stonecutter", "minecraft:iron_ingot", "minecraft:raw_iron")) {
+                if (TownStorage.count(boxes, item) > 0 || people.stream().anyMatch(b -> b.count(item) > 0)) {
+                    WAITING_IRON.remove(plot);
+                    return;
+                }
+            }
+            WAITING_IRON.put(plot, now + 60);
+        }
+        for (int i = 1; i < sites.size(); i++) {
+            if (!"minecraft:stonecutter".equals(sites.get(i).itemId())) {
+                java.util.Collections.swap(sites, 0, i);
+                return;
+            }
+        }
+    }
+
     private static void prepareFoundation(ServerLevel level, Town town, BuildingInstance site,
                                           List<NewTownBrain.Body> people, LiveGrove grove, McSettleSession session,
                                           CivitasAiRuntime runtime, McNeedLedger ledger) {
@@ -4186,6 +4229,34 @@ public final class NewTownLive {
         }
 
         @Override
+        public void approachRecipient(NewTownBrain.Body other) {
+            var recipient = new BlockPos(other.x(), other.y(), other.z());
+            if (feet().distSqr(recipient) > 100) {
+                moveTo(other.x(), other.y(), other.z());
+                return;
+            }
+            if (level.getGameTime() < handoffRetry && recipient.equals(handoffGoal)) return;
+            handoffRetry = level.getGameTime() + 15;
+            handoffGoal = recipient;
+            var candidates = new ArrayList<BlockPos>();
+            for (var cell : BlockPos.betweenClosed(recipient.offset(-2, -1, -2), recipient.offset(2, 1, 2))) {
+                if (!cell.equals(recipient) && level.isLoaded(cell) && McNavPassage.canStand(level, cell)
+                        && CitizenBlocks.clearSight(level, cell, recipient, citizen)) candidates.add(cell.immutable());
+            }
+            candidates.sort(Comparator.comparingDouble(p -> p.distSqr(feet())));
+            for (var cell : candidates) {
+                if (canReachStand(cell)) {
+                    moveToStand(cell);
+                    return;
+                }
+            }
+            moveTo(other.x(), other.y(), other.z());
+        }
+
+        private long handoffRetry;
+        private BlockPos handoffGoal;
+
+        @Override
         public void moveTo(int x, int y, int z) {
             BlockPos work = new BlockPos(x, y, z);
             if (LUMBERJACK_JOB.equals(job()) && routeThroughLumberGate(work)) {
@@ -7492,6 +7563,7 @@ public final class NewTownLive {
                 if (smelt && TownStorage.count(boxes, "minecraft:raw_iron") > 0) {
                     fetch = "minecraft:raw_iron";
                 } else if (lackIron + lackStone > 0) {
+                    if (lackIron > 0 && lackStone == 0) WAITING_IRON.put(site, now + 60);
                     body.activity("仓库待补切石机或" + (lackIron > 0 ? "铁锭或粗铁×1 " : "")
                             + (lackStone > 0 ? "石头×" + lackStone : ""));
                     return false;

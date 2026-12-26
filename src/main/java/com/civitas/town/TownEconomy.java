@@ -128,10 +128,10 @@ public final class TownEconomy {
             building.landPaid = true;
             return true;
         }
-        if (buyers == null || buyers.isEmpty()) {
+        if (buyers == null || buyers.isEmpty() || building.landPaid || town.treasuryYuan > Integer.MAX_VALUE - cost) {
             return false;
         }
-        int pooled = 0;
+        long pooled = 0;
         for (CitizenRecord buyer : buyers) {
             pooled += Math.max(0, buyer.savings);
         }
@@ -185,7 +185,7 @@ public final class TownEconomy {
                     group.add(kin);
                 }
             }
-            int pooled = group.stream().mapToInt(r -> Math.max(0, r.savings)).sum();
+            long pooled = group.stream().mapToLong(r -> Math.max(0, r.savings)).sum();
             if (pooled >= cost) {
                 return group;
             }
