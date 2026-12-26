@@ -607,7 +607,8 @@ public final class NewTownLive {
         }
         String itemId = target.itemId();
         boolean lectern = "minecraft:lectern".equals(itemId);
-        if (!lectern && !itemId.endsWith("_log") && !itemId.endsWith("_stem")) {
+        boolean spruce = "minecraft:spruce_slab".equals(itemId) || "minecraft:spruce_planks".equals(itemId);
+        if (!lectern && !spruce && !itemId.endsWith("_log") && !itemId.endsWith("_stem")) {
             clearGatherWait(level, building.id);
             return;
         }
@@ -629,7 +630,7 @@ public final class NewTownLive {
             }
             return;
         }
-        boolean reachable = !lectern && !grove.chopFailedThisTick() && hasReachableLog(level, people, grove, itemId);
+        boolean reachable = !lectern && !spruce && !grove.chopFailedThisTick() && hasReachableLog(level, people, grove, itemId);
         if (reachable) {
             clearGatherWait(level, building.id);
             if (existingBoard != null) {
@@ -666,6 +667,11 @@ public final class NewTownLive {
                         var mayor = level.getServer().getPlayerList().getPlayer(town.founder);
                         if (mayor != null) mayor.sendSystemMessage(net.minecraft.network.chat.Component.literal(
                                 "§e[Civitas] 工地箱可放 1 个书架、3 本书，或 3 张皮革和 9 张纸（每 3 张纸可换 3 根甘蔗）。缺料时工人会尝试采木，4 橡木原木加 1 白桦原木制 1 皮革，2 白桦原木制 3 纸。"));
+                    }
+                    if (spruce && TownStorage.foundationDepot(level, building)) {
+                        var mayor = level.getServer().getPlayerList().getPlayer(town.founder);
+                        if (mayor != null) mayor.sendSystemMessage(net.minecraft.network.chat.Component.literal(
+                                "§e[Civitas] 工地箱可补云杉原木、木板或木炭。工作台用 8 块橡木板围住 1 块木炭，可炭染为 8 块云杉木板。"));
                     }
                     board.recordShortageNotice(siteId, body.id(), itemId, 1, now,
                             live.target.pos().getX(), live.target.pos().getY(), live.target.pos().getZ(),
@@ -3986,6 +3992,7 @@ public final class NewTownLive {
         private final Map<BlockPos, Long> timberRetry = new HashMap<>();
         private NewTownScan.Memory timberMemory;
         private final NewTownScan.Memory caneMemory = new NewTownScan.Memory();
+        private long tintUntil;
         private String timberItem;
         private BlockPos timberGoal;
         private BlockPos timberStand;
@@ -5933,6 +5940,10 @@ public final class NewTownLive {
                 body.activity("木作缺工地工作台");
                 return;
             }
+            if ("minecraft:spruce_slab".equals(item) || "minecraft:spruce_planks".equals(item)) {
+                spruceWork(body, site, table, session, item.endsWith("_slab"));
+                return;
+            }
             boolean lectern = "minecraft:lectern".equals(item);
             if (lectern) {
                 String source = "minecraft:bookshelf";
@@ -6027,6 +6038,153 @@ public final class NewTownLive {
             if (NewTownBrain.consumeForSite(session, body, plank, 3,
                     () -> NewTownBrain.settleGive(session, body, "minecraft:oak_slab", 6, "joinery-slabs")))
                 body.give("minecraft:oak_slab", 6);
+        }
+
+        private void spruceWork(LiveBody body, BuildingInstance site, BlockPos table, McSettleSession session, boolean slabs) {
+            String spruce = "minecraft:spruce_planks", oak = "minecraft:oak_planks", log = "minecraft:oak_log";
+            String pine = "minecraft:spruce_log", coal = "minecraft:charcoal";
+            var depot = new LiveDepot(level, site);
+            boolean cut = slabs && body.count(spruce) >= 3;
+            if (!cut) {
+                String stock = slabs && depot.count(spruce) > 0 ? spruce : depot.count(pine) > 0 ? pine : null;
+                if (stock != null) {
+                    takeStock(body, site, session, depot, stock, stock.equals(pine) ? 1 : 3 - body.count(spruce));
+                    return;
+                }
+                if (body.count(pine) > 0) {
+                    sawLog(body, session, pine, spruce);
+                    return;
+                }
+                if (body.count(coal) == 0 && now >= body.tintUntil) {
+                    var tree = timber(body, pine);
+                    if (tree != null) {
+                        cutLog(body, tree);
+                        return;
+                    }
+                    body.tintUntil = now + 600;
+                }
+                if (body.count(oak) < 8) {
+                    if (body.count(log) > 0) sawLog(body, session, log, oak);
+                    else obtainOak(body, site, session, depot);
+                    return;
+                }
+                if (body.count(coal) == 0) {
+                    if (depot.count(coal) > 0) takeStock(body, site, session, depot, coal, 1);
+                    else burnCharcoal(body, site, session, depot);
+                    return;
+                }
+            }
+            if (!CitizenBlocks.inReach(body.citizen, table)) {
+                body.approachWarehouse(table, now);
+                body.activity(cut ? "去工作台切云杉台阶" : "去工作台炭染木板");
+                return;
+            }
+            String output = cut ? "minecraft:spruce_slab" : spruce;
+            int count = cut ? 6 : 8;
+            var key = ResourceLocation.parse(cut ? output : "civitas:charcoal_tinted_planks");
+            var holder = level.getRecipeManager().byKey(key).orElse(null);
+            var cells = new ArrayList<ItemStack>();
+            for (int i = 0; i < (cut ? 3 : 9); i++)
+                cells.add(new ItemStack(cut ? Items.SPRUCE_PLANKS : i == 4 ? Items.CHARCOAL : Items.OAK_PLANKS));
+            var grid = CraftingInput.of(3, cut ? 1 : 3, cells);
+            if (holder == null || !(holder.value() instanceof ShapedRecipe recipe) || !recipe.matches(grid, level)
+                    || recipe.getRemainingItems(grid).stream().anyMatch(s -> !s.isEmpty()) || body.roomFor(output) < count) {
+                body.activity("检查木板配方和背包空间");
+                return;
+            }
+            var made = recipe.assemble(grid, level.registryAccess());
+            if (!made.is(cut ? Items.SPRUCE_SLAB : Items.SPRUCE_PLANKS) || made.getCount() != count) return;
+            if (NewTownBrain.consumeForSite(session, body, cut ? spruce : oak, cut ? 3 : 8,
+                    () -> cut ? NewTownBrain.settleGive(session, body, output, count, "cut-slabs")
+                            : NewTownBrain.consumeForSite(session, body, coal, 1,
+                            () -> NewTownBrain.settleGive(session, body, output, count, "tint-planks")))) {
+                body.give(output, count);
+                Civitas.LOGGER.info("Joinery {} made={} maker={}", key, made, body.id());
+            }
+        }
+
+        private void takeStock(LiveBody body, BuildingInstance site, McSettleSession session, LiveDepot depot, String item, int n) {
+            var box = new BlockPos(site.siteChestX, site.siteChestY, site.siteChestZ);
+            if (!CitizenBlocks.inReach(body.citizen, box)) {
+                body.approachWarehouse(box, now);
+                body.activity("去工地箱取木作材料");
+            } else NewTownBrain.fetchExactFromDepotAtReach(session, body, depot, item, n);
+        }
+
+        private void sawLog(LiveBody body, McSettleSession session, String log, String plank) {
+            if (body.roomFor(plank) >= 4 && NewTownBrain.consumeForSite(session, body, log, 1,
+                    () -> NewTownBrain.settleGive(session, body, plank, 4, "saw-log"))) body.give(plank, 4);
+        }
+
+        private void obtainOak(LiveBody body, BuildingInstance site, McSettleSession session, LiveDepot depot) {
+            String log = "minecraft:oak_log";
+            if (depot.count(log) > 0) takeStock(body, site, session, depot, log, 1);
+            else {
+                var tree = timber(body, log);
+                if (tree == null) body.activity("炭染木板缺橡木");
+                else cutLog(body, tree);
+            }
+        }
+
+        private void cutLog(LiveBody body, NewTownBrain.Pos tree) {
+            if (!approachTimber(body, tree)) return;
+            var p = new BlockPos(tree.x(), tree.y(), tree.z());
+            if (p.equals(body.feet().below()) || !CitizenBlocks.destroy(level, body.citizen, p))
+                body.timberRetry.put(p, now + 100);
+        }
+
+        private void burnCharcoal(LiveBody body, BuildingInstance site, McSettleSession session, LiveDepot depot) {
+            String marker = "civitas_charcoal_site";
+            var steps = site.type().buildSteps(site.level);
+            for (int i = 0; i < Math.min(site.placedSteps, steps.size()); i++) {
+                if (!steps.get(i).state().is(Blocks.FURNACE)) continue;
+                var target = TownStructures.targetFor(site, steps.get(i));
+                if (target == null || !target.state().is(Blocks.FURNACE)) continue;
+                var p = target.pos();
+                if (!level.isLoaded(p) || McBuildModule.playerLocked(level, p.getX(), p.getY(), p.getZ())
+                        || !(level.getBlockEntity(p) instanceof net.minecraft.world.level.block.entity.FurnaceBlockEntity furnace)) continue;
+                var data = ((net.neoforged.neoforge.common.extensions.IBlockEntityExtension) furnace).getPersistentData();
+                boolean own = data.hasUUID(marker) && site.id.equals(data.getUUID(marker));
+                if (!own && (!furnace.isEmpty() || level.getBlockState(p).getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT))) continue;
+                if (own && !furnace.isEmpty() && (!furnace.getItem(1).isEmpty()
+                        || !(furnace.getItem(0).is(Items.OAK_LOG) && furnace.getItem(0).getCount() == 1 && furnace.getItem(2).isEmpty()
+                        || furnace.getItem(0).isEmpty() && furnace.getItem(2).is(Items.CHARCOAL) && furnace.getItem(2).getCount() == 1))) {
+                    body.activity("等待工地熔炉腾空");
+                    return;
+                }
+                if (furnace.isEmpty() && body.count("minecraft:oak_log") < 2) {
+                    obtainOak(body, site, session, depot);
+                    return;
+                }
+                if (!CitizenBlocks.inReach(body.citizen, p)) {
+                    body.approachWarehouse(p, now);
+                    body.activity("去大厅熔炉烧木炭");
+                    return;
+                }
+                String log = "minecraft:oak_log", coal = "minecraft:charcoal";
+                if (own && furnace.getItem(2).is(Items.CHARCOAL) && furnace.getItem(2).getCount() == 1) {
+                    if (body.roomFor(coal) < 1 || !NewTownBrain.settleGive(session, body, coal, 1, "furnace-charcoal")) return;
+                    furnace.removeItem(2, 1);
+                    body.give(coal, 1);
+                    data.remove(marker);
+                    furnace.setChanged();
+                    Civitas.LOGGER.info("Charcoal collected {}", p);
+                    return;
+                }
+                if (!furnace.isEmpty()) {
+                    body.activity("等待木炭出炉");
+                    return;
+                }
+                if (NewTownBrain.consumeForSite(session, body, log, 2, () -> {
+                    furnace.setItem(0, new ItemStack(Items.OAK_LOG));
+                    furnace.setItem(1, new ItemStack(Items.OAK_LOG));
+                    data.putUUID(marker, site.id);
+                    furnace.setChanged();
+                    return true;
+                })) Civitas.LOGGER.info("Charcoal loaded {} logs=2", p);
+                return;
+            }
+            body.activity("炭染缺空闲熔炉或木炭");
         }
 
         private void bindBooks(LiveBody body, BuildingInstance site, BlockPos table, McSettleSession session, int needed) {

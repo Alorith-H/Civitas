@@ -334,6 +334,12 @@ public final class SurvivalLoopSmoke {
                                 || !(server.overworld().getBlockEntity(furnace.pos()) instanceof net.minecraft.world.level.block.entity.FurnaceBlockEntity))
                             throw new AssertionError("missing furnace " + furnace.pos());
                         Civitas.LOGGER.info("RESTORED furnace {}", furnace.pos());
+                        for (int i = 353; i < Math.min(356, minimum); i++) {
+                            var step = com.civitas.town.TownStructures.targetFor(hall, steps.get(i));
+                            var state = server.overworld().getBlockState(step.pos());
+                            if (!state.is(step.state().getBlock())) throw new AssertionError("lost block " + i);
+                            Civitas.LOGGER.info("RESTORED step {} {}", i, state);
+                        }
                         if (initial < 355) {
                             int spruce = 0;
                             var level = server.overworld();
@@ -370,7 +376,9 @@ public final class SurvivalLoopSmoke {
                 if (ticks == 20 || ticks == duration) {
                     var box = com.civitas.town.TownStorage.siteContainer(level, hall);
                     if (box == null) throw new AssertionError("missing container");
-                    Civitas.LOGGER.info("STOCK {} {}", ticks, box.getItem(0));
+                    for (String material : java.util.List.of("cobblestone", "oak_log", "spruce_planks", "spruce_slab"))
+                        Civitas.LOGGER.info("STOCK {} {} total={}", ticks, material,
+                                com.civitas.town.TownStorage.countSite(level, hall, "minecraft:" + material));
                     for (var record : town.aliveCitizens()) {
                         if (level.getEntity(record.entityId) instanceof com.civitas.entity.CitizenEntity worker)
                             Civitas.LOGGER.info("MINING {} hand={} wear={} cobble={} leather={} paper={} birch={}", worker.getUUID(),

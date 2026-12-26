@@ -62,8 +62,13 @@ public final class NewTownRegression {
         assert kit.session.service().backpack("lin").quantity(birch) == 1;
         assert !NewTownBrain.consumeForSite(kit.session, maker, birch, 2, () -> { throw new AssertionError(); });
         assert maker.count(birch) == 1;
+        maker.give(plank, 8);
+        assert !NewTownBrain.consumeForSite(kit.session, maker, plank, 8,
+                () -> NewTownBrain.consumeForSite(kit.session, maker, "minecraft:charcoal", 1, () -> true));
+        assert maker.count(plank) == 8 && kit.session.service().backpack("lin").quantity(plank) == 8;
         for (String item : List.of("minecraft:gravel", "minecraft:sand", NewTownBrain.DIRT, NewTownBrain.COBBLE,
-                "minecraft:crafting_table", "minecraft:chest", "minecraft:barrel", "minecraft:lectern", "minecraft:furnace")) {
+                "minecraft:crafting_table", "minecraft:chest", "minecraft:barrel", "minecraft:lectern", "minecraft:furnace",
+                "minecraft:spruce_slab", "minecraft:spruce_planks")) {
             var site = new SiteStub() {
                 @Override public String itemId() { return item; }
             };
