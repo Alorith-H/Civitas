@@ -922,6 +922,7 @@ public final class NewTownBrain {
     }
 
     static boolean fittings(String item) {
+        if ("minecraft:stone_brick_slab".equals(item)) return true;
         return "minecraft:oak_door".equals(item) || "minecraft:oak_fence".equals(item)
                 || "minecraft:campfire".equals(item) || "minecraft:torch".equals(item);
     }

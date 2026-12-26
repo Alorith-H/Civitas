@@ -541,7 +541,7 @@ public final class SurvivalLoopSmoke {
                         Civitas.LOGGER.info("RESTORED joinery {} {}", target.pos(), actual);
                     }
                 }
-                if (placed != null) {
+                if (placed != null && !hall.status.operational()) {
                     var state = server.overworld().getBlockState(placed);
                     Civitas.LOGGER.info("RESTORED {} {} steps={}", placed, state, initial);
                     if (!net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString().equals(expected))
@@ -603,7 +603,20 @@ public final class SurvivalLoopSmoke {
                         + " balance=" + accessBalance);
                 return;
             }
-            if (depotCheck) {
+            if (depotCheck && hall.status.operational()) {
+                if (hall.placedSteps != hall.totalSteps || hall.totalSteps != 1116) throw new AssertionError("unfinished hall");
+                if (ticks == 1 || ticks > duration) {
+                    var steps = hall.type().buildSteps(hall.level);
+                    for (int i = 1104; i < hall.totalSteps; i++) {
+                        var roof = com.civitas.town.TownStructures.targetFor(hall, steps.get(i));
+                        if (!server.overworld().getBlockState(roof.pos()).is(roof.state().getBlock()))
+                            throw new AssertionError("missing ridge " + i);
+                    }
+                    Civitas.LOGGER.info("HALL operational {} roof verified {}", hall.status, status);
+                    if (minimum == 1116 && town.proposals.size() < 3) throw new AssertionError("lost proposals");
+                    Civitas.LOGGER.info("HALL proposals {}", town.proposals.size());
+                }
+            } else if (depotCheck) {
                 var level = server.overworld();
                 if (ticks % 100 == 0) Civitas.LOGGER.info("KIT {} {} tasks={} outside={}", hall.typeId, hall.status,
                         hall.buildTasks.size(), com.civitas.town.SitePlots.outsideEntrance(hall));

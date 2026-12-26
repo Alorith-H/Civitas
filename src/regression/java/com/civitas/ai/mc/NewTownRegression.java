@@ -38,6 +38,7 @@ public final class NewTownRegression {
         groundIsClearedAndFilledBeforePlacement();
         clearingUsesLiveReach();
         rawBatchReachesBuilder();
+        stoneBatchConservesInputs();
         slabTransferOnlyOnDemand();
         var start = new BlockPos(201, 67, 246);
         var kiln = new BlockPos(121, 71, 162);
@@ -373,6 +374,21 @@ public final class NewTownRegression {
                 world.owners, world.ledger, world.session, "dev");
         assert worker.count(NewTownBrain.DIRT) == 0 && worker.count("minecraft:gravel") == 0;
         assert worker.count(site.itemId()) == 4 && world.grove.standing;
+    }
+
+    private static void stoneBatchConservesInputs() {
+        var world = Fixture.founded();
+        var worker = world.builder("su");
+        String stone = "minecraft:stone", brick = "minecraft:stone_bricks", slab = "minecraft:stone_brick_slab";
+        assert NewTownBrain.fittings(slab);
+        worker.give(stone, 3);
+        assert !NewTownBrain.craftBatch(world.session, worker, Map.of(stone, 4), brick, 4);
+        assert worker.count(stone) == 3 && worker.count(brick) == 0;
+        worker.give(stone, 1);
+        assert NewTownBrain.craftBatch(world.session, worker, Map.of(stone, 4), brick, 4);
+        assert NewTownBrain.craftBatch(world.session, worker, Map.of(brick, 3), slab, 6);
+        assert !NewTownBrain.craftBatch(world.session, worker, Map.of(brick, 3), slab, 6);
+        assert worker.count(stone) == 0 && worker.count(brick) == 1 && worker.count(slab) == 6;
     }
 
     private static void rawBatchReachesBuilder() {
