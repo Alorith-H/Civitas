@@ -60,6 +60,9 @@ public final class SurvivalLoopSmoke {
     }
     private boolean depotCheck;
     private boolean accessSave, accessResume, accessNegative;
+    private boolean editAccess;
+    private BlockPos edited;
+    private int editStock;
     private String accessItem;
     private java.util.List<BlockPos> accessCells = java.util.List.of();
     private int accessBalance = -1;
@@ -67,6 +70,8 @@ public final class SurvivalLoopSmoke {
     private int negativeInitial;
     private java.util.Set<BlockPos> negativeBlocks = java.util.Set.of();
     private final boolean creativeCopy = Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r142-creative", "game"));
+    private final boolean nestedCopy = creativeCopy && !Path.of("").toAbsolutePath().normalize()
+            .getParent().getParent().getFileName().toString().equals("build");
     private boolean waitLectern;
     private int initialLogs = -1;
     private int duration = 1250;
@@ -261,6 +266,8 @@ public final class SurvivalLoopSmoke {
                             accessSave = xyz[11].equals("accesssave");
                             accessResume = xyz[11].equals("accessresume");
                             accessNegative = xyz[11].equals("accessnegative");
+                            editAccess = xyz[11].equals("accessedit");
+                            if ((editAccess || accessNegative) && !nestedCopy) throw new AssertionError("nested copy only");
                         }
                     }
                 }
@@ -473,6 +480,43 @@ public final class SurvivalLoopSmoke {
                 }
             }
             String status = town.id + " " + hall.id + " " + hall.placedSteps + "/" + hall.totalSteps;
+            if (editAccess) {
+                var level = server.overworld();
+                var entry = com.civitas.ai.mc.NewTownAccessSavedData.get(server).find(hall.id);
+                if (edited == null && entry != null && entry.owned().size() >= 2
+                        && level.getEntity(entry.builderId()) instanceof com.civitas.entity.CitizenEntity builder
+                        && builder.blockPosition().equals(entry.owned().getLast().above())) {
+                    edited = entry.owned().getFirst();
+                    editStock = temporaryStock(level, town, hall, entry.itemId()) + entry.owned().size() - 1;
+                    player.teleportTo(edited.getX()+2.5, edited.getY()+1, edited.getZ()+0.5);
+                    if (!player.gameMode.destroyBlock(edited)) throw new AssertionError("break");
+                    player.setShiftKeyDown(true);
+                    player.setItemInHand(InteractionHand.MAIN_HAND, Items.COBBLESTONE.getDefaultInstance());
+                    var face = java.util.Arrays.stream(net.minecraft.core.Direction.values())
+                            .filter(dir -> !level.getBlockState(edited.relative(dir.getOpposite())).canBeReplaced())
+                            .findFirst().orElseThrow();
+                    var hit = new BlockHitResult(Vec3.atCenterOf(edited).relative(face,-0.5), face, edited.relative(face.getOpposite()), false);
+                    player.gameMode.useItemOn(player,level,player.getMainHandItem(),InteractionHand.MAIN_HAND,hit);
+                    player.setShiftKeyDown(false);
+                    Civitas.LOGGER.info("ACCESS EDIT {} stock expected {}", edited, editStock);
+                }
+                if (edited != null && !level.getBlockState(edited).is(net.minecraft.world.level.block.Blocks.COBBLESTONE))
+                    throw new AssertionError("replacement absent " + edited);
+                if (edited != null && entry == null) {
+                    if (temporaryStock(level,town,hall,"minecraft:cobblestone") != editStock)
+                        throw new AssertionError("foreign refund");
+                    Files.writeString(Path.of("edit-cell.txt"), edited.asLong()+"");
+                    stop = 100;
+                    finish("PASS CREATIVE EDIT " + edited + " stock=" + editStock);
+                    return;
+                }
+                if (ticks > duration) throw new AssertionError("edit timeout");
+            }
+            if (creativeCopy && Files.exists(Path.of("edit-cell.txt")) && !editAccess) {
+                var cell = BlockPos.of(Long.parseLong(Files.readString(Path.of("edit-cell.txt"))));
+                if (!server.overworld().getBlockState(cell).is(net.minecraft.world.level.block.Blocks.COBBLESTONE))
+                    throw new AssertionError("lost replacement");
+            }
             if (accessResume && ticks == 1) {
                 captureAccessResume(server, town, hall);
             }
@@ -590,7 +634,7 @@ public final class SurvivalLoopSmoke {
 
     private void serverPre(ServerTickEvent.Pre event) {
         var server = event.getServer();
-        if (finished || resume == null || ticks != 0 || negativePrepared
+        if (!nestedCopy || finished || resume == null || ticks != 0 || negativePrepared
                 || !world.equals(server.getWorldData().getLevelName())
                 || server.getPlayerList().getPlayers().isEmpty()) return;
         try {

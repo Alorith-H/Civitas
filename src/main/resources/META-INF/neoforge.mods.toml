@@ -1,7 +1,7 @@
 modLoader="javafml"
 loaderVersion="[4,)"
 license="All Rights Reserved"
-issueTrackerURL="https://example.invalid/civitas"
+issueTrackerURL="https://github.com/Alorith-H/Civitas/issues"
 showAsResourcePack=false
 [[mods]]
 modId="${mod_id}"

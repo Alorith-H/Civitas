@@ -4616,6 +4616,29 @@ public final class NewTownLive {
         }
     }
 
+    // A player can replace a step with the same block before the next AI tick.
+    public static void playerEditedAccess(ServerLevel level, BlockPos pos) {
+        var towers = ACCESS.get(level);
+        if (towers != null) {
+            for (var tower : towers.values()) {
+                if (tower instanceof StepAccess steps && steps.owned.remove(pos)) {
+                    steps.remember();
+                    steps.beginDescend();
+                }
+            }
+        }
+        // A saved tower may still be waiting for its worker to load.
+        var data = NewTownAccessSavedData.get(level.getServer());
+        for (var entry : data.entries()) {
+            if (!entry.dimension().equals(level.dimension().location().toString())
+                    || !entry.owned().contains(pos)) continue;
+            var left = entry.owned().stream().filter(p -> !p.equals(pos)).toList();
+            if (left.isEmpty()) data.remove(entry.buildingId());
+            else data.put(new NewTownAccessSavedData.Entry(entry.buildingId(), entry.builderId(),
+                    entry.dimension(), entry.target(), entry.baseStand(), entry.itemId(), entry.planned(), left));
+        }
+    }
+
     static List<BlockPos> normalizeAccessPlanned(List<BlockPos> planned) {
         if (planned == null || planned.isEmpty()) return List.of();
         LinkedHashSet<BlockPos> unique = new LinkedHashSet<>();
@@ -4794,31 +4817,6 @@ public final class NewTownLive {
             if (best != null) {
                 Civitas.LOGGER.info("NEWACCESS plan target={} base={} top={} item={} cells={}",
                         best.target, best.baseStand, best.topStand, best.itemId, best.planned);
-            } else if (live.citizen.tickCount % 80 == 0) {
-                int inside = 0, standable = 0, unplanned = 0, supported = 0, affordable = 0;
-                for (int y = target.getY() - 1; y >= minY; y--) {
-                    for (int dx = -4; dx <= 4; dx++) {
-                        for (int dz = -4; dz <= 4; dz++) {
-                            BlockPos base = new BlockPos(target.getX() + dx, y, target.getZ() + dz);
-                            if (!building.contains(base)) continue;
-                            inside++;
-                            if (!McNavPassage.canStand(level, base)) continue;
-                            standable++;
-                            if (blueprint.contains(base) || blueprint.contains(base.above())
-                                    || occupiedByOther(level, live.citizen.getUUID(), base)) continue;
-                            unplanned++;
-                            if (!floorSupports(level, base)) continue;
-                            supported++;
-                            if (materialFor(live, depot, building, target, target.getY() - y) == null) continue;
-                            affordable++;
-                        }
-                    }
-                }
-                Civitas.LOGGER.info("NEWACCESS none target={} feet={} ground={} inside={} stand={} free={} floor={} afford={} bases={} checked={} cobble={}/{} dirt={}/{} approach={}",
-                        target, feet, live.citizen.onGround(), inside, standable, unplanned, supported,
-                        affordable, bases.size(), checkedBases, live.count(COBBLE),
-                        depot == null ? -1 : depot.count(COBBLE), live.count(DIRT),
-                        depot == null ? -1 : depot.count(DIRT), live.hasReachableApproach(target));
             }
             return best;
         }
@@ -4848,8 +4846,8 @@ public final class NewTownLive {
             Phase phase;
             if (!active) {
                 phase = Phase.DESCEND;
-            } else if (owned.size() < saved.planned().size()) {
-                phase = Phase.BUILD;
+            } else if (owned.size() < planned.size()) {
+                phase = owned.equals(planned.subList(0, owned.size())) ? Phase.BUILD : Phase.DESCEND;
             } else {
                 phase = Phase.CLIMB;
             }
@@ -4994,7 +4992,9 @@ public final class NewTownLive {
 
         private boolean fetch(LiveBody live, NewTownBrain.Depot depot) {
             int remaining = planned.size() - owned.size();
-            int needInBag = Math.max(0, remaining - live.count(itemId));
+            var task = TownStructures.currentBuildTarget(building);
+            int reserve = task != null && itemId.equals(task.itemId()) ? 1 : 0;
+            int needInBag = Math.max(0, remaining + reserve - live.count(itemId));
             if (needInBag <= 0) {
                 phase = Phase.BUILD;
                 phaseTicks = 0;
@@ -5021,7 +5021,7 @@ public final class NewTownLive {
             }
             int got = depot.withdraw(live, itemId, needInBag);
             live.activity(got > 0 ? "拿到临时登高方块" : "临时登高方块取不出");
-            if (got > 0 && live.count(itemId) >= remaining) {
+            if (got > 0 && live.count(itemId) >= remaining + reserve) {
                 phase = Phase.BUILD;
                 phaseTicks = 0;
             }
@@ -5030,7 +5030,8 @@ public final class NewTownLive {
 
         private boolean build(LiveBody live) {
             int remaining = planned.size() - owned.size();
-            if (live.count(itemId) < remaining) {
+            var task = TownStructures.currentBuildTarget(building);
+            if (live.count(itemId) < remaining + (task != null && itemId.equals(task.itemId()) ? 1 : 0)) {
                 phase = Phase.FETCH;
                 phaseTicks = 0;
                 return true;
