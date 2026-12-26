@@ -84,6 +84,9 @@ public final class SurvivalLoopSmoke {
     private boolean sawOverview;
     private int deadTicks;
     private volatile int reading;
+    private volatile boolean salvage;
+    private int salvageTicks;
+    private boolean salvageOpened;
     private volatile BlockPos supplyBox;
     private int bookTick;
     private final boolean harvest = Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r137-cane", "game"));
@@ -111,6 +114,36 @@ public final class SurvivalLoopSmoke {
             return;
         }
         if (resume != null) {
+            if (salvage && mc.player != null && mc.gameMode != null) {
+                mc.options.keyUp.setDown(false);
+                mc.options.keyJump.setDown(false);
+                if (++salvageTicks > 240) {
+                    salvage = false;
+                    failure = "salvage timeout";
+                } else if (salvageOpened && mc.player.containerMenu instanceof net.minecraft.world.inventory.ChestMenu menu) {
+                    for (int i = menu.getRowCount() * 9; i < menu.slots.size(); i++) {
+                        var stack = menu.getSlot(i).getItem();
+                        if (stack.is(Items.COBBLESTONE) || stack.is(Items.OAK_PLANKS)) {
+                            Civitas.LOGGER.info("SALVAGE transfer {}", stack);
+                            mc.gameMode.handleInventoryMouseClick(menu.containerId, i, 0, ClickType.QUICK_MOVE, mc.player);
+                            return;
+                        }
+                    }
+                    mc.player.closeContainer();
+                    salvage = false;
+                } else if (mc.screen == null && !salvageOpened) {
+                    var delta = Vec3.atCenterOf(placed).subtract(mc.player.getEyePosition());
+                    mc.player.setYRot((float)Math.toDegrees(Math.atan2(-delta.x, delta.z)));
+                    mc.player.setXRot((float)-Math.toDegrees(Math.atan2(delta.y, delta.horizontalDistance())));
+                    if (delta.horizontalDistance() > 0.8) {
+                        mc.options.keyUp.setDown(true);
+                        mc.options.keyJump.setDown(mc.player.horizontalCollision);
+                    } else if (salvageTicks > 55 && mc.player.pick(mc.player.blockInteractionRange(), 1, false)
+                            instanceof BlockHitResult hit && hit.getBlockPos().equals(placed)) {
+                        salvageOpened = mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND, hit).consumesAction();
+                    }
+                }
+            }
             if (reading > 0 && reading < 4 && mc.player != null && mc.gameMode != null) {
                 if (reading == 1 && mc.screen == null) {
                     var delta = Vec3.atCenterOf(supplyBox).subtract(mc.player.getEyePosition());
@@ -269,6 +302,7 @@ public final class SurvivalLoopSmoke {
                             accessNegative = xyz[11].equals("accessnegative");
                             editAccess = xyz[11].equals("accessedit");
                             waitWool = xyz[11].equals("waitwool");
+                            salvage = xyz[11].equals("salvage");
                             if ((editAccess || accessNegative) && !nestedCopy) throw new AssertionError("nested copy only");
                             if (waitWool && nestedCopy) {
                                 var fixture = TownSavedData.get(server).findTownOfPlayer(player.getUUID());
@@ -428,7 +462,7 @@ public final class SurvivalLoopSmoke {
                         int logs = 0;
                         for (int i = 476; i < minimum; i++) {
                             var step = com.civitas.town.TownStructures.targetFor(hall, steps.get(i));
-                            if (i >= 697 && i < 712
+                            if ((i >= 697 && i < 712 || i >= 785 && i <= 788 || i >= 818 && i < 844)
                                     && !server.overworld().getBlockState(step.pos()).is(step.state().getBlock()))
                                 throw new AssertionError("lost roof " + i);
                             if (step.state().is(net.minecraft.world.level.block.Blocks.RED_WOOL)
@@ -575,11 +609,12 @@ public final class SurvivalLoopSmoke {
                 int tables = com.civitas.town.SitePlots.countWorkBlocks(level, hall,
                         net.minecraft.world.level.block.Blocks.CRAFTING_TABLE, 6);
                 if (tables != 1 || !hall.hasSiteChest || !placed.equals(new BlockPos(hall.siteChestX, hall.siteChestY, hall.siteChestZ)))
-                    throw new AssertionError("lost or duplicate equipment");
+                    throw new AssertionError("equipment tables=" + tables + " chest=" + hall.hasSiteChest
+                            + " at " + hall.siteChestX + "," + hall.siteChestY + "," + hall.siteChestZ + " expected=" + placed);
                 if (ticks == 20 || ticks == duration) {
                     var box = com.civitas.town.TownStorage.siteContainer(level, hall);
                     if (box == null) throw new AssertionError("missing container");
-                    for (String material : java.util.List.of("cobblestone", "oak_log", "spruce_planks", "spruce_slab"))
+                    for (String material : java.util.List.of("cobblestone", "oak_log", "oak_planks", "scaffolding", "spruce_planks", "spruce_slab"))
                         Civitas.LOGGER.info("STOCK {} {} total={}", ticks, material,
                                 com.civitas.town.TownStorage.countSite(level, hall, "minecraft:" + material));
                     for (var record : town.aliveCitizens()) {

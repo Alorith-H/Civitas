@@ -57,6 +57,11 @@ public final class NewTownRegression {
         assert !NewTownLive.jumpSpace(base, stairs, p -> !p.equals(base.above(2)));
         assert !NewTownLive.jumpSpace(base, stairs, p -> !p.equals(base.south().above(3)));
         assert NewTownLive.jumpSpace(base, stairs, p -> !p.equals(base.above(3)));
+        var edge = base.east().below();
+        assert NewTownLive.canStepOffEdge(base, edge, p -> !p.equals(base.above()), base.below(2)::equals);
+        assert !NewTownLive.canStepOffEdge(base, edge, p -> !p.equals(base.above()), p -> false);
+        assert !NewTownLive.canStepOffEdge(base, edge, p -> true, p -> true);
+        assert !NewTownLive.canStepOffEdge(base, edge.east(), p -> !p.equals(base.above()), p -> true);
         accessMaterialPreservesTargetBlock();
         accessSavedDataRoundTrip();
         depotReachSkipsLongWalk();
@@ -158,6 +163,8 @@ public final class NewTownRegression {
                 : "the r44 roof column overlaps a future blueprint block above the worker";
         BlockPos altBase = new BlockPos(1, -61, -18);
         BlockPos altTop = new BlockPos(1, -55, -18);
+        assert CitizenBlocks.couldReach(altBase, altBase.above(5).east(), 0.6D);
+        assert !CitizenBlocks.couldReach(altBase, altBase.above(6), 0.6D);
         assert !NewTownLive.ScaffoldAccess.scaffoldColumnCollides(
                 pending, 1, -18, -61, -56, altBase, altTop)
                 : "outside-edge column must stay available";
@@ -383,6 +390,8 @@ public final class NewTownRegression {
         String cobble = "minecraft:cobblestone";
         String dirt = "minecraft:dirt";
         assert NewTownLive.selectAccessMaterial(cobble, 1, 0, 0, 0, 1) == null;
+        assert NewTownLive.selectAccessMaterial(cobble, 0, 5, 0, 0, 5) == null;
+        assert cobble.equals(NewTownLive.selectAccessMaterial(cobble, 1, 5, 0, 0, 5));
         assert cobble.equals(NewTownLive.selectAccessMaterial(cobble, 2, 0, 0, 0, 1));
         assert cobble.equals(NewTownLive.selectAccessMaterial(cobble, 1, 1, 0, 0, 1));
         assert dirt.equals(NewTownLive.selectAccessMaterial("minecraft:spruce_planks", 0, 0, 2, 0, 2));

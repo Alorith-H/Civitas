@@ -4350,6 +4350,10 @@ public final class NewTownLive {
         }
 
         private BlockPos reachableApproach(BlockPos work, BlockPos failed) {
+            return reachableApproach(work, failed, -2, 2);
+        }
+
+        private BlockPos reachableApproach(BlockPos work, BlockPos failed, int minDy, int maxDy) {
             if (work == null) {
                 return null;
             }
@@ -4363,12 +4367,9 @@ public final class NewTownLive {
             LinkedHashSet<BlockPos> candidates = new LinkedHashSet<>();
             BlockPos farthest = null;
             int farthestDistance = -1;
-            for (int dy = -2; dy <= 2; dy++) {
+            for (int dy = minDy; dy <= maxDy; dy++) {
                 for (int dx = -4; dx <= 4; dx++) {
                     for (int dz = -4; dz <= 4; dz++) {
-                        if (Math.abs(dy) > 2 || Math.abs(dx) > 4 || Math.abs(dz) > 4) {
-                            continue;
-                        }
                         BlockPos candidate = work.offset(dx, dy, dz);
                         if (candidate.equals(work) || candidate.equals(failed)
                                 || candidate.equals(currentFeet)
@@ -4639,6 +4640,13 @@ public final class NewTownLive {
         }
     }
 
+    static boolean canStepOffEdge(BlockPos feet, BlockPos stair, java.util.function.Predicate<BlockPos> open,
+                                  java.util.function.Predicate<BlockPos> supported) {
+        return feet.getY() == stair.getY() + 1 && feet.distManhattan(stair.above()) == 1
+                && !open.test(feet.above()) && open.test(feet) && open.test(feet.below())
+                && (supported.test(feet.below()) || open.test(feet.below(2)) && supported.test(feet.below(2)));
+    }
+
     static boolean jumpSpace(BlockPos base, List<BlockPos> steps, java.util.function.Predicate<BlockPos> open) {
         BlockPos stand = base;
         for (BlockPos step : steps) {
@@ -4683,7 +4691,7 @@ public final class NewTownLive {
             int reserve = item.equals(targetItem) ? 1 : 0;
             int bag = item.equals("minecraft:cobblestone") ? bagCobble : bagDirt;
             int depot = item.equals("minecraft:cobblestone") ? depotCobble : depotDirt;
-            if (Math.max(0, bag - reserve) + Math.max(0, depot) >= steps) {
+            if (Math.max(0, bag) + Math.max(0, depot) >= steps + reserve) {
                 return item;
             }
         }
@@ -4693,7 +4701,7 @@ public final class NewTownLive {
     /**
      * Self-built temporary staircase for upper-storey work.
      *
-     * <p>Every step is a real cobblestone/dirt block consumed from the worker
+     * <p>Every step is a real cobblestone, dirt or oak plank block consumed from the worker
      * or site chest, placed through {@link CitizenBlocks#place}, walked on with
      * vanilla navigation, and removed top-down with the same material refunded.
      * The placed cells are recorded in {@link NewTownAccessSavedData}, so a
@@ -4701,7 +4709,8 @@ public final class NewTownLive {
      * player-edited block.</p>
      */
     private static final class StepAccess implements SiteAccess {
-        private static final int MAX_STEPS = 3;
+        private static final int MAX_STEPS = 5;
+        private static final String PLANK = "minecraft:oak_planks";
         private static final String COBBLE = "minecraft:cobblestone";
         private static final String DIRT = "minecraft:dirt";
         private enum Phase { FETCH, BUILD, CLIMB, WORKING, DESCEND }
@@ -4767,7 +4776,7 @@ public final class NewTownLive {
             blueprint.add(target.immutable());
             BlockPos feet = live.feet();
             List<BlockPos> bases = new ArrayList<>();
-            int minY = Math.max(level.getMinBuildHeight(), target.getY() - MAX_STEPS);
+            int minY = Math.max(level.getMinBuildHeight(), target.getY() - MAX_STEPS - 2);
             for (int y = target.getY() - 1; y >= minY; y--) {
                 for (int dx = -4; dx <= 4; dx++) {
                     for (int dz = -4; dz <= 4; dz++) {
@@ -4778,9 +4787,8 @@ public final class NewTownLive {
                                 || !floorSupports(level, base) || !passableStandCell(level, base.above(2))) {
                             continue;
                         }
-                        int steps = target.getY() - y;
-                        if (steps < 1 || steps > MAX_STEPS
-                                || materialFor(live, depot, building, target, steps) == null) {
+                        int minimum = Math.max(1, target.getY() - y - 2);
+                        if (materialFor(live, depot, building, target, minimum) == null) {
                             continue;
                         }
                         bases.add(base);
@@ -4803,15 +4811,19 @@ public final class NewTownLive {
                 if (++checkedBases > 36) {
                     break;
                 }
-                int steps = target.getY() - base.getY();
-                String item = materialFor(live, depot, building, target, steps);
-                if (item == null) {
-                    continue;
+                int rise = target.getY() - base.getY();
+                List<BlockPos> chain = null;
+                String item = null;
+                for (int n = Math.max(1, rise - 2); n <= Math.min(rise, MAX_STEPS); n++) {
+                    item = materialFor(live, depot, building, target, n);
+                    if (item == null) break;
+                    chain = findChain(level, live, building, blueprint, target, base, n);
+                    if (chain != null) break;
                 }
-                List<BlockPos> chain = findChain(level, live, building, blueprint, target, base, steps);
                 if (chain == null) {
                     continue;
                 }
+                int steps = chain.size();
                 BlockPos top = chain.getLast().above();
                 double dx = top.getX() - target.getX();
                 double dz = top.getZ() - target.getZ();
@@ -4951,14 +4963,18 @@ public final class NewTownLive {
                                           BuildingInstance building, BlockPos target, int steps) {
             String targetItem = TownStructures.currentBuildTarget(building) == null
                     ? null : TownStructures.currentBuildTarget(building).itemId();
-            return selectAccessMaterial(targetItem,
+            String solid = selectAccessMaterial(targetItem,
                     live.count(COBBLE), depot == null ? 0 : depot.count(COBBLE),
                     live.count(DIRT), depot == null ? 0 : depot.count(DIRT), steps);
+            if (solid != null) return solid;
+            int stock = live.count(PLANK) + (depot == null ? 0 : depot.count(PLANK));
+            return stock >= steps + (PLANK.equals(targetItem) ? 1 : 0) ? PLANK : null;
         }
 
         private static Block blockFor(String itemId) {
             if (COBBLE.equals(itemId)) return Blocks.COBBLESTONE;
             if (DIRT.equals(itemId)) return Blocks.DIRT;
+            if (PLANK.equals(itemId)) return Blocks.OAK_PLANKS;
             return null;
         }
 
@@ -4996,7 +5012,11 @@ public final class NewTownLive {
                 case BUILD -> build(live);
                 case CLIMB -> climb(live);
                 case WORKING -> working(live, currentTarget);
-                case DESCEND -> descend(live);
+                case DESCEND -> {
+                    // descend returns cleanup completion, not permission to run a second task.
+                    descend(live);
+                    yield true;
+                }
             };
         }
 
@@ -5180,6 +5200,16 @@ public final class NewTownLive {
                     return false;
                 }
                 BlockPos expected = cell.above();
+                // Old saves may have a roof placed over a worker balanced on the edge
+                // of the next stair. Walk off towards the clear, supported floor below.
+                BlockPos feet = live.feet();
+                if (live.citizen.onGround() && canStepOffEdge(feet, cell,
+                        p -> passableStandCell(level, p), p -> floorSupports(level, p))) {
+                    live.citizen.getNavigation().stop();
+                    live.citizen.getMoveControl().setWantedPosition(feet.getX() + 0.5, feet.getY(), feet.getZ() + 0.5, 0.6);
+                    live.activity("退离受阻梯沿");
+                    return false;
+                }
                 if (!live.feet().equals(expected) || !CitizenBlocks.inReach(live.citizen, cell)) {
                     if (CitizenBlocks.inReach(live.citizen, cell)) {
                         // Reachable from the ground without standing on it.
@@ -5990,6 +6020,14 @@ public final class NewTownLive {
                 return false;
             }
             SiteAccess planned = null;
+            if (!approach && wait.nearTicks < 120 && target.pos().getY() >= building.originY + 3) {
+                BlockPos lower = live.reachableApproach(target.pos(), null, -5, -3);
+                if (lower != null) {
+                    live.moveToStand(lower);
+                    live.activity("从下方接近屋顶");
+                    return true;
+                }
+            }
             if ((depot != null && depot.count(ScaffoldAccess.SCAFFOLD) > 0)
                     || live.citizen.countItem(ScaffoldAccess.SCAFFOLD) > 0) {
                 planned = ScaffoldAccess.plan(level, live, building, target.pos());
