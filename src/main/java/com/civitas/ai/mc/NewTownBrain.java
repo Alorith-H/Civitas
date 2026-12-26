@@ -45,6 +45,10 @@ public final class NewTownBrain {
 
         void moveTo(int x, int y, int z);
 
+        default void approachDepot(Depot depot) {
+            moveTo(depot.x(), depot.y(), depot.z());
+        }
+
         void activity(String text);
 
         /** Real interaction-reach override for a live worker; fixtures keep the old distance rule. */
@@ -307,6 +311,19 @@ public final class NewTownBrain {
                                          Site site, Grove grove, Depot depot) {
         String item = site.itemId();
         int builderBefore = builder.count(item);
+        String pine = "minecraft:spruce_planks";
+        Body cutter = null;
+        if ("minecraft:spruce_slab".equals(item) && builderBefore == 0 && depot.count(item) == 0
+                && !site.alreadyBuilt() && !site.obstructed() && people.stream().noneMatch(b -> b.count(item) > 0)) {
+            cutter = people.stream().filter(b -> b != builder)
+                    .max(java.util.Comparator.comparingInt(b -> b.count(pine))).orElse(null);
+            int missing = 3 - depot.count(pine) - (cutter == null ? 0 : cutter.count(pine));
+            if (cutter != null && missing > 0 && builder.count(pine) >= missing) {
+                depositToDepot(session, builder, depot, pine, false, missing);
+                return;
+            }
+            if (missing > 0) cutter = null;
+        }
         if (RED_WOOL.equals(item) && builderBefore == 0 && depot.count(item) == 0
                 && !site.alreadyBuilt() && !site.obstructed() && depot.count(POPPY) == 0
                 && people.stream().noneMatch(b -> b.count(item) > 0)) {
@@ -358,7 +375,8 @@ public final class NewTownBrain {
                 continue;
             }
             if (singleSupplier) {
-                if (assigned || bookCarrier != null && body != bookCarrier || gardener != null && body != gardener) {
+                if (assigned || cutter != null && body != cutter
+                        || bookCarrier != null && body != bookCarrier || gardener != null && body != gardener) {
                     body.activity("等待材料交接");
                     continue;
                 }
@@ -393,7 +411,7 @@ public final class NewTownBrain {
     private static boolean depositToDepot(McSettleSession session, Body body, Depot depot,
                                           String item, boolean atDepot, int limit) {
         if (!atDepot && distance(body, depot.x(), depot.y(), depot.z()) > 2 && !body.atDepot(depot)) {
-            body.moveTo(depot.x(), depot.y(), depot.z());
+            body.approachDepot(depot);
             body.activity("搬运材料去工地箱");
             return true;
         }
@@ -415,7 +433,7 @@ public final class NewTownBrain {
 
     static boolean fetchFromDepot(McSettleSession session, Body body, Depot depot, String item) {
         if (distance(body, depot.x(), depot.y(), depot.z()) > 2 && !body.atDepot(depot)) {
-            body.moveTo(depot.x(), depot.y(), depot.z());
+            body.approachDepot(depot);
             body.activity("去工地箱取料");
             return true;
         }
@@ -457,7 +475,7 @@ public final class NewTownBrain {
             return 0;
         }
         if (!atDepot && distance(body, depot.x(), depot.y(), depot.z()) > 2 && !body.atDepot(depot)) {
-            body.moveTo(depot.x(), depot.y(), depot.z());
+            body.approachDepot(depot);
             body.activity("去工地箱取料");
             return 0;
         }

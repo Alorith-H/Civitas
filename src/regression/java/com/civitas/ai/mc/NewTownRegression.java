@@ -38,6 +38,12 @@ public final class NewTownRegression {
         groundIsClearedAndFilledBeforePlacement();
         clearingUsesLiveReach();
         rawBatchReachesBuilder();
+        slabTransferOnlyOnDemand();
+        var start = new BlockPos(201, 67, 246);
+        var kiln = new BlockPos(121, 71, 162);
+        assert NewTownLive.returnLeg(start, kiln, start.north(20));
+        assert !NewTownLive.returnLeg(start, kiln, start.south(20));
+        assert !NewTownLive.returnLeg(kiln.east(12), kiln, kiln.east(6));
         Fixture harvest = Fixture.oneBuilder(new SiteStub());
         var logger = harvest.builder("lin");
         var actual = new BatchGrove(2, 64, 0) {
@@ -415,6 +421,26 @@ public final class NewTownRegression {
         assert original.find(building).equals(restored.find(building));
         restored.remove(building);
         assert restored.find(building) == null && restored.entries().isEmpty();
+    }
+
+    private static void slabTransferOnlyOnDemand() {
+        var world = Fixture.founded();
+        var depot = new FakeDepot(1, 64, 0);
+        var builder = world.builder("lin");
+        var slab = new SiteStub() {
+            @Override public String itemId() { return "minecraft:spruce_slab"; }
+        };
+        String pine = "minecraft:spruce_planks";
+        Runnable tick = () -> NewTownBrain.tick(true, world.people, List.of(slab), world.grove,
+                world.owners, world.ledger, world.session, "dev", depot);
+        builder.give(pine, 2);
+        tick.run();
+        assert depot.deposited == 0;
+        depot.stock.put(pine, 2);
+        tick.run();
+        assert builder.count(pine) == 1 && depot.count(pine) == 3 && depot.deposited == 1;
+        tick.run();
+        assert depot.deposited == 1;
     }
 
     private static void woolTransferOnlyOnDemand() {

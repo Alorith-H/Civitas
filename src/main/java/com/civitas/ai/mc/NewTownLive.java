@@ -4092,6 +4092,13 @@ public final class NewTownLive {
         }
 
         @Override
+        public void approachDepot(NewTownBrain.Depot depot) {
+            var box = new BlockPos(depot.x(), depot.y(), depot.z());
+            if (feet().distSqr(box) > 32 * 32) approachWarehouse(box, level.getGameTime());
+            else moveTo(depot.x(), depot.y(), depot.z());
+        }
+
+        @Override
         public boolean atDepot(NewTownBrain.Depot depot) {
             return depot != null && CitizenBlocks.inReach(citizen,
                     new BlockPos(depot.x(), depot.y(), depot.z()));
@@ -4334,7 +4341,7 @@ public final class NewTownLive {
                 BlockPos failed = work.equals(pickupBox) && citizen.getNavigation().isDone()
                         && pickupStand != null && pickupStand.distSqr(feet()) <= 2 ? pickupStand : null;
                 pickupBox = work;
-                pickupStand = reachableApproach(work, failed);
+                pickupStand = reachableApproach(work, failed, -2, 2, true);
                 if (pickupStand == null && failed != null) pickupStand = reachableApproach(work);
                 pickupRetry = now + REACH_CACHE_TICKS;
             }
@@ -4354,6 +4361,10 @@ public final class NewTownLive {
         }
 
         private BlockPos reachableApproach(BlockPos work, BlockPos failed, int minDy, int maxDy) {
+            return reachableApproach(work, failed, minDy, maxDy, false);
+        }
+
+        private BlockPos reachableApproach(BlockPos work, BlockPos failed, int minDy, int maxDy, boolean allowLeg) {
             if (work == null) {
                 return null;
             }
@@ -4394,7 +4405,14 @@ public final class NewTownLive {
             ensurePathRange(farthest);
             var path = citizen.getNavigation().createPath(candidates, 0);
             BlockPos end = path == null || path.getEndNode() == null ? null : path.getEndNode().asBlockPos();
-            return candidates.contains(end) ? end : null;
+            if (candidates.contains(end)) return end;
+            // Only a movement waypoint. Never report a partial path as proof of interaction reach.
+            if (allowLeg && end != null && returnLeg(currentFeet, work, end)
+                    && level.isLoaded(end) && McNavPassage.canStand(level, end)) {
+                Civitas.LOGGER.debug("Supply leg {} via {} to {}", currentFeet, end, work);
+                return end;
+            }
+            return null;
         }
 
         boolean canReachStand(BlockPos stand) {
@@ -4638,6 +4656,10 @@ public final class NewTownLive {
             else data.put(new NewTownAccessSavedData.Entry(entry.buildingId(), entry.builderId(),
                     entry.dimension(), entry.target(), entry.baseStand(), entry.itemId(), entry.planned(), left));
         }
+    }
+
+    static boolean returnLeg(BlockPos feet, BlockPos work, BlockPos end) {
+        return feet.distSqr(work) > 32 * 32 && Math.sqrt(end.distSqr(work)) + 4 <= Math.sqrt(feet.distSqr(work));
     }
 
     static boolean canStepOffEdge(BlockPos feet, BlockPos stair, java.util.function.Predicate<BlockPos> open,
