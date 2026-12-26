@@ -773,6 +773,8 @@ public final class SurvivalLoopSmoke {
                     for (int i = 0; i < plan.size(); i++) {
                         var t = com.civitas.town.TownStructures.targetFor(hall, plan.get(i));
                         if (t != null && server.overworld().getBlockState(t.pos()).isAir()) missing.add(i);
+                        if (t != null && (i == 417 || missing.contains(i) && !knownDamage.contains(i)))
+                            Civitas.LOGGER.info("Hall check {} {} actual={}", i, t, server.overworld().getBlockState(t.pos()));
                     }
                     Civitas.LOGGER.info("Hall vacancies {}", missing);
                     if (!knownDamage.containsAll(missing)) throw new AssertionError("new hall damage " + missing);
@@ -815,6 +817,58 @@ public final class SurvivalLoopSmoke {
                             if (!houses.isEmpty() && (ticks == 20 || ticks % 200 == 0 || ticks > duration)) {
                                 var h = houses.getFirst();
                                 var stock = com.civitas.town.TownStorage.warehouseContainers(server.overworld(), town);
+                                var dir = Path.of("").toAbsolutePath().normalize();
+                                if (ticks == 20 && dir.endsWith(Path.of("r181-survival", "game"))) {
+                                    var world = server.overworld();
+                                    int radius = Math.min(town.radius, 96);
+                                    int exposed = 0, columns = 0;
+                                    for (int x = -radius; x <= radius; x++) for (int z = -radius; z <= radius; z++) {
+                                        if (x*x + z*z > radius*radius) continue;
+                                        var column = town.center.offset(x, 0, z);
+                                        if (!world.hasChunkAt(column)) continue;
+                                        columns++;
+                                        var surface = world.getHeightmapPos(net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE, column).below();
+                                        if (world.getBlockState(surface).is(BlockTags.IRON_ORES)) {
+                                            if (exposed++ == 0) Civitas.LOGGER.info("Surface iron {}", surface);
+                                        }
+                                    }
+                                    Civitas.LOGGER.info("Iron survey radius={} loaded={} exposed={} raw={} ingots={} inventory={}",
+                                            radius, columns, exposed, com.civitas.town.TownStorage.count(stock, "minecraft:raw_iron"),
+                                            com.civitas.town.TownStorage.count(stock, "minecraft:iron_ingot"),
+                                            player.getInventory().items.stream().filter(s -> !s.isEmpty()).toList());
+                                }
+                                boolean readyBed = dir.endsWith(Path.of("r181-ready", "game"));
+                                if (readyBed || dir.endsWith(Path.of("r181-craft", "game"))) {
+                                    var marker = Path.of("bed-input-" + resume + ".txt");
+                                    var levelForBed = server.overworld();
+                                    var target = com.civitas.town.TownStructures.targetFor(h, h.type().buildSteps(h.level).get(85));
+                                    var facing = target.state().getValue(net.minecraft.world.level.block.BedBlock.FACING);
+                                    if (!levelForBed.getBlockState(target.pos().east()).is(net.minecraft.world.level.block.Blocks.SPRUCE_LOG))
+                                        throw new AssertionError("bed replaced spruce column");
+                                    var foot = levelForBed.getBlockState(target.pos());
+                                    var head = levelForBed.getBlockState(target.pos().relative(facing));
+                                    if (ticks == 20 && !Files.exists(marker)) {
+                                        if (h.placedSteps != 85 || foot.is(net.minecraft.world.level.block.Blocks.RED_BED)
+                                                || com.civitas.town.TownStorage.count(stock, "minecraft:red_bed") != 0)
+                                            throw new AssertionError("bed baseline");
+                                        var inputs = readyBed ? java.util.List.of(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.RED_BED))
+                                                : java.util.List.of(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.RED_WOOL, 3),
+                                                new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.OAK_PLANKS, 3));
+                                        for (var stack : inputs) if (com.civitas.town.TownStorage.insert(stock, stack) != 0)
+                                            throw new AssertionError("bed input overflow");
+                                        Files.writeString(marker, "85");
+                                    }
+                                    if (ticks > duration) {
+                                        if (!Files.exists(marker) || h.placedSteps <= 85 || !foot.equals(target.state())
+                                                || !head.equals(target.state().setValue(net.minecraft.world.level.block.BedBlock.PART,
+                                                net.minecraft.world.level.block.state.properties.BedPart.HEAD))
+                                                || com.civitas.town.TownStorage.count(stock, "minecraft:red_bed") != 0)
+                                            throw new AssertionError("bed " + h.placedSteps + " " + foot + " " + head);
+                                        Civitas.LOGGER.info("Bed verified {} {} wool={} boards={}", foot, head,
+                                                com.civitas.town.TownStorage.count(stock, "minecraft:red_wool"),
+                                                com.civitas.town.TownStorage.count(stock, "minecraft:oak_planks"));
+                                    }
+                                }
                                 boolean trunk = Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r180-trunk", "game"));
 
                                 if (mixed || trunk || Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r180-log", "game"))) {

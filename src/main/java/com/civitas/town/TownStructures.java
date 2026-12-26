@@ -1183,6 +1183,11 @@ public final class TownStructures {
 
     public static void applyPlacedTarget(ServerLevel level, BuildTarget target) {
         BlockPos pos = target.pos();
+        if (target.state().getBlock() instanceof BedBlock && target.state().getValue(BedBlock.PART) == BedPart.FOOT) {
+            BlockPos head = pos.relative(target.state().getValue(BedBlock.FACING));
+            if (!level.isLoaded(head) || !level.getBlockState(head).canBeReplaced()
+                    || !level.getFluidState(head).isEmpty()) return;
+        }
         level.setBlock(pos, target.state(), net.minecraft.world.level.block.Block.UPDATE_ALL);
         if (target.doorLower() && target.state().getBlock() instanceof DoorBlock) {
             BlockState upper = target.state()
@@ -1261,7 +1266,8 @@ public final class TownStructures {
         Direction[] local = {Direction.SOUTH, Direction.NORTH, Direction.EAST, Direction.WEST};
         for (int i = 0; i < 4; i++) {
             if (type.stateAt(blueprintLevel(building), x + dx[i], y, z + dz[i]).isAir()) {
-                return rotateLocal(local[i], building.facing);
+                // BuildingType.rotate maps south to east at facing 1 (counterclockwise).
+                return rotateLocal(local[i], -building.facing);
             }
         }
         return doorFacing(building.facing);

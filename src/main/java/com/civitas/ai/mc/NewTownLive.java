@@ -737,17 +737,27 @@ public final class NewTownLive {
         if (cutter && !WAITING_IRON.containsKey(building)) return;
         String itemId = cutter ? "minecraft:iron_ingot" : target.itemId();
         boolean oak = "minecraft:oak_planks".equals(itemId);
+        boolean bed = NewTownBrain.RED_BED.equals(itemId);
         boolean lectern = "minecraft:lectern".equals(itemId);
         boolean spruce = "minecraft:spruce_slab".equals(itemId) || "minecraft:spruce_planks".equals(itemId);
-        if (!cutter && !oak && !lectern && !spruce && !itemId.endsWith("_log") && !itemId.endsWith("_stem")) {
+        if (!bed && !cutter && !oak && !lectern && !spruce && !itemId.endsWith("_log") && !itemId.endsWith("_stem")) {
             clearGatherWait(level, building.id);
             return;
         }
         String siteId = building.id.toString();
         NewTownLogistics.Board existingBoard = gatherNoticeBoard(level, building.id, false);
-        if ((oak || cutter) && level.getGameTime() % 20 != 0) return;
+        if ((bed || oak || cutter) && level.getGameTime() % 20 != 0) return;
         var stock = TownStorage.siteAndWarehouse(level, town, building);
-        boolean stocked = cutter && (TownStorage.count(stock, "minecraft:raw_iron") > 0
+        boolean bedInputs = false;
+        if (bed) {
+            int wool = TownStorage.count(stock, NewTownBrain.RED_WOOL);
+            int planks = TownStorage.count(stock, "minecraft:oak_planks");
+            int logs = TownStorage.count(stock, "minecraft:oak_log");
+            bedInputs = people.stream().anyMatch(w -> !w.job().contains("builder")
+                    && wool + w.count(NewTownBrain.RED_WOOL) >= 3
+                    && (planks + w.count("minecraft:oak_planks") >= 3 || logs + w.count("minecraft:oak_log") > 0));
+        }
+        boolean stocked = bedInputs || cutter && (TownStorage.count(stock, "minecraft:raw_iron") > 0
                 || TownStorage.count(stock, "minecraft:stonecutter") > 0
                 || people.stream().anyMatch(w -> w.count("minecraft:raw_iron") + w.count("minecraft:stonecutter") > 0))
                 || oak && (TownStorage.count(stock, "minecraft:oak_log") > 0
@@ -767,7 +777,7 @@ public final class NewTownLive {
             }
             return;
         }
-        boolean reachable = !cutter && !lectern && !spruce && !grove.chopFailedThisTick()
+        boolean reachable = !bed && !cutter && !lectern && !spruce && !grove.chopFailedThisTick()
                 && hasReachableLog(level, people, grove, oak ? "minecraft:oak_log" : itemId);
         if (reachable) {
             clearGatherWait(level, building.id);
@@ -801,6 +811,11 @@ public final class NewTownLive {
                 }
                 String notice = TownManager.notifyMayorMaterialShortage(level, town, building, itemId, 1);
                 if (!notice.isBlank()) {
+                    if (bed) {
+                        var mayor = level.getServer().getPlayerList().getPlayer(town.founder);
+                        if (mayor != null) mayor.sendSystemMessage(net.minecraft.network.chat.Component.literal(
+                                "§e[Civitas] 可补一张红床，或提供 3 块红色羊毛和 3 块橡木板。工地工作台可用 4 棵橡树苗和 1 朵虞美人编织 2 块红色羊毛。"));
+                    }
                     if (lectern && TownStorage.foundationDepot(level, building)) {
                         var mayor = level.getServer().getPlayerList().getPlayer(town.founder);
                         if (mayor != null) mayor.sendSystemMessage(net.minecraft.network.chat.Component.literal(
@@ -7163,8 +7178,8 @@ public final class NewTownLive {
                 int n = missing.equals(seed) ? seeds - body.count(seed) : 1;
                 if (depot.count(missing) >= n && body.roomFor(missing) >= n) {
                     takeStock(body, site, session, depot, missing, n);
-                } else if (bone.equals(missing) && NewTownBrain.RED_WOOL.equals(demand)
-                        && BuildingType.isKind(site.typeId, "warehouse")) {
+                } else if (bone.equals(missing) && (NewTownBrain.RED_BED.equals(demand)
+                        || NewTownBrain.RED_WOOL.equals(demand) && BuildingType.isKind(site.typeId, "warehouse"))) {
                     compost(body, session, site, table, depot);
                 } else body.activity(NewTownBrain.RED_WOOL.equals(demand) && red ? "红毡缺花，工地箱可补虞美人或育花用橡树苗和骨粉" :
                         white ? "工地箱待补白色羊毛或4橡树苗、1木棍" :
@@ -7335,6 +7350,67 @@ public final class NewTownLive {
             }
         }
 
+        private boolean fetchBedSupply(LiveBody body, McSettleSession session, List<Container> boxes, String item, int n) {
+            if (n <= 0 || body.roomFor(item) == 0) return false;
+            var source = findReachableWarehouseSource(body, boxes, item, now);
+            if (source == null) {
+                for (var box : boxes) {
+                    if (!(box instanceof BlockEntity entity) || TownStorage.count(List.of(box), item) == 0) continue;
+                    var pos = entity.getBlockPos();
+                    var host = town.warehouse();
+                    if (host != null && host.contains(pos) && !host.contains(body.feet()))
+                        body.approachKiln(pos, host, now, session);
+                    else body.approachWarehouse(pos, now);
+                    body.activity("绕行领取工地红床材料");
+                    return true;
+                }
+                return false;
+            }
+            if (approachFarm(body, source.pos(), "去领取工地红床材料")) {
+                int moved = pickUpSupply(level, source, body, session, item, Math.min(n, body.roomFor(item)));
+                if (moved > 0) Civitas.LOGGER.info("Bed supply {} x{} at {}", item, moved, source.pos());
+            }
+            return true;
+        }
+
+        private void redBed(LiveBody body, BuildingInstance site, McSettleSession session) {
+            var boxes = TownStorage.siteAndWarehouse(level, town, site);
+            if (fetchBedSupply(body, session, boxes, NewTownBrain.RED_BED, 1)) return;
+            var table = SitePlots.findWorkBlock(level, site, Blocks.CRAFTING_TABLE, 6);
+            if (table == null || McBuildModule.playerLocked(level, table.getX(), table.getY(), table.getZ())) {
+                body.activity("工地红床缺可用工作台");
+                return;
+            }
+            String wool = NewTownBrain.RED_WOOL, plank = "minecraft:oak_planks", log = "minecraft:oak_log";
+            if (body.count(wool) < 3) {
+                if (fetchBedSupply(body, session, boxes, wool, 3 - body.count(wool))) return;
+                if (fetchBedSupply(body, session, boxes, NewTownBrain.SAPLING, 4 - body.count(NewTownBrain.SAPLING))) return;
+                if (fetchBedSupply(body, session, boxes, NewTownBrain.POPPY, 1 - body.count(NewTownBrain.POPPY))) return;
+                if (body.count(NewTownBrain.POPPY) == 0 && body.count("minecraft:bone_meal") == 0
+                        && fetchBedSupply(body, session, boxes, "minecraft:bone_meal", 1)) return;
+                flowers(body, session, wool, NewTownBrain.RED_BED);
+                return;
+            }
+            if (body.count(plank) < 3) {
+                if (fetchBedSupply(body, session, boxes, plank, 3 - body.count(plank))) return;
+                if (body.count(log) > 0) sawLog(body, session, log, plank);
+                else if (!fetchBedSupply(body, session, boxes, log, 1)) obtainOak(body, site, session, new LiveDepot(level, site));
+                return;
+            }
+            if (!approachFarm(body, table, "去工地工作台制作红床")) return;
+            var grid = CraftingInput.of(3, 2, List.of(new ItemStack(Items.RED_WOOL), new ItemStack(Items.RED_WOOL),
+                    new ItemStack(Items.RED_WOOL), new ItemStack(Items.OAK_PLANKS), new ItemStack(Items.OAK_PLANKS),
+                    new ItemStack(Items.OAK_PLANKS)));
+            var recipe = level.getRecipeManager().getRecipeFor(net.minecraft.world.item.crafting.RecipeType.CRAFTING, grid, level).orElse(null);
+            if (recipe == null || recipe.value().getRemainingItems(grid).stream().anyMatch(s -> !s.isEmpty())) return;
+            var result = recipe.value().assemble(grid, level.registryAccess());
+            if (result.is(Items.RED_BED) && result.getCount() == 1 && NewTownBrain.craftBatch(session, body,
+                    Map.of(wool, 3, plank, 3), NewTownBrain.RED_BED, 1)) {
+                body.activity("工地红床制作完成");
+                Civitas.LOGGER.info("Bed crafted site={} worker={} wool=3 planks=3", site.id, body.id());
+            }
+        }
+
         @Override
         public void furnish(NewTownBrain.Body worker, McSettleSession session, String item) {
             if (!(worker instanceof LiveBody body)) return;
@@ -7342,6 +7418,7 @@ public final class NewTownLive {
             var site = sites.stream().filter(s -> s instanceof LiveSite && demand.equals(s.itemId()))
                     .map(s -> ((LiveSite)s).building).findFirst().orElse(null);
             if (site == null) return;
+            if (NewTownBrain.RED_BED.equals(item)) { redBed(body, site, session); return; }
             if ("minecraft:stonecutter".equals(item) && !site.hasSiteChest && !stonecutterInputs(body, site, session)) return;
             if ("minecraft:crafting_table".equals(item)) {
                 String wood = "minecraft:oak_planks";
@@ -7543,7 +7620,15 @@ public final class NewTownLive {
                     return;
                 }
                 body.shortOfCompost = true;
-                if (!recoverSeed(body, Items.OAK_SAPLING)) body.activity("工地堆肥待补橡树苗或骨粉");
+                if (BuildingType.isKind(site.typeId, "house")) {
+                    // A resumed bed job may have no timber scan yet. Survey before replanting.
+                    if (body.count(seed) >= 6 && (body.planting != null || now >= body.plantRetry)) {
+                        timber(body, "minecraft:oak_log");
+                        if (renewTimber(body, session, null, "minecraft:oak_log")) return;
+                    }
+                    gatherFibre(body);
+                }
+                else if (!recoverSeed(body, Items.OAK_SAPLING)) body.activity("工地堆肥待补橡树苗或骨粉");
                 return;
             }
             if (!CitizenBlocks.inReach(body.citizen, pos)) {
