@@ -39,6 +39,7 @@ public final class NewTownRegression {
         clearingUsesLiveReach();
         rawBatchReachesBuilder();
         spruceNurseryConsumesBothSpecies();
+        splitSpruceStock();
         glassPaneRequiresFullBatch();
         surplusNeedsPhysicalPickup();
         var turf = Fixture.founded();
@@ -441,6 +442,26 @@ public final class NewTownRegression {
         assert NewTownBrain.craftBatch(world.session, worker, bill, pane, 16);
         assert !NewTownBrain.craftBatch(world.session, worker, bill, pane, 16);
         assert worker.count(glass) == 0 && worker.count(pane) == 16;
+    }
+
+    private static void splitSpruceStock() {
+        var world = Fixture.founded();
+        var depot = new FakeDepot(1, 64, 0);
+        var donor = world.builder("lin");
+        var maker = world.builder("su");
+        var builder = world.builder("zhou");
+        String birch = "minecraft:birch_sapling";
+        maker.depotReach = donor.depotReach = true;
+        donor.give(birch, 2);
+        donor.give(NewTownBrain.SAPLING, 2);
+        maker.give(NewTownBrain.SAPLING, 4);
+        assert !NewTownBrain.supplySpruce(world.session, world.people, builder, depot);
+        maker.seeking = true;
+        assert NewTownBrain.supplySpruce(world.session, world.people, builder, depot);
+        assert depot.count(birch) == 1 && donor.count(birch) == 1;
+        assert NewTownBrain.supplySpruce(world.session, world.people, builder, depot);
+        assert !NewTownBrain.supplySpruce(world.session, world.people, builder, depot);
+        assert maker.count(birch) == 1 && depot.count(birch) == 0 && depot.deposited == 1;
     }
 
     private static void spruceNurseryConsumesBothSpecies() {
@@ -1041,6 +1062,8 @@ public final class NewTownRegression {
             String activity = "旧状态";
             final Map<String, Integer> bag = new LinkedHashMap<>();
             boolean depotReach;
+            boolean seeking;
+            @Override public boolean seekingSpruce() { return seeking; }
 
             FakeBody(String id, String job, int x, int y, int z) {
                 this.id = id;

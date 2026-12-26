@@ -2860,7 +2860,9 @@ public final class NewTownLive {
             if (!itemId.equals(blockId.toString())) {
                 continue;
             }
-            if (body.hasReachableApproach(pos)) {
+            // The shortage notice is advisory. Reuse the short reach lease instead
+            // of solving a fresh route every tick while a tree grows.
+            if (body.canReachWorkCached(pos, level.getGameTime(), REACH_CACHE_TICKS)) {
                 return true;
             }
         }
@@ -4039,6 +4041,8 @@ public final class NewTownLive {
         private BlockPos timberGoal;
         private BlockPos planting;
         private long plantRetry;
+        private long spruceRequestUntil;
+        @Override public boolean seekingSpruce() { return level.getGameTime() < spruceRequestUntil; }
         private long compostRetry;
         private int plotSurvey;
         private net.minecraft.world.entity.item.ItemEntity fallenSeed;
@@ -4366,6 +4370,28 @@ public final class NewTownLive {
         private void forgetReach(BlockPos work) {
             if (work != null) {
                 reachCache.remove(work.immutable());
+            }
+        }
+
+        private void approachKiln(BlockPos kiln, BuildingInstance host, long now) {
+            boolean retry = !kiln.equals(pickupBox) || now >= pickupRetry;
+            approachWarehouse(kiln, now);
+            if (!retry || pickupStand != null || !citizen.onGround() || host.contains(feet())) return;
+            // A short straight-line distance to a furnace behind the perimeter can
+            // exhaust the path budget. Route along the outside to the front first.
+            var front = SitePlots.outsideEntrance(host);
+            var edge = TownStructures.doorFacing(host.facing).getAxis() == net.minecraft.core.Direction.Axis.Z
+                    ? new BlockPos(feet().getX(), front.getY(), front.getZ())
+                    : new BlockPos(front.getX(), front.getY(), feet().getZ());
+            for (var point : List.of(SitePlots.gapCell(host), front, edge)) {
+                if (!level.hasChunkAt(point)) continue;
+                int y = TownStructures.surfaceY(level, point.getX(), point.getZ());
+                var via = new BlockPos(point.getX(), y, point.getZ());
+                if (feet().distSqr(via) <= 2 || !canReachStand(via)) continue;
+                pickupStand = via;
+                moveToStand(via);
+                Civitas.LOGGER.debug("Kiln detour {} via {} to {}", citizen.getUUID(), via, kiln);
+                return;
             }
         }
 
@@ -6739,12 +6765,14 @@ public final class NewTownLive {
             String seed = pine ? "minecraft:spruce_sapling" : NewTownBrain.SAPLING;
             if (!(raw instanceof LiveBody body) || town.lumberCamp() != null
                     || body.timberMemory == null || body.timberMemory.scans() < NewTownScan.RINGS.length) return false;
+            if (pine) body.spruceRequestUntil = 0;
             if (pine && timber != null) return false;
             if (timber == null && body.count(seed) == 0 && body.roomFor(seed) > 0
                     && recoverSeed(body, sapling.asItem())) return true;
             body.fallenSeed = null;
             if (!pine && body.count(seed) <= 1) return false;
             if (pine && body.count(seed) == 0) {
+                if (now >= body.plantRetry) body.spruceRequestUntil = now + 200;
                 if (body.count(NewTownBrain.SAPLING) < 3 || body.count("minecraft:birch_sapling") < 1
                         || body.roomFor(seed) < 2 || now < body.plantRetry) return false;
                 var site = town.buildings.values().stream().filter(b -> b.status.underWorks()
@@ -7456,7 +7484,7 @@ public final class NewTownLive {
                 }
                 if (!CitizenBlocks.inReach(body.citizen, p)) {
                     body.activity(glass ? "去熔炉烧玻璃" : "去熔炉烧石料");
-                    body.approachWarehouse(p, now);
+                    body.approachKiln(p, host, now);
                     return;
                 }
                 if (own) {
@@ -7531,7 +7559,7 @@ public final class NewTownLive {
                     return;
                 }
                 if (!CitizenBlocks.inReach(body.citizen, p)) {
-                    body.approachWarehouse(p, now);
+                    body.approachKiln(p, host, now);
                     body.activity("去大厅熔炉烧木炭");
                     return;
                 }

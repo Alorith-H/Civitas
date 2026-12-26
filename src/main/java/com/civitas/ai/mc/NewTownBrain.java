@@ -29,6 +29,7 @@ public final class NewTownBrain {
     public interface Body {
         default boolean needsComposterSlabs() { return false; }
         default boolean shortOfCompost() { return false; }
+        default boolean seekingSpruce() { return false; }
         String id();
 
         String job();
@@ -317,6 +318,9 @@ public final class NewTownBrain {
                                          Site site, Grove grove, Depot depot) {
         String item = site.itemId();
         int builderBefore = builder.count(item);
+        if ("minecraft:spruce_log".equals(item) && depot.count(item) == 0 && !site.alreadyBuilt()
+                && !site.obstructed() && people.stream().noneMatch(b -> b.count(item) > 0)
+                && supplySpruce(session, people, builder, depot)) return;
         String pine = "minecraft:spruce_planks";
         Body cutter = null;
         if ("minecraft:glass_pane".equals(item) && builderBefore == 0 && depot.count(item) == 0
@@ -462,6 +466,30 @@ public final class NewTownBrain {
         if (builder.count(item) == 0 && depot.count(item) > 0) {
             fetchFromDepot(session, builder, depot, item);
         }
+    }
+
+    static boolean supplySpruce(McSettleSession session, List<Body> people, Body builder, Depot depot) {
+        String birch = "minecraft:birch_sapling", spruce = "minecraft:spruce_sapling";
+        if (people.stream().anyMatch(b -> b != builder && b.count(spruce) > 0)) return false;
+        var maker = people.stream().filter(b -> b != builder && b.seekingSpruce() && b.roomFor(spruce) >= 2)
+                .max(java.util.Comparator.comparingInt(b -> b.count(SAPLING))).orElse(null);
+        if (maker == null) return false;
+        if (depot.count(spruce) > 0) {
+            fetchExactFromDepot(session, maker, depot, spruce, 1);
+            return true;
+        }
+        if (builder.count(spruce) > 0) return depositToDepot(session, builder, depot, spruce, false, 1);
+        if (maker.count(SAPLING) < 3 || maker.count(birch) != 0 || maker.roomFor(birch) == 0
+                || people.stream().anyMatch(b -> b != builder && b.count(SAPLING) >= 3 && b.count(birch) > 0
+                        && b.roomFor(spruce) >= 2)) return false;
+        if (depot.count(birch) > 0) {
+            fetchExactFromDepot(session, maker, depot, birch, 1);
+            return true;
+        }
+        for (Body donor : people)
+            if (donor != maker && donor.count(birch) > 0)
+                return depositToDepot(session, donor, depot, birch, false, 1);
+        return false;
     }
 
     static boolean depositToDepot(McSettleSession session, Body body, Depot depot, String item) {
