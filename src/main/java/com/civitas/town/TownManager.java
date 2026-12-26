@@ -2893,7 +2893,9 @@ public final class TownManager {
             return "";
         }
         String materials = formatMaterials(new LinkedHashMap<>(Map.of(itemId, missing)));
-        if ("minecraft:iron_ingot".equals(itemId) && !site.hasSiteChest) {
+        if ("minecraft:anvil".equals(itemId) && site.hasSiteChest) {
+            materials = "铁锭 ×" + missing + "（制作铁砧，也可直接提供 1 个铁砧）";
+        } else if ("minecraft:iron_ingot".equals(itemId) && !site.hasSiteChest) {
             materials = "铁锭或粗铁 ×" + missing + "（制作切石机）";
         }
         String destination = site.hasSiteChest ? "其工地箱或共享仓库" : "共享仓库";

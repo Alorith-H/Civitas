@@ -419,6 +419,9 @@ public final class NewTownBrain {
                 && !site.obstructed() && cutter.needsBirchFuel(site.id())
                 && people.stream().noneMatch(b -> b.count(item) > 0)
                 && supplyBirch(session, people, cutter, depot)) return;
+        if (ANVIL.equals(item)) cutter = people.stream().filter(b -> b != builder && b.roomFor(item) > 0)
+                .max(java.util.Comparator.comparingInt((Body b) -> b.count("minecraft:iron_block") * 9
+                        + b.count("minecraft:iron_ingot")).thenComparing(Body::id)).orElse(null);
         if (RED_BED.equals(item) || WHITE_CARPET.equals(item)) cutter = people.stream().filter(b -> b != builder && b.roomFor(item) > 0)
                 .min(java.util.Comparator.comparing(Body::id)).orElse(null);
         boolean bed = RED_BED.equals(item);
@@ -1136,6 +1139,7 @@ public final class NewTownBrain {
         return "minecraft:gravel".equals(item) || "minecraft:sand".equals(item) || DIRT.equals(item) || wildflower(item);
     }
 
+    static final String ANVIL = "minecraft:anvil";
     static final String WHITE_CARPET = "minecraft:white_carpet";
     static final String RED_BED = "minecraft:red_bed";
     static final String RED_WOOL = "minecraft:red_wool", POPPY = "minecraft:poppy", SAPLING = "minecraft:oak_sapling";
@@ -1184,7 +1188,7 @@ public final class NewTownBrain {
     }
 
     private static boolean furniture(String item) {
-        return WHITE_CARPET.equals(item) || RED_BED.equals(item) || "minecraft:crafting_table".equals(item) || "minecraft:chest".equals(item)
+        return ANVIL.equals(item) || WHITE_CARPET.equals(item) || RED_BED.equals(item) || "minecraft:crafting_table".equals(item) || "minecraft:chest".equals(item)
                 || "minecraft:barrel".equals(item) || "minecraft:lectern".equals(item) || "minecraft:bookshelf".equals(item)
                 || "minecraft:furnace".equals(item) || "minecraft:spruce_slab".equals(item)
                 || "minecraft:spruce_planks".equals(item) || fittings(item);
@@ -1196,7 +1200,7 @@ public final class NewTownBrain {
     }
 
     static boolean fittings(String item) {
-        if ("minecraft:stonecutter".equals(item)) return true;
+        if ("minecraft:stonecutter".equals(item) || "minecraft:grindstone".equals(item) || "minecraft:stone_slab".equals(item)) return true;
         if (stairInput(item) != null || "minecraft:oak_slab".equals(item)) return true;
         if ("minecraft:glass_pane".equals(item)) return true;
         if ("minecraft:stone_brick_slab".equals(item) || "minecraft:smooth_stone".equals(item)) return true;

@@ -790,17 +790,27 @@ public final class NewTownLive {
         if (cutter && !WAITING_IRON.containsKey(building)) return;
         String itemId = cutter ? "minecraft:iron_ingot" : target.itemId();
         boolean oak = "minecraft:oak_planks".equals(itemId);
+        boolean anvil = NewTownBrain.ANVIL.equals(itemId) && building.hasSiteChest;
         boolean bed = NewTownBrain.RED_BED.equals(itemId);
         boolean lectern = "minecraft:lectern".equals(itemId);
         boolean spruce = "minecraft:spruce_slab".equals(itemId) || "minecraft:spruce_planks".equals(itemId);
-        if (!bed && !cutter && !oak && !lectern && !spruce && !itemId.endsWith("_log") && !itemId.endsWith("_stem")) {
+        if (!anvil && !bed && !cutter && !oak && !lectern && !spruce && !itemId.endsWith("_log") && !itemId.endsWith("_stem")) {
             clearGatherWait(level, building.id);
             return;
         }
         String siteId = building.id.toString();
         NewTownLogistics.Board existingBoard = gatherNoticeBoard(level, building.id, false);
-        if ((bed || oak || cutter) && level.getGameTime() % 20 != 0) return;
+        if ((anvil || bed || oak || cutter) && level.getGameTime() % 20 != 0) return;
         var stock = TownStorage.siteAndWarehouse(level, town, building);
+        int missing = 1;
+        if (anvil) {
+            int blocks = TownStorage.count(stock, "minecraft:iron_block");
+            int ingots = TownStorage.count(stock, "minecraft:iron_ingot");
+            var lead = people.stream().filter(w -> w.job().contains("builder")).findFirst().orElse(null);
+            missing = people.stream().filter(w -> w != lead)
+                    .mapToInt(w -> Math.max(0, 3 - blocks - w.count("minecraft:iron_block")) * 9
+                            + 4 - ingots - w.count("minecraft:iron_ingot")).min().orElse(31 - ingots - 9 * Math.min(3, blocks));
+        }
         boolean bedInputs = false;
         if (bed) {
             int wool = TownStorage.count(stock, NewTownBrain.RED_WOOL);
@@ -810,7 +820,7 @@ public final class NewTownLive {
                     && wool + w.count(NewTownBrain.RED_WOOL) >= 3
                     && (planks + w.count("minecraft:oak_planks") >= 3 || logs + w.count("minecraft:oak_log") > 0));
         }
-        boolean stocked = bedInputs || cutter && (TownStorage.count(stock, "minecraft:raw_iron") > 0
+        boolean stocked = missing <= 0 || bedInputs || cutter && (TownStorage.count(stock, "minecraft:raw_iron") > 0
                 || TownStorage.count(stock, "minecraft:stonecutter") > 0
                 || people.stream().anyMatch(w -> w.count("minecraft:raw_iron") + w.count("minecraft:stonecutter") > 0))
                 || oak && (TownStorage.count(stock, "minecraft:oak_log") > 0
@@ -830,7 +840,7 @@ public final class NewTownLive {
             }
             return;
         }
-        boolean reachable = !bed && !cutter && !lectern && !spruce && !grove.chopFailedThisTick()
+        boolean reachable = !anvil && !bed && !cutter && !lectern && !spruce && !grove.chopFailedThisTick()
                 && hasReachableLog(level, people, grove, oak ? "minecraft:oak_log" : itemId);
         if (reachable) {
             clearGatherWait(level, building.id);
@@ -862,7 +872,7 @@ public final class NewTownLive {
                 if (!board.shortageNoticePending(siteId, itemId)) {
                     return;
                 }
-                String notice = TownManager.notifyMayorMaterialShortage(level, town, building, itemId, 1);
+                String notice = TownManager.notifyMayorMaterialShortage(level, town, building, itemId, missing);
                 if (!notice.isBlank()) {
                     if (bed) {
                         var mayor = level.getServer().getPlayerList().getPlayer(town.founder);
@@ -7142,7 +7152,19 @@ public final class NewTownLive {
             if (timber == null && body.count(seed) == 0 && body.roomFor(seed) > 0
                     && recoverSeed(body, sapling.asItem())) return true;
             body.fallenSeed = null;
-            if (!pine && body.count(seed) <= 1) return false;
+            if (!pine && body.count(seed) <= 1) {
+                if (timber != null) return false;
+                // Direct log orders also need a second seed before planting the reserve.
+                for (var entry : sites) {
+                    if (!(entry instanceof LiveSite active) || !log.equals(entry.itemId())) continue;
+                    var stock = new LiveDepot(level, active.building);
+                    if (stock.count(seed) > 0)
+                        takeStock(body, active.building, session, stock, seed, 2 - body.count(seed));
+                    else gatherFibre(body);
+                    return true;
+                }
+                return false;
+            }
             if (pine && body.count(seed) == 0) {
                 if (now >= body.plantRetry) body.spruceRequestUntil = now + 200;
                 if (body.count(NewTownBrain.SAPLING) < 3 || body.count("minecraft:birch_sapling") < 1
@@ -7548,6 +7570,33 @@ public final class NewTownLive {
                 body.activity("木作缺工地工作台");
                 return;
             }
+            if (NewTownBrain.ANVIL.equals(item) && site.hasSiteChest) {
+                var boxes = TownStorage.siteAndWarehouse(level, town, site);
+                String block = "minecraft:iron_block", iron = "minecraft:iron_ingot";
+                if (fetchFurnitureSupply(body, session, boxes, item, 1)
+                        || fetchFurnitureSupply(body, session, boxes, block, 3 - body.count(block))) return;
+                int need = 4 + Math.max(0, 3 - body.count(block)) * 9 - body.count(iron);
+                if (need > 0) {
+                    if (!fetchFurnitureSupply(body, session, boxes, iron, need)) body.activity("工地铁砧待补铁锭 ×" + need);
+                    return;
+                }
+                if (!approachFarm(body, table, "去工地工作台锻造铁砧")) return;
+                boolean compress = body.count(block) < 3;
+                var cells = new ArrayList<ItemStack>();
+                for (int i = 0; i < 9; i++)
+                    cells.add(compress || i == 4 || i >= 6 ? new ItemStack(Items.IRON_INGOT)
+                            : i < 3 ? new ItemStack(Items.IRON_BLOCK) : ItemStack.EMPTY);
+                var grid = CraftingInput.of(3, 3, cells);
+                var recipe = level.getRecipeManager().getRecipeFor(net.minecraft.world.item.crafting.RecipeType.CRAFTING,
+                        grid, level).orElse(null);
+                if (recipe == null || recipe.value().getRemainingItems(grid).stream().anyMatch(s -> !s.isEmpty())) return;
+                var result = recipe.value().assemble(grid, level.registryAccess());
+                if (result.is(compress ? Items.IRON_BLOCK : Items.ANVIL) && result.getCount() == 1
+                        && NewTownBrain.craftBatch(session, body, compress ? Map.of(iron, 9) : Map.of(block, 3, iron, 4),
+                        compress ? block : item, 1))
+                    Civitas.LOGGER.info("Smith {} made={} ingots={} blocks={}", body.id(), result, body.count(iron), body.count(block));
+                return;
+            }
             if (NewTownBrain.WHITE_CARPET.equals(item) && site.hasSiteChest) {
                 var boxes = TownStorage.siteAndWarehouse(level, town, site);
                 if (fetchFurnitureSupply(body, session, boxes, item, 1)) return;
@@ -7888,6 +7937,14 @@ public final class NewTownLive {
         }
 
         private void fittings(LiveBody body, BuildingInstance site, BlockPos table, McSettleSession session, String item) {
+            if ("minecraft:grindstone".equals(item) && body.count("minecraft:stone_slab") == 0) {
+                var stock = new LiveDepot(level, site);
+                if (stock.count("minecraft:stone_slab") > 0) {
+                    takeStock(body, site, session, stock, "minecraft:stone_slab", 1);
+                    return;
+                }
+                item = "minecraft:stone_slab";
+            }
             if ("minecraft:stone_brick_slab".equals(item) && body.count("minecraft:stone_bricks") < 3) {
                 var depot = new LiveDepot(level, site);
                 int missing = 3 - body.count("minecraft:stone_bricks");
@@ -7904,6 +7961,8 @@ public final class NewTownLive {
                 item = "minecraft:stone_bricks";
             }
             String rows = switch (item) {
+                case "minecraft:grindstone" -> "STS/P P";
+                case "minecraft:stone_slab" -> "RRR";
                 case "minecraft:stonecutter" -> " I /RRR";
                 case "minecraft:cobblestone_stairs" -> "K  /KK /KKK";
                 case "minecraft:oak_stairs" -> "P  /PP /PPP";
@@ -7928,6 +7987,7 @@ public final class NewTownLive {
             var cells = new ArrayList<ItemStack>();
             for (char c : rows.replace("/", "").toCharArray()) {
                 Item input = switch (c) {
+                    case 'T' -> Items.STONE_SLAB;
                     case 'I' -> Items.IRON_INGOT;
                     case 'K' -> Items.COBBLESTONE;
                     case 'P' -> Items.OAK_PLANKS;
@@ -7949,6 +8009,7 @@ public final class NewTownLive {
                 if (missing <= 0) continue;
                 if (depot.count(input) > 0) takeStock(body, site, session, depot, input, missing);
                 else if ("minecraft:stonecutter".equals(item)) body.activity("工地箱缺切石机材料：" + input);
+                else if (input.equals("minecraft:stone")) fireMaterial(body, site, session, depot, Items.STONE, true);
                 else if (input.equals("minecraft:charcoal")) burnCharcoal(body, site, session, depot);
                 else if (input.equals("minecraft:glass")) fireMaterial(body, site, session, depot, Items.GLASS);
                 else if (input.equals(oak) && body.count(log) > 0) sawLog(body, session, log, oak);

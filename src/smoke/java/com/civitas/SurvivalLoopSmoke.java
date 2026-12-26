@@ -122,12 +122,13 @@ public final class SurvivalLoopSmoke {
     private final boolean harvest = Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r137-cane", "game"));
     private final boolean binding = harvest || Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r136-binding", "game"));
 
-    private volatile boolean hutRequested;
+    private volatile boolean hutRequested, anvilRequested;
     private int sleptTicks;
     private boolean resumedWork;
     private void chat(net.neoforged.neoforge.client.event.ClientChatReceivedEvent event) {
         var text = event.getMessage().getString();
-        if (text.contains("镇长补给请求") && text.contains("建筑工小屋") && text.contains("铁锭")) hutRequested = true;
+        if (text.contains("镇长补给请求") && text.contains("建筑工小屋") && text.contains("铁锭 ×31（制作铁砧")) anvilRequested = true;
+        if (text.contains("镇长补给请求") && text.contains("建筑工小屋") && text.contains("制作切石机")) hutRequested = true;
         if (event.getMessage().getString().contains("你已经属于一座城镇")) rejected = true;
     }
 
@@ -816,6 +817,29 @@ public final class SurvivalLoopSmoke {
                             if (Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r184-home", "game"))) {
                                 var level = server.overworld();
                                 var home = houses.getFirst();
+                                var anvilReceipt = Path.of("anvil-iron-" + resume + ".txt");
+                                if (anvilRequested && !Files.exists(anvilReceipt)) {
+                                    var boxes = com.civitas.town.TownStorage.warehouseContainers(level, town);
+                                    if (com.civitas.town.TownStorage.count(boxes, "minecraft:iron_ingot") != 0
+                                            || com.civitas.town.TownStorage.insert(boxes, new net.minecraft.world.item.ItemStack(Items.IRON_INGOT, 31)) != 0)
+                                        throw new AssertionError("anvil supply");
+                                    Files.writeString(anvilReceipt, "31");
+                                    Civitas.LOGGER.info("Mayor anvil request supplied 31");
+                                }
+                                if (ticks > duration && (Files.exists(anvilReceipt) || Files.exists(Path.of("expect-anvil.txt")))) {
+                                    if (!Files.exists(anvilReceipt)) throw new AssertionError("anvil request missing");
+                                    var hutSite = huts.getFirst();
+                                    var cell = com.civitas.town.TownStructures.targetFor(hutSite, hutSite.type().buildSteps(hutSite.level).get(65));
+                                    if (!level.getBlockState(cell.pos()).is(net.minecraft.world.level.block.Blocks.ANVIL))
+                                        throw new AssertionError("anvil not placed");
+                                }
+                                if (ticks > duration && Files.exists(Path.of("expect-grindstone.txt"))) {
+                                    var hutSite = huts.getFirst();
+                                    var cell = com.civitas.town.TownStructures.targetFor(hutSite, hutSite.type().buildSteps(hutSite.level).get(71));
+                                    if (hutSite.placedSteps <= 71 || !level.getBlockState(cell.pos()).is(net.minecraft.world.level.block.Blocks.GRINDSTONE))
+                                        throw new AssertionError("grindstone not placed");
+                                    Civitas.LOGGER.info("Grindstone verified {}", cell.pos());
+                                }
                                 var receipt = Path.of("requested-iron-" + resume + ".txt");
                                 if (ticks == 20 && (!Files.exists(receipt) || Files.exists(Path.of("check-night.txt")))) level.setDayTime(level.getDayTime() / 24000 * 24000 + 13500);
                                 var owner = town.citizens.get(home.ownerId);
