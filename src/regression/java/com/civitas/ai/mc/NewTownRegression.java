@@ -47,6 +47,17 @@ public final class NewTownRegression {
         maker.give(plank, 1);
         assert !NewTownBrain.consumeForSite(kit.session, maker, plank, 8, () -> false);
         assert maker.count(plank) == 8 && kit.session.service().backpack("lin").quantity(plank) == 8;
+        String sticks = "minecraft:stick", fence = "minecraft:oak_fence", boards = "minecraft:oak_planks";
+        maker.give(boards, 4);
+        maker.give(sticks, 1);
+        var cost = Map.of(boards, 4, sticks, 2);
+        assert !NewTownBrain.craftBatch(kit.session, maker, cost, fence, 3);
+        assert maker.count(boards) == 4 && maker.count(sticks) == 1 && maker.count(fence) == 0;
+        maker.give(sticks, 1);
+        assert NewTownBrain.craftBatch(kit.session, maker, cost, fence, 3);
+        assert maker.count(boards) == 0 && maker.count(sticks) == 0 && maker.count(fence) == 3;
+        assert !NewTownBrain.craftBatch(kit.session, maker, cost, fence, 3);
+        assert kit.session.service().backpack("lin").quantity(fence) == 3;
         assert NewTownBrain.consumeForSite(kit.session, maker, plank, 8, () -> true);
         assert maker.count(plank) == 0 && kit.session.service().backpack("lin").quantity(plank) == 0;
         maker.give("minecraft:paper", 3);

@@ -40,6 +40,22 @@ public final class SurvivalLoopSmoke {
     private BlockPos target;
     private BlockPos watch;
     private int minimum;
+    private boolean pauseKiln, resumeKiln;
+
+    private static void checkRecipe(net.minecraft.server.level.ServerLevel level, int width,
+                                    net.minecraft.world.item.Item expected, int count,
+                                    net.minecraft.world.item.Item... ingredients) {
+        var cells = java.util.Arrays.stream(ingredients)
+                .map(i -> i == Items.AIR ? net.minecraft.world.item.ItemStack.EMPTY : i.getDefaultInstance()).toList();
+        var input = net.minecraft.world.item.crafting.CraftingInput.of(width, cells.size() / width, cells);
+        var match = level.getRecipeManager().getRecipeFor(net.minecraft.world.item.crafting.RecipeType.CRAFTING,
+                input, level).orElseThrow().value();
+        var result = match.assemble(input, level.registryAccess());
+        if (!(match instanceof net.minecraft.world.item.crafting.ShapedRecipe)
+                || !result.is(expected) || result.getCount() != count)
+            throw new AssertionError("unexpected fitting " + result);
+        Civitas.LOGGER.info("Fitting recipe {}", result);
+    }
     private boolean depotCheck;
     private boolean waitLectern;
     private int initialLogs = -1;
@@ -221,7 +237,9 @@ public final class SurvivalLoopSmoke {
                     watch = new BlockPos(Integer.parseInt(xyz[0]), Integer.parseInt(xyz[1]), Integer.parseInt(xyz[2]));
                     if (xyz.length >= 9) {
                         waitLectern = xyz.length > 9 && xyz[9].equals("lectern");
-                        depotCheck = waitLectern || xyz.length > 9 && xyz[9].equals("depot");
+                        pauseKiln = xyz.length > 9 && xyz[9].equals("kiln");
+                        resumeKiln = xyz.length > 9 && xyz[9].equals("resumeKiln");
+                        depotCheck = waitLectern || pauseKiln || resumeKiln || xyz.length > 9 && xyz[9].equals("depot");
                         duration = Integer.parseInt(xyz[3]);
                         minimum = Integer.parseInt(xyz[4]);
                         placed = new BlockPos(Integer.parseInt(xyz[5]), Integer.parseInt(xyz[6]), Integer.parseInt(xyz[7]));
@@ -321,6 +339,26 @@ public final class SurvivalLoopSmoke {
                 if (initial < minimum) throw new AssertionError("lost progress " + initial);
                 if (depotCheck && minimum >= 333) {
                     var steps = hall.type().buildSteps(hall.level);
+                    if (minimum >= 367) {
+                        var level = server.overworld();
+                        var p = Items.OAK_PLANKS;
+                        var s = Items.STICK;
+                        var l = Items.OAK_LOG;
+                        checkRecipe(level, 1, s, 4, p,p);
+                        checkRecipe(level, 2, Items.OAK_DOOR, 3, p,p,p,p,p,p);
+                        checkRecipe(level, 3, Items.OAK_FENCE, 3, p,s,p,p,s,p);
+                        checkRecipe(level, 3, Items.CAMPFIRE, 1, Items.AIR,s,Items.AIR,s,Items.CHARCOAL,s,l,l,l);
+                        checkRecipe(level, 1, Items.TORCH, 4, Items.CHARCOAL,s);
+                        for (int i : new int[]{402,422,424,498}) {
+                            if (minimum <= i) continue;
+                            var target = com.civitas.town.TownStructures.targetFor(hall, steps.get(i));
+                            if (!level.getBlockState(target.pos()).is(target.state().getBlock()))
+                                throw new AssertionError("lost fitting " + i);
+                            if (i == 402 && !level.getBlockState(target.pos().above()).is(net.minecraft.world.level.block.Blocks.OAK_DOOR))
+                                throw new AssertionError("missing upper door");
+                            Civitas.LOGGER.info("RESTORED fitting {} {}", i, target.pos());
+                        }
+                    }
                     if (minimum >= 342) {
                         var lectern = com.civitas.town.TownStructures.targetFor(hall, steps.get(341));
                         if (!"minecraft:lectern".equals(lectern.itemId())
@@ -395,7 +433,22 @@ public final class SurvivalLoopSmoke {
                             !"minecraft:lectern".equals(com.civitas.town.TownStructures.currentBuildTarget(hall).itemId()))
                         throw new AssertionError("lectern wait changed stock/progress");
                 }
-                if (ticks > duration && (!com.civitas.town.TownStorage.foundationDepot(level, hall) || !waitLectern && hall.placedSteps <= initial))
+                if (pauseKiln || resumeKiln) {
+                    var pos = com.civitas.town.TownStructures.targetFor(hall, hall.type().buildSteps(hall.level).get(349)).pos();
+                    var kiln = (net.minecraft.world.level.block.entity.FurnaceBlockEntity) level.getBlockEntity(pos);
+                    var tag = ((net.neoforged.neoforge.common.extensions.IBlockEntityExtension) kiln).getPersistentData();
+                    boolean burning = tag.hasUUID("civitas_charcoal_site") && tag.getUUID("civitas_charcoal_site").equals(hall.id)
+                            && kiln.getItem(0).is(Items.OAK_LOG) && kiln.getItem(1).isEmpty() && kiln.getItem(2).isEmpty()
+                            && level.getBlockState(pos).getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT);
+                    if (resumeKiln && !burning) throw new AssertionError("lost active kiln");
+                    if (pauseKiln && !burning && ticks > duration) throw new AssertionError("no active kiln");
+                    if (burning) {
+                        Civitas.LOGGER.info("KILN {} {} tick={}", pauseKiln ? "pause" : "restored", pos, ticks);
+                        resumeKiln = false;
+                        if (pauseKiln) duration = ticks - 1;
+                    }
+                }
+                if (ticks > duration && (!com.civitas.town.TownStorage.foundationDepot(level, hall) || !waitLectern && !pauseKiln && hall.placedSteps <= initial))
                     throw new AssertionError("equipment/progress tables=" + tables + " " + status);
             }
             if (ticks % 100 == 0) Civitas.LOGGER.info("LOOP {} {} chest={} tasks={}", ticks, status, hall.hasSiteChest,

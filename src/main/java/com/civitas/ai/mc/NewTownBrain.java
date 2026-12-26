@@ -600,6 +600,20 @@ public final class NewTownBrain {
         return false;
     }
 
+    static boolean craftBatch(McSettleSession session, Body worker, Map<String, Integer> costs,
+                              String output, int count) {
+        if (costs.isEmpty() || count < 1 || worker.roomFor(output) < count) return false;
+        java.util.function.BooleanSupplier commit = () -> settleGive(session, worker, output, count, "site-recipe");
+        for (var cost : costs.entrySet()) {
+            if (cost.getValue() <= 0 || worker.count(cost.getKey()) < cost.getValue()) return false;
+            var next = commit;
+            commit = () -> consumeForSite(session, worker, cost.getKey(), cost.getValue(), next);
+        }
+        if (!commit.getAsBoolean()) return false;
+        worker.give(output, count);
+        return true;
+    }
+
     private static void gather(McSettleSession session, Body body, Grove grove, String item) {
         if (grove == null) {
             body.activity("寻找材料");
@@ -819,7 +833,12 @@ public final class NewTownBrain {
         return "minecraft:crafting_table".equals(item) || "minecraft:chest".equals(item)
                 || "minecraft:barrel".equals(item) || "minecraft:lectern".equals(item)
                 || "minecraft:furnace".equals(item) || "minecraft:spruce_slab".equals(item)
-                || "minecraft:spruce_planks".equals(item);
+                || "minecraft:spruce_planks".equals(item) || fittings(item);
+    }
+
+    static boolean fittings(String item) {
+        return "minecraft:oak_door".equals(item) || "minecraft:oak_fence".equals(item)
+                || "minecraft:campfire".equals(item) || "minecraft:torch".equals(item);
     }
 
     private static String rawFor(String item) {

@@ -5940,6 +5940,10 @@ public final class NewTownLive {
                 body.activity("木作缺工地工作台");
                 return;
             }
+            if (NewTownBrain.fittings(item)) {
+                fittings(body, site, table, session, item);
+                return;
+            }
             if ("minecraft:spruce_slab".equals(item) || "minecraft:spruce_planks".equals(item)) {
                 spruceWork(body, site, table, session, item.endsWith("_slab"));
                 return;
@@ -6038,6 +6042,63 @@ public final class NewTownLive {
             if (NewTownBrain.consumeForSite(session, body, plank, 3,
                     () -> NewTownBrain.settleGive(session, body, "minecraft:oak_slab", 6, "joinery-slabs")))
                 body.give("minecraft:oak_slab", 6);
+        }
+
+        private void fittings(LiveBody body, BuildingInstance site, BlockPos table, McSettleSession session, String item) {
+            String rows = switch (item) {
+                case "minecraft:oak_door" -> "PP/PP/PP";
+                case "minecraft:oak_fence" -> "PSP/PSP";
+                case "minecraft:campfire" -> " S /SCS/LLL";
+                case "minecraft:torch" -> "C/S";
+                default -> throw new IllegalArgumentException(item);
+            };
+            String stick = "minecraft:stick", oak = "minecraft:oak_planks", log = "minecraft:oak_log";
+            if (body.count(stick) < rows.chars().filter(c -> c == 'S').count()) {
+                rows = "P/P";
+                item = stick;
+            }
+            var depot = new LiveDepot(level, site);
+            Map<String, Integer> costs = new LinkedHashMap<>();
+            var cells = new ArrayList<ItemStack>();
+            for (char c : rows.replace("/", "").toCharArray()) {
+                Item input = switch (c) {
+                    case 'P' -> Items.OAK_PLANKS;
+                    case 'S' -> Items.STICK;
+                    case 'C' -> Items.CHARCOAL;
+                    case 'L' -> Items.OAK_LOG;
+                    default -> Items.AIR;
+                };
+                cells.add(input == Items.AIR ? ItemStack.EMPTY : new ItemStack(input));
+                if (input != Items.AIR) costs.merge(itemId(input), 1, Integer::sum);
+            }
+            for (var cost : costs.entrySet()) {
+                String input = cost.getKey();
+                int missing = cost.getValue() - body.count(input);
+                if (missing <= 0) continue;
+                if (depot.count(input) > 0) takeStock(body, site, session, depot, input, missing);
+                else if (input.equals("minecraft:charcoal")) burnCharcoal(body, site, session, depot);
+                else if (input.equals(oak) && body.count(log) > 0) sawLog(body, session, log, oak);
+                else obtainOak(body, site, session, depot);
+                return;
+            }
+            if (!CitizenBlocks.inReach(body.citizen, table)) {
+                body.approachWarehouse(table, now);
+                body.activity("去工作台制作工地配件");
+                return;
+            }
+            int width = rows.indexOf('/');
+            var grid = CraftingInput.of(width, cells.size() / width, cells);
+            var holder = level.getRecipeManager().getRecipeFor(
+                    net.minecraft.world.item.crafting.RecipeType.CRAFTING, grid, level).orElse(null);
+            if (holder == null || !(holder.value() instanceof ShapedRecipe recipe) || !recipe.matches(grid, level)
+                    || recipe.getRemainingItems(grid).stream().anyMatch(s -> !s.isEmpty())) {
+                body.activity("检查配件配方：" + item);
+                return;
+            }
+            var output = recipe.assemble(grid, level.registryAccess());
+            if (!item.equals(itemId(output.getItem())) || output.isEmpty()) return;
+            if (NewTownBrain.craftBatch(session, body, costs, item, output.getCount()))
+                Civitas.LOGGER.info("Fittings {} paid={} maker={}", output, costs, body.id());
         }
 
         private void spruceWork(LiveBody body, BuildingInstance site, BlockPos table, McSettleSession session, boolean slabs) {
