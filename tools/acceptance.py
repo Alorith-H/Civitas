@@ -194,6 +194,7 @@ def client(folder, deadline, case, record):
             'farm-seeds': ('FARM-SEEDS', 'LumberAi-'),
             'farm-water': ('FARM-WATER', 'LumberAi-'),
             'farm-growth': ('FARM-GROWTH', 'LumberAi-'),
+            'farm-market': ('FARM-MARKET', 'LumberAi-'),
             'farm-field': ('FARM-FIELD', 'LumberAi-'),
             'farm': ('FARM', 'LumberAi-'),
         }[case['scenario']]
@@ -216,7 +217,7 @@ def client(folder, deadline, case, record):
         stages = ['run']
     if 'accepted' in case:
         previous, world = copy_growth(case['accepted'], game, record, completed=True)
-        stages = ['restart']
+        stages = ['stop', 'restart'] if case['scenario'] == 'farm-market' else ['restart']
     for stage in stages:
         token = str(uuid.uuid4())
         args = launch['args'].copy()
@@ -231,6 +232,8 @@ def client(folder, deadline, case, record):
             jvm.append(f'-D{key}={temp}')
         if 'accepted' in case:
             jvm.append('-Dcivitas.growthReload=true')
+            if case['scenario'] == 'farm-market' and stage == 'restart':
+                jvm.append('-Dcivitas.mealStop=' + record['phases'][0]['id'])
         if 'harvest' in case:
             jvm.append('-Dcivitas.continueHarvest=true')
         if case.get('hoe_planks'):
@@ -264,7 +267,8 @@ def client(folder, deadline, case, record):
         if stage == 'stop':
             if 'restart fixture ready ' + token not in phase['result']:
                 raise ValueError('missing restart marker')
-            previous, world = token, world_prefix + token
+            if 'accepted' not in case:
+                previous, world = token, world_prefix + token
         if not (game / 'saves' / world / 'level.dat').exists():
             raise ValueError('missing world')
 
@@ -311,6 +315,9 @@ def game_config(name, args):
     if name == 'farm-growth' and args.reload_growth:
         cfg.update(accepted=str(args.reload_growth.resolve()), rate=20, timeout=240,
                    condition='completed flat farm, normal restart, 600 ticks, no new supplies')
+    if name == 'farm-growth' and args.market_growth:
+        cfg.update(accepted=str(args.market_growth.resolve()), rate=20, timeout=480, scenario='farm-market',
+                   condition='harvest copy, instant bakery and market, controlled hunger, existing wheat and savings')
     if name == 'farm-reload' and args.resume:
         cfg['checkpoint'] = str(args.resume.resolve())
     if args.timeout:
@@ -329,6 +336,7 @@ def main():
     growth.add_argument('--continue-growth', type=Path, help='diagnose a stalled farm-growth case in a new copy')
     growth.add_argument('--continue-harvest', type=Path, help='resample all plots after a verified growth timeout')
     growth.add_argument('--reload-growth', type=Path, help='restart a verified harvest at 20 TPS in a new copy')
+    growth.add_argument('--market-growth', type=Path, help='test a bakery and paid meal on an accepted growth copy')
     parser.add_argument('--supply-hoe-planks', action='store_true',
                         help='supply four spruce planks only after the farmer requests them in a growth copy')
     parser.add_argument('--resume', type=Path, help='copy a PASS farm case report into farm-reload')
@@ -343,7 +351,7 @@ def main():
     jobs = set(args.case)
     if args.resume:
         jobs.add('farm-reload')
-    if args.continue_growth or args.continue_harvest or args.reload_growth:
+    if args.continue_growth or args.continue_harvest or args.reload_growth or args.market_growth:
         jobs.add('farm-growth')
     if args.retry:
         try:
@@ -353,8 +361,10 @@ def main():
                     continue
                 jobs.add(job['name'])
                 cfg = job.get('config', {})
-                if job['name'] == 'farm-growth' and not (args.continue_growth or args.continue_harvest or args.reload_growth):
-                    if 'accepted' in cfg:
+                if job['name'] == 'farm-growth' and not (args.continue_growth or args.continue_harvest or args.reload_growth or args.market_growth):
+                    if cfg.get('scenario') == 'farm-market':
+                        args.market_growth = Path(cfg['accepted'])
+                    elif 'accepted' in cfg:
                         args.reload_growth = Path(cfg['accepted'])
                     elif 'harvest' in cfg:
                         args.continue_harvest = Path(cfg['harvest'])

@@ -120,6 +120,8 @@ public final class CitizenGathering {
                 || activity.contains("去仓库领取住宅木料") || activity.contains("搬运") || activity.contains("农田") || activity.contains("砍")
                 || activity.contains("收割成熟小麦") || activity.contains("经农场大门")
                 || activity.contains("交存收成") || activity.contains("取农场小麦")
+                || activity.contains("烘焙用小麦") || activity.contains("送小麦到烘焙坊")
+                || activity.contains("去面包房取面包") || activity.contains("把面包运到市场")
                 || activity.contains("领取木锄") || activity.contains("领取种子") || activity.contains("去收繁种小麦")
                 || activity.contains("挖") || activity.contains("合成") || activity.contains("前往工作")
                 || activity.contains("接取工作") || activity.contains("巡逻") || activity.contains("执勤");

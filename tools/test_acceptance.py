@@ -207,6 +207,42 @@ class AcceptanceTests(unittest.TestCase):
             self.assertEqual(20, case['rate'])
             self.assertNotIn('stalled', case)
 
+    def test_meal_stop_and_restart_keep_original_harvest_world(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'prepare/mods').mkdir(parents=True)
+            launch = dict(java='java', args=['--gameDir', 'unused'], jvm=[], cp='cp', main='main')
+            (root / 'prepare/launch.json').write_text(json.dumps(launch), encoding='utf8')
+            world_id = str(suite.uuid.uuid4())
+            world = 'LumberAi-' + world_id
+            record = {}
+            case = dict(scenario='farm-market', accepted='proof', heap_mb=1280, rate=20)
+
+            def copy_world(path, game, result, *, completed):
+                self.assertTrue(completed)
+                src = game / 'saves' / world
+                src.mkdir(parents=True)
+                (src / 'level.dat').touch()
+                return world_id, world
+
+            def fake_client(cmd, log, deadline, game):
+                token = record['phases'][-1]['id']
+                args = log.with_suffix('.args').read_text()
+                self.assertIn('-Dcivitas.resume=' + world_id, args)
+                self.assertIn(world, args)
+                if log.stem == 'stop':
+                    self.assertNotIn('-Dcivitas.mealStop=', args)
+                    receipt = 'PASS FARM-MARKET STOP restart fixture ready ' + token
+                else:
+                    self.assertIn('-Dcivitas.mealStop=' + record['phases'][0]['id'], args)
+                    receipt = 'PASS FARM-MARKET RESTART ticks=600'
+                log.write_text('TEST RATE target=20 actual=19.98 restored=20.0', encoding='utf8')
+                (game / f'result-{token}.txt').write_text(receipt, encoding='utf8')
+
+            with patch.object(suite, 'copy_growth', copy_world), patch.object(suite, 'run', fake_client):
+                suite.client(root / 'farm-growth', time.monotonic() + 30, case, record)
+            self.assertEqual(['stop', 'restart'], [ph['stage'] for ph in record['phases']])
+
     def test_farm_cycle_rejects_wrong_restart_receipt(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -151,7 +151,8 @@ public final class LumberProductionSmoke {
     private final boolean restartedReplant = resume != null && replantPositive;
     private final boolean restartedTrunk = resume != null && replantTrunk;
     private final FarmSeedsSmoke seeds = "farm-seeds".equals(scenario) ? new FarmSeedsSmoke() : null;
-    private final FarmGrowthSmoke growth = ("farm-growth".equals(scenario) || "farm-water".equals(scenario)) ? new FarmGrowthSmoke() : null;
+    private final FarmGrowthSmoke growth = ("farm-growth".equals(scenario) || "farm-water".equals(scenario)
+            || "farm-market".equals(scenario)) ? new FarmGrowthSmoke() : null;
     private final FarmFieldSmoke field = "farm-field".equals(scenario) ? new FarmFieldSmoke() : null;
     private final FarmProductionSmoke farmProbe = "farm".equals(scenario) ? new FarmProductionSmoke() : null;
     private final boolean toolScenario = seeds != null || growth != null || field != null || farmProbe != null || "lumber-production".equals(scenario)
@@ -477,7 +478,7 @@ public final class LumberProductionSmoke {
             if (ticks == 20) {
                 if (growth != null && resume != null) {
                     town = TownSavedData.get(server).findTownOfPlayer(player.getUUID());
-                    growth.resume(level, town, this::note);
+                    growth.resume(level, town, this::placeCompleted, this::note);
                     return;
                 }
                 setup(level, server, player);

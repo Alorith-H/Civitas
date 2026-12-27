@@ -46,6 +46,8 @@ final class FarmGrowthSmoke {
     private int progress = -1, changedAt, firstComplete, initialBuckets, lastEmpty = -1;
     private long start;
     private final boolean reload = Boolean.getBoolean("civitas.growthReload");
+    private final FarmMarketSmoke meal = "farm-market".equals(System.getProperty("civitas.smokeScenario"))
+            ? new FarmMarketSmoke() : null;
     private final boolean harvest = Boolean.getBoolean("civitas.continueHarvest");
     private int initialWheat;
     private int roofDirt = -1, restartWheat, stalledSince, lastStock;
@@ -173,7 +175,8 @@ final class FarmGrowthSmoke {
         start = System.nanoTime();
     }
 
-    void resume(ServerLevel level, Town town, Consumer<String> log) {
+    void resume(ServerLevel level, Town town, FarmMarketSmoke.Place place, Consumer<String> log)
+            throws java.io.IOException {
         if (town == null || shortage) throw new AssertionError("invalid construction restart");
         var farms = town.buildingList().stream().filter(b ->
                 com.civitas.data.BuildingType.isKind(b.typeId, "farm")).toList();
@@ -188,7 +191,9 @@ final class FarmGrowthSmoke {
             if (step.state().is(Blocks.WHEAT)) plots.add(TownStructures.worldPos(farm, step.x(), step.y(), step.z()));
         }
         if (reload) {
-            verifyReceipt(level, town, log);
+            if (meal == null || !meal.restarting()) verifyReceipt(level, town, log);
+            else identity(level, town);
+            if (meal != null) meal.setup(level, town, place, log);
             start = System.nanoTime();
             return;
         }
@@ -206,13 +211,14 @@ final class FarmGrowthSmoke {
         start = System.nanoTime();
     }
 
-    String tick(ServerLevel level, Town town, int tick, Consumer<String> log) {
+    String tick(ServerLevel level, Town town, int tick, Consumer<String> log) throws java.io.IOException {
         if (level.getGameRules().getInt(GameRules.RULE_RANDOMTICKING) != 3
                 || !level.getGameRules().getBoolean(GameRules.RULE_DAYLIGHT))
             throw new AssertionError("changed growth or daylight");
         if (reload) {
             if (level.getServer().tickRateManager().tickrate() != 20)
                 throw new AssertionError("restart tick rate changed");
+            if (meal != null) return meal.tick(level, town, tick, log);
             if (tick < 620) return null;
             int stock = TownStorage.count(TownStorage.warehouseContainers(level, town), "minecraft:wheat");
             if (stock < restartWheat || !identity(level, town).equals(restartState))

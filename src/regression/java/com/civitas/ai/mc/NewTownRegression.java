@@ -82,6 +82,10 @@ public final class NewTownRegression {
         assert com.civitas.town.CitizenGathering.working("去整地");
         assert com.civitas.town.CitizenGathering.working("去填坑");
         assert com.civitas.town.CitizenGathering.working("去仓库领取住宅木料");
+        assert com.civitas.town.CitizenGathering.working("去仓库领烘焙用小麦");
+        assert com.civitas.town.CitizenGathering.working("送小麦到烘焙坊");
+        assert com.civitas.town.CitizenGathering.working("去面包房取面包");
+        assert com.civitas.town.CitizenGathering.working("把面包运到市场");
         assert !com.civitas.town.CitizenGathering.working("在大厅集会");
         stoneBatchConservesInputs();
         slabTransferOnlyOnDemand();
