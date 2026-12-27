@@ -81,6 +81,18 @@ public final class CitizenEntity extends PathfinderMob {
     }
 
     @Override
+    public float maxUpStep() {
+        float step = super.maxUpStep();
+        // A dirt path sits 1/16 below its block's top. Jumping that extra
+        // fraction wedges a 1.95-high citizen under a two-block porch.
+        if (step == 1.0F && onGround() && getY() - getBlockY() == 0.9375D
+                && level().getBlockState(blockPosition()).is(net.minecraft.world.level.block.Blocks.DIRT_PATH)) {
+            return step + 0.0625F;
+        }
+        return step;
+    }
+
+    @Override
     public void tick() {
         super.tick();
         if (!level().isClientSide) {

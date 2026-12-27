@@ -95,6 +95,8 @@ public final class SurvivalLoopSmoke {
     private volatile int ironGui;
     private boolean approveHouse, checkHouse;
     private volatile boolean doubleHome;
+    private final DoubleHouseSmoke doubleChecks = new DoubleHouseSmoke();
+    private final boolean porchCopy = Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r205-porch", "game"));
     private record HousingRequest(String path, int amount) {}
     private final java.util.concurrent.atomic.AtomicReference<HousingRequest> housingRequest = new java.util.concurrent.atomic.AtomicReference<>();
     private volatile int landPrice;
@@ -144,6 +146,7 @@ public final class SurvivalLoopSmoke {
         if (run == null || !"survival-loop".equals(System.getProperty("civitas.smokeScenario"))) return;
         NeoForge.EVENT_BUS.addListener(this::client);
         NeoForge.EVENT_BUS.addListener(this::chat);
+        if (porchCopy) NeoForge.EVENT_BUS.addListener(doubleChecks::beforeMove);
         NeoForge.EVENT_BUS.addListener(this::serverPre);
         NeoForge.EVENT_BUS.addListener(this::server);
     }
@@ -424,7 +427,7 @@ public final class SurvivalLoopSmoke {
                             ironResume = xyz[11].equals("ironResume");
                             if ((ironCopy || ironResume) && !Path.of("").toRealPath().endsWith(Path.of("r176-iron", "game")))
                                 throw new AssertionError("iron test requires isolated copy");
-                            doubleHome = xyz[11].equals("approveDouble") && (Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r199-double", "game")) || Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r200-fed", "game")));
+                            doubleHome = xyz[11].equals("approveDouble") && (porchCopy || Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r199-double", "game")) || Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r200-fed", "game")));
                             approveHouse = xyz[11].equals("approveHouse") || doubleHome;
                             resumeReturn = xyz[11].equals("resumeReturn");
                             returnCopy = resumeReturn || xyz[11].equals("returnCopy");
@@ -449,6 +452,10 @@ public final class SurvivalLoopSmoke {
                         }
                     }
                 }
+            }
+            if (doubleHome && porchCopy) {
+                var town = TownSavedData.get(server).findTownOfPlayer(player.getUUID());
+                doubleChecks.checkPorch(server.overworld(), town, ticks, duration);
             }
             if (ticks < 20 && !(accessResume && ticks == 1)) return;
             if (testRate > 20 && startedAt == 0 && player.isAlive()) {
