@@ -920,7 +920,7 @@ public final class NewTownBrain {
                 body.activity("这一格玩家占用");
                 return;
             }
-            if (distance(body, site.x(), site.y(), site.z()) > 2) {
+            if (!site.canClear(body, new Pos(site.x(), site.y(), site.z()))) {
                 body.moveTo(site.x(), site.y(), site.z());
                 body.activity("去清阻挡");
                 return;

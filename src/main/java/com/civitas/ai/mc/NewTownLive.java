@@ -4569,6 +4569,11 @@ public final class NewTownLive {
         }
 
         @Override
+        public boolean canClear(NewTownBrain.Body body, NewTownBrain.Pos cell) {
+            return delegate.canClear(body, cell);
+        }
+
+        @Override
         public String obstructionDrop() {
             return delegate.obstructionDrop();
         }

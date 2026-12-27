@@ -880,6 +880,24 @@ public final class NewTownRegression {
         assert site.placed;
         assert world.builder("lin").count("minecraft:oak_planks") == 0;
 
+        // A valid visible approach may be farther than two cells, and a close
+        // approach may still be occluded. Use the live clearing contract for both.
+        for (boolean visible : new boolean[]{false, true}) {
+            var obstruction = new BlockedSite() {
+                @Override public int x() { return visible ? 3 : 1; }
+                @Override public boolean canClear(NewTownBrain.Body body, NewTownBrain.Pos cell) {
+                    assert cell.equals(new NewTownBrain.Pos(x(), y(), z()));
+                    return visible;
+                }
+            };
+            Fixture probe = Fixture.oneBuilder(obstruction);
+            var actor = probe.builder("lin");
+            NewTownBrain.workSite(actor, obstruction, probe.session);
+            assert obstruction.dug == visible && !obstruction.placed;
+            assert actor.count(NewTownBrain.COBBLE) == (visible ? 1 : 0);
+            assert probe.moves == (visible ? 0 : 1);
+        }
+
         BlockedSite locked = new BlockedSite();
         locked.locked = true;
         Fixture held = Fixture.oneBuilder(locked);
@@ -1114,7 +1132,7 @@ public final class NewTownRegression {
         }
     }
 
-    private static final class BlockedSite extends SiteStub {
+    private static class BlockedSite extends SiteStub {
         boolean dug;
         boolean locked;
 
