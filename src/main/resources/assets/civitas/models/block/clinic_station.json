@@ -1,0 +1,34 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "oxidized_copper": "minecraft:block/oxidized_copper",
+    "quartz_block_side": "minecraft:block/quartz_block_side",
+    "green_wool": "minecraft:block/green_wool",
+    "polished_deepslate": "minecraft:block/polished_deepslate",
+    "cyan_wool": "minecraft:block/cyan_wool",
+    "purple_wool": "minecraft:block/purple_wool",
+    "pink_wool": "minecraft:block/pink_wool",
+    "particle": "minecraft:block/oxidized_copper"
+  },
+  "elements": [
+    {"name":"oxidized_copper","from":[1,0,1],"to":[15,1,15],"faces":{"up":{"texture":"#oxidized_copper"},"down":{"texture":"#oxidized_copper"},"north":{"texture":"#oxidized_copper"},"south":{"texture":"#oxidized_copper"},"east":{"texture":"#oxidized_copper"},"west":{"texture":"#oxidized_copper"}}},
+    {"name":"quartz_block_side","from":[2,1,2],"to":[14,9,14],"faces":{"up":{"texture":"#quartz_block_side"},"down":{"texture":"#quartz_block_side"},"north":{"texture":"#quartz_block_side"},"south":{"texture":"#quartz_block_side"},"east":{"texture":"#quartz_block_side"},"west":{"texture":"#quartz_block_side"}}},
+    {"name":"oxidized_copper","from":[1,9,1],"to":[15,10,15],"faces":{"up":{"texture":"#oxidized_copper"},"down":{"texture":"#oxidized_copper"},"north":{"texture":"#oxidized_copper"},"south":{"texture":"#oxidized_copper"},"east":{"texture":"#oxidized_copper"},"west":{"texture":"#oxidized_copper"}}},
+    {"name":"oxidized_copper","from":[1,1,1],"to":[3,9,3],"faces":{"up":{"texture":"#oxidized_copper"},"down":{"texture":"#oxidized_copper"},"north":{"texture":"#oxidized_copper"},"south":{"texture":"#oxidized_copper"},"east":{"texture":"#oxidized_copper"},"west":{"texture":"#oxidized_copper"}}},
+    {"name":"oxidized_copper","from":[1,1,13],"to":[3,9,15],"faces":{"up":{"texture":"#oxidized_copper"},"down":{"texture":"#oxidized_copper"},"north":{"texture":"#oxidized_copper"},"south":{"texture":"#oxidized_copper"},"east":{"texture":"#oxidized_copper"},"west":{"texture":"#oxidized_copper"}}},
+    {"name":"oxidized_copper","from":[13,1,1],"to":[15,9,3],"faces":{"up":{"texture":"#oxidized_copper"},"down":{"texture":"#oxidized_copper"},"north":{"texture":"#oxidized_copper"},"south":{"texture":"#oxidized_copper"},"east":{"texture":"#oxidized_copper"},"west":{"texture":"#oxidized_copper"}}},
+    {"name":"oxidized_copper","from":[13,1,13],"to":[15,9,15],"faces":{"up":{"texture":"#oxidized_copper"},"down":{"texture":"#oxidized_copper"},"north":{"texture":"#oxidized_copper"},"south":{"texture":"#oxidized_copper"},"east":{"texture":"#oxidized_copper"},"west":{"texture":"#oxidized_copper"}}},
+    {"name":"green_wool","from":[3,4,1],"to":[13,6,2],"faces":{"up":{"texture":"#green_wool"},"down":{"texture":"#green_wool"},"north":{"texture":"#green_wool"},"south":{"texture":"#green_wool"},"east":{"texture":"#green_wool"},"west":{"texture":"#green_wool"}}},
+    {"name":"green_wool","from":[7,2,1],"to":[9,8,2],"faces":{"up":{"texture":"#green_wool"},"down":{"texture":"#green_wool"},"north":{"texture":"#green_wool"},"south":{"texture":"#green_wool"},"east":{"texture":"#green_wool"},"west":{"texture":"#green_wool"}}},
+    {"name":"quartz_block_side","from":[2,10,3],"to":[9,10.5,11],"faces":{"up":{"texture":"#quartz_block_side"},"down":{"texture":"#quartz_block_side"},"north":{"texture":"#quartz_block_side"},"south":{"texture":"#quartz_block_side"},"east":{"texture":"#quartz_block_side"},"west":{"texture":"#quartz_block_side"}}},
+    {"name":"polished_deepslate","from":[3,10.5,4],"to":[7,10.75,4.5],"faces":{"up":{"texture":"#polished_deepslate"},"down":{"texture":"#polished_deepslate"},"north":{"texture":"#polished_deepslate"},"south":{"texture":"#polished_deepslate"},"east":{"texture":"#polished_deepslate"},"west":{"texture":"#polished_deepslate"}}},
+    {"name":"polished_deepslate","from":[3,10.5,6],"to":[7,10.75,6.5],"faces":{"up":{"texture":"#polished_deepslate"},"down":{"texture":"#polished_deepslate"},"north":{"texture":"#polished_deepslate"},"south":{"texture":"#polished_deepslate"},"east":{"texture":"#polished_deepslate"},"west":{"texture":"#polished_deepslate"}}},
+    {"name":"polished_deepslate","from":[3,10.5,8],"to":[7,10.75,8.5],"faces":{"up":{"texture":"#polished_deepslate"},"down":{"texture":"#polished_deepslate"},"north":{"texture":"#polished_deepslate"},"south":{"texture":"#polished_deepslate"},"east":{"texture":"#polished_deepslate"},"west":{"texture":"#polished_deepslate"}}},
+    {"name":"cyan_wool","from":[10,10,8],"to":[12,13,10],"faces":{"up":{"texture":"#cyan_wool"},"down":{"texture":"#cyan_wool"},"north":{"texture":"#cyan_wool"},"south":{"texture":"#cyan_wool"},"east":{"texture":"#cyan_wool"},"west":{"texture":"#cyan_wool"}}},
+    {"name":"quartz_block_side","from":[10.5,13,8.5],"to":[11.5,14,9.5],"faces":{"up":{"texture":"#quartz_block_side"},"down":{"texture":"#quartz_block_side"},"north":{"texture":"#quartz_block_side"},"south":{"texture":"#quartz_block_side"},"east":{"texture":"#quartz_block_side"},"west":{"texture":"#quartz_block_side"}}},
+    {"name":"purple_wool","from":[12,10,11],"to":[14,13,13],"faces":{"up":{"texture":"#purple_wool"},"down":{"texture":"#purple_wool"},"north":{"texture":"#purple_wool"},"south":{"texture":"#purple_wool"},"east":{"texture":"#purple_wool"},"west":{"texture":"#purple_wool"}}},
+    {"name":"quartz_block_side","from":[12.5,13,11.5],"to":[13.5,14,12.5],"faces":{"up":{"texture":"#quartz_block_side"},"down":{"texture":"#quartz_block_side"},"north":{"texture":"#quartz_block_side"},"south":{"texture":"#quartz_block_side"},"east":{"texture":"#quartz_block_side"},"west":{"texture":"#quartz_block_side"}}},
+    {"name":"pink_wool","from":[10,10,4],"to":[12,13,6],"faces":{"up":{"texture":"#pink_wool"},"down":{"texture":"#pink_wool"},"north":{"texture":"#pink_wool"},"south":{"texture":"#pink_wool"},"east":{"texture":"#pink_wool"},"west":{"texture":"#pink_wool"}}},
+    {"name":"quartz_block_side","from":[10.5,13,4.5],"to":[11.5,14,5.5],"faces":{"up":{"texture":"#quartz_block_side"},"down":{"texture":"#quartz_block_side"},"north":{"texture":"#quartz_block_side"},"south":{"texture":"#quartz_block_side"},"east":{"texture":"#quartz_block_side"},"west":{"texture":"#quartz_block_side"}}}
+  ]
+}

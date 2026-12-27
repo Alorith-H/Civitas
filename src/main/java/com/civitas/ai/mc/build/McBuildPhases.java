@@ -16,11 +16,8 @@ public final class McBuildPhases {
         return List.of(PREPARE, "foundation", "structure", "roof", "interior");
     }
 
-    /** The 14 workstation kinds registered as {@code civitas:<kind>_station}. */
-    public static final List<String> STATION_KINDS = List.of(
-            "town_hall", "house", "house_double", "house_family", "house_birch",
-            "house_spruce", "house_stone", "inn", "mine", "warehouse", "farm",
-            "lumber_camp", "market", "builder_hut");
+    /** Registration keys, including the original police → police_station naming. */
+    public static final List<String> STATION_KINDS = com.civitas.registry.CivitasRegistry.StationSpecs.KINDS;
 
     private McBuildPhases() {
     }

@@ -60,7 +60,8 @@ public final class McBuildRegression {
     }
 
     private static void phasesAndStations() {
-        assert McBuildPhases.STATION_KINDS.size() == 14;
+        assert McBuildPhases.STATION_KINDS.size() == 57;
+        assert McBuildPhases.STATION_KINDS.stream().distinct().count() == McBuildPhases.STATION_KINDS.size();
         assert McBuildPhases.ORDER.equals(List.of("foundation", "structure", "roof", "interior"));
         assert McBuildPhases.withPrepare().equals(
                 List.of("prepare", "foundation", "structure", "roof", "interior"));

@@ -82,8 +82,11 @@ public final class CivitasRegistry {
     public static final java.util.Map<String, DeferredItem<net.minecraft.world.item.BlockItem>> STATION_ITEMS =
             new java.util.LinkedHashMap<>();
 
-    static {
-        String[][] specs = {
+    /** Share the pure station IDs with offline phase checks without initializing the registries. */
+    public static final class StationSpecs {
+        private StationSpecs() {}
+
+        private static final String[][] specs = {
             {"town_hall", "16"},
             {"house", "15"},
             {"house_double", "16"},
@@ -99,9 +102,55 @@ public final class CivitasRegistry {
             {"market", "16"},
             {"police", "16"},
             {"bakery", "16"},
-            {"builder_hut", "12"}
+            {"builder_hut", "12"},
+            {"orchard", "15"},
+            {"ranch", "12"},
+            {"fishery", "16"},
+            {"quarry", "15"},
+            {"hunting_lodge", "14"},
+            {"apiary", "16"},
+            {"kitchen", "14"},
+            {"brewery", "16"},
+            {"smeltery", "15"},
+            {"sawmill", "14"},
+            {"weaving_house", "16"},
+            {"tannery", "16"},
+            {"mill", "16"},
+            {"blacksmith", "14"},
+            {"carpentry", "13"},
+            {"stonemason", "16"},
+            {"toolsmith", "14"},
+            {"weaponsmith", "16"},
+            {"armorer", "16"},
+            {"shop", "15"},
+            {"trading_post", "16"},
+            {"tavern", "16"},
+            {"well", "15"},
+            {"bridge", "16"},
+            {"plaza", "16"},
+            {"monument", "16"},
+            {"school", "16"},
+            {"library", "15"},
+            {"clinic", "14"},
+            {"church", "13"},
+            {"shrine", "16"},
+            {"council_hall", "16"},
+            {"archive", "16"},
+            {"outpost", "16"},
+            {"barracks", "16"},
+            {"city_wall", "13"},
+            {"city_gate", "15"},
+            {"watchtower", "15"},
+            {"waystation", "16"},
+            {"dock", "13"},
+            {"warehouse_branch", "14"}
         };
-        for (String[] spec : specs) {
+        public static final java.util.List<String> KINDS = java.util.Arrays.stream(specs)
+                .map(spec -> spec[0]).toList();
+    }
+
+    static {
+        for (String[] spec : StationSpecs.specs) {
             String kind = spec[0];
             int height = Integer.parseInt(spec[1]);
             DeferredBlock<StationBlock> block = BLOCKS.register(kind + "_station",

@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "civitas:block/bridge_station"
+    },
+    "facing=east": {
+      "model": "civitas:block/bridge_station",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "civitas:block/bridge_station",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "civitas:block/bridge_station",
+      "y": 270
+    }
+  }
+}
