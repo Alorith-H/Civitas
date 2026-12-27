@@ -344,6 +344,44 @@ class AcceptanceTests(unittest.TestCase):
             with patch.object(suite, 'run', fake_client), self.assertRaisesRegex(ValueError, 'wrong-world'):
                 suite.client(root / 'survival-start', time.monotonic() + 30, case, record)
 
+    def test_shop_requires_matching_world_building_and_normal_restart(self):
+        for mismatch in (None, 'world', 'kind', 'rate', 'slow'):
+            with self.subTest(mismatch=mismatch), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / 'prepare/mods').mkdir(parents=True)
+                launch = dict(java='java', args=['--gameDir', 'unused'], jvm=[], cp='cp', main='main')
+                (root / 'prepare/launch.json').write_text(json.dumps(launch), encoding='utf8')
+                record = {}
+                case = dict(suite.CASES['shop-bakery'], heap_mb=1280)
+
+                def fake_client(cmd, log, deadline, game):
+                    token = record['phases'][-1]['id']
+                    first = record['phases'][0]['id']
+                    args = Path(cmd[1][1:]).read_text(encoding='ascii', errors='replace')
+                    self.assertIn('-Dcivitas.smokeScenario=shop-bakery', args)
+                    if log.stem == 'stop':
+                        self.assertNotIn('--quickPlaySingleplayer', args)
+                        save = game / 'saves' / ('ShopBuild-' + first)
+                        save.mkdir(parents=True)
+                        (save / 'level.dat').touch()
+                        result = 'PASS SHOP-BUILD STOP restart fixture ready ' + token + ' bakery steps=18'
+                        rate, actual = 120, 85
+                    else:
+                        self.assertIn('ShopBuild-' + first, args)
+                        self.assertIn('-Dcivitas.resume=' + first, args)
+                        world = token if mismatch == 'world' else first
+                        kind = 'market' if mismatch == 'kind' else 'bakery'
+                        result = f'PASS SHOP-BUILD RESTART {world} {kind} steps=20'
+                        rate = 120 if mismatch == 'rate' else 20
+                        actual = 12 if mismatch == 'slow' else 19.95
+                    log.write_text(f'TEST RATE target={rate} actual={actual} restored=20\n', encoding='utf8')
+                    (game / f'result-{token}.txt').write_text(result, encoding='utf8')
+
+                guard = self.assertRaises(ValueError) if mismatch else contextlib.nullcontext()
+                with patch.object(suite, 'run', fake_client), guard:
+                    suite.client(root / 'shop-bakery', time.monotonic() + 30, case, record)
+                self.assertEqual(['stop', 'restart'], [p['stage'] for p in record['phases']])
+
     def test_farm_cycle_rejects_wrong_restart_receipt(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

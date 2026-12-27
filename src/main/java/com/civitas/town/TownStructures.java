@@ -88,6 +88,15 @@ public final class TownStructures {
                 || state.is(Blocks.PODZOL) || state.is(Blocks.ROOTED_DIRT);
     }
 
+    /** Only a builder at the current station step may clear terrain left under its position. */
+    public static boolean stationTerrain(BuildingStatus status, BlockState state) {
+        return (status == BuildingStatus.CONSTRUCTION || status == BuildingStatus.AWAITING_MATERIALS
+                || status == BuildingStatus.UNDER_CONSTRUCTION)
+                && (isSoil(state) || state.is(Blocks.STONE) || state.is(Blocks.GRANITE) || state.is(Blocks.DIORITE)
+                || state.is(Blocks.ANDESITE) || state.is(Blocks.DEEPSLATE) || state.is(Blocks.TUFF)
+                || state.is(Blocks.GRAVEL) || state.is(Blocks.SAND) || state.is(Blocks.RED_SAND));
+    }
+
     /** Grass and dirt (and the other soft soils) count as the same block. Facing still matters. */
     public static boolean equivalent(BlockState existing, BlockState wanted) {
         if (existing == null || wanted == null || existing.isAir() || wanted.isAir()) {

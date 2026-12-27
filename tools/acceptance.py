@@ -251,6 +251,8 @@ def client(folder, deadline, case, record):
     if not farm:
         result_name, world_prefix = {
             'survival-loop': ('SURVIVAL', 'SurvivalLoop-'),
+            'shop-market': ('SHOP-BUILD', 'ShopBuild-'),
+            'shop-bakery': ('SHOP-BUILD', 'ShopBuild-'),
             'citizen-gathering': ('CITIZEN-GATHERING', 'CitizenGatheringAi-'),
             'gather-work': ('GATHER-WORK', 'CitizenGatheringAi-'),
             'farm-seeds': ('FARM-SEEDS', 'LumberAi-'),
@@ -267,9 +269,10 @@ def client(folder, deadline, case, record):
     shutil.copytree(launcher / 'mods', game / 'mods')
     world = copy_farm(case, game, record) if farm else None
     survival = case['scenario'] == 'survival-loop' and not farm
+    shop = case['scenario'] in ('shop-market', 'shop-bakery')
     (game / 'options.txt').write_text(
         'version:3955\nlang:zh_cn\nrenderDistance:6\nsimulationDistance:8\nonboardAccessibility:false\nguiScale:2\nsoundCategory_master:0.0\n'
-        + ('maxFps:10\nenableVsync:false\ngraphicsMode:0\n' if survival else ''),
+        + ('maxFps:10\nenableVsync:false\ngraphicsMode:0\n' if survival or shop else ''),
         encoding='utf8')
     previous = WORLD if farm else None
     if 'stalled' in case:
@@ -330,10 +333,17 @@ def client(folder, deadline, case, record):
                 if rates:
                     phase['tps'] = dict(zip(('target', 'actual', 'restored'), map(float, rates[-1])))
         expected = 'PASS SURVIVAL RESTART ' + WORLD if farm else f'PASS {result_name} {stage.upper()} '
-        if survival and stage == 'restart':
+        if (survival or shop) and stage == 'restart':
             expected += previous + ' '
-        if 'rate' in case and (phase.get('tps', {}).get('restored') != 20 or phase['tps']['target'] != case['rate']):
+        if shop:
+            if stage == 'stop':
+                expected += 'restart fixture ready ' + token + ' '
+            expected += case['scenario'].removeprefix('shop-') + ' '
+        rate = 20 if shop and stage == 'restart' else case.get('rate')
+        if rate is not None and (phase.get('tps', {}).get('restored') != 20 or phase['tps']['target'] != rate):
             raise ValueError(phase.get('result', 'missing TPS restoration'))
+        if shop and stage == 'restart' and not 19 <= phase['tps']['actual'] <= 21:
+            raise ValueError('shop restart outside normal speed')
         if not phase.get('result', '').startswith(expected):
             raise ValueError(phase.get('result', 'missing result'))
         if stage == 'run' and not previous:

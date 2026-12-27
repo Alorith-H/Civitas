@@ -38,6 +38,13 @@ public final class ConstructionRegression {
         }
         var site = new BuildingInstance(UUID.randomUUID(), id, 0, 70, 0, 1, BuildingStatus.CONSTRUCTION);
         playerBed(site);
+        assert TownStructures.stationTerrain(BuildingStatus.CONSTRUCTION, Blocks.STONE.defaultBlockState());
+        assert TownStructures.stationTerrain(BuildingStatus.AWAITING_MATERIALS, Blocks.DIRT.defaultBlockState());
+        for (var block : List.of(Blocks.BEDROCK, Blocks.CHEST, Blocks.OAK_PLANKS, Blocks.COBBLESTONE,
+                Blocks.LECTERN, Blocks.BARREL, Blocks.FURNACE, Blocks.WATER, Blocks.AIR))
+            assert !TownStructures.stationTerrain(BuildingStatus.CONSTRUCTION, block.defaultBlockState());
+        assert !TownStructures.stationTerrain(BuildingStatus.UPGRADING, Blocks.STONE.defaultBlockState());
+        assert !TownStructures.stationTerrain(BuildingStatus.COMPLETE, Blocks.STONE.defaultBlockState());
         var first = UUID.randomUUID();
         var second = UUID.randomUUID();
         var task = ConstructionManager.claim(site, first, 0);
