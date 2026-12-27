@@ -1427,9 +1427,12 @@ public final class TownStructures {
     }
 
     private static BlockPos roadAnchor(BuildingInstance building) {
-        return SitePlots.hasLumberLane(building)
-                ? SitePlots.perimeterEntrance(building).relative(doorFacing(building.facing).getOpposite())
-                : firstDoor(building);
+        BlockPos door = firstDoor(building);
+        if (SitePlots.hasLumberLane(building) || (door == null && building != null
+                && building.type() != null && building.type().openPlot())) {
+            return SitePlots.perimeterEntrance(building).relative(doorFacing(building.facing).getOpposite());
+        }
+        return door;
     }
 
     /** Straight one-block alley from the door to the main street. No gaps, no wander. */

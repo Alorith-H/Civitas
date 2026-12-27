@@ -1,0 +1,31 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "polished_deepslate": "minecraft:block/polished_deepslate",
+    "bricks": "minecraft:block/bricks",
+    "brown_terracotta": "minecraft:block/brown_terracotta",
+    "terracotta": "minecraft:block/terracotta",
+    "spruce_planks": "minecraft:block/spruce_planks",
+    "dark_oak_planks": "minecraft:block/dark_oak_planks",
+    "iron_block": "minecraft:block/iron_block",
+    "particle": "minecraft:block/polished_deepslate"
+  },
+  "elements": [
+    {"name":"polished_deepslate","from":[1,0,1],"to":[15,1,15],"faces":{"up":{"texture":"#polished_deepslate"},"down":{"texture":"#polished_deepslate"},"north":{"texture":"#polished_deepslate"},"south":{"texture":"#polished_deepslate"},"east":{"texture":"#polished_deepslate"},"west":{"texture":"#polished_deepslate"}}},
+    {"name":"bricks","from":[2,1,2],"to":[14,5,14],"faces":{"up":{"texture":"#bricks"},"down":{"texture":"#bricks"},"north":{"texture":"#bricks"},"south":{"texture":"#bricks"},"east":{"texture":"#bricks"},"west":{"texture":"#bricks"}}},
+    {"name":"polished_deepslate","from":[1,5,1],"to":[15,6,15],"faces":{"up":{"texture":"#polished_deepslate"},"down":{"texture":"#polished_deepslate"},"north":{"texture":"#polished_deepslate"},"south":{"texture":"#polished_deepslate"},"east":{"texture":"#polished_deepslate"},"west":{"texture":"#polished_deepslate"}}},
+    {"name":"polished_deepslate","from":[1,1,1],"to":[3,5,3],"faces":{"up":{"texture":"#polished_deepslate"},"down":{"texture":"#polished_deepslate"},"north":{"texture":"#polished_deepslate"},"south":{"texture":"#polished_deepslate"},"east":{"texture":"#polished_deepslate"},"west":{"texture":"#polished_deepslate"}}},
+    {"name":"polished_deepslate","from":[1,1,13],"to":[3,5,15],"faces":{"up":{"texture":"#polished_deepslate"},"down":{"texture":"#polished_deepslate"},"north":{"texture":"#polished_deepslate"},"south":{"texture":"#polished_deepslate"},"east":{"texture":"#polished_deepslate"},"west":{"texture":"#polished_deepslate"}}},
+    {"name":"polished_deepslate","from":[13,1,1],"to":[15,5,3],"faces":{"up":{"texture":"#polished_deepslate"},"down":{"texture":"#polished_deepslate"},"north":{"texture":"#polished_deepslate"},"south":{"texture":"#polished_deepslate"},"east":{"texture":"#polished_deepslate"},"west":{"texture":"#polished_deepslate"}}},
+    {"name":"polished_deepslate","from":[13,1,13],"to":[15,5,15],"faces":{"up":{"texture":"#polished_deepslate"},"down":{"texture":"#polished_deepslate"},"north":{"texture":"#polished_deepslate"},"south":{"texture":"#polished_deepslate"},"east":{"texture":"#polished_deepslate"},"west":{"texture":"#polished_deepslate"}}},
+    {"name":"brown_terracotta","from":[2,6,2],"to":[12,7,14],"faces":{"up":{"texture":"#brown_terracotta"},"down":{"texture":"#brown_terracotta"},"north":{"texture":"#brown_terracotta"},"south":{"texture":"#brown_terracotta"},"east":{"texture":"#brown_terracotta"},"west":{"texture":"#brown_terracotta"}}},
+    {"name":"terracotta","from":[3,7,3],"to":[11,8,13],"faces":{"up":{"texture":"#terracotta"},"down":{"texture":"#terracotta"},"north":{"texture":"#terracotta"},"south":{"texture":"#terracotta"},"east":{"texture":"#terracotta"},"west":{"texture":"#terracotta"}}},
+    {"name":"brown_terracotta","from":[2,8,2],"to":[12,9,14],"faces":{"up":{"texture":"#brown_terracotta"},"down":{"texture":"#brown_terracotta"},"north":{"texture":"#brown_terracotta"},"south":{"texture":"#brown_terracotta"},"east":{"texture":"#brown_terracotta"},"west":{"texture":"#brown_terracotta"}}},
+    {"name":"terracotta","from":[3,9,3],"to":[11,10,13],"faces":{"up":{"texture":"#terracotta"},"down":{"texture":"#terracotta"},"north":{"texture":"#terracotta"},"south":{"texture":"#terracotta"},"east":{"texture":"#terracotta"},"west":{"texture":"#terracotta"}}},
+    {"name":"brown_terracotta","from":[2,10,2],"to":[12,11,14],"faces":{"up":{"texture":"#brown_terracotta"},"down":{"texture":"#brown_terracotta"},"north":{"texture":"#brown_terracotta"},"south":{"texture":"#brown_terracotta"},"east":{"texture":"#brown_terracotta"},"west":{"texture":"#brown_terracotta"}}},
+    {"name":"terracotta","from":[3,11,3],"to":[11,12,13],"faces":{"up":{"texture":"#terracotta"},"down":{"texture":"#terracotta"},"north":{"texture":"#terracotta"},"south":{"texture":"#terracotta"},"east":{"texture":"#terracotta"},"west":{"texture":"#terracotta"}}},
+    {"name":"spruce_planks","from":[1,12,2],"to":[13,13,14],"faces":{"up":{"texture":"#spruce_planks"},"down":{"texture":"#spruce_planks"},"north":{"texture":"#spruce_planks"},"south":{"texture":"#spruce_planks"},"east":{"texture":"#spruce_planks"},"west":{"texture":"#spruce_planks"}}},
+    {"name":"dark_oak_planks","from":[9,13,7],"to":[16,14,9],"faces":{"up":{"texture":"#dark_oak_planks"},"down":{"texture":"#dark_oak_planks"},"north":{"texture":"#dark_oak_planks"},"south":{"texture":"#dark_oak_planks"},"east":{"texture":"#dark_oak_planks"},"west":{"texture":"#dark_oak_planks"}}},
+    {"name":"iron_block","from":[0,8,6],"to":[3,10,10],"faces":{"up":{"texture":"#iron_block"},"down":{"texture":"#iron_block"},"north":{"texture":"#iron_block"},"south":{"texture":"#iron_block"},"east":{"texture":"#iron_block"},"west":{"texture":"#iron_block"}}}
+  ]
+}

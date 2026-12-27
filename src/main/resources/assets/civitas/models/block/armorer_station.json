@@ -1,0 +1,28 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "dark_oak_planks": "minecraft:block/dark_oak_planks",
+    "spruce_planks": "minecraft:block/spruce_planks",
+    "oak_planks": "minecraft:block/oak_planks",
+    "iron_block": "minecraft:block/iron_block",
+    "cut_copper": "minecraft:block/cut_copper",
+    "red_wool": "minecraft:block/red_wool",
+    "birch_planks": "minecraft:block/birch_planks",
+    "particle": "minecraft:block/dark_oak_planks"
+  },
+  "elements": [
+    {"name":"dark_oak_planks","from":[1,0,1],"to":[15,1,15],"faces":{"up":{"texture":"#dark_oak_planks"},"down":{"texture":"#dark_oak_planks"},"north":{"texture":"#dark_oak_planks"},"south":{"texture":"#dark_oak_planks"},"east":{"texture":"#dark_oak_planks"},"west":{"texture":"#dark_oak_planks"}}},
+    {"name":"spruce_planks","from":[2,1,2],"to":[14,4,14],"faces":{"up":{"texture":"#spruce_planks"},"down":{"texture":"#spruce_planks"},"north":{"texture":"#spruce_planks"},"south":{"texture":"#spruce_planks"},"east":{"texture":"#spruce_planks"},"west":{"texture":"#spruce_planks"}}},
+    {"name":"dark_oak_planks","from":[1,4,1],"to":[15,5,15],"faces":{"up":{"texture":"#dark_oak_planks"},"down":{"texture":"#dark_oak_planks"},"north":{"texture":"#dark_oak_planks"},"south":{"texture":"#dark_oak_planks"},"east":{"texture":"#dark_oak_planks"},"west":{"texture":"#dark_oak_planks"}}},
+    {"name":"dark_oak_planks","from":[1,1,1],"to":[3,4,3],"faces":{"up":{"texture":"#dark_oak_planks"},"down":{"texture":"#dark_oak_planks"},"north":{"texture":"#dark_oak_planks"},"south":{"texture":"#dark_oak_planks"},"east":{"texture":"#dark_oak_planks"},"west":{"texture":"#dark_oak_planks"}}},
+    {"name":"dark_oak_planks","from":[1,1,13],"to":[3,4,15],"faces":{"up":{"texture":"#dark_oak_planks"},"down":{"texture":"#dark_oak_planks"},"north":{"texture":"#dark_oak_planks"},"south":{"texture":"#dark_oak_planks"},"east":{"texture":"#dark_oak_planks"},"west":{"texture":"#dark_oak_planks"}}},
+    {"name":"dark_oak_planks","from":[13,1,1],"to":[15,4,3],"faces":{"up":{"texture":"#dark_oak_planks"},"down":{"texture":"#dark_oak_planks"},"north":{"texture":"#dark_oak_planks"},"south":{"texture":"#dark_oak_planks"},"east":{"texture":"#dark_oak_planks"},"west":{"texture":"#dark_oak_planks"}}},
+    {"name":"dark_oak_planks","from":[13,1,13],"to":[15,4,15],"faces":{"up":{"texture":"#dark_oak_planks"},"down":{"texture":"#dark_oak_planks"},"north":{"texture":"#dark_oak_planks"},"south":{"texture":"#dark_oak_planks"},"east":{"texture":"#dark_oak_planks"},"west":{"texture":"#dark_oak_planks"}}},
+    {"name":"oak_planks","from":[6,5,6],"to":[10,14,10],"faces":{"up":{"texture":"#oak_planks"},"down":{"texture":"#oak_planks"},"north":{"texture":"#oak_planks"},"south":{"texture":"#oak_planks"},"east":{"texture":"#oak_planks"},"west":{"texture":"#oak_planks"}}},
+    {"name":"iron_block","from":[4,7,5],"to":[12,12,11],"faces":{"up":{"texture":"#iron_block"},"down":{"texture":"#iron_block"},"north":{"texture":"#iron_block"},"south":{"texture":"#iron_block"},"east":{"texture":"#iron_block"},"west":{"texture":"#iron_block"}}},
+    {"name":"iron_block","from":[2,11,5],"to":[14,13,11],"faces":{"up":{"texture":"#iron_block"},"down":{"texture":"#iron_block"},"north":{"texture":"#iron_block"},"south":{"texture":"#iron_block"},"east":{"texture":"#iron_block"},"west":{"texture":"#iron_block"}}},
+    {"name":"cut_copper","from":[5,7,4],"to":[11,8,5],"faces":{"up":{"texture":"#cut_copper"},"down":{"texture":"#cut_copper"},"north":{"texture":"#cut_copper"},"south":{"texture":"#cut_copper"},"east":{"texture":"#cut_copper"},"west":{"texture":"#cut_copper"}}},
+    {"name":"red_wool","from":[7,11,4],"to":[9,13,5],"faces":{"up":{"texture":"#red_wool"},"down":{"texture":"#red_wool"},"north":{"texture":"#red_wool"},"south":{"texture":"#red_wool"},"east":{"texture":"#red_wool"},"west":{"texture":"#red_wool"}}},
+    {"name":"birch_planks","from":[6,13,6],"to":[10,16,10],"faces":{"up":{"texture":"#birch_planks"},"down":{"texture":"#birch_planks"},"north":{"texture":"#birch_planks"},"south":{"texture":"#birch_planks"},"east":{"texture":"#birch_planks"},"west":{"texture":"#birch_planks"}}}
+  ]
+}

@@ -49,6 +49,7 @@ public final class BuildingType {
     private final Map<ResourceLocation, Integer> jobs;
     private final int housing;
     private final int priority;
+    private final boolean openPlot;
     private final boolean storage;
     private final boolean foodSource;
     private final int maxLevel;
@@ -72,7 +73,7 @@ public final class BuildingType {
                          Map<String, Integer> materials, Map<ResourceLocation, Integer> jobs,
                          int housing, int priority, boolean storage, boolean foodSource,
                          int maxLevel, Map<ResourceLocation, Integer> jobBonus, int housingPerLevel,
-                         boolean lodging, Era era, int blueprintVersion, int historicalValue) {
+                         boolean lodging, boolean openPlot, Era era, int blueprintVersion, int historicalValue) {
         this.id = id;
         this.kind = kind == null || kind.isBlank() ? kindOf(id) : kind;
         this.name = name;
@@ -99,6 +100,7 @@ public final class BuildingType {
         this.jobBonus = jobBonus;
         this.housingPerLevel = housingPerLevel;
         this.lodging = lodging;
+        this.openPlot = openPlot;
         this.era = era == null ? Era.PRIMITIVE : era;
         this.blueprintVersion = Math.max(1, blueprintVersion);
         this.historicalValue = Math.max(0, Math.min(100, historicalValue));
@@ -148,6 +150,15 @@ public final class BuildingType {
             JsonObject copy = json.deepCopy();
             copy.remove("level_layers");
             copy.add("layers", staged.get(i));
+            // Child types are transient validation views. Preserve the primary unlock era.
+            var meta = json.get("level_meta");
+            if (meta != null && meta.isJsonArray() && i < meta.getAsJsonArray().size()) {
+                var entry = meta.getAsJsonArray().get(i);
+                var era = entry.isJsonObject() ? entry.getAsJsonObject().get("era") : null;
+                if (era != null && era.isJsonPrimitive() && era.getAsJsonPrimitive().isString()) {
+                    copy.add("era", era);
+                }
+            }
             ResourceLocation childId = ResourceLocation.fromNamespaceAndPath(
                     id.getNamespace(), id.getPath() + "_level" + (i + 1));
             BuildingType extra = decode.apply(childId, copy);
@@ -310,7 +321,7 @@ public final class BuildingType {
                 rawLayers.toArray(new String[0][]), palette,
                 materials, jobs, housing, priority, storage, foodSource,
                 maxLevel, Collections.unmodifiableMap(jobBonus), housingPerLevel, lodging,
-                era, blueprintVersion, historicalValue);
+                bool(json, "open_plot", false), era, blueprintVersion, historicalValue);
         return type;
     }
 
@@ -515,6 +526,11 @@ public final class BuildingType {
 
     public boolean lodging() {
         return lodging;
+    }
+
+    /** Authored street frontage: no permanent perimeter after construction. */
+    public boolean openPlot() {
+        return openPlot;
     }
 
     public Era era() {

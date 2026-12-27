@@ -141,7 +141,15 @@ public final class BlueprintValidator {
             }
         }
         if (doors.isEmpty()) {
-            errors.add("no door");
+            // An open yard uses the same local +Z street center as SitePlots.gapCell.
+            int x = type.sizeX() / 2;
+            int z = type.sizeZ() - 1;
+            if (!type.openPlot()) {
+                errors.add("no door");
+            } else if (!isSolidFloor(type, x, 0, z) || !isClearAir(type, x, 1, z)
+                    || !isClearAir(type, x, 2, z)) {
+                errors.add("blocked open street entrance");
+            }
             return;
         }
         for (int[] door : doors) {
@@ -709,7 +717,15 @@ public final class BlueprintValidator {
 
     private static void checkEraMaterials(BuildingType type, List<String> warnings) {
         Era era = type.era() == null ? Era.PRIMITIVE : type.era();
+        // The palette is shared by all four levels. Only the visible cells belong to this era.
+        Set<Character> inUse = new HashSet<>();
+        for (String[] layer : type.layers()) {
+            for (String row : layer) {
+                for (int x = 0; x < row.length(); x++) inUse.add(row.charAt(x));
+            }
+        }
         for (Map.Entry<Character, BlockState> entry : type.palette().entrySet()) {
+            if (!inUse.contains(entry.getKey())) continue;
             ResourceLocation blockId = BuiltInRegistries.BLOCK.getKey(entry.getValue().getBlock());
             if (blockId == null) {
                 continue;
