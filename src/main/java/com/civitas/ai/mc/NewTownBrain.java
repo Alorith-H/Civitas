@@ -350,8 +350,12 @@ public final class NewTownBrain {
             working(ledger, people);
             return;
         }
+        // A carrier may already be delivering the boards. Milling every
+        // worker's building logs in that case leaves the next roof posts short.
         if (site.allowsPlankCrafting() && site.itemId() != null && site.itemId().endsWith("_planks")
-                && (depot == null || depot.count(site.itemId()) == 0 && builder.count(site.itemId()) == 0)) {
+                && !site.alreadyBuilt() && !site.obstructed()
+                && (depot == null || depot.count(site.itemId()) == 0)
+                && people.stream().noneMatch(body -> body.count(site.itemId()) > 0)) {
             for (Body body : people) {
                 craftPlanks(session, body, site.itemId());
             }

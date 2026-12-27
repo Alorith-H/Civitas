@@ -41,6 +41,7 @@ public final class NewTownRegression {
         rawBatchReachesBuilder();
         spruceNurseryConsumesBothSpecies();
         splitSpruceStock();
+        suppliedBoardsPreserveBuildingLogs();
         stairBatchWithoutDepot();
         oneBenchWithoutDepot();
         String cutter = "minecraft:stonecutter";
@@ -502,6 +503,24 @@ public final class NewTownRegression {
         assert NewTownBrain.consumeForSite(world.session, worker, dirt, 1, () -> true);
         assert !NewTownBrain.consumeForSite(world.session, worker, dirt, 1, () -> { throw new AssertionError(); });
         assert worker.count(dirt) == 0 && world.session.service().backpack("lin").quantity(dirt) == 0;
+    }
+
+    private static void suppliedBoardsPreserveBuildingLogs() {
+        String boards = "minecraft:spruce_planks", log = "minecraft:spruce_log";
+        for (boolean inTransit : new boolean[]{true, false}) {
+            var site = new SiteStub() { @Override public String itemId() { return boards; } };
+            Fixture world = Fixture.oneBuilder(site);
+            var builder = world.builder("lin");
+            var porter = world.body("porter", "hauler", 1, 64, 0);
+            world.people.add(porter);
+            builder.give(log, 6);
+            (inTransit ? porter : builder).give(boards, 2);
+            for (int i = 0; i < 3 && !site.placed; i++)
+                NewTownBrain.tick(true, world.people, List.of(site), world.grove,
+                        world.owners, world.ledger, world.session, "dev");
+            assert site.placed && builder.count(log) == 6 : "a stocked plank must not cost a roof post";
+            assert builder.count(boards) + porter.count(boards) == 1;
+        }
     }
 
     private static void oneBenchWithoutDepot() {

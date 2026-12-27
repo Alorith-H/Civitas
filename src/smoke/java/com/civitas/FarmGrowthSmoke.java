@@ -124,9 +124,19 @@ final class FarmGrowthSmoke {
             var boxes = TownStorage.siteAndWarehouse(level, town, farm);
             int full = TownStorage.count(boxes, "minecraft:water_bucket");
             int empty = TownStorage.count(boxes, "minecraft:bucket");
+            String spruce = "minecraft:spruce_log";
+            int logs = TownStorage.count(boxes, spruce);
             for (var c : town.aliveCitizens()) if (level.getEntity(c.entityId) instanceof CitizenEntity e) {
                 full += e.countItem("minecraft:water_bucket");
                 empty += e.countItem("minecraft:bucket");
+                logs += e.countItem(spruce);
+            }
+            if (tick % 500 == 0) {
+                var steps = farm.type().buildSteps(farm.level);
+                long posts = steps.subList(progress, steps.size()).stream()
+                        .filter(step -> spruce.equals(step.requiredItem())).count();
+                if (logs < posts || progress >= 850 && progress <= 890)
+                    log.accept("GROWTH spruce stock+bags=" + logs + " remaining posts=" + posts + " step=" + progress);
             }
             if (full + empty != initialBuckets)
                 throw new AssertionError("lost bucket at " + progress + " full=" + full + " empty=" + empty);
