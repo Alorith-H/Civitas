@@ -859,7 +859,7 @@ public final class NewTownLive {
         if (maker == null) return;
         NewTownBrain.claim(runtime.owners(), maker.id(), town.id.toString());
         ledger.noteWorker(maker.id());
-        for (var other : people) if (other != maker) other.activity("等待工地设施");
+        for (var other : people) if (other != maker) NewTownBrain.standBySite(other, "等待工地设施");
         if (level.getGameTime() % 5 != 0) return;
         var side = TownStructures.doorFacing(site.facing).getClockWise();
         var base = SitePlots.outsideEntrance(site).relative(side, -1);

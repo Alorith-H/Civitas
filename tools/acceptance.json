@@ -4,6 +4,7 @@
   "blueprints": {"tags":["audit"], "timeout":120},
   "regression": {"tags":["gradle"], "timeout":600},
   "gather": {"tags":["game","pair"], "timeout":420, "scenario":"citizen-gathering", "condition":"generated fixture, stop and restart"},
+  "gather-work": {"tags":["game","work"], "timeout":300, "scenario":"gather-work", "condition":"observe production job allocation and gathering during hall construction"},
   "farm-field": {"tags":["game","field"], "timeout":420, "scenario":"farm-field", "condition":"fresh mature field, default ticks, harvest and replant every plot"},
   "farm-cycle": {"tags":["game","cycle"], "timeout":600, "scenario":"farm", "condition":"generated single plot, harvest, replant and delivery across restart"},
   "farm-reload": {"tags":["game","pair"], "timeout":240, "scenario":"survival-loop", "source":"r208bo", "ticks":600, "rate":20, "condition":"assisted history, no new supplies"},

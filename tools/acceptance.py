@@ -143,6 +143,7 @@ def client(folder, deadline, case, record):
     if not farm:
         result_name, world_prefix = {
             'citizen-gathering': ('CITIZEN-GATHERING', 'CitizenGatheringAi-'),
+            'gather-work': ('GATHER-WORK', 'CitizenGatheringAi-'),
             'farm-field': ('FARM-FIELD', 'LumberAi-'),
             'farm': ('FARM', 'LumberAi-'),
         }[case['scenario']]
@@ -157,7 +158,7 @@ def client(folder, deadline, case, record):
         encoding='utf8')
     previous = WORLD if farm else None
     stages = ['restart'] if farm else ['stop', 'restart']
-    if case['scenario'] == 'farm-field':
+    if case['scenario'] in ('farm-field', 'gather-work'):
         stages = ['run']
     for stage in stages:
         token = str(uuid.uuid4())

@@ -75,10 +75,13 @@ public final class CitizenGatheringSmoke {
     private UUID workerId;
     private UUID sleeperId;
     private boolean restartCommandsSent;
+    private final boolean competition = "gather-work".equals(System.getProperty("civitas.smokeScenario"));
+    private int samples, busySamples, idleSamples, assignedSamples, maxGuests, assignedBusy, merchantSamples;
+    private BuildingInstance hall;
 
     public CitizenGatheringSmoke() {
         if (run == null || !UUID.fromString(run).toString().equals(run)
-                || !"citizen-gathering".equals(System.getProperty("civitas.smokeScenario", ""))) {
+                || (!competition && !"citizen-gathering".equals(System.getProperty("civitas.smokeScenario", "")))) {
             return;
         }
         NeoForge.EVENT_BUS.addListener(this::client);
@@ -154,6 +157,10 @@ public final class CitizenGatheringSmoke {
             ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
             ServerLevel level = server.overworld();
             town = TownSavedData.get(server).findTownOfPlayer(player.getUUID());
+            if (competition) {
+                observeWork(level, player);
+                return;
+            }
             if (resume != null) {
                 restart(server, level, player);
                 return;
@@ -469,6 +476,47 @@ public final class CitizenGatheringSmoke {
         check(entries == town.chronicle.size() && score == CitizenRelations.score(town, leftId, rightId),
                 "duplicate gathering");
         note("JOIN day=" + day + " score=" + score + " reload=" + reload);
+    }
+
+    /** Leave construction, employment, navigation and the clock under production control. */
+    private void observeWork(ServerLevel level, ServerPlayer player) {
+        if (ticks < 20) return;
+        if (ticks == 20) {
+            check(TownManager.foundTown(player, player.blockPosition(), "GatherWork"), "found town");
+            town = TownSavedData.get(level.getServer()).findTownOfPlayer(player.getUUID());
+            hall = town.buildings.values().stream().filter(b -> BuildingType.isKind(b.typeId, "town_hall"))
+                    .findFirst().orElseThrow();
+            market = place(level, "market", town.center.getX() + 18, town.center.getZ() - 8);
+            TownStorage.ensureContainers(level, town, market);
+            for (int i = 0; i < 3; i++) spawnExtra(level, "访客" + i, 3 + 2 * i);
+            return;
+        }
+        if (ticks % 20 != 0) return;
+        check(CitizenGathering.isPublicPlace(market) && !hall.isOperational(), "competition baseline");
+        samples++;
+        int gathered = 0;
+        for (CitizenRecord c : town.aliveCitizens()) {
+            if ((c.jobId == null || c.jobId.isBlank()) && market.id.equals(c.gatherPlaceId)
+                    && !CitizenGathering.busy(town, c, level) && CitizenGathering.gatheredAt(level, c, market)) gathered++;
+        }
+        maxGuests = Math.max(maxGuests, gathered);
+        if (town.workers("civitas:merchant") > 0) merchantSamples++;
+        for (CitizenRecord c : town.aliveCitizens()) {
+            boolean busy = CitizenGathering.busy(town, c, level);
+            if (busy) busySamples++;
+            else idleSamples++;
+            if (market.id.equals(c.gatherPlaceId)) {
+                assignedSamples++;
+                if (busy) assignedBusy++;
+            }
+            if (ticks % 200 == 0) note(c.name + " job=" + c.jobId + " " + gatherState(level, c.entityId));
+        }
+        if (ticks < 1200) return;
+        check(merchantSamples > 0 && busySamples > 0 && town.citizenCount() >= 6, "missing competition");
+        check(maxGuests >= 2, "unassigned residents did not gather, peak=" + maxGuests);
+        finish("PASS GATHER-WORK RUN ticks=" + ticks + " samples=" + samples + " merchant=" + merchantSamples
+                + " busy=" + busySamples + " idle=" + idleSamples + " targets=" + assignedSamples
+                + " busyTargets=" + assignedBusy + " peak=" + maxGuests + " hall=" + hall.placedSteps + "\n" + trace);
     }
 
     private void pickCitizens() {

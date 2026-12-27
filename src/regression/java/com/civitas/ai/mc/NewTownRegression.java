@@ -36,6 +36,7 @@ public final class NewTownRegression {
         newTickBuildsFromABareSite();
         farTreesAreFoundPastTheOldRadius();
         groundIsClearedAndFilledBeforePlacement();
+        unassignedResidentsRemainAvailable();
         clearingUsesLiveReach();
         rawBatchReachesBuilder();
         spruceNurseryConsumesBothSpecies();
@@ -785,6 +786,26 @@ public final class NewTownRegression {
             assert site.dug == visible;
             assert world.moves == (visible ? 0 : 1);
             assert world.builder("lin").count(NewTownBrain.DIRT) == (visible ? 1 : 0);
+        }
+    }
+
+    private static void unassignedResidentsRemainAvailable() {
+        for (boolean approaching : new boolean[]{true, false}) {
+            PrepSite site = new PrepSite() {
+                @Override public boolean approachPlot(NewTownBrain.Body body) { return approaching; }
+            };
+            Fixture world = Fixture.oneBuilder(site);
+            var visitor = world.body("visitor", "", 1, 64, 0);
+            world.people.add(visitor);
+            NewTownBrain.tick(true, world.people, List.of(site), world.grove,
+                    world.owners, world.ledger, world.session, "dev");
+            assert "待命".equals(visitor.activity);
+            assert site.dug != approaching;
+            var worker = world.builder("lin");
+            NewTownBrain.standBySite(visitor, "等待工地设施");
+            NewTownBrain.standBySite(worker, "等待工地设施");
+            assert "待命".equals(visitor.activity);
+            assert "等待工地设施".equals(worker.activity);
         }
     }
 

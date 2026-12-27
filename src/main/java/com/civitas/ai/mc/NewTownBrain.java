@@ -317,7 +317,7 @@ public final class NewTownBrain {
                     site.observeWorker(body);
                     levelGround(body, site, grove, session);
                 } else {
-                    body.activity("配合整地");
+                    standBySite(body, "配合整地");
                 }
             }
             working(ledger, people);
@@ -344,7 +344,7 @@ public final class NewTownBrain {
                     site.observeWorker(body);
                     levelGround(body, site, grove, session);
                 } else {
-                    body.activity("配合整地");
+                    standBySite(body, "配合整地");
                 }
             }
             working(ledger, people);
@@ -1261,6 +1261,13 @@ public final class NewTownBrain {
         } catch (RuntimeException ignored) {
             // Already leased to this town, or another system still holds them.
         }
+    }
+
+    // Only used for bystanders. A jobless resident with no assigned action must
+    // not be marked busy by CitizenGathering just because a site exists.
+    static void standBySite(Body body, String activity) {
+        String job = body.job();
+        body.activity(job == null || job.isBlank() ? "待命" : activity);
     }
 
     private static void working(McNeedLedger ledger, List<Body> people) {
