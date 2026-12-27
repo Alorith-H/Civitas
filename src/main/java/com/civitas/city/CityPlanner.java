@@ -20,7 +20,9 @@ public final class CityPlanner {
     }
 
     private static BuildingType resolve(Town town, String kind) {
-        return CivitasData.resolveBuilding(town, kind);
+        BuildingType type = CivitasData.resolveBuilding(town, kind);
+        return type != null && EraManager.categoryUnlocked(town, type.category())
+                && EraManager.blueprintEraAllowed(town, BlueprintRegistry.eraOf(type)) ? type : null;
     }
 
     public static BuildingType nextNeed(ServerLevel level, Town town) {
@@ -59,12 +61,8 @@ public final class CityPlanner {
     private static BuildingType nextCoreNeeds(ServerLevel level, Town town) {
         PlanningRules rules = CivitasData.rules();
         // Raise warehouse ahead of builder hut so storage lands before workshop capacity.
-        if (town.warehouse() == null && !pendingOrBuilding(town, "warehouse")) {
-            return resolve(town, "warehouse");
-        }
-        if (town.firstCompletedKind("builder_hut") == null && !pendingOrBuilding(town, "builder_hut")) {
-            return resolve(town, "builder_hut");
-        }
+        BuildingType basics = firstMissing(town, "warehouse", "builder_hut");
+        if (basics != null) return basics;
         if (town.freeBeds() <= rules.housingBuffer()) {
             ResourceLocation housingId = TownEconomy.pickHousingType(town);
             String housingKind = BuildingType.kindOf(housingId);
@@ -74,31 +72,24 @@ public final class CityPlanner {
                     && !TownEconomy.pickLandBuyers(town, cost).isEmpty()) {
                 return housing;
             }
-            if (town.inn() == null && !pendingOrBuilding(town, "inn")) {
-                return resolve(town, "inn");
-            }
+            // A full settlement without a land buyer still needs food. A locked
+            // inn must not take every planning turn in the primitive era.
+            BuildingType lodging = firstMissing(town, "inn");
+            if (lodging != null) return lodging;
         }
         if (foodCount(level, town) < Math.max(4, town.citizenCount() * rules.foodReservePerCitizen())
                 && !pendingOrBuilding(town, "farm")) {
-            return resolve(town, "farm");
+            BuildingType farm = resolve(town, "farm");
+            if (farm != null) return farm;
         }
-        if (town.mine() == null && !pendingOrBuilding(town, "mine")) {
-            return resolve(town, "mine");
-        }
-        if (town.lumberCamp() == null && !pendingOrBuilding(town, "lumber_camp")) {
-            return resolve(town, "lumber_camp");
-        }
-        if (town.market() == null && !pendingOrBuilding(town, "market")) {
-            return resolve(town, "market");
-        }
-        return null;
+        return firstMissing(town, "mine", "lumber_camp", "market");
     }
 
     private static BuildingType firstMissing(Town town, String... kinds) {
         for (String kind : kinds) {
             if (town.firstCompletedKind(kind) == null && !pendingOrBuilding(town, kind)) {
                 BuildingType type = resolve(town, kind);
-                if (type != null && EraManager.categoryUnlocked(town, type.category())) {
+                if (type != null) {
                     return type;
                 }
             }

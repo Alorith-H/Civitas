@@ -78,6 +78,11 @@ public final class CitizenGatheringRegression {
         CitizenRecord worker = alive(UUID.fromString("00000000-0000-4000-8000-0000000000f4"), "丁");
         worker.activity = "前往工地施工";
         assert CitizenGathering.busy(town, worker, null);
+        for (String task : java.util.List.of("收割成熟小麦", "经农场大门取粮", "取农场小麦", "经农场大门送粮",
+                "交存收成", "领取种子", "领取木锄", "去收繁种小麦")) {
+            assert CitizenGathering.working(task) : task;
+        }
+        assert !CitizenGathering.working("等待小麦成熟");
         CitizenRecord idle = alive(UUID.fromString("00000000-0000-4000-8000-0000000000f5"), "戊");
         idle.activity = "在城镇内闲逛";
         idle.hunger = 80;

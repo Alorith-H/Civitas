@@ -96,6 +96,8 @@ public final class SurvivalLoopSmoke {
     private boolean approveHouse, checkHouse;
     private volatile boolean doubleHome;
     private final DoubleHouseSmoke doubleChecks = new DoubleHouseSmoke();
+    private final ProductionLoopSmoke production = Path.of("").toAbsolutePath().normalize()
+            .endsWith(Path.of("r208-farm", "game")) ? new ProductionLoopSmoke() : null;
     private final boolean pairCopy = Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r207-pair", "game"));
     private boolean observeNight;
     private final boolean porchCopy = Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r205-porch", "game"));
@@ -134,6 +136,7 @@ public final class SurvivalLoopSmoke {
     private boolean resumedWork;
     private void chat(net.neoforged.neoforge.client.event.ClientChatReceivedEvent event) {
         var text = event.getMessage().getString();
+        if (production != null) production.chat(text);
         if (doubleHome && text.contains("镇长补给请求") && text.contains("双人住宅")) {
             var match = java.util.regex.Pattern.compile("([a-z_]+)×([1-8])(?![0-9])").matcher(text.replaceAll("§.", ""));
             if (match.find()) housingRequest.set(new HousingRequest(match.group(1),Integer.parseInt(match.group(2))));
@@ -163,6 +166,7 @@ public final class SurvivalLoopSmoke {
             return;
         }
         if (resume != null) {
+            if (production != null && approval == 6) production.client(mc);
             if (ironGui == 1 && mc.player != null && mc.screen == null) {
                 mc.player.connection.sendCommand("civitas gui");
                 ironGui = 2;
@@ -430,7 +434,7 @@ public final class SurvivalLoopSmoke {
                             if ((ironCopy || ironResume) && !Path.of("").toRealPath().endsWith(Path.of("r176-iron", "game")))
                                 throw new AssertionError("iron test requires isolated copy");
                             observeNight = pairCopy && xyz.length > 13 && xyz[13].equals("pairNight");
-                            doubleHome = xyz[11].equals("approveDouble") && (pairCopy || porchCopy || Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r199-double", "game")) || Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r200-fed", "game")));
+                            doubleHome = xyz[11].equals("approveDouble") && (production != null || pairCopy || porchCopy || Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r199-double", "game")) || Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r200-fed", "game")));
                             approveHouse = xyz[11].equals("approveHouse") || doubleHome;
                             resumeReturn = xyz[11].equals("resumeReturn");
                             returnCopy = resumeReturn || xyz[11].equals("returnCopy");
@@ -1262,6 +1266,8 @@ public final class SurvivalLoopSmoke {
                                 }
                                 Civitas.LOGGER.info("Return test iron={} hut={} house={}", iron, hut.placedSteps, houses.getFirst().placedSteps);
                             }
+                            if (production != null && doubleHome)
+                                production.server(server.overworld(), town, ticks, duration);
                             if (pairCopy && doubleHome)
                                 doubleChecks.checkFamily(server.overworld(), town, houses.getFirst(), ticks, duration, observeNight);
                             if (doubleHome && houses.size()==1 && Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r200-fed", "game"))) {
@@ -1691,7 +1697,7 @@ public final class SurvivalLoopSmoke {
                 for (var record : town.aliveCitizens()) {
                     if (record.activity.contains("整地") && !record.activity.startsWith("配合")
                             && server.overworld().getEntity(record.entityId) instanceof com.civitas.entity.CitizenEntity worker)
-                        survey(server.overworld(), town.buildingList().stream().filter(b -> b.status.underWorks())
+                        survey(server.overworld(), town, town.buildingList().stream().filter(b -> b.status.underWorks())
                                 .findFirst().orElse(hall), worker);
                 }
             }
@@ -1913,13 +1919,15 @@ public final class SurvivalLoopSmoke {
     }
 
     // Sample the same site survey used by the live worker, without changing the site.
-    private void survey(net.minecraft.server.level.ServerLevel level, com.civitas.town.BuildingInstance hall,
+    private void survey(net.minecraft.server.level.ServerLevel level, com.civitas.town.Town town,
+                        com.civitas.town.BuildingInstance hall,
                         com.civitas.entity.CitizenEntity worker) throws Exception {
         var survey = Class.forName("com.civitas.ai.mc.NewTownLive$Survey");
         var of = survey.getDeclaredMethod("of", net.minecraft.server.level.ServerLevel.class,
-                com.civitas.town.BuildingInstance.class, BlockPos.class);
+                com.civitas.town.Town.class, com.civitas.town.BuildingInstance.class, BlockPos.class,
+                com.civitas.entity.CitizenEntity.class);
         of.setAccessible(true);
-        var result = of.invoke(null, level, hall, worker.blockPosition());
+        var result = of.invoke(null, level, town, hall, worker.blockPosition(), worker);
         var clutter = survey.getDeclaredMethod("clutter");
         clutter.setAccessible(true);
         var target = (com.civitas.ai.mc.NewTownBrain.Pos) clutter.invoke(result);

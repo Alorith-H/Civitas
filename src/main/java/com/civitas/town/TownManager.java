@@ -1466,6 +1466,33 @@ public final class TownManager {
             Civitas.LOGGER.info("Assigned job {} to unemployed citizen {} in {}",
                     record.jobId, record.name, town.name);
         }
+        reassignFarmers(level, town);
+    }
+
+    /** After the farm is operational and no site is under works, fill farmer posts from surplus builders. */
+    private static void reassignFarmers(ServerLevel level, Town town) {
+        int slots = town.jobSlots("civitas:farmer");
+        int farmers = town.workers("civitas:farmer");
+        if (slots <= farmers || needsConstructionWorkers(town)) {
+            return;
+        }
+        for (CitizenRecord record : town.aliveCitizens()) {
+            if (farmers >= slots) {
+                break;
+            }
+            if (!"civitas:builder".equals(record.jobId) || town.workers("civitas:builder") <= 1) {
+                continue;
+            }
+            record.jobId = "civitas:farmer";
+            farmers++;
+            CitizenEntity entity = getCitizen(level, record.entityId);
+            if (entity != null) {
+                entity.setJobId(record.jobId);
+                entity.setActivity("接取工作：农夫");
+            }
+            markDirty(level);
+            Civitas.LOGGER.info("Assigned job civitas:farmer to builder {} in {}", record.name, town.name);
+        }
     }
 
     public static CitizenEntity getCitizenPublic(ServerLevel level, UUID uuid) {
@@ -1525,7 +1552,10 @@ public final class TownManager {
         }
         TownStructures.removePreview(level, proposal);
         // Revalidate before charging land. An approval never follows a change of address.
-        if (!TownStructures.gradeable(level, type, proposal.originX, proposal.originZ, proposal.facing)) {
+        if (BuildingType.isKind(type.id(), "farm")
+                ? proposal.originY != TownStructures.farmFloor(level, type, proposal.originX, proposal.originZ,
+                    proposal.facing, new java.util.HashMap<>())
+                : !TownStructures.gradeable(level, type, proposal.originX, proposal.originZ, proposal.facing)) {
             Proposal next = null;
             if (!automated && actor != null) {
                 town.proposals.remove(proposal.id);

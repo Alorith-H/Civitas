@@ -67,6 +67,20 @@ public final class NewTownBrain {
         default int roomFor(String itemId) {
             return Math.max(0, 64 - count(itemId));
         }
+
+        /** Empty backpack slots. Fixtures without a real inventory stay unconstrained. */
+        default int emptySlots() {
+            return 27;
+        }
+
+        default boolean nearlyFull() {
+            return emptySlots() <= 1;
+        }
+
+        /** Walk unneeded backpack items back into a real warehouse container. */
+        default boolean relieveCargo() {
+            return false;
+        }
     }
 
     public interface Site {
@@ -103,6 +117,17 @@ public final class NewTownBrain {
 
         /** Gives live sites the current worker position for reachable staging order. */
         default void observeWorker(Body body) {
+        }
+
+        /** Travel to a distant site before choosing an individual clearing target. */
+        default boolean poolStone() { return false; }
+
+        default boolean approachPlot(Body body) {
+            return false;
+        }
+
+        /** Clears per-tick leveling claims so a second builder can take another cell. */
+        default void resetLevelClaims() {
         }
 
         /** Handles real temporary access (fetch, build, climb, dismantle). */
@@ -142,6 +167,22 @@ public final class NewTownBrain {
 
         default Pos hole() {
             return null;
+        }
+
+        /**
+         * True when the worker can place fill into {@code hole} from the current
+         * stand — live sites use true reach; offline defaults stay Chebyshev ≤2.
+         */
+        default boolean canFillFrom(Body body, Pos hole) {
+            if (hole == null || body == null) {
+                return false;
+            }
+            return distance(body, hole.x(), hole.y(), hole.z()) <= 2;
+        }
+
+        /** Climb out of a roadside ditch / pit before pathing across a gappy pad. */
+        default boolean raiseToGrade(Body body) {
+            return false;
         }
 
         default boolean fillHole() {
@@ -263,18 +304,46 @@ public final class NewTownBrain {
             builder = people.get(0);
         }
         site.observeWorker(builder);
+        if (site.approachPlot(builder)) {
+            // Primary builder is still routing to the yard. Helpers already near
+            // the pad (or holding fill) may clear/fill instead of idling.
+            for (Body body : people) {
+                if (body == builder) {
+                    continue;
+                }
+                String job = body.job() == null ? "" : body.job();
+                if ((job.contains("builder") || job.contains("hauler"))
+                        && (site.clutter() != null || site.hole() != null)) {
+                    site.observeWorker(body);
+                    levelGround(body, site, grove, session);
+                } else {
+                    body.activity("配合整地");
+                }
+            }
+            working(ledger, people);
+            return;
+        }
         if (!site.needsLeveling() && site.manageAccess(builder, depot)) {
             working(ledger, people);
             return;
         }
         if (site.needsLeveling()) {
+            site.resetLevelClaims();
             if (site.clutter() == null && site.hole() == null) {
                 builder.activity(site.waitingOnPlayer() ? "礼让玩家" : "地面已平整");
             } else {
                 levelGround(builder, site, grove, session);
             }
             for (Body body : people) {
-                if (body != builder) {
+                if (body == builder) {
+                    continue;
+                }
+                String job = body.job() == null ? "" : body.job();
+                if ((job.contains("builder") || job.contains("hauler"))
+                        && (site.clutter() != null || site.hole() != null)) {
+                    site.observeWorker(body);
+                    levelGround(body, site, grove, session);
+                } else {
                     body.activity("配合整地");
                 }
             }
@@ -302,9 +371,21 @@ public final class NewTownBrain {
                     Body maker = people.stream().filter(b -> b.roomFor(item) > 0)
                             .max(java.util.Comparator.comparingInt(b -> "minecraft:stonecutter".equals(item)
                                     ? cutterStock(b)
+                                    : "minecraft:furnace".equals(item) ? b.count(COBBLE)
+                                    : "minecraft:lectern".equals(item) ? bindingStock(b)
+                                    : "minecraft:spruce_slab".equals(item) || "minecraft:spruce_planks".equals(item)
+                                    ? 4 * b.count("minecraft:spruce_log") + b.count("minecraft:spruce_planks")
                                     : b.count("minecraft:oak_planks") + 4 * b.count("minecraft:oak_log"))).orElse(null);
-                    if (maker != null) gather(session, maker, grove, item);
-                    else builder.activity("工地配件缺背包空间");
+                    if (maker == null) builder.activity("工地配件缺背包空间");
+                    else if ("minecraft:lectern".equals(item) && shareBindingStock(session, people, maker)) {
+                        maker.activity("接收装订材料");
+                    }
+                    else if ("minecraft:furnace".equals(item) && maker.count(COBBLE) < 8) {
+                        Body donor = people.stream().filter(b -> b != maker && b.count(COBBLE) > 0).findFirst().orElse(null);
+                        if (donor != null && maker.roomFor(COBBLE) > 0)
+                            handOff(session, donor, maker, COBBLE, 8 - maker.count(COBBLE));
+                        else gather(session, maker, grove, item);
+                    } else gather(session, maker, grove, item);
                 }
             }
             working(ledger, people);
@@ -327,6 +408,18 @@ public final class NewTownBrain {
                         else if (craftPlanks(session, maker, input) == 0) gather(session, maker, grove, input);
                     }
                 }
+            }
+            working(ledger, people);
+            return;
+        }
+        if (COBBLE.equals(site.itemId()) && site.poolStone()) {
+            Body supplier = people.stream().filter(b -> b.count(COBBLE) > 0).findFirst().orElse(null);
+            if (builder.count(COBBLE) > 0 || site.alreadyBuilt() || site.obstructed()) {
+                workSite(builder, site, session);
+            } else if (supplier != null) {
+                handOff(session, supplier, builder, COBBLE);
+            } else {
+                gather(session, builder, grove, COBBLE);
             }
             working(ledger, people);
             return;
@@ -746,12 +839,22 @@ public final class NewTownBrain {
                 body.activity("礼让玩家");
                 return;
             }
+            String drop = site.clutterDrop();
+            if ((body.nearlyFull() || drop != null && body.roomFor(drop) <= 0) && body.relieveCargo()) {
+                return;
+            }
             if (!site.canClear(body, clutter)) {
                 body.moveTo(clutter.x(), clutter.y(), clutter.z());
                 body.activity("去整地");
                 return;
             }
-            String drop = site.clutterDrop();
+            if (drop != null && body.roomFor(drop) <= 0) {
+                if (body.relieveCargo()) {
+                    return;
+                }
+                body.activity("背包已满");
+                return;
+            }
             if (!site.digClutter()) {
                 body.activity("这里挖不开");
                 return;
@@ -765,13 +868,36 @@ public final class NewTownBrain {
             body.activity("地面已平整");
             return;
         }
-        String fill = body.count(DIRT) > 0 ? DIRT : body.count(COBBLE) > 0 ? COBBLE : null;
+        if (hole.x() == body.x() && hole.z() == body.z() && site.stepAside(body)) {
+            body.activity("让开填坑站位");
+            return;
+        }
+        String fill = body.count(DIRT) > 0 ? DIRT
+                : body.count(COBBLE) > 0 ? COBBLE
+                : body.count("minecraft:coarse_dirt") > 0 ? "minecraft:coarse_dirt"
+                : body.count("minecraft:grass_block") > 0 ? "minecraft:grass_block"
+                : null;
         if (fill == null) {
+            if ((body.nearlyFull() || body.roomFor(DIRT) <= 0) && body.relieveCargo()) {
+                return;
+            }
             gather(session, body, grove, DIRT);
             return;
         }
-        if (distance(body, hole.x(), hole.y(), hole.z()) > 2) {
-            body.moveTo(hole.x(), hole.y(), hole.z());
+        // Prefer true reach over a Chebyshev ≤2 gate. Farm pad holes are often
+        // 3–4 blocks from the yard entrance — inside CitizenBlocks.REACH — and
+        // forcing a walk into the gappy interior used to stall forever.
+        if (!site.canFillFrom(body, hole)) {
+            // Only climb when the worker is deeper than the hole itself. A
+            // roadside ditch at the same Y used to loop forever on raiseToGrade
+            // and starve edge filling that was already reducing gaps.
+            if (body.y() < hole.y() && site.raiseToGrade(body)) {
+                body.activity("离开填坑低处");
+                return;
+            }
+            // Aim at the grade above the hole so pathing can stand beside it;
+            // moveTo still special-cases open air when the pad is gappy.
+            body.moveTo(hole.x(), hole.y() + 1, hole.z());
             body.activity("去填坑");
             return;
         }
@@ -826,11 +952,17 @@ public final class NewTownBrain {
             body.activity("结算未扣料");
             return;
         }
+        boolean irrigation = "minecraft:water_bucket".equals(site.itemId());
         if (!site.complete()) {
             body.give(site.itemId(), 1);
             settleGive(session, body, site.itemId(), 1, "build-back");
             body.activity("这一格放不下去");
             return;
+        }
+        if (irrigation) {
+            // Only a paid, successful pour returns its container.
+            body.give("minecraft:bucket", 1);
+            settleGive(session, body, "minecraft:bucket", 1, "irrigation-bucket");
         }
         body.activity("砌筑");
     }
@@ -1141,7 +1273,7 @@ public final class NewTownBrain {
         if (grove == null) {
             return false;
         }
-        if (loose(item) || COARSE.equals(item) || isRock(item) || furniture(item)) return false;
+        if (loose(item) || COARSE.equals(item) || isRock(item) || furniture(item) || needsExternalSupply(item)) return false;
         Pos node = grove.timber(body, logFor(item));
         return node != null;
     }
@@ -1228,11 +1360,36 @@ public final class NewTownBrain {
         return "minecraft:poppy".equals(item) || "minecraft:dandelion".equals(item);
     }
 
-    private static boolean furniture(String item) {
+    private static int bindingStock(Body body) {
+        return 10000 * body.count("minecraft:bookshelf") + 1000 * body.count("minecraft:book")
+                + 10 * Math.min(3, body.count("minecraft:leather")) + Math.min(9, body.count("minecraft:paper"));
+    }
+
+    private static boolean shareBindingStock(McSettleSession session, List<Body> people, Body maker) {
+        if (maker.count("minecraft:bookshelf") > 0) return false;
+        int books = 3 - maker.count("minecraft:book");
+        if (books <= 0) return false;
+        for (String item : List.of("minecraft:book", "minecraft:leather", "minecraft:paper")) {
+            int need = switch (item) {
+                case "minecraft:book" -> books;
+                case "minecraft:leather" -> books - maker.count(item);
+                default -> 3 * books - maker.count(item);
+            };
+            if (need <= 0 || maker.roomFor(item) <= 0) continue;
+            for (Body other : people) if (other != maker && other.count(item) > 0) {
+                handOff(session, other, maker, item, Math.min(need, maker.roomFor(item)));
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static boolean furniture(String item) {
         return ANVIL.equals(item) || WHITE_CARPET.equals(item) || RED_BED.equals(item) || "minecraft:crafting_table".equals(item) || "minecraft:chest".equals(item)
                 || "minecraft:barrel".equals(item) || "minecraft:lectern".equals(item) || "minecraft:bookshelf".equals(item)
                 || "minecraft:furnace".equals(item) || "minecraft:spruce_slab".equals(item)
-                || "minecraft:spruce_planks".equals(item) || fittings(item);
+                || "minecraft:spruce_planks".equals(item) || "minecraft:water_bucket".equals(item)
+                || fittings(item);
     }
 
     static String stairInput(String item) {

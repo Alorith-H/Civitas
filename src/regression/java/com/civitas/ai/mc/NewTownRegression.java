@@ -200,6 +200,8 @@ public final class NewTownRegression {
         assert grove.timber(1, center, worker, trees).x() == 9;
         trees.wood.remove(pack(9, 64, 0));
         assert grove.timber(2, center, worker, trees).x() == 1;
+        irrigationReturnsOnlySpentBuckets();
+        buildersPoolRecipeInputs();
         blockedCellIsDugBeforeItIsPlaced();
         sprintTurnsOffBesideTheWork();
         batchesCraftAndHandOff();
@@ -800,6 +802,46 @@ public final class NewTownRegression {
         assert site.filled && world.builder("lin").count(NewTownBrain.DIRT) == 0;
         assert !site.placed : "the blueprint cell waits until the hole is filled";
         assert site.filledWithDirt;
+    }
+
+    private static void buildersPoolRecipeInputs() {
+        for (boolean binding : new boolean[]{true, false}) {
+            var site = new SiteStub() {
+                @Override public String itemId() { return binding ? "minecraft:lectern" : "minecraft:furnace"; }
+            };
+            Fixture world = Fixture.oneBuilder(site);
+            var maker = world.builder("lin");
+            var donor = world.body("su", "builder", 1, 64, 0);
+            world.people.add(donor);
+            String input = binding ? "minecraft:leather" : NewTownBrain.COBBLE;
+            int cost = binding ? 3 : 8;
+            maker.give(input, cost - 1);
+            donor.give(input, 1);
+            donor.give("minecraft:oak_log", 4);
+            NewTownBrain.tick(true, world.people, List.of(site), world.grove,
+                    world.owners, world.ledger, world.session, "dev");
+            assert donor.count(input) == 0 && maker.count(input) == cost;
+            assert !site.placed && donor.count("minecraft:oak_log") == 4;
+        }
+    }
+
+    private static void irrigationReturnsOnlySpentBuckets() {
+        for (boolean allowed : new boolean[]{false, true}) {
+            var site = new SiteStub() {
+                @Override public String itemId() { return "minecraft:water_bucket"; }
+                @Override public boolean complete() { return allowed && super.complete(); }
+            };
+            Fixture world = Fixture.oneBuilder(site);
+            var builder = world.builder("lin");
+            builder.give(site.itemId(), 1);
+            for (int tick = 0; tick < 2; tick++) {
+                NewTownBrain.tick(true, world.people, List.of(site), world.grove,
+                        world.owners, world.ledger, world.session, "dev");
+                assert builder.count(site.itemId()) == (allowed ? 0 : 1);
+                assert builder.count("minecraft:bucket") == (allowed ? 1 : 0);
+                assert site.placements == (allowed ? 1 : 0);
+            }
+        }
     }
 
     private static void blockedCellIsDugBeforeItIsPlaced() {
