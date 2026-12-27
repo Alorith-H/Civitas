@@ -10,6 +10,7 @@ import com.civitas.town.CitizenHappiness;
 import com.civitas.town.CitizenMigration;
 import com.civitas.town.CitizenRecord;
 import com.civitas.town.CitizenRelations;
+import com.civitas.town.SitePlots;
 import com.civitas.town.Town;
 import com.civitas.town.TownManager;
 import com.civitas.town.TownSavedData;
@@ -169,6 +170,13 @@ public final class CitizenGatheringSmoke {
                         town = TownSavedData.get(server).findTownOfPlayer(player.getUUID());
                     }
                     check(town != null, "town missing");
+                    // Founding now starts a construction site. Its crew cannot be idle guests.
+                    for (BuildingInstance site : town.buildings.values()) {
+                        SitePlots.removeSiteFence(level, site);
+                        TownStructures.clearSite(level, site, false);
+                    }
+                    town.buildings.clear();
+                    town.proposals.clear();
                     town.immigrationEnabled = false;
                     next();
                 }
@@ -190,6 +198,8 @@ public final class CitizenGatheringSmoke {
                     pinRoles(level);
                     if (phaseTick % 50 == 0) {
                         level.setDayTime(level.getDayTime() + CitizenMigration.DAY_TICKS);
+                        note("market=" + market.anchorPos() + " left=" + gatherState(level, leftId)
+                                + " right=" + gatherState(level, rightId));
                         note("DAY " + CitizenMigration.minecraftDay(level.getDayTime())
                                 + " score=" + CitizenRelations.score(town, leftId, rightId)
                                 + " gathered=" + CitizenGathering.gatheredCount(level, town, market));
@@ -197,7 +207,8 @@ public final class CitizenGatheringSmoke {
                     int gathered = CitizenGathering.gatheredCount(level, town, market);
                     int score = CitizenRelations.score(town, leftId, rightId);
                     if ((gathered < 2 || score <= 0) && phaseTick < 700) return;
-                    check(gathered >= 2, "gathered " + gathered);
+                    check(gathered == 2, "gathered " + gathered);
+                    note("arrived=" + gathered + " score=" + score);
                     check(score > 0, "gathering did not raise score, score=" + score
                             + " leftTarget=" + town.citizens.get(leftId).gatherPlaceId
                             + " rightTarget=" + town.citizens.get(rightId).gatherPlaceId
@@ -462,11 +473,21 @@ public final class CitizenGatheringSmoke {
 
     private void pickCitizens() {
         List<CitizenRecord> list = town.citizenList();
-        check(list.size() >= 4, "need 4 citizens, got " + list.size());
+        check(list.size() >= 5, "need 5 citizens, got " + list.size());
         leftId = list.get(0).entityId;
         rightId = list.get(1).entityId;
         workerId = list.get(2).entityId;
         sleeperId = list.get(3).entityId;
+    }
+
+    private String gatherState(ServerLevel level, UUID id) {
+        CitizenRecord record = town.citizens.get(id);
+        CitizenEntity entity = TownManager.getCitizenPublic(level, id);
+        if (entity == null) return "unloaded";
+        var path = entity.getNavigation().getPath();
+        return entity.blockPosition() + " target=" + (market.id.equals(record.gatherPlaceId) ? "market" : record.gatherPlaceId)
+                + " busy=" + CitizenGathering.busy(town, record, level) + " activity=" + entity.activity()
+                + " path=" + (path == null ? "none" : path.getTarget() + "/" + path.canReach() + "/" + path.isDone());
     }
 
     private void pinRoles(ServerLevel level) {
@@ -477,7 +498,14 @@ public final class CitizenGatheringSmoke {
         bindIdle(level, leftId);
         bindIdle(level, rightId);
         bindBusy(level, workerId, "civitas:builder", "前往工地施工", town.center.offset(-8, 1, 8));
-        bindBusy(level, sleeperId, "", "睡觉中", town.center.offset(-8, 1, -8));
+        bindBusy(level, sleeperId, "civitas:builder", "睡觉中", town.center.offset(-8, 1, -8));
+        // Fill the vacancy without introducing a third guest into the two-person check.
+        for (CitizenRecord other : town.aliveCitizens()) {
+            UUID id = other.entityId;
+            if (!id.equals(leftId) && !id.equals(rightId) && !id.equals(workerId) && !id.equals(sleeperId)) {
+                bindBusy(level, id, "civitas:merchant", "前往工作", town.center.offset(0, 1, -8));
+            }
+        }
         CitizenHappiness.refreshTown(level, town);
     }
 
