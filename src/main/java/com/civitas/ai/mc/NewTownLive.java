@@ -235,6 +235,8 @@ public final class NewTownLive {
         int nearTicks;
         long retryUntil;
 
+        BlockPos lastApproach;
+        long lastProgress;
         BlockPos roofStand;
         long standUntil;
 
@@ -6698,6 +6700,48 @@ public final class NewTownLive {
                     } else live.moveToStand(stand);
                     live.activity("调整屋脊施工站位");
                     return true;
+                }
+            }
+            // A porch can look walkable to navigation even when its lintel blocks
+            // the jump. Retry from an exposed face, including at close range.
+            if (residentialSite(building) && building.status == BuildingStatus.CONSTRUCTION
+                    && live.count(target.itemId()) > 0 && !CitizenBlocks.inReach(live.citizen,target.pos())) {
+                var from = live.feet();
+                if (wait.lastApproach == null || from.distSqr(wait.lastApproach) > 4) {
+                    wait.lastApproach = from.immutable();
+                    wait.lastProgress = now;
+                } else if (now - wait.lastProgress >= 80 && live.citizen.onGround()) {
+                    wait.lastProgress = now;
+
+                    var goal = target.pos();
+                    for (var pos : BlockPos.betweenClosed(goal.offset(-4,-6,-4),goal.offset(4,1,4))) {
+                        if (building.contains(pos) || !level.isLoaded(pos) || !McNavPassage.canStand(level,pos)
+                                || !CitizenBlocks.clearSight(level,pos,goal,live.citizen) || !live.canReachStand(pos)) continue;
+                        wait.roofStand = pos.immutable();
+                        wait.standUntil = now + 180;
+                        live.moveToStand(wait.roofStand);
+                        live.activity("绕行住宅外墙");
+                        return true;
+                    }
+                    // A two-deep pocket can have a valid incoming path but no exit.
+                    // Cut one natural gravel step only when every adjacent ledge is too high.
+                    var sides = List.of(from.north(),from.south(),from.east(),from.west());
+                    if (level.getBlockState(from).isAir() && level.getBlockState(from.above(2)).isAir()
+                            && sides.stream().allMatch(p -> level.isLoaded(p) && level.getBlockState(p).isSolidRender(level,p)
+                                && level.getBlockState(p.above()).isSolidRender(level,p.above()))) {
+                        for (var side : sides) {
+                            var ledge = side.above();
+                            if (!level.getBlockState(ledge).is(Blocks.GRAVEL)
+                                    || !level.getBlockState(ledge.above()).isAir() || !level.getBlockState(ledge.above(2)).isAir()
+                                    || town.buildingList().stream().anyMatch(b -> b.contains(ledge))
+                                    || McBuildModule.playerLocked(level,ledge.getX(),ledge.getY(),ledge.getZ())
+                                    || !CitizenBlocks.inReach(live.citizen,ledge)) continue;
+                            if (level.destroyBlock(ledge,true,live.citizen)) {
+                                live.activity("挖出台阶脱困");
+                                return true;
+                            }
+                        }
+                    }
                 }
             }
             if (now < wait.retryUntil) {
