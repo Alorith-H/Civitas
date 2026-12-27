@@ -106,14 +106,18 @@ public final class TownEconomy {
         return ThreadLocalRandom.current().nextInt(min, max + 1);
     }
 
-    public static void seedStarterTreasury(ServerLevel level, Town town) {
-        int yuan = CivitasData.rules().starterTreasury();
-        if (yuan <= 0) {
-            return;
+    /** Settle the configured charter once. Repairs, new halls and migrants cannot issue currency. */
+    static int settleFoundingGrant(Town town, BuildingInstance hall, int configured) {
+        if (town.foundingGrant >= 0 || town.buildings.get(hall.id) != hall || hall.level != 1
+                || !BuildingType.isKind(hall.typeId, "town_hall") || hall.status != BuildingStatus.COMPLETE
+                || hall.totalSteps <= 0 || hall.placedSteps != hall.totalSteps
+                || hall.history.stream().noneMatch(h -> "founded".equals(h.event))) {
+            return 0;
         }
-        town.creditTreasury(yuan);
-        // Absorb any leftover physical notes from older saves into the ledger.
-        TownStorage.absorbNotesIntoTreasury(level, town);
+        int amount = Math.min(Math.max(0, configured), Integer.MAX_VALUE - town.treasuryYuan);
+        town.foundingGrant = amount;
+        town.creditTreasury(amount);
+        return amount;
     }
 
     /**

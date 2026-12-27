@@ -1135,7 +1135,10 @@ public final class TownScreen extends Screen {
                 + "   食物 " + snapshot.getInt("food") + "/" + snapshot.getInt("migrationFood")
                 + "   满意度 " + snapshot.getInt("averageSatisfaction") + "/" + snapshot.getInt("migrationMood");
         g.drawString(font, fit(migration, 414), x + 7, y + 21, TEXT, false);
-        String detail = !snapshot.getBoolean("hallReady") ? "市政厅完工后开始规划，并检查时代晋升条件。"
+        int grant = snapshot.getInt("pendingGrant");
+        String detail = !snapshot.getBoolean("hallReady") && grant > 0
+                ? "首座市政厅完工后一次性拨款 " + grant + " 元，并开始规划。"
+                : !snapshot.getBoolean("hallReady") ? "市政厅完工后开始规划，并检查时代晋升条件。"
                 : !snapshot.getBoolean("migrationEnabled") ? "迁入已关闭，镇长可在权限页修改城镇法令。"
                 : snapshot.getBoolean("migrationFull") ? "已达到迁入人口上限。"
                 : snapshot.getBoolean("migrationToday") ? "今日已有新市民迁入，明日再检查。"

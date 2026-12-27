@@ -1683,6 +1683,14 @@ public final class TownManager {
             building.recordHistory(level.getGameTime(), "completed", building.typeId.toString());
             TownChronicle.record(level, town, "completed", "completed:" + building.id,
                     "建筑完工：" + building.typeName());
+            int grant = TownEconomy.settleFoundingGrant(town, building, CivitasData.rules().starterTreasury());
+            if (grant > 0) {
+                String message = "首座市政厅完工，建镇契约一次性拨款 " + grant + " 元已入金库。";
+                TownChronicle.record(level, town, "founding_grant", "founding_grant:" + town.id, message);
+                building.recordHistory(level.getGameTime(), "founding_grant", "system " + grant);
+                Civitas.LOGGER.info("Charter grant town={} hall={} source=system yuan={}", town.id, building.id, grant);
+                notifyTown(level, town, "§a" + message);
+            }
         }
         com.civitas.city.DistrictManager.assignBuilding(town, building);
         com.civitas.city.BuildingInspector.validateComplete(level, building);
@@ -3395,6 +3403,8 @@ public final class TownManager {
             tag.putBoolean("migrationToday", town.lastImmigrationDay == CitizenMigration.minecraftDay(level.getDayTime()));
             tag.putBoolean("migrationFull", town.citizenCount() >= CitizenMigration.MAX_CITIZENS);
             tag.putBoolean("hallReady", town.firstCompletedKind("town_hall") != null);
+            if (town.foundingGrant < 0 && !tag.getBoolean("hallReady"))
+                tag.putInt("pendingGrant", CivitasData.rules().starterTreasury());
         }
         tag.putInt("districtCount", town.districts.size());
 

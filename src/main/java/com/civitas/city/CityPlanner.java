@@ -31,6 +31,12 @@ public final class CityPlanner {
         }
         DistrictManager.ensureDefaultDistricts(town);
         Era era = EraManager.getEra(town);
+        if (era.rank() >= Era.TRADITIONAL.rank() && town.firstCompletedKind("farm") != null
+                && town.firstCompletedKind("warehouse") != null) {
+            // The same haulers take warehouse wheat to the bakery and sell the bread at market.
+            BuildingType outlet = firstMissing(town, "market", "bakery");
+            if (outlet != null) return outlet;
+        }
         BuildingType byEra = nextByEra(level, town, era);
         if (byEra != null) {
             return byEra;

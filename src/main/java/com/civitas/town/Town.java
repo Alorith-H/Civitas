@@ -105,6 +105,8 @@ public final class Town {
      * Citizen savings and this field are the only money of record for the simulation.
      */
     public int treasuryYuan;
+    /** -1 before the charter hall opens, then the amount actually issued (including zero). */
+    public int foundingGrant = -1;
     /** Seller-side market tax in whole percent. Kept per town for mayor configuration. */
     public int marketTaxPercent = 5;
     public static final int MIN_MARKET_TAX_PERCENT = 0;
@@ -777,6 +779,7 @@ public final class Town {
         tag.putBoolean("stockMigrated", stockMigrated);
         tag.putInt("innNightlyRate", innNightlyRate);
         tag.putInt("treasuryYuan", Math.max(0, treasuryYuan));
+        tag.putInt("foundingGrant", foundingGrant);
         tag.putInt("marketTaxPercent", Math.max(MIN_MARKET_TAX_PERCENT,
                 Math.min(MAX_MARKET_TAX_PERCENT, marketTaxPercent)));
         tag.putString("colonyStyle", colonyStyle == null ? "" : colonyStyle);
@@ -945,6 +948,7 @@ public final class Town {
                 ? tag.getInt("innNightlyRate")
                 : CivitasData.rules().innNightlyRateDefault();
         town.treasuryYuan = Math.max(0, tag.getInt("treasuryYuan"));
+        town.foundingGrant = tag.contains("foundingGrant") ? Math.max(-1, tag.getInt("foundingGrant")) : -1;
         town.marketTaxPercent = Math.max(MIN_MARKET_TAX_PERCENT, Math.min(MAX_MARKET_TAX_PERCENT,
                 tag.contains("marketTaxPercent") ? tag.getInt("marketTaxPercent") : 5));
         town.colonyStyle = tag.contains("colonyStyle") ? tag.getString("colonyStyle") : CivitasData.defaultStyleId();

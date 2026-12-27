@@ -6,6 +6,7 @@ import com.civitas.city.Era;
 import com.civitas.city.EraManager;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.Level;
 
 /**
@@ -48,6 +49,43 @@ public final class CitizenMigrationRegression {
         assert CitizenMigration.spareHousing(4, 3);
         assert !CitizenMigration.spareHousing(3, 3);
         eraRequirements();
+        charterGrant();
+    }
+
+    private static void charterGrant() {
+        var town = new Town(UUID.randomUUID(), "建镇", UUID.randomUUID(), Level.OVERWORLD, BlockPos.ZERO);
+        var hall = new BuildingInstance(UUID.randomUUID(), ResourceLocation.fromNamespaceAndPath("civitas", "town_hall"),
+                0, 0, 0, 0, BuildingStatus.COMPLETE);
+        town.buildings.put(hall.id, hall);
+        hall.placedSteps = hall.totalSteps = 42;
+        assert TownEconomy.settleFoundingGrant(town, hall, 500_000) == 0;
+        hall.recordHistory(1, "founded", "charter");
+        hall.placedSteps--;
+        assert TownEconomy.settleFoundingGrant(town, hall, 500_000) == 0;
+        hall.placedSteps++;
+        hall.level = 2;
+        assert TownEconomy.settleFoundingGrant(town, hall, 500_000) == 0;
+        hall.level = 1;
+        hall.status = BuildingStatus.CONSTRUCTION;
+        assert TownEconomy.settleFoundingGrant(town, hall, 500_000) == 0;
+        hall.status = BuildingStatus.COMPLETE;
+        assert town.foundingGrant == -1 && town.treasuryYuan == 0;
+        var pending = town.save();
+        assert TownEconomy.settleFoundingGrant(town, hall, 500_000) == 500_000;
+        assert town.treasuryYuan == 500_000 && town.foundingGrant == 500_000;
+        assert town.debitTreasury(500_000);
+        var reopened = Town.load(town.save());
+        var same = reopened.buildings.get(hall.id);
+        assert TownEconomy.settleFoundingGrant(reopened, same, 500_000) == 0;
+        assert reopened.treasuryYuan == 0 && reopened.foundingGrant == 500_000;
+        var disabled = Town.load(pending);
+        assert TownEconomy.settleFoundingGrant(disabled, disabled.buildings.get(hall.id), 0) == 0;
+        assert disabled.foundingGrant == 0 && disabled.treasuryYuan == 0;
+        assert TownEconomy.settleFoundingGrant(disabled, disabled.buildings.get(hall.id), 500_000) == 0;
+        var nearLimit = Town.load(pending);
+        nearLimit.treasuryYuan = Integer.MAX_VALUE - 2;
+        assert TownEconomy.settleFoundingGrant(nearLimit, nearLimit.buildings.get(hall.id), 500_000) == 2;
+        assert nearLimit.treasuryYuan == Integer.MAX_VALUE && nearLimit.foundingGrant == 2;
     }
 
     private static void eraRequirements() {

@@ -22,6 +22,7 @@ final class SurvivalStartSmoke {
         if (!data.getBoolean("member") || !data.getBoolean("canManage") || data.getInt("population") != 3
                 || !data.getString("nextEra").equals("传统时代") || data.getInt("eraPopulation") != 8
                 || data.getInt("eraTreasury") != 50_000 || data.getInt("treasuryYuan") != 0
+                || data.getInt("pendingGrant") != 500_000
                 || data.getInt("migrationBeds") != 0 || data.getInt("migrationFood") != 6
                 || data.getInt("migrationMood") != 70 || !data.getBoolean("migrationEnabled")
                 || data.getBoolean("hallReady")) throw new AssertionError("founding panel");
@@ -52,7 +53,9 @@ final class SurvivalStartSmoke {
                 || !complete && (!town.proposals.isEmpty() || !hall.hasSiteChest)
                 || hall.history.stream().filter(h -> h.event.equals("completed")).count() != (complete ? 1 : 0)
                 || complete && hall.placedSteps != hall.totalSteps
-                || town.treasuryYuan != 0 || town.autoApprove || hall.placedSteps <= 0
+                || town.foundingGrant != (complete ? 500_000 : -1)
+                || town.treasuryYuan + town.wageExpense != Math.max(0, town.foundingGrant)
+                || town.autoApprove || hall.placedSteps <= 0
                 || !TownStructures.equivalent(level.getBlockState(TownStructures.targetFor(hall,
                 hall.type().buildSteps(1).getFirst()).pos()), hall.type().buildSteps(1).getFirst().state()))
             throw new AssertionError("expected real hall construction at " + rate + " TPS, steps=" + hall.placedSteps);
@@ -67,8 +70,19 @@ final class SurvivalStartSmoke {
         if (resume == null) Files.writeString(receipt, identity + "\n" + hall.placedSteps);
         else {
             var lines = Files.readAllLines(receipt);
-            if (!lines.getFirst().contentEquals(identity) || Integer.parseInt(lines.getLast()) > hall.placedSteps)
+            String[] original = lines.getFirst().split(" ");
+            String[] current = identity.toString().split(" ");
+            if (original.length != current.length || !original[0].equals(current[0])
+                    || !original[1].equals(current[1]) || Integer.parseInt(lines.getLast()) > hall.placedSteps)
                 throw new AssertionError("lost progress or changed crew/initial funds");
+            long credited = 0;
+            for (int i = 2; i < original.length; i++) {
+                String[] a = original[i].split("="), b = current[i].split("=");
+                int increase = Integer.parseInt(b[1]) - Integer.parseInt(a[1]);
+                if (!a[0].equals(b[0]) || increase < 0) throw new AssertionError("crew balance changed");
+                credited += increase;
+            }
+            if (credited != town.wageExpense) throw new AssertionError("wage mismatch " + credited);
         }
         Civitas.LOGGER.info("SURVIVAL verified {} steps={}/{}", identity, hall.placedSteps, hall.totalSteps);
     }
