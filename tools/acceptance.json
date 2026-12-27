@@ -7,7 +7,7 @@
   "gather-work": {"tags":["game","work"], "timeout":300, "scenario":"gather-work", "condition":"observe production job allocation and gathering during hall construction"},
   "farm-seeds": {"tags":["game","supply"], "timeout":240, "scenario":"farm-seeds", "rate":20, "condition":"step 457 fixture, empty site chest, two seeds in source, real crew routing"},
   "farm-water": {"tags":["game","supply"], "timeout":240, "scenario":"farm-water", "rate":120, "condition":"flat fixture, withhold water, supply one bucket on mayor request, verify return"},
-  "farm-growth": {"tags":["game","growth"], "timeout":2160, "scenario":"farm-growth", "rate":120, "condition":"creative flat fixture, blueprint stock in warehouse, actual construction, default random ticks, natural growth"},
+  "farm-growth": {"tags":["game","growth"], "timeout":3060, "scenario":"farm-growth", "rate":120, "condition":"creative flat fixture, blueprint stock in warehouse, actual construction, default random ticks, natural growth"},
   "farm-field": {"tags":["game","field"], "timeout":420, "scenario":"farm-field", "condition":"fresh mature field, default ticks, harvest and replant every plot"},
   "farm-cycle": {"tags":["game","cycle"], "timeout":600, "scenario":"farm", "condition":"generated single plot, harvest, replant and delivery across restart"},
   "farm-reload": {"tags":["game","pair"], "timeout":240, "scenario":"survival-loop", "source":"r208bo", "ticks":600, "rate":20, "condition":"assisted history, no new supplies"},

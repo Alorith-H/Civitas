@@ -137,22 +137,38 @@ def copy_farm(case, game, record):
 
 
 def copy_stalled_farm(path, game, record):
-    # A failed construction sample is diagnostic evidence only. It must never
-    # become a PASS production reference via the normal --resume path.
+    return copy_growth(path, game, record, completed=False)
+
+
+def copy_growth(path, game, record, *, completed, harvest=False):
+    # Construction failures and accepted harvests have separate entry points.
+    # Neither flat fixture can be used as an ordinary survival checkpoint.
     path = Path(path).resolve(strict=True)
     base = (BUILD / 'acceptance').resolve()
     if not path.is_relative_to(base) or path.parts[-2:] != ('farm-growth', 'report.json'):
         raise ValueError('expected a local farm-growth case report')
     proof = json.loads(path.read_text(encoding='utf8'))
-    if proof['name'] != 'farm-growth' or proof['status'] != 'FAIL':
-        raise ValueError('expected a stalled growth case')
+    if proof['name'] != 'farm-growth' or proof['status'] != ('PASS' if completed else 'FAIL'):
+        raise ValueError('wrong growth phase')
     phase = proof['phases'][-1]
     marker = 'FAIL java.lang.AssertionError: construction stopped '
     token = str(uuid.UUID(phase['id']))
     previous = str(uuid.UUID(proof.get('world_id', token)))
     root = path.parent / 'game'
-    result = (root / f'result-{token}.txt').read_text(encoding='utf8').splitlines()[0]
-    if not result.startswith(marker) or result != phase['result'] or not result[len(marker):].isdigit():
+    receipt = (root / f'result-{token}.txt').read_text(encoding='utf8')
+    result = receipt.splitlines()[0]
+    if result != phase['result']:
+        raise ValueError('growth receipt mismatch')
+    if completed:
+        if (phase['stage'] != 'run' or not result.startswith('PASS FARM-GROWTH RUN ')
+                or ' GROWTH receipt farm=' not in receipt or phase['tps']['restored'] != 20):
+            raise ValueError('missing completed harvest receipt')
+    elif harvest:
+        if (not re.fullmatch(r'FAIL java\.lang\.AssertionError: natural growth timeout (?:[0-9]|[1-4][0-9]|5[0-5])', result)
+                or 'GROWTH after roof ' not in receipt or 'steps=952/952' not in receipt
+                or phase['tps']['restored'] != 20):
+            raise ValueError('missing matching harvest timeout')
+    elif not result.startswith(marker) or not result[len(marker):].isdigit():
         raise ValueError('missing matching construction failure')
     source = root / 'saves' / ('LumberAi-' + previous)
     if not (source / 'level.dat').is_file() or not source.resolve().is_relative_to(base):
@@ -161,6 +177,8 @@ def copy_stalled_farm(path, game, record):
     shutil.copytree(source, game / 'saves' / source.name)
     if snapshot(source) != before:
         raise ValueError('reference in use')
+    if completed:
+        (game / 'growth-proof.txt').write_text(receipt, encoding='utf8')
     record.update(source=str(source), world_id=previous, previous_result=result)
     return previous, source.name
 
@@ -191,9 +209,14 @@ def client(folder, deadline, case, record):
     previous = WORLD if farm else None
     if 'stalled' in case:
         previous, world = copy_stalled_farm(case['stalled'], game, record)
+    if 'harvest' in case:
+        previous, world = copy_growth(case['harvest'], game, record, completed=False, harvest=True)
     stages = ['restart'] if farm else ['stop', 'restart']
     if case['scenario'] in ('farm-field', 'farm-growth', 'farm-water', 'farm-seeds', 'gather-work'):
         stages = ['run']
+    if 'accepted' in case:
+        previous, world = copy_growth(case['accepted'], game, record, completed=True)
+        stages = ['restart']
     for stage in stages:
         token = str(uuid.uuid4())
         args = launch['args'].copy()
@@ -206,6 +229,12 @@ def client(folder, deadline, case, record):
         for key in ['java.io.tmpdir', 'jna.tmpdir', 'org.lwjgl.system.SharedLibraryExtractPath',
                     'io.netty.native.workdir']:
             jvm.append(f'-D{key}={temp}')
+        if 'accepted' in case:
+            jvm.append('-Dcivitas.growthReload=true')
+        if 'harvest' in case:
+            jvm.append('-Dcivitas.continueHarvest=true')
+        if case.get('hoe_planks'):
+            jvm.append('-Dcivitas.supplyHoePlanks=true')
         if previous:
             jvm.append('-Dcivitas.resume=' + previous)
             args += ['--quickPlaySingleplayer', world]
@@ -270,6 +299,25 @@ def check(folder, deadline, record):
         client(folder, deadline, record['config'], record)
 
 
+def game_config(name, args):
+    cfg = CASES[name].copy()
+    if name == 'farm-growth' and args.continue_growth:
+        cfg['stalled'] = str(args.continue_growth.resolve())
+        if args.supply_hoe_planks:
+            cfg.update(hoe_planks=True, condition='flat construction copy, four spruce planks only on hoe request')
+    if name == 'farm-growth' and args.continue_harvest:
+        cfg.update(harvest=str(args.continue_harvest.resolve()),
+                   condition='finished flat farm after growth timeout, resample all 56 plots, no supplies')
+    if name == 'farm-growth' and args.reload_growth:
+        cfg.update(accepted=str(args.reload_growth.resolve()), rate=20, timeout=240,
+                   condition='completed flat farm, normal restart, 600 ticks, no new supplies')
+    if name == 'farm-reload' and args.resume:
+        cfg['checkpoint'] = str(args.resume.resolve())
+    if args.timeout:
+        cfg['timeout'] = args.timeout
+    return cfg
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--list', action='store_true')
@@ -277,7 +325,12 @@ def main():
     parser.add_argument('--tag', action='append', default=[],
                         choices=sorted({t for c in CASES.values() for t in c['tags']}))
     parser.add_argument('--retry', type=Path)
-    parser.add_argument('--continue-growth', type=Path, help='diagnose a stalled farm-growth case in a new copy')
+    growth = parser.add_mutually_exclusive_group()
+    growth.add_argument('--continue-growth', type=Path, help='diagnose a stalled farm-growth case in a new copy')
+    growth.add_argument('--continue-harvest', type=Path, help='resample all plots after a verified growth timeout')
+    growth.add_argument('--reload-growth', type=Path, help='restart a verified harvest at 20 TPS in a new copy')
+    parser.add_argument('--supply-hoe-planks', action='store_true',
+                        help='supply four spruce planks only after the farmer requests them in a growth copy')
     parser.add_argument('--resume', type=Path, help='copy a PASS farm case report into farm-reload')
     parser.add_argument('--workers', type=int, choices=[1, 2], default=2)
     parser.add_argument('--timeout', type=int, help='override individual client timeout in seconds')
@@ -290,16 +343,32 @@ def main():
     jobs = set(args.case)
     if args.resume:
         jobs.add('farm-reload')
-    if args.continue_growth:
+    if args.continue_growth or args.continue_harvest or args.reload_growth:
         jobs.add('farm-growth')
     if args.retry:
         try:
             old = json.loads(args.retry.read_text(encoding='utf8'))
-            jobs.update(j['name'] for j in old['results'] if j['status'] != 'PASS' and j['name'] in CASES)
+            for job in old['results']:
+                if job['status'] == 'PASS' or job['name'] not in CASES:
+                    continue
+                jobs.add(job['name'])
+                cfg = job.get('config', {})
+                if job['name'] == 'farm-growth' and not (args.continue_growth or args.continue_harvest or args.reload_growth):
+                    if 'accepted' in cfg:
+                        args.reload_growth = Path(cfg['accepted'])
+                    elif 'harvest' in cfg:
+                        args.continue_harvest = Path(cfg['harvest'])
+                    elif 'stalled' in cfg:
+                        args.continue_growth = Path(cfg['stalled'])
+                        args.supply_hoe_planks |= bool(cfg.get('hoe_planks'))
+                if job['name'] == 'farm-reload' and not args.resume and 'checkpoint' in cfg:
+                    args.resume = Path(cfg['checkpoint'])
             if not jobs:
                 parser.error('nothing to retry')
         except (ValueError, OSError, KeyError, TypeError) as exc:
             parser.error(str(exc))
+    if args.supply_hoe_planks and not args.continue_growth:
+        parser.error('--supply-hoe-planks requires --continue-growth')
     tags = set(args.tag or ([] if jobs else ['fast']))
     jobs.update(k for k, v in CASES.items() if tags.intersection(v['tags']))
     root = BUILD / 'acceptance' / (datetime.datetime.now().strftime('%Y%m%d-%H%M%S-') + uuid.uuid4().hex[:8])
@@ -319,7 +388,8 @@ def main():
         (root / 'summary.txt').write_text('\n'.join(lines), encoding='utf8')
 
     # Short probes should report before a multi-day growth test on one worker.
-    games = sorted((j for j in jobs if 'scenario' in CASES[j]), key=lambda j: (CASES[j]['timeout'], j))
+    configs = {name: game_config(name, args) for name in jobs if 'scenario' in CASES[name]}
+    games = sorted(configs, key=lambda name: (configs[name]['timeout'], name))
     for name in sorted(jobs - set(games) - {'regression'}):
         results.append(execute(root, name, CASES[name], check))
         save()
@@ -337,21 +407,15 @@ def main():
         count = report['workers'] = min(args.workers, len(games), 2 if free >= 3400 else 1)
         if prep['status'] != 'PASS' or 0 < free < 2250:
             for name in games:
-                results.append(dict(name=name, config=CASES[name], status='SKIP', seconds=0,
+                results.append(dict(name=name, config=configs[name], status='SKIP', seconds=0,
                                     error='build failed' if prep['status'] != 'PASS' else 'insufficient RAM'))
         elif games:
             print(f'Free {free} MB, running {count} clients', flush=True)
             with concurrent.futures.ThreadPoolExecutor(count) as pool:
                 tasks = []
                 for name in games:
-                    cfg = CASES[name].copy()
+                    cfg = configs[name]
                     cfg['heap_mb'] = 1024 if count == 2 and free < 4200 else 1280
-                    if name == 'farm-growth' and args.continue_growth:
-                        cfg['stalled'] = str(args.continue_growth.resolve())
-                    if name == 'farm-reload' and args.resume:
-                        cfg['checkpoint'] = str(args.resume.resolve())
-                    if args.timeout:
-                        cfg['timeout'] = args.timeout
                     tasks.append(pool.submit(execute, root, name, cfg, check))
                 for task in concurrent.futures.as_completed(tasks):
                     results.append(task.result())

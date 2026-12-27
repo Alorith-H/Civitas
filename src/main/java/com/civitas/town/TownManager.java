@@ -888,9 +888,10 @@ public final class TownManager {
     }
 
     private static boolean needsConstructionWorkers(Town town) {
-        if (town.firstCompletedKind("builder_hut") == null) {
-            return true;
-        }
+        return town.firstCompletedKind("builder_hut") == null || hasPendingConstruction(town);
+    }
+
+    private static boolean hasPendingConstruction(Town town) {
         for (Proposal proposal : town.proposals.values()) {
             if (proposal != null) {
                 return true;
@@ -1473,14 +1474,16 @@ public final class TownManager {
     private static void reassignFarmers(ServerLevel level, Town town) {
         int slots = town.jobSlots("civitas:farmer");
         int farmers = town.workers("civitas:farmer");
-        if (slots <= farmers || needsConstructionWorkers(town)) {
+        // A missing hut still gives builders hiring priority, but is not a real
+        // work order. An idle second builder can tend an already finished farm.
+        if (slots <= farmers || hasPendingConstruction(town)) {
             return;
         }
         for (CitizenRecord record : town.aliveCitizens()) {
             if (farmers >= slots) {
                 break;
             }
-            if (!"civitas:builder".equals(record.jobId) || town.workers("civitas:builder") <= 1) {
+            if (!"civitas:builder".equals(record.jobId) || town.npcWorkers("civitas:builder") <= 1) {
                 continue;
             }
             record.jobId = "civitas:farmer";
@@ -2910,6 +2913,15 @@ public final class TownManager {
      */
     public static String notifyMayorMaterialShortage(ServerLevel level, Town town, BuildingInstance site,
                                                      String itemId, int missing) {
+        return notifyMayorMaterialShortage(level, town, site, itemId, missing, 0);
+    }
+
+    public static void notifyMayorHoeShortage(ServerLevel level, Town town, BuildingInstance farm, int planks) {
+        notifyMayorMaterialShortage(level, town, farm, "minecraft:wooden_hoe", 1, planks);
+    }
+
+    private static String notifyMayorMaterialShortage(ServerLevel level, Town town, BuildingInstance site,
+                                                      String itemId, int missing, int alternativePlanks) {
         if (level == null || town == null || town.founder == null || site == null || site.type() == null
                 || itemId == null || itemId.isBlank() || missing <= 0) {
             return "";
@@ -2926,7 +2938,9 @@ public final class TownManager {
         if (now < site.shortageReminderAt.getOrDefault(itemId, 0L)) return "";
         site.shortageReminderAt.put(itemId, now + 1200L);
         String materials = formatMaterials(new LinkedHashMap<>(Map.of(itemId, missing)));
-        if ("minecraft:lantern".equals(itemId) && site.hasSiteChest) {
+        if ("minecraft:wooden_hoe".equals(itemId) && alternativePlanks > 0) {
+            materials += "（也可补任意木板×" + alternativePlanks + "，农民会制作木锄）";
+        } else if ("minecraft:lantern".equals(itemId) && site.hasSiteChest) {
             materials = "铁锭 ×1（制作灯笼，也可直接提供 1 个灯笼）";
         } else if ("minecraft:anvil".equals(itemId) && site.hasSiteChest) {
             materials = "铁锭 ×" + missing + "（制作铁砧，也可直接提供 1 个铁砧）";

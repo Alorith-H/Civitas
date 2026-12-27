@@ -3172,7 +3172,7 @@ public final class NewTownLive {
             }
         }
         if (ripe != null) {
-            if (!approachFarm(body, ripe, "收割成熟小麦")) return;
+            if (!approachField(body, farm, ripe, "收割成熟小麦")) return;
             var drops = Block.getDrops(level.getBlockState(ripe), level, ripe, null, body.citizen, ItemStack.EMPTY);
             var preview = new net.minecraft.world.SimpleContainer(body.citizen.inventory().getContainerSize());
             for (int i = 0; i < preview.getContainerSize(); i++)
@@ -3196,7 +3196,8 @@ public final class NewTownLive {
         if (missing != null) {
             var warehouse = TownStorage.warehouseContainers(level, town);
             var source = findReachableWarehouseSource(body, warehouse, missing, now);
-            if (source == null && HOE.equals(missing) && craftFarmHoe(level, town, body, session, now)) {
+            if (source == null) source = findWarehouseSource(body, warehouse, missing);
+            if (source == null && HOE.equals(missing) && craftFarmHoe(level, town, farm, body, session, now)) {
                 return;
             }
             if (source == null) {
@@ -3205,7 +3206,7 @@ public final class NewTownLive {
             fetchCrop(level, body, session, source, missing, HOE.equals(missing) ? 1 : 8);
             return;
         }
-        if (!approachFarm(body, bare.below(), till ? "耕地" : "播种小麦")) return;
+        if (!approachField(body, farm, bare.below(), till ? "耕地" : "播种小麦")) return;
         if (!till) {
             sow(level, body, session, bare);
             return;
@@ -3218,49 +3219,104 @@ public final class NewTownLive {
         if (!hoe.isEmpty()) body.citizen.addItem(hoe);
     }
 
-    private static boolean craftFarmHoe(ServerLevel level, Town town, LiveBody body,
+    private static boolean approachField(LiveBody body, BuildingInstance farm, BlockPos work, String activity) {
+        body.activity(activity);
+        if (CitizenBlocks.inReach(body.citizen, work)) return true;
+        long now = body.level.getGameTime();
+        // A short path to a crop behind a fence can end outside the field.
+        // Navigate through the entrance, then pick a stand with real sight.
+        if (!farm.contains(body.feet())) {
+            body.routeThroughGate(farm, true);
+        } else {
+            body.approachWarehouse(work, now);
+        }
+        return false;
+    }
+
+    private static Map<String, Integer> farmPlanks(List<Container> boxes) {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        for (Container box : boxes) {
+            for (int i = 0; i < box.getContainerSize(); i++) {
+                var stack = box.getItem(i);
+                if (!stack.is(net.minecraft.tags.ItemTags.PLANKS) || TownStorage.isReserved(stack)) continue;
+                counts.merge(itemId(stack.getItem()), stack.getCount(), Integer::sum);
+            }
+        }
+        return counts;
+    }
+
+    private static boolean craftFarmHoe(ServerLevel level, Town town, BuildingInstance farm, LiveBody body,
                                         McSettleSession session, long now) {
         var warehouse = TownStorage.warehouseContainers(level, town);
-        if (TownStorage.count(warehouse, HOE) > 0) {
-            return false;
-        }
-        int planks = body.count("minecraft:oak_planks") + TownStorage.count(warehouse, "minecraft:oak_planks");
-        int sticks = body.count("minecraft:stick") + TownStorage.count(warehouse, "minecraft:stick");
-        if (planks < 2 || sticks < 2) {
-            if (planks < 2) {
-                TownManager.notifyMayorMaterialShortage(level, town, town.buildings.values().stream()
-                        .filter(b -> b.isOperational() && BuildingType.isKind(b.typeId, "farm")).findFirst().orElse(null),
-                        "minecraft:oak_planks", 2 - planks);
+        String stick = "minecraft:stick";
+        int carriedSticks = body.count(stick);
+        boolean makeSticks = carriedSticks + TownStorage.count(warehouse, stick) < 2;
+        int needed = makeSticks ? 4 : 2;
+        var carried = farmPlanks(List.of(body.citizen.inventory()));
+        int shortfall = needed - carried.values().stream().mapToInt(Integer::intValue).sum();
+        if (shortfall > 0) {
+            var stock = farmPlanks(warehouse);
+            int missing = shortfall - stock.values().stream().mapToInt(Integer::intValue).sum();
+            if (missing > 0) {
+                TownManager.notifyMayorHoeShortage(level, town, farm, missing);
+                body.activity("等待仓库木锄或木板");
+                return true;
+            }
+            for (var entry : stock.entrySet()) {
+                if (fetchHoeMaterial(level, warehouse, body, session, now, entry.getKey(),
+                        Math.min(entry.getValue(), shortfall))) return true;
             }
             return false;
+        }
+        if (!makeSticks && carriedSticks < 2) {
+            return fetchHoeMaterial(level, warehouse, body, session, now, stick, 2 - carriedSticks);
         }
         BlockPos table = findToolWorkbench(level, town, body, now, false);
         if (table == null) {
             body.activity("等待工作台制作木锄");
             return true;
         }
-        if (body.count("minecraft:oak_planks") < 2) {
-            var source = findReachableWarehouseSource(body, warehouse, "minecraft:oak_planks", now);
-            fetchCrop(level, body, session, source, "minecraft:oak_planks", 2);
+        if (!CitizenBlocks.inReach(body.citizen, table)) {
+            body.activity("前往工作台制作木锄");
+            body.approachWarehouse(table, now);
             return true;
         }
-        if (body.count("minecraft:stick") < 2) {
-            var source = findReachableWarehouseSource(body, warehouse, "minecraft:stick", now);
-            fetchCrop(level, body, session, source, "minecraft:stick", 2);
+        if (makeSticks) {
+            var cells = new ArrayList<ItemStack>(2);
+            Map<String, Integer> cost = new LinkedHashMap<>();
+            for (var entry : carried.entrySet()) {
+                int amount = Math.min(2 - cells.size(), entry.getValue());
+                cost.put(entry.getKey(), amount);
+                var plank = BuiltInRegistries.ITEM.get(ResourceLocation.parse(entry.getKey()));
+                for (int i = 0; i < amount; i++) cells.add(new ItemStack(plank));
+                if (cells.size() == 2) break;
+            }
+            var grid = CraftingInput.of(1, 2, cells);
+            var holder = level.getRecipeManager().getRecipeFor(
+                    net.minecraft.world.item.crafting.RecipeType.CRAFTING, grid, level).orElse(null);
+            if (holder == null || holder.value().getRemainingItems(grid).stream().anyMatch(s -> !s.isEmpty()))
+                return false;
+            var result = holder.value().assemble(grid, level.registryAccess());
+            if (!result.is(Items.STICK) || !NewTownBrain.craftBatch(session, body, cost, stick, result.getCount()))
+                return false;
+            body.activity("用木板制作锄柄");
+            Civitas.LOGGER.info("Farm sticks paid={} output={} worker={}", cost, result.getCount(), body.id());
             return true;
         }
-        if (!approachFarm(body, table, "制作木锄")) {
-            return true;
-        }
-        if (!NewTownBrain.settleTake(session, body, "minecraft:oak_planks", 2, "hoe-planks-" + body.id())
-                || !NewTownBrain.settleTake(session, body, "minecraft:stick", 2, "hoe-sticks-" + body.id())) {
-            return true;
-        }
-        body.citizen.removeItem("minecraft:oak_planks", 2);
-        body.citizen.removeItem("minecraft:stick", 2);
-        body.citizen.addItem(new ItemStack(Items.WOODEN_HOE));
-        NewTownBrain.settleGive(session, body, HOE, 1, "hoe-craft-" + body.id());
+        var plan = planTool(level, body, List.of(), table, HOE, ResourceLocation.parse(HOE), Items.WOODEN_HOE);
+        if (plan == null || !craftLumberTool(level, body, plan, session)) return false;
         body.activity("制成木锄");
+        Civitas.LOGGER.info("Farm hoe paid={} worker={}", plan.required(), body.id());
+        return true;
+    }
+
+    private static boolean fetchHoeMaterial(ServerLevel level, List<Container> boxes, LiveBody body,
+                                            McSettleSession session, long now, String item, int count) {
+        var source = findReachableWarehouseSource(body, boxes, item, now);
+        if (source == null) source = findWarehouseSource(body, boxes, item);
+        if (source == null || body.roomFor(item) <= 0) return false;
+        if (approachFarm(body, source.pos(), "领取木锄材料"))
+            pickUpSupply(level, source, body, session, item, Math.min(count, body.roomFor(item)));
         return true;
     }
 
@@ -5527,6 +5583,7 @@ public final class NewTownLive {
                 return null;
             }
             BlockPos currentFeet = feet();
+            boolean container = level.hasChunkAt(work) && level.getBlockEntity(work) instanceof Container;
             LinkedHashSet<BlockPos> candidates = new LinkedHashSet<>();
             BlockPos farthest = null;
             int farthestDistance = -1;
@@ -5539,6 +5596,9 @@ public final class NewTownLive {
                                 || !CitizenBlocks.clearSight(level, candidate, second, citizen))
                                 || candidate.equals(currentFeet)
                                 || !McNavPassage.canStand(level, candidate)
+                                // A door is traversable. As a final ground-navigation destination,
+                                // however, it can be remapped to the roof above the lintel.
+                                || container && level.getBlockState(candidate).getBlock() instanceof DoorBlock
                                 || !CitizenBlocks.couldReach(candidate, work, 0.6D)
                                 || !CitizenBlocks.clearSight(level, candidate, work, citizen)) {
                             continue;
@@ -5971,6 +6031,13 @@ public final class NewTownLive {
                 if (plannedTarget != null) blueprint.add(plannedTarget.pos().immutable());
             }
             blueprint.add(target.immutable());
+            // Do not rescan the warehouse for every candidate base and rise.
+            // This snapshot is for planning only. FETCH rechecks the real chest.
+            var task = TownStructures.currentBuildTarget(building);
+            String targetItem = task == null ? null : task.itemId();
+            int cobble = live.count(COBBLE) + (depot == null ? 0 : depot.count(COBBLE));
+            int dirt = live.count(DIRT) + (depot == null ? 0 : depot.count(DIRT));
+            int planks = live.count(PLANK) + (depot == null ? 0 : depot.count(PLANK));
             BlockPos feet = live.feet();
             List<BlockPos> bases = new ArrayList<>();
             int minY = Math.max(level.getMinBuildHeight(), target.getY() - MAX_STEPS - 2);
@@ -5985,7 +6052,7 @@ public final class NewTownLive {
                             continue;
                         }
                         int minimum = Math.max(1, target.getY() - y - 2);
-                        if (materialFor(live, depot, building, target, minimum) == null) {
+                        if (materialFor(targetItem, cobble, dirt, planks, minimum) == null) {
                             continue;
                         }
                         bases.add(base);
@@ -6021,7 +6088,7 @@ public final class NewTownLive {
                 List<BlockPos> chain = null;
                 String item = null;
                 for (int n = Math.max(1, rise - 2); n <= Math.min(rise, MAX_STEPS); n++) {
-                    item = materialFor(live, depot, building, target, n);
+                    item = materialFor(targetItem, cobble, dirt, planks, n);
                     if (item == null) break;
                     chain = findChain(level, live, building, blueprint, target, base, n);
                     if (chain != null) break;
@@ -6182,16 +6249,10 @@ public final class NewTownLive {
                     net.minecraft.core.Direction.UP);
         }
 
-        private static String materialFor(LiveBody live, NewTownBrain.Depot depot,
-                                          BuildingInstance building, BlockPos target, int steps) {
-            String targetItem = TownStructures.currentBuildTarget(building) == null
-                    ? null : TownStructures.currentBuildTarget(building).itemId();
-            String solid = selectAccessMaterial(targetItem,
-                    live.count(COBBLE), depot == null ? 0 : depot.count(COBBLE),
-                    live.count(DIRT), depot == null ? 0 : depot.count(DIRT), steps);
+        private static String materialFor(String targetItem, int cobble, int dirt, int planks, int steps) {
+            String solid = selectAccessMaterial(targetItem, cobble, 0, dirt, 0, steps);
             if (solid != null) return solid;
-            int stock = live.count(PLANK) + (depot == null ? 0 : depot.count(PLANK));
-            return stock >= steps + (PLANK.equals(targetItem) ? 1 : 0) ? PLANK : null;
+            return planks >= steps + (PLANK.equals(targetItem) ? 1 : 0) ? PLANK : null;
         }
 
         private static Block blockFor(String itemId) {
@@ -6265,7 +6326,10 @@ public final class NewTownLive {
             BlockPos chest = new BlockPos(depot.x(), depot.y(), depot.z());
             if (!CitizenBlocks.inReach(live.citizen, chest)) {
                 live.approachWarehouse(chest, level.getGameTime());
-                live.activity("去工地箱取临时登高方块");
+                if (depot instanceof WarehouseDepot warehouse && live.pickupStand == null
+                        && warehouse.town.warehouse() != null && !warehouse.town.warehouse().contains(live.feet()))
+                    live.moveToStand(SitePlots.outsideEntrance(warehouse.town.warehouse()));
+                live.activity(depot instanceof WarehouseDepot ? "去仓库领临时登高方块" : "去工地箱取临时登高方块");
                 if (phaseTicks > 600) {
                     live.activity("临时登高取料超时");
                     finished = true;
@@ -7345,6 +7409,8 @@ public final class NewTownLive {
                 }
             }
             if (tower != null) {
+                if (tower instanceof StepAccess && depot == null && BuildingType.isKind(building.typeId, "farm"))
+                    depot = new WarehouseDepot(level, town);
                 boolean handled = tower.tick(live, depot, building, target.pos(), target.itemId());
                 if (tower.isFinished()) {
                     towers.remove(key);
@@ -7517,6 +7583,10 @@ public final class NewTownLive {
             }
             if (planned == null) {
                 planned = StepAccess.plan(level, live, building, target.pos(), depot);
+                if (planned == null && fieldRoof && depot == null) {
+                    depot = new WarehouseDepot(level, town);
+                    planned = StepAccess.plan(level, live, building, target.pos(), depot);
+                }
             }
             if (planned == null) {
                 if (near && building.status == BuildingStatus.CONSTRUCTION

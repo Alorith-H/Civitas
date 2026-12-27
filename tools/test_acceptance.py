@@ -98,6 +98,115 @@ class AcceptanceTests(unittest.TestCase):
             self.assertEqual(b'original', (source / 'level.dat').read_bytes())
             self.assertEqual(result, record['previous_result'])
 
+    def test_harvest_retry_needs_matching_completed_farm_and_timeout(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(suite, 'BUILD', Path(tmp)):
+            root = Path(tmp)
+            case = root / 'acceptance' / 'old' / 'farm-growth'
+            token = str(suite.uuid.uuid4())
+            source = case / 'game' / 'saves' / ('LumberAi-' + token)
+            source.mkdir(parents=True)
+            (source / 'level.dat').write_bytes(b'original')
+            result = 'FAIL java.lang.AssertionError: natural growth timeout 55'
+            report = case / 'report.json'
+            phase = dict(id=token, result=result, tps=dict(restored=20))
+            report.write_text(json.dumps(dict(name='farm-growth', status='FAIL', phases=[phase])), encoding='utf8')
+            marker = case / 'game' / f'result-{token}.txt'
+            dest = root / 'new'
+            marker.write_text(result + '\nGROWTH tick=20 steps=934/952\n', encoding='utf8')
+            with self.assertRaises(ValueError):
+                suite.copy_growth(report, dest, {}, completed=False, harvest=True)
+            marker.write_text(result + '\nGROWTH after roof buckets=14\nGROWTH tick=5000 steps=952/952\n',
+                              encoding='utf8')
+            with self.assertRaises(ValueError):
+                suite.copy_stalled_farm(report, dest, {})
+            self.assertFalse(dest.exists())
+            self.assertEqual((token, source.name),
+                             suite.copy_growth(report, dest, {}, completed=False, harvest=True))
+            self.assertFalse((dest / 'growth-proof.txt').exists())
+            self.assertEqual(b'original', (dest / 'saves' / source.name / 'level.dat').read_bytes())
+
+    def test_completed_growth_reload_rejects_failures_and_mismatched_receipts(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(suite, 'BUILD', Path(tmp)):
+            root = Path(tmp)
+            case = root / 'acceptance' / 'source' / 'farm-growth'
+            token, world = str(suite.uuid.uuid4()), str(suite.uuid.uuid4())
+            source = case / 'game' / 'saves' / ('LumberAi-' + world)
+            source.mkdir(parents=True)
+            (source / 'level.dat').write_bytes(b'original')
+            result = 'PASS FARM-GROWTH RUN tick=90000 built=2000 replanted=56 wheat=128'
+            phase = dict(stage='run', id=token, result=result, tps=dict(restored=20))
+            proof = dict(status='FAIL', name='farm-growth', world_id=world, phases=[phase])
+            report = case / 'report.json'
+            report.write_text(json.dumps(proof), encoding='utf8')
+            marker = case / 'game' / f'result-{token}.txt'
+            receipt = result + '\n90000 GROWTH receipt farm=abcd wheat=128\n'
+            marker.write_text(receipt, encoding='utf8')
+            dest = root / 'new'
+            with self.assertRaises(ValueError):
+                suite.copy_growth(report, dest, {}, completed=True)
+            proof['status'] = 'PASS'
+            report.write_text(json.dumps(proof), encoding='utf8')
+            with self.assertRaises(ValueError):
+                suite.copy_stalled_farm(report, dest, {})
+            for invalid in (result, receipt.replace('wheat=128', 'wheat=0')):
+                marker.write_text(invalid, encoding='utf8')
+                with self.assertRaises(ValueError):
+                    suite.copy_growth(report, dest, {}, completed=True)
+            self.assertFalse(dest.exists())
+            marker.write_text(receipt, encoding='utf8')
+            record = {}
+            self.assertEqual((world, source.name), suite.copy_growth(report, dest, record, completed=True))
+            self.assertEqual(receipt, (dest / 'growth-proof.txt').read_text(encoding='utf8'))
+            self.assertEqual(world, record['world_id'])
+            self.assertFalse((dest / marker.name).exists())
+            (dest / 'saves' / source.name / 'level.dat').write_bytes(b'changed')
+            self.assertEqual(b'original', (source / 'level.dat').read_bytes())
+
+    def test_skipped_growth_preserves_checkpoint_for_retry(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(suite, 'BUILD', Path(tmp)):
+            root = Path(tmp)
+            source = root / 'farm-growth' / 'report.json'
+            with patch.object(sys, 'argv', ['runner', '--continue-growth', str(source), '--workers', '1']), \
+                    patch.object(suite, 'memory_mb', return_value=1000), patch.object(suite, 'prepare'), \
+                    patch.object(suite, 'client') as client:
+                self.assertEqual(4, suite.main())
+                client.assert_not_called()
+            report = json.loads(next(root.glob('acceptance/*/report.json')).read_text(encoding='utf8'))
+            job = report['results'][-1]
+            self.assertEqual('SKIP', job['status'])
+            self.assertEqual(str(source.resolve()), job['config']['stalled'])
+
+    def test_tool_supply_requires_a_separate_construction_copy(self):
+        with patch.object(sys, 'argv', ['runner', '--supply-hoe-planks']), contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as error:
+                suite.main()
+            self.assertEqual(2, error.exception.code)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(suite, 'BUILD', Path(tmp)):
+            source = Path(tmp) / 'farm-growth' / 'report.json'
+            with patch.object(sys, 'argv', ['runner', '--continue-growth', str(source),
+                                            '--supply-hoe-planks', '--workers', '1']), \
+                    patch.object(suite, 'memory_mb', return_value=5000), patch.object(suite, 'prepare'), \
+                    patch.object(suite, 'client') as client:
+                self.assertEqual(0, suite.main())
+                self.assertTrue(client.call_args.args[2]['hoe_planks'])
+                self.assertNotIn('hoe_planks', suite.CASES['farm-growth'])
+
+    def test_retry_keeps_growth_source_and_speed(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(suite, 'BUILD', Path(tmp)):
+            root = Path(tmp)
+            report = root / 'report.json'
+            source = root / 'accepted' / 'farm-growth' / 'report.json'
+            report.write_text(json.dumps(dict(results=[dict(name='farm-growth', status='TIMEOUT',
+                                                             config=dict(accepted=str(source)))])), encoding='utf8')
+            with patch.object(sys, 'argv', ['runner', '--retry', str(report), '--workers', '1']), \
+                    patch.object(suite, 'memory_mb', return_value=5000), patch.object(suite, 'prepare'), \
+                    patch.object(suite, 'client') as client:
+                self.assertEqual(0, suite.main())
+            case = client.call_args.args[2]
+            self.assertEqual(str(source.resolve()), case['accepted'])
+            self.assertEqual(20, case['rate'])
+            self.assertNotIn('stalled', case)
+
     def test_farm_cycle_rejects_wrong_restart_receipt(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

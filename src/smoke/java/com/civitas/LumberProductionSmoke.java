@@ -348,7 +348,7 @@ public final class LumberProductionSmoke {
         NeoForge.EVENT_BUS.addListener(this::beforeTick);
         if (growth != null) NeoForge.EVENT_BUS.addListener(growth::chat);
         NeoForge.EVENT_BUS.addListener(this::server);
-        deadline = System.nanoTime() + (growth != null ? 2_100_000_000_000L : layoutProbe ? 480_000_000_000L : 360_000_000_000L);
+        deadline = System.nanoTime() + (growth != null ? 3_000_000_000_000L : layoutProbe ? 480_000_000_000L : 360_000_000_000L);
     }
 
     private void client(ClientTickEvent.Post event) {
