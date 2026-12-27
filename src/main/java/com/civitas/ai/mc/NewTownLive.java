@@ -654,8 +654,9 @@ public final class NewTownLive {
                     && fetchFieldSupplies(level, town, crop, sitePeople, session, runtime, ledger, grove)) {
                 crewHandled = true;
             } else if (!multiBoardActive && sites.getFirst() instanceof LiveSite field
-                    && BuildingType.isKind(field.building.typeId, "farm")
-                    && !field.building.hasSiteChest && field.building.placedSteps > 0
+                    && (BuildingType.isKind(field.building.typeId, "farm") && field.building.placedSteps > 0
+                        || shopConstruction(field.building) && !field.needsLeveling())
+                    && !field.building.hasSiteChest
                     && !field.alreadyBuilt() && !field.obstructed()
                     && ("minecraft:oak_planks".equals(field.itemId()) || field.itemId().endsWith("_log"))
                     && fetchWarehouseTimber(level, town, field.building, field.itemId(), sitePeople, session, runtime, ledger, grove)) {
@@ -823,6 +824,11 @@ public final class NewTownLive {
         return need;
     }
 
+    private static boolean shopConstruction(BuildingInstance site) {
+        return site.status == BuildingStatus.CONSTRUCTION && site.buildTasks.isEmpty()
+                && (BuildingType.isKind(site.typeId, "market") || BuildingType.isKind(site.typeId, "bakery"));
+    }
+
     private static boolean fetchWarehouseTimber(ServerLevel level, Town town, BuildingInstance site, String item, List<NewTownBrain.Body> people,
                                              McSettleSession session, CivitasAiRuntime runtime, McNeedLedger ledger, LiveGrove grove) {
         var builder = people.stream().filter(b -> b.job().contains("builder")).map(b -> (LiveBody)b).findFirst().orElse(null);
@@ -833,9 +839,10 @@ public final class NewTownLive {
         var boxes = TownStorage.warehouseContainers(level, town);
         var source = findReachableWarehouseSource(builder, boxes, item, level.getGameTime());
         int batch = item.equals(log) ? 1 : 8;
-        // A farm's far rows may be outside a single navigation search.
+        // A distant building site may be outside a single navigation search.
         // Keep the real stock as the destination and approach via the entrance.
-        if (source == null && BuildingType.isKind(site.typeId, "farm") && TownStorage.count(boxes, item) > 0) {
+        if (source == null && (BuildingType.isKind(site.typeId, "farm") || shopConstruction(site))
+                && TownStorage.count(boxes, item) > 0) {
             NewTownBrain.claim(runtime.owners(), builder.id(), town.id.toString());
             ledger.noteWorker(builder.id());
             return grove.fetchFurnitureSupply(builder, session, boxes, item, remainingBatch(level, site, item, 8));
