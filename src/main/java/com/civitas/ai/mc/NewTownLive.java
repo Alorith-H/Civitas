@@ -656,8 +656,9 @@ public final class NewTownLive {
             } else if (!multiBoardActive && sites.getFirst() instanceof LiveSite field
                     && BuildingType.isKind(field.building.typeId, "farm")
                     && !field.building.hasSiteChest && field.building.placedSteps > 0
+                    && !field.alreadyBuilt() && !field.obstructed()
                     && ("minecraft:oak_planks".equals(field.itemId()) || field.itemId().endsWith("_log"))
-                    && fetchWarehouseTimber(level, town, field.building, field.itemId(), sitePeople, session, runtime, ledger)) {
+                    && fetchWarehouseTimber(level, town, field.building, field.itemId(), sitePeople, session, runtime, ledger, grove)) {
                 crewHandled = true;
             } else if (!multiBoardActive && depot instanceof LiveDepot && sites.getFirst() instanceof LiveSite home
                     && residentialSite(home.building)
@@ -666,7 +667,7 @@ public final class NewTownLive {
                         || NewTownBrain.needsExternalSupply(home.itemId()))
                     && depot.count(home.itemId()) == 0
                     && (deliverHousingMaterial(level,town,home.itemId(),sitePeople,session,runtime,ledger,grove,depot)
-                        || !NewTownBrain.needsExternalSupply(home.itemId()) && fetchWarehouseTimber(level, town, home.building, home.itemId(), sitePeople, session, runtime, ledger))) {
+                        || !NewTownBrain.needsExternalSupply(home.itemId()) && fetchWarehouseTimber(level, town, home.building, home.itemId(), sitePeople, session, runtime, ledger, grove))) {
                 crewHandled = true;
             } else if (sites.size() == 1 && !multiBoardActive && sites.getFirst() instanceof LiveSite liveSite) {
                 var site = liveSite.building;
@@ -823,7 +824,7 @@ public final class NewTownLive {
     }
 
     private static boolean fetchWarehouseTimber(ServerLevel level, Town town, BuildingInstance site, String item, List<NewTownBrain.Body> people,
-                                             McSettleSession session, CivitasAiRuntime runtime, McNeedLedger ledger) {
+                                             McSettleSession session, CivitasAiRuntime runtime, McNeedLedger ledger, LiveGrove grove) {
         var builder = people.stream().filter(b -> b.job().contains("builder")).map(b -> (LiveBody)b).findFirst().orElse(null);
         String requested = item;
         String log = item.endsWith("_log") ? item : NewTownBrain.logFor(item);
@@ -832,6 +833,13 @@ public final class NewTownLive {
         var boxes = TownStorage.warehouseContainers(level, town);
         var source = findReachableWarehouseSource(builder, boxes, item, level.getGameTime());
         int batch = item.equals(log) ? 1 : 8;
+        // A farm's far rows may be outside a single navigation search.
+        // Keep the real stock as the destination and approach via the entrance.
+        if (source == null && BuildingType.isKind(site.typeId, "farm") && TownStorage.count(boxes, item) > 0) {
+            NewTownBrain.claim(runtime.owners(), builder.id(), town.id.toString());
+            ledger.noteWorker(builder.id());
+            return grove.fetchFurnitureSupply(builder, session, boxes, item, remainingBatch(level, site, item, 8));
+        }
         if (source == null && !item.equals(log) && builder.roomFor(item) >= 4 && builder.roomFor(log) > 0) {
             item = log;
             batch = 1;
@@ -4776,12 +4784,17 @@ public final class NewTownLive {
         public void give(String itemId, int count) {
             net.minecraft.resources.ResourceLocation id = net.minecraft.resources.ResourceLocation.tryParse(itemId);
             var item = id == null ? null : net.minecraft.core.registries.BuiltInRegistries.ITEM.get(id);
-            if (item == null || count <= 0) {
+            if (item == null || item == Items.AIR || count <= 0) {
                 return;
             }
-            ItemStack leftover = citizen.addItem(new ItemStack(item, count));
-            if (!leftover.isEmpty()) {
-                net.minecraft.world.level.block.Block.popResource(level, citizen.blockPosition().above(), leftover);
+            // A transfer may cover several slots (water buckets, beds, tools).
+            // SimpleContainer.addItem can clamp an oversized stack to one slot.
+            var stack = new ItemStack(item, count);
+            int remaining = TownStorage.insertIntoInventory(citizen.inventory(), stack);
+            while (remaining > 0) {
+                int n = Math.min(remaining, stack.getMaxStackSize());
+                net.minecraft.world.level.block.Block.popResource(level, citizen.blockPosition().above(), stack.copyWithCount(n));
+                remaining -= n;
             }
         }
 
@@ -4855,12 +4868,14 @@ public final class NewTownLive {
             if (item == null) {
                 return 0;
             }
+            var incoming = new ItemStack(item);
+            if (incoming.isEmpty()) return 0;
             int room = 0;
             for (int i = 0; i < citizen.inventory().getContainerSize(); i++) {
                 ItemStack stack = citizen.inventory().getItem(i);
                 if (stack.isEmpty()) {
-                    room += 64;
-                } else if (stack.is(item) && !stack.has(net.minecraft.core.component.DataComponents.CUSTOM_NAME)) {
+                    room += incoming.getMaxStackSize();
+                } else if (ItemStack.isSameItemSameComponents(stack, incoming)) {
                     room += Math.max(0, stack.getMaxStackSize() - stack.getCount());
                 }
             }

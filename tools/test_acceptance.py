@@ -72,6 +72,32 @@ class AcceptanceTests(unittest.TestCase):
         self.assertEqual(run.call_args.args[0], wrapper + [
             '--offline', '--no-daemon', '--console=plain', 'logicCore', 'regression', 'needActivity'])
 
+    def test_growth_failure_requires_matching_receipt_and_copies_only_world(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(suite, 'BUILD', Path(tmp)):
+            case = Path(tmp) / 'acceptance' / 'source' / 'farm-growth'
+            token, world = str(suite.uuid.uuid4()), str(suite.uuid.uuid4())
+            source = case / 'game' / 'saves' / ('LumberAi-' + world)
+            source.mkdir(parents=True)
+            (source / 'level.dat').write_bytes(b'original')
+            result = 'FAIL java.lang.AssertionError: construction stopped 448'
+            proof = dict(status='FAIL', name='farm-growth', world_id=world,
+                         phases=[dict(id=token, result=result)])
+            report = case / 'report.json'
+            report.write_text(json.dumps(proof), encoding='utf8')
+            marker = case / 'game' / f'result-{token}.txt'
+            marker.write_text('FAIL unrelated', encoding='utf8')
+            dest = Path(tmp) / 'new'
+            with self.assertRaises(ValueError):
+                suite.copy_stalled_farm(report, dest, {})
+            self.assertFalse(dest.exists())
+            marker.write_text(result, encoding='utf8')
+            record = {}
+            self.assertEqual((world, source.name), suite.copy_stalled_farm(report, dest, record))
+            self.assertFalse((dest / marker.name).exists())
+            (dest / 'saves' / source.name / 'level.dat').write_bytes(b'changed')
+            self.assertEqual(b'original', (source / 'level.dat').read_bytes())
+            self.assertEqual(result, record['previous_result'])
+
     def test_farm_cycle_rejects_wrong_restart_receipt(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

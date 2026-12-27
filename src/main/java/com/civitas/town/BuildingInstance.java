@@ -35,6 +35,8 @@ public final class BuildingInstance {
     public boolean containersReady;
     public final Map<String, Integer> buffer = new LinkedHashMap<>();
     public final Map<String, Integer> paidMaterials = new LinkedHashMap<>();
+    // Transient so reopening a world can remind the mayor about unresolved shortages.
+    final Map<String, Long> shortageReminderAt = new LinkedHashMap<>();
     /** True after land fee paid (or municipal starter). */
     public boolean landPaid;
     /** Primary owner citizen UUID when land was bought; null for municipal. */

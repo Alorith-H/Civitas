@@ -847,6 +847,24 @@ public final class NewTownRegression {
     }
 
     private static void irrigationReturnsOnlySpentBuckets() {
+        var blocked = new BlockedSite() {
+            @Override public String itemId() { return "minecraft:water_bucket"; }
+        };
+        var crew = Fixture.oneBuilder(blocked);
+        var equipped = crew.builder("lin");
+        crew.people.add(crew.body("porter", "hauler", 1, 64, 0));
+        equipped.give(blocked.itemId(), 2);
+        var supply = new FakeGrove() {
+            @Override public void furnish(NewTownBrain.Body maker, McSettleSession session, String item) {
+                throw new AssertionError("requested a second bucket while clearing or already supplied");
+            }
+        };
+        NewTownBrain.tick(true, crew.people, List.of(blocked), supply,
+                crew.owners, crew.ledger, crew.session, "dev");
+        assert blocked.dug && !blocked.placed && equipped.count(blocked.itemId()) == 2;
+        NewTownBrain.tick(true, crew.people, List.of(blocked), supply,
+                crew.owners, crew.ledger, crew.session, "dev");
+        assert blocked.placed && equipped.count(blocked.itemId()) == 1 && equipped.count("minecraft:bucket") == 1;
         for (boolean allowed : new boolean[]{false, true}) {
             var site = new SiteStub() {
                 @Override public String itemId() { return "minecraft:water_bucket"; }

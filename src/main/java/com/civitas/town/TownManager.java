@@ -2922,6 +2922,9 @@ public final class TownManager {
         if (player == null) {
             return "";
         }
+        long now = level.getGameTime();
+        if (now < site.shortageReminderAt.getOrDefault(itemId, 0L)) return "";
+        site.shortageReminderAt.put(itemId, now + 1200L);
         String materials = formatMaterials(new LinkedHashMap<>(Map.of(itemId, missing)));
         if ("minecraft:lantern".equals(itemId) && site.hasSiteChest) {
             materials = "铁锭 ×1（制作灯笼，也可直接提供 1 个灯笼）";

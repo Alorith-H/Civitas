@@ -361,9 +361,11 @@ public final class NewTownBrain {
             working(ledger, people);
             return;
         }
-        if (furniture(site.itemId()) && stairInput(site.itemId()) == null && !site.alreadyBuilt() && !site.obstructed()) {
+        if (furniture(site.itemId()) && stairInput(site.itemId()) == null) {
             String item = site.itemId();
-            if (builder.count(item) > 0) workSite(builder, site, session);
+            // Clearing or acknowledging the current cell owns this tick.
+            // Other workers must not request a second supply for it.
+            if (site.alreadyBuilt() || site.obstructed() || builder.count(item) > 0) workSite(builder, site, session);
             else {
                 Body carrier = people.stream().filter(b -> b.count(item) > 0).findFirst().orElse(null);
                 if (carrier != null) handOff(session, carrier, builder, item);

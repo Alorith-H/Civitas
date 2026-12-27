@@ -136,6 +136,35 @@ def copy_farm(case, game, record):
     return save.name
 
 
+def copy_stalled_farm(path, game, record):
+    # A failed construction sample is diagnostic evidence only. It must never
+    # become a PASS production reference via the normal --resume path.
+    path = Path(path).resolve(strict=True)
+    base = (BUILD / 'acceptance').resolve()
+    if not path.is_relative_to(base) or path.parts[-2:] != ('farm-growth', 'report.json'):
+        raise ValueError('expected a local farm-growth case report')
+    proof = json.loads(path.read_text(encoding='utf8'))
+    if proof['name'] != 'farm-growth' or proof['status'] != 'FAIL':
+        raise ValueError('expected a stalled growth case')
+    phase = proof['phases'][-1]
+    marker = 'FAIL java.lang.AssertionError: construction stopped '
+    token = str(uuid.UUID(phase['id']))
+    previous = str(uuid.UUID(proof.get('world_id', token)))
+    root = path.parent / 'game'
+    result = (root / f'result-{token}.txt').read_text(encoding='utf8').splitlines()[0]
+    if not result.startswith(marker) or result != phase['result'] or not result[len(marker):].isdigit():
+        raise ValueError('missing matching construction failure')
+    source = root / 'saves' / ('LumberAi-' + previous)
+    if not (source / 'level.dat').is_file() or not source.resolve().is_relative_to(base):
+        raise ValueError('no saved growth world')
+    before = snapshot(source)
+    shutil.copytree(source, game / 'saves' / source.name)
+    if snapshot(source) != before:
+        raise ValueError('reference in use')
+    record.update(source=str(source), world_id=previous, previous_result=result)
+    return previous, source.name
+
+
 def client(folder, deadline, case, record):
     launcher = folder.parent / 'prepare'
     launch = json.loads((launcher / 'launch.json').read_text(encoding='utf8'))
@@ -144,6 +173,9 @@ def client(folder, deadline, case, record):
         result_name, world_prefix = {
             'citizen-gathering': ('CITIZEN-GATHERING', 'CitizenGatheringAi-'),
             'gather-work': ('GATHER-WORK', 'CitizenGatheringAi-'),
+            'farm-seeds': ('FARM-SEEDS', 'LumberAi-'),
+            'farm-water': ('FARM-WATER', 'LumberAi-'),
+            'farm-growth': ('FARM-GROWTH', 'LumberAi-'),
             'farm-field': ('FARM-FIELD', 'LumberAi-'),
             'farm': ('FARM', 'LumberAi-'),
         }[case['scenario']]
@@ -157,8 +189,10 @@ def client(folder, deadline, case, record):
         'version:3955\nlang:zh_cn\nrenderDistance:6\nsimulationDistance:8\nonboardAccessibility:false\nguiScale:2\nsoundCategory_master:0.0\n',
         encoding='utf8')
     previous = WORLD if farm else None
+    if 'stalled' in case:
+        previous, world = copy_stalled_farm(case['stalled'], game, record)
     stages = ['restart'] if farm else ['stop', 'restart']
-    if case['scenario'] in ('farm-field', 'gather-work'):
+    if case['scenario'] in ('farm-field', 'farm-growth', 'farm-water', 'farm-seeds', 'gather-work'):
         stages = ['run']
     for stage in stages:
         token = str(uuid.uuid4())
@@ -192,11 +226,11 @@ def client(folder, deadline, case, record):
                 if rates:
                     phase['tps'] = dict(zip(('target', 'actual', 'restored'), map(float, rates[-1])))
         expected = 'PASS SURVIVAL RESTART ' + WORLD if farm else f'PASS {result_name} {stage.upper()} '
-        if farm and (phase.get('tps', {}).get('restored') != 20 or phase['tps']['target'] != case['rate']):
+        if 'rate' in case and (phase.get('tps', {}).get('restored') != 20 or phase['tps']['target'] != case['rate']):
             raise ValueError(phase.get('result', 'missing TPS restoration'))
         if not phase.get('result', '').startswith(expected):
             raise ValueError(phase.get('result', 'missing result'))
-        if stage == 'run':
+        if stage == 'run' and not previous:
             world = world_prefix + token
         if stage == 'stop':
             if 'restart fixture ready ' + token not in phase['result']:
@@ -243,6 +277,7 @@ def main():
     parser.add_argument('--tag', action='append', default=[],
                         choices=sorted({t for c in CASES.values() for t in c['tags']}))
     parser.add_argument('--retry', type=Path)
+    parser.add_argument('--continue-growth', type=Path, help='diagnose a stalled farm-growth case in a new copy')
     parser.add_argument('--resume', type=Path, help='copy a PASS farm case report into farm-reload')
     parser.add_argument('--workers', type=int, choices=[1, 2], default=2)
     parser.add_argument('--timeout', type=int, help='override individual client timeout in seconds')
@@ -255,6 +290,8 @@ def main():
     jobs = set(args.case)
     if args.resume:
         jobs.add('farm-reload')
+    if args.continue_growth:
+        jobs.add('farm-growth')
     if args.retry:
         try:
             old = json.loads(args.retry.read_text(encoding='utf8'))
@@ -281,7 +318,8 @@ def main():
                 lines.append(f"  {phase['log']} TPS {phase.get('tps', 'unmeasured')} {phase.get('result', '')}")
         (root / 'summary.txt').write_text('\n'.join(lines), encoding='utf8')
 
-    games = sorted(j for j in jobs if 'scenario' in CASES[j])
+    # Short probes should report before a multi-day growth test on one worker.
+    games = sorted((j for j in jobs if 'scenario' in CASES[j]), key=lambda j: (CASES[j]['timeout'], j))
     for name in sorted(jobs - set(games) - {'regression'}):
         results.append(execute(root, name, CASES[name], check))
         save()
@@ -308,6 +346,8 @@ def main():
                 for name in games:
                     cfg = CASES[name].copy()
                     cfg['heap_mb'] = 1024 if count == 2 and free < 4200 else 1280
+                    if name == 'farm-growth' and args.continue_growth:
+                        cfg['stalled'] = str(args.continue_growth.resolve())
                     if name == 'farm-reload' and args.resume:
                         cfg['checkpoint'] = str(args.resume.resolve())
                     if args.timeout:

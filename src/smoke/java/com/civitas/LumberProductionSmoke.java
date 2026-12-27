@@ -150,9 +150,11 @@ public final class LumberProductionSmoke {
     private final boolean trunkCarryStop = replantTrunk && !replantCycle && TRUNK_CARRY_STOP.equals(stopMode);
     private final boolean restartedReplant = resume != null && replantPositive;
     private final boolean restartedTrunk = resume != null && replantTrunk;
+    private final FarmSeedsSmoke seeds = "farm-seeds".equals(scenario) ? new FarmSeedsSmoke() : null;
+    private final FarmGrowthSmoke growth = ("farm-growth".equals(scenario) || "farm-water".equals(scenario)) ? new FarmGrowthSmoke() : null;
     private final FarmFieldSmoke field = "farm-field".equals(scenario) ? new FarmFieldSmoke() : null;
     private final FarmProductionSmoke farmProbe = "farm".equals(scenario) ? new FarmProductionSmoke() : null;
-    private final boolean toolScenario = field != null || farmProbe != null || "lumber-production".equals(scenario)
+    private final boolean toolScenario = seeds != null || growth != null || field != null || farmProbe != null || "lumber-production".equals(scenario)
             || "lumber-tool".equals(scenario) || "lumber-tool-short".equals(scenario)
             || "lumber-tool-blocked".equals(scenario) || replantScenario || layoutProbe || "lumber-yard".equals(scenario);
     private final boolean shortMaterial = "lumber-tool-short".equals(scenario);
@@ -344,8 +346,9 @@ public final class LumberProductionSmoke {
         }
         NeoForge.EVENT_BUS.addListener(this::client);
         NeoForge.EVENT_BUS.addListener(this::beforeTick);
+        if (growth != null) NeoForge.EVENT_BUS.addListener(growth::chat);
         NeoForge.EVENT_BUS.addListener(this::server);
-        deadline = System.nanoTime() + (layoutProbe ? 480_000_000_000L : 360_000_000_000L);
+        deadline = System.nanoTime() + (growth != null ? 2_100_000_000_000L : layoutProbe ? 480_000_000_000L : 360_000_000_000L);
     }
 
     private void client(ClientTickEvent.Post event) {
@@ -369,7 +372,7 @@ public final class LumberProductionSmoke {
                     new WorldOptions(42L, false, false), access -> {
                         var dimensions = access.registryOrThrow(Registries.WORLD_PRESET).getOrThrow(WorldPresets.FLAT)
                                 .createWorldDimensions();
-                        return field == null && farmProbe == null ? dimensions : dimensions.replaceOverworldGenerator(access,
+                        return seeds == null && growth == null && field == null && farmProbe == null ? dimensions : dimensions.replaceOverworldGenerator(access,
                                 FarmProductionSmoke.flat(access.registryOrThrow(Registries.BIOME)));
                     }, title);
         }
@@ -418,6 +421,19 @@ public final class LumberProductionSmoke {
         ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
         try {
             ticks++;
+            if (seeds != null && ticks > 20) {
+                String result = seeds.tick(level, town, ticks, this::note);
+                if (result != null) freezeAndFinish(server, result);
+                return;
+            }
+            if (growth != null && ticks > 20) {
+                String result = growth.tick(level, town, ticks, this::note);
+                if (result != null) {
+                    growth.restore(level, ticks);
+                    freezeAndFinish(server, result);
+                }
+                return;
+            }
             if (field != null && ticks > 20) {
                 String outcome = field.tick(level, town, ticks, this::note);
                 if (outcome != null) freezeAndFinish(server, outcome);
@@ -459,11 +475,17 @@ public final class LumberProductionSmoke {
                 return;
             }
             if (ticks == 20) {
+                if (growth != null && resume != null) {
+                    town = TownSavedData.get(server).findTownOfPlayer(player.getUUID());
+                    growth.resume(level, town, this::note);
+                    return;
+                }
                 setup(level, server, player);
                 return;
             }
             monitor(level, server);
         } catch (Throwable failure) {
+            if (growth != null) growth.restore(level, ticks);
             Civitas.LOGGER.error("Lumber production fixture failed", failure);
             finish("FAIL " + failure);
         }
@@ -514,6 +536,14 @@ public final class LumberProductionSmoke {
 
         warehouse = placeCompleted(level, town, "warehouse",
                 town.center.getX() - 42, town.center.getZ() - 8);
+        if (seeds != null) {
+            seeds.setup(level, town);
+            return;
+        }
+        if (growth != null) {
+            growth.setup(level, town, this::note);
+            return;
+        }
         if (field != null || farmProbe != null) {
             var farm = placeCompleted(level, town, "farm", town.center.getX() + 10, town.center.getZ() - 8);
             if (field != null) {
