@@ -651,20 +651,25 @@ public final class NewTownBrain {
         return true;
     }
 
-    static boolean fetchFromDepot(McSettleSession session, Body body, Depot depot, String item) {
-        if (distance(body, depot.x(), depot.y(), depot.z()) > 2 && !body.atDepot(depot)) {
-            body.approachDepot(depot);
-            body.activity("去工地箱取料");
-            return true;
-        }
+    private static boolean storeSpare(McSettleSession session, Body body, Depot depot, String item) {
         if (body.roomFor(item) == 0 && depot.count(item) > 0) {
-            for (String spare : List.of(COBBLE, "minecraft:gravel", "minecraft:sand", DIRT)) {
+            for (String spare : List.of(COBBLE, "minecraft:gravel", "minecraft:sand", DIRT, "minecraft:oak_planks", "minecraft:spruce_planks")) {
                 if (!spare.equals(item) && body.count(spare) > 0) {
                     body.activity("腾出背包取料");
                     return depositToDepot(session, body, depot, spare, true, 64);
                 }
             }
         }
+        return false;
+    }
+
+    static boolean fetchFromDepot(McSettleSession session, Body body, Depot depot, String item) {
+        if (distance(body, depot.x(), depot.y(), depot.z()) > 2 && !body.atDepot(depot)) {
+            body.approachDepot(depot);
+            body.activity("去工地箱取料");
+            return true;
+        }
+        if (storeSpare(session, body, depot, item)) return true;
         int amount = Math.min(depot.count(item), HANDOFF_BATCH);
         if (amount <= 0) {
             return false;
@@ -707,6 +712,7 @@ public final class NewTownBrain {
             body.activity("去工地箱取料");
             return 0;
         }
+        if (storeSpare(session, body, depot, item)) return 0;
         int amount = Math.min(requested, depot.count(item));
         if (amount <= 0) {
             return 0;
@@ -1242,6 +1248,12 @@ public final class NewTownBrain {
         if ("minecraft:stone_bricks".equals(item) || "minecraft:stone_brick_slab".equals(item) || "minecraft:smooth_stone".equals(item)) return true;
         return "minecraft:oak_door".equals(item) || "minecraft:oak_fence".equals(item)
                 || "minecraft:campfire".equals(item) || "minecraft:torch".equals(item);
+    }
+
+    static boolean needsExternalSupply(String item) {
+        if (item == null || loose(item) || nursery(item) || furniture(item) || COARSE.equals(item)
+                || item.endsWith("_planks") || item.equals(logFor(item))) return false;
+        return !isRock(item) || !COBBLE.equals(item);
     }
 
     private static String rawFor(String item) {

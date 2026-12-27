@@ -593,9 +593,11 @@ public final class NewTownLive {
             } else if (!multiBoardActive && depot instanceof LiveDepot && sites.getFirst() instanceof LiveSite home
                     && residentialSite(home.building)
                     && TownStorage.foundationDepot(level, home.building) && home.building.buildTasks.isEmpty()
-                    && ("minecraft:oak_planks".equals(home.itemId()) || home.itemId().endsWith("_log"))
+                    && ("minecraft:oak_planks".equals(home.itemId()) || home.itemId().endsWith("_log")
+                        || NewTownBrain.needsExternalSupply(home.itemId()))
                     && depot.count(home.itemId()) == 0
-                    && (deliverTimber(level,town,home.itemId(),sitePeople,session,runtime,ledger,grove,depot) || fetchHouseTimber(level, town, home.itemId(), sitePeople, session, runtime, ledger))) {
+                    && (deliverHousingMaterial(level,town,home.itemId(),sitePeople,session,runtime,ledger,grove,depot)
+                        || !NewTownBrain.needsExternalSupply(home.itemId()) && fetchHouseTimber(level, town, home.itemId(), sitePeople, session, runtime, ledger))) {
                 crewHandled = true;
             } else if (sites.size() == 1 && !multiBoardActive && sites.getFirst() instanceof LiveSite liveSite) {
                 var site = liveSite.building;
@@ -696,7 +698,7 @@ public final class NewTownLive {
         return BuildingType.isKind(site.typeId, "house") || BuildingType.isKind(site.typeId, "house_double");
     }
 
-    private static boolean deliverTimber(ServerLevel level, Town town, String item, List<NewTownBrain.Body> people,
+    private static boolean deliverHousingMaterial(ServerLevel level, Town town, String item, List<NewTownBrain.Body> people,
                                          McSettleSession session, CivitasAiRuntime runtime, McNeedLedger ledger,
                                          LiveGrove grove, NewTownBrain.Depot depot) {
         var hauler = people.stream().filter(w -> w.job().contains("hauler")).map(w -> (LiveBody)w).findFirst().orElse(null);
@@ -954,18 +956,20 @@ public final class NewTownLive {
         if (cutter && !WAITING_IRON.containsKey(building)) return;
         String itemId = cutter ? "minecraft:iron_ingot" : live.itemId();
         boolean oak = "minecraft:oak_planks".equals(itemId);
+        boolean special = BuildingType.isKind(building.typeId, "house_double") && building.hasSiteChest
+                && NewTownBrain.needsExternalSupply(itemId);
         boolean lantern = NewTownBrain.LANTERN.equals(itemId) && building.hasSiteChest;
         boolean anvil = NewTownBrain.ANVIL.equals(itemId) && building.hasSiteChest;
         boolean bed = NewTownBrain.RED_BED.equals(itemId);
         boolean lectern = "minecraft:lectern".equals(itemId);
         boolean spruce = "minecraft:spruce_slab".equals(itemId) || "minecraft:spruce_planks".equals(itemId);
-        if (!lantern && !anvil && !bed && !cutter && !oak && !lectern && !spruce && !itemId.endsWith("_log") && !itemId.endsWith("_stem")) {
+        if (!special && !lantern && !anvil && !bed && !cutter && !oak && !lectern && !spruce && !itemId.endsWith("_log") && !itemId.endsWith("_stem")) {
             clearGatherWait(level, building.id);
             return;
         }
         String siteId = building.id.toString();
         NewTownLogistics.Board existingBoard = gatherNoticeBoard(level, building.id, false);
-        if ((lantern || anvil || bed || oak || cutter) && level.getGameTime() % 20 != 0) return;
+        if ((special || lantern || anvil || bed || oak || cutter) && level.getGameTime() % 20 != 0) return;
         var stock = TownStorage.siteAndWarehouse(level, town, building);
         int missing = 1;
         if (lantern && (TownStorage.count(stock, "minecraft:iron_ingot") > 0
@@ -1009,7 +1013,7 @@ public final class NewTownLive {
             }
             return;
         }
-        boolean reachable = !lantern && !anvil && !bed && !cutter && !lectern && !spruce && !grove.chopFailedThisTick()
+        boolean reachable = !special && !lantern && !anvil && !bed && !cutter && !lectern && !spruce && !grove.chopFailedThisTick()
                 && hasReachableLog(level, people, grove, oak ? "minecraft:oak_log" : itemId);
         if (reachable) {
             clearGatherWait(level, building.id);
@@ -1018,7 +1022,7 @@ public final class NewTownLive {
             }
             return;
         }
-        if (BuildingType.isKind(building.typeId,"house_double") && itemId.endsWith("_log")) {
+        if (BuildingType.isKind(building.typeId,"house_double") && (special || itemId.endsWith("_log"))) {
             var plan = building.type().buildSteps(building.level);
             int batch = 0;
             for (int i=building.placedSteps; i<Math.min(plan.size(),building.placedSteps+16) && batch<8; i++) {
