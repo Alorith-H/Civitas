@@ -19,12 +19,32 @@ CASES = json.loads(Path(__file__).with_suffix('.json').read_text(encoding='utf8'
 WORLD = 'aee1e945-0d8e-43aa-ae31-a384f0e1e0d2'
 
 
+def linux_memory_mb(meminfo=Path('/proc/meminfo'), cgroup=Path('/sys/fs/cgroup')):
+    """Use the tighter of the host and cgroup limits. Unknown means serial."""
+    try:
+        line = next(s for s in meminfo.read_text().splitlines() if s.startswith('MemAvailable:'))
+        available = int(line.split()[1]) * 1024
+        for limit, usage in [('memory.max', 'memory.current'),
+                             ('memory/memory.limit_in_bytes', 'memory/memory.usage_in_bytes')]:
+            if (cgroup / limit).is_file():
+                cap = (cgroup / limit).read_text().strip()
+                if cap != 'max':
+                    available = min(available, int(cap) - int((cgroup / usage).read_text()))
+                break
+        # Zero is reserved for an unknown limit, not a full cgroup.
+        return max(1, available // 1048576)
+    except (OSError, StopIteration, IndexError, ValueError):
+        return 0
+
+
 def memory_mb():
     if os.name == 'nt':
         data = (ctypes.c_ulonglong * 8)()
         data[0] = ctypes.sizeof(data)
         if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(data)):
             return data[2] // 1048576
+    if sys.platform.startswith('linux'):
+        return linux_memory_mb()
     return 0
 
 
@@ -91,6 +111,47 @@ def prepare(folder, deadline, jobs):
 
 def snapshot(world):
     return {p: (p.stat().st_size, p.stat().st_mtime_ns) for p in world.rglob('*') if p.is_file()}
+
+
+def copy_start(path, game, record):
+    """Only import a closed, verifiable charter run. Never copy fixture controls."""
+    prior = Path(path).resolve(strict=True)
+    base = (BUILD / 'acceptance').resolve()
+    if not prior.is_relative_to(base) or prior.parts[-2:] != ('survival-start', 'report.json'):
+        raise ValueError('expected a local survival-start report')
+    proof = json.loads(prior.read_text(encoding='utf8'))
+    phases = proof['phases']
+    config = proof['config']
+    if (proof['status'] != 'PASS' or proof['name'] != 'survival-start'
+            or config['scenario'] != 'survival-loop' or 'source' in config
+            or [p['stage'] for p in phases] != (['restart'] if 'start_copy' in config else ['stop', 'restart'])):
+        raise ValueError('expected an accepted charter world')
+    src = prior.parent / 'game'
+    world = str(uuid.UUID(proof.get('world_id', phases[0]['id'])))
+    token = str(uuid.UUID(phases[-1]['id']))
+    if (('start_copy' not in config and world != phases[0]['id']) or token == world
+            or any(p['tps']['restored'] != 20 or p['tps']['target'] != config['rate'] for p in phases)):
+        raise ValueError('invalid charter identities or tick rates')
+    save = src / 'saves' / ('SurvivalLoop-' + world)
+    files = [src / f'{name}-{world}.txt' for name in ('result', 'loop', 'founding')]
+    stop, identity, founding = (p.read_text(encoding='utf8').strip() for p in files)
+    result = (src / f'result-{token}.txt').read_text(encoding='utf8').splitlines()[0]
+    prefix = f'PASS SURVIVAL RESTART {world} {identity} '
+    if (not identity or not stop.startswith(f'PASS SURVIVAL STOP restart fixture ready {world} {identity} ')
+            or not founding.startswith(identity + ' ') or not result.startswith(prefix)
+            or result != phases[-1]['result'] or not (save / 'level.dat').is_file()):
+        raise ValueError('unverified charter checkpoint')
+    steps, total = map(int, result[len(prefix):].split('/'))
+    if not 0 < steps < total:
+        raise ValueError('expected an unfinished town hall')
+    before = snapshot(save)
+    shutil.copytree(save, game / 'saves' / save.name)
+    for p in files:
+        shutil.copyfile(p, game / p.name)
+    if snapshot(save) != before:
+        raise ValueError('reference in use')
+    record.update(source=str(save), world_id=world, previous_result=result, previous_steps=steps)
+    return world, save.name
 
 
 def copy_farm(case, game, record):
@@ -216,6 +277,9 @@ def client(folder, deadline, case, record):
     if 'harvest' in case:
         previous, world = copy_growth(case['harvest'], game, record, completed=False, harvest=True)
     stages = ['restart'] if farm else ['stop', 'restart']
+    if 'start_copy' in case:
+        previous, world = copy_start(case['start_copy'], game, record)
+        stages = ['restart']
     if case['scenario'] in ('farm-field', 'farm-growth', 'farm-water', 'farm-seeds', 'gather-work'):
         stages = ['run']
     if 'accepted' in case:
@@ -243,6 +307,9 @@ def client(folder, deadline, case, record):
             jvm.append('-Dcivitas.supplyHoePlanks=true')
         if survival:
             jvm.append('-Dcivitas.survivalStart=true')
+            if 'start_copy' in case:
+                jvm += [f"-Dcivitas.startTicks={case['ticks']}", f"-Dcivitas.startRate={case['rate']}",
+                        f"-Dcivitas.startSteps={record['previous_steps']}"]
         if previous:
             jvm.append('-Dcivitas.resume=' + previous)
             args += ['--quickPlaySingleplayer', world]
@@ -312,6 +379,10 @@ def check(folder, deadline, record):
 
 def game_config(name, args):
     cfg = CASES[name].copy()
+    if name == 'survival-start' and args.continue_start:
+        cfg.update(start_copy=str(args.continue_start.resolve()), rate=args.start_rate or 20,
+                   ticks=args.start_ticks or 24000, timeout=3000,
+                   condition='unassisted survival charter copy, natural day cycle, hall must progress')
     if name == 'farm-growth' and args.continue_growth:
         cfg['stalled'] = str(args.continue_growth.resolve())
         if args.supply_hoe_planks:
@@ -339,6 +410,9 @@ def main():
     parser.add_argument('--tag', action='append', default=[],
                         choices=sorted({t for c in CASES.values() for t in c['tags']}))
     parser.add_argument('--retry', type=Path)
+    parser.add_argument('--continue-start', type=Path, help='continue an accepted survival-start in a fresh copy')
+    parser.add_argument('--start-ticks', type=int, help='server ticks in the charter copy (default 24000)')
+    parser.add_argument('--start-rate', type=int, choices=[20, 120], help='charter copy TPS (default 20)')
     growth = parser.add_mutually_exclusive_group()
     growth.add_argument('--continue-growth', type=Path, help='diagnose a stalled farm-growth case in a new copy')
     growth.add_argument('--continue-harvest', type=Path, help='resample all plots after a verified growth timeout')
@@ -356,6 +430,8 @@ def main():
     if args.timeout is not None and args.timeout < 1:
         parser.error('timeout must be positive')
     jobs = set(args.case)
+    if args.continue_start:
+        jobs.add('survival-start')
     if args.resume:
         jobs.add('farm-reload')
     if args.continue_growth or args.continue_harvest or args.reload_growth or args.market_growth:
@@ -368,6 +444,12 @@ def main():
                     continue
                 jobs.add(job['name'])
                 cfg = job.get('config', {})
+                if job['name'] == 'survival-start' and 'start_copy' in cfg and not args.continue_start:
+                    args.continue_start = Path(cfg['start_copy'])
+                    if args.start_ticks is None:
+                        args.start_ticks = int(cfg['ticks'])
+                    if args.start_rate is None:
+                        args.start_rate = int(cfg['rate'])
                 if job['name'] == 'farm-growth' and not (args.continue_growth or args.continue_harvest or args.reload_growth or args.market_growth):
                     if cfg.get('scenario') == 'farm-market':
                         args.market_growth = Path(cfg['accepted'])
@@ -386,6 +468,12 @@ def main():
             parser.error(str(exc))
     if args.supply_hoe_planks and not args.continue_growth:
         parser.error('--supply-hoe-planks requires --continue-growth')
+    if (args.start_ticks is not None or args.start_rate is not None) and not args.continue_start:
+        parser.error('start settings require --continue-start')
+    if args.start_ticks is not None and not 100 <= args.start_ticks <= 48000:
+        parser.error('--start-ticks must be 100..48000')
+    if args.start_rate not in (None, 20, 120):
+        parser.error('--start-rate must be 20 or 120')
     tags = set(args.tag or ([] if jobs else ['fast']))
     jobs.update(k for k, v in CASES.items() if tags.intersection(v['tags']))
     root = BUILD / 'acceptance' / (datetime.datetime.now().strftime('%Y%m%d-%H%M%S-') + uuid.uuid4().hex[:8])

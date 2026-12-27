@@ -35,16 +35,27 @@ final class SurvivalStartSmoke {
         throw new AssertionError("no proposal tab");
     }
 
-    static void verify(ServerLevel level, Town town, BuildingInstance hall, String run, String resume)
+    static void observe(ServerLevel level, Town town, BuildingInstance hall) {
+        Civitas.LOGGER.info("SURVIVAL time={} hall={}/{} treasury={} residents=[hunger/mood/savings/arrears] {} proposals={}",
+                level.getDayTime(), hall.placedSteps, hall.totalSteps, town.treasuryYuan,
+                town.aliveCitizens().stream().map(c -> c.hunger + "/" + c.satisfaction + "/" + c.savings + "/" + c.wageArrears).toList(),
+                town.proposals.values().stream().map(p -> p.typeId).toList());
+    }
+
+    static void verify(ServerLevel level, Town town, BuildingInstance hall, String run, String resume, int rate)
             throws IOException {
-        if (level.getServer().tickRateManager().tickrate() != 20
+        boolean complete = hall.isOperational();
+        if (level.getServer().tickRateManager().tickrate() != rate
                 || !level.getGameRules().getBoolean(GameRules.RULE_DAYLIGHT)
                 || level.getGameRules().getInt(GameRules.RULE_RANDOMTICKING) != 3
-                || town.citizenCount() != 3 || town.buildings.size() != 1 || !town.proposals.isEmpty()
-                || town.treasuryYuan != 0 || town.autoApprove || !hall.hasSiteChest || hall.placedSteps <= 0
+                || town.citizenCount() != 3 || town.buildings.size() != 1
+                || !complete && (!town.proposals.isEmpty() || !hall.hasSiteChest)
+                || hall.history.stream().filter(h -> h.event.equals("completed")).count() != (complete ? 1 : 0)
+                || complete && hall.placedSteps != hall.totalSteps
+                || town.treasuryYuan != 0 || town.autoApprove || hall.placedSteps <= 0
                 || !TownStructures.equivalent(level.getBlockState(TownStructures.targetFor(hall,
                 hall.type().buildSteps(1).getFirst()).pos()), hall.type().buildSteps(1).getFirst().state()))
-            throw new AssertionError("expected real hall construction at 20 TPS, steps=" + hall.placedSteps);
+            throw new AssertionError("expected real hall construction at " + rate + " TPS, steps=" + hall.placedSteps);
         var identity = new StringBuilder(town.id + " " + hall.id);
         for (var resident : town.aliveCitizens()) {
             if (!(level.getEntity(resident.entityId) instanceof CitizenEntity citizen)

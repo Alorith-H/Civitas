@@ -396,6 +396,15 @@ public final class SurvivalLoopSmoke {
         try {
             if (++ticks == 1 && resume != null) {
                 Path path = Path.of("watch-" + resume + ".txt");
+                if (freshStart) {
+                    if (Files.exists(path)) throw new AssertionError("unexpected fixture control");
+                    duration = Integer.getInteger("civitas.startTicks", duration);
+                    testRate = Integer.getInteger("civitas.startRate", 20);
+                    minimum = Integer.getInteger("civitas.startSteps", 0);
+                    if ((testRate != 20 && testRate != 120) || duration < 100 || duration > 48000
+                            || (testRate != 20 && minimum <= 0))
+                        throw new AssertionError("invalid charter settings");
+                }
                 if (Files.exists(path)) {
                     String[] xyz = Files.readString(path).trim().split(" ");
                     watch = new BlockPos(Integer.parseInt(xyz[0]), Integer.parseInt(xyz[1]), Integer.parseInt(xyz[2]));
@@ -511,9 +520,15 @@ public final class SurvivalLoopSmoke {
                 Civitas.LOGGER.info("WATCH {} {} {} birchLogs={}", ticks, watch, server.overworld().getBlockState(watch), logs);
             }
             var hall = town.buildingList().getFirst();
-            if (freshStart && (ticks == 20 && resume != null || resume == null && ticks > 2400
-                    || resume != null && ticks > duration)) {
-                SurvivalStartSmoke.verify(server.overworld(), town, hall, run, resume);
+            if (freshStart) {
+                if (ticks % 1000 == 0 || ticks == 20 || ticks > (resume == null ? 2400 : duration))
+                    SurvivalStartSmoke.observe(server.overworld(), town, hall);
+                if (ticks == 20 && resume != null || resume == null && ticks > 2400
+                        || resume != null && ticks > duration) {
+                    SurvivalStartSmoke.verify(server.overworld(), town, hall, run, resume, testRate);
+                    if (minimum > 0 && ticks > duration && hall.placedSteps <= initial)
+                        throw new AssertionError("no new hall work " + initial + " -> " + hall.placedSteps);
+                }
             }
             if (seedCopy && ticks == 20) {
                 var level = server.overworld();

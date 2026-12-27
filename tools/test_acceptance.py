@@ -243,6 +243,77 @@ class AcceptanceTests(unittest.TestCase):
                 suite.client(root / 'farm-growth', time.monotonic() + 30, case, record)
             self.assertEqual(['stop', 'restart'], [ph['stage'] for ph in record['phases']])
 
+    def test_linux_ram_constrained_by_cgroup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            meminfo = root / 'meminfo'
+            self.assertEqual(0, suite.linux_memory_mb(meminfo, root))
+            meminfo.write_text('MemAvailable:   8388608 kB\n')
+            (root / 'memory.max').write_text('max')
+            self.assertEqual(8192, suite.linux_memory_mb(meminfo, root))
+            (root / 'memory.max').write_text(str(4096 << 20))
+            self.assertEqual(0, suite.linux_memory_mb(meminfo, root))
+            (root / 'memory.current').write_text(str(2048 << 20))
+            self.assertEqual(2048, suite.linux_memory_mb(meminfo, root))
+            (root / 'memory.current').write_text(str(4096 << 20))
+            self.assertEqual(1, suite.linux_memory_mb(meminfo, root))
+
+    def test_resume_charter_validates_both_receipts_and_copies_only_survival(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(suite, 'BUILD', Path(tmp)):
+            root = Path(tmp)
+            case = root / 'acceptance/old/survival-start'
+            src = case / 'game'
+            world, token = str(suite.uuid.uuid4()), str(suite.uuid.uuid4())
+            save = src / 'saves' / ('SurvivalLoop-' + world)
+            save.mkdir(parents=True)
+            (save / 'level.dat').write_bytes(b'original')
+            stop = f'PASS SURVIVAL STOP restart fixture ready {world} town hall 80/1116'
+            result = f'PASS SURVIVAL RESTART {world} town hall 155/1116'
+            tps = dict(target=20, restored=20)
+            proof = dict(name='survival-start', status='PASS', config=suite.CASES['survival-start'],
+                         phases=[dict(stage='stop', id=world, result=stop, tps=tps),
+                                 dict(stage='restart', id=token, result=result, tps=tps)])
+            report = case / 'report.json'
+            report.write_text(json.dumps(proof))
+            (src / f'watch-{world}.txt').write_text('fixture controls')
+            (src / f'loop-{world}.txt').write_text('town hall')
+            (src / f'founding-{world}.txt').write_text('town hall worker=9000\n80')
+            (src / f'result-{world}.txt').write_text(stop)
+            marker = src / f'result-{token}.txt'
+            marker.write_text(result.replace(world, token))
+            dest = root / 'new'
+            with self.assertRaises(ValueError):
+                suite.copy_start(report, dest, {})
+            marker.write_text(result)
+            (src / f'result-{world}.txt').write_text(stop.replace('hall', 'mill'))
+            with self.assertRaises(ValueError):
+                suite.copy_start(report, dest, {})
+            self.assertFalse(dest.exists())
+            (src / f'result-{world}.txt').write_text(stop)
+            record = {}
+            self.assertEqual((world, save.name), suite.copy_start(report, dest, record))
+            self.assertEqual(155, record['previous_steps'])
+            self.assertFalse((dest / marker.name).exists())
+            self.assertFalse((dest / f'watch-{world}.txt').exists())
+            (dest / 'saves' / save.name / 'level.dat').write_bytes(b'new')
+            self.assertEqual(b'original', (save / 'level.dat').read_bytes())
+
+    def test_charter_retry_keeps_ticks_rate_and_copy(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(suite, 'BUILD', Path(tmp)):
+            root = Path(tmp)
+            source = root / 'acceptance/old/survival-start/report.json'
+            report = root / 'report.json'
+            cfg = dict(start_copy=str(source), rate=120, ticks=9200)
+            report.write_text(json.dumps(dict(results=[dict(name='survival-start', status='FAIL', config=cfg)])))
+            with patch.object(sys, 'argv', ['runner', '--retry', str(report), '--workers', '1']), \
+                    patch.object(suite, 'memory_mb', return_value=5000), patch.object(suite, 'prepare'), \
+                    patch.object(suite, 'client') as client:
+                self.assertEqual(0, suite.main())
+            case = client.call_args.args[2]
+            self.assertEqual((str(source.resolve()), 120, 9200),
+                             (case['start_copy'], case['rate'], case['ticks']))
+            self.assertNotIn('start_copy', suite.CASES['survival-start'])
+
     def test_survival_start_uses_new_charter_world_and_rejects_foreign_receipt(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
