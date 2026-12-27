@@ -96,6 +96,8 @@ public final class SurvivalLoopSmoke {
     private boolean approveHouse, checkHouse;
     private volatile boolean doubleHome;
     private final DoubleHouseSmoke doubleChecks = new DoubleHouseSmoke();
+    private final boolean pairCopy = Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r207-pair", "game"));
+    private boolean observeNight;
     private final boolean porchCopy = Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r205-porch", "game"));
     private record HousingRequest(String path, int amount) {}
     private final java.util.concurrent.atomic.AtomicReference<HousingRequest> housingRequest = new java.util.concurrent.atomic.AtomicReference<>();
@@ -427,7 +429,8 @@ public final class SurvivalLoopSmoke {
                             ironResume = xyz[11].equals("ironResume");
                             if ((ironCopy || ironResume) && !Path.of("").toRealPath().endsWith(Path.of("r176-iron", "game")))
                                 throw new AssertionError("iron test requires isolated copy");
-                            doubleHome = xyz[11].equals("approveDouble") && (porchCopy || Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r199-double", "game")) || Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r200-fed", "game")));
+                            observeNight = pairCopy && xyz.length > 13 && xyz[13].equals("pairNight");
+                            doubleHome = xyz[11].equals("approveDouble") && (pairCopy || porchCopy || Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r199-double", "game")) || Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r200-fed", "game")));
                             approveHouse = xyz[11].equals("approveHouse") || doubleHome;
                             resumeReturn = xyz[11].equals("resumeReturn");
                             returnCopy = resumeReturn || xyz[11].equals("returnCopy");
@@ -1259,6 +1262,8 @@ public final class SurvivalLoopSmoke {
                                 }
                                 Civitas.LOGGER.info("Return test iron={} hut={} house={}", iron, hut.placedSteps, houses.getFirst().placedSteps);
                             }
+                            if (pairCopy && doubleHome)
+                                doubleChecks.checkFamily(server.overworld(), town, houses.getFirst(), ticks, duration, observeNight);
                             if (doubleHome && houses.size()==1 && Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r200-fed", "game"))) {
                                 var request = housingRequest.getAndSet(null);
                                 if (request != null) supplyHousingRequest(server.overworld(),town,houses.getFirst(),request);

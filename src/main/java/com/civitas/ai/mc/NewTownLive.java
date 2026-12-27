@@ -389,10 +389,16 @@ public final class NewTownLive {
         var citizen = body.citizen;
         var home = citizen.homeId() == null ? null : town.buildings.get(citizen.homeId());
         boolean night = com.civitas.ai.mc.need.McNeedWorld.night(level.getDayTime());
-        if (home == null || !BuildingType.isKind(home.typeId, "house") || !citizen.getUUID().equals(home.ownerId)) return false;
+        if (home == null || !residentialSite(home)) return false;
+        var resident = town.citizens.get(citizen.getUUID());
+        if (resident == null || !resident.alive || !home.id.equals(resident.homeId)) return false;
         if (citizen.isSleeping()) {
             if (!night || !home.isOperational()) {
                 citizen.stopSleeping();
+                if (home.isOperational() && BuildingType.isKind(home.typeId, "house_double")) {
+                    body.homeExit = null;
+                    body.leaveHomeUntil = now + 200;
+                }
                 body.activity("起床");
                 return false;
             }
@@ -400,13 +406,47 @@ public final class NewTownLive {
             body.activity("在家睡觉");
             return true;
         }
+        if (!night && now < body.leaveHomeUntil && home.isOperational() && !citizen.isPassenger()) {
+            var landing = body.homeExit;
+            if (landing != null && body.feet().getX() == landing.getX() && body.feet().getZ() == landing.getZ()
+                    && McNavPassage.canStand(level, landing)) {
+                // Navigation can finish with the back of the hitbox still on the path.
+                // Settle on the outside floor before accepting a distant work target.
+                double x = landing.getX() + 0.5, z = landing.getZ() + 0.5;
+                if (!citizen.onGround() || citizen.distanceToSqr(x, landing.getY(), z) > 0.04) {
+                    citizen.getNavigation().stop();
+                    citizen.getMoveControl().setWantedPosition(x, landing.getY(), z, 0.45);
+                    body.activity("走出院门");
+                    return true;
+                }
+            }
+            if (body.routeThroughGate(home, false)) {
+                body.activity("从院门出发");
+                return true;
+            }
+            body.leaveHomeUntil = 0;
+        }
         if (!night || !home.isOperational()
                 || citizen.isPassenger()
                 || com.civitas.town.PoliceDuty.POLICE_JOB.equals(body.job())) return false;
         if (now < body.nextBedCheck) return body.homebound;
         body.nextBedCheck = now + 10;
         body.homebound = false;
-        var foot = TownStructures.findFreeBed(level, home);
+        // A stable order keeps two residents from pathing to the same empty bed.
+        BlockPos preferred = null;
+        if (BuildingType.isKind(home.typeId, "house_double")) {
+            var residents = town.aliveCitizens().stream().filter(c -> home.id.equals(c.homeId))
+                    .sorted(Comparator.comparing((com.civitas.town.CitizenRecord c) -> !c.entityId.equals(home.ownerId))
+                            .thenComparing(c -> c.entityId)).toList();
+            var beds = home.type().buildSteps(home.level).stream().filter(s -> s.state().getBlock() instanceof BedBlock
+                    && s.state().getValue(BedBlock.PART) == BedPart.FOOT)
+                    .map(s -> TownStructures.targetFor(home,s).pos()).distinct().toList();
+            int index = residents.indexOf(resident);
+            if (index < 0 || index >= beds.size()) return false;
+            preferred = beds.get(index);
+        }
+        var assigned = preferred;
+        var foot = TownStructures.findFreeBed(level, home, p -> assigned != null && !p.equals(assigned));
         if (foot == null) return false;
         var state = level.getBlockState(foot);
         var head = level.getBlockState(foot.relative(state.getValue(BedBlock.FACING)));
@@ -4440,6 +4480,8 @@ public final class NewTownLive {
         @Override public boolean seekingSpruce() { return level.getGameTime() < spruceRequestUntil; }
         private boolean homebound;
         private long nextBedCheck;
+        private long leaveHomeUntil;
+        private BlockPos homeExit;
         private long compostRetry;
         private int plotSurvey;
         private net.minecraft.world.entity.item.ItemEntity fallenSeed;
@@ -4699,7 +4741,13 @@ public final class NewTownLive {
             for (int dy : new int[]{1, 2, 0, 3, -1}) {
                 for (BlockPos base : List.of(gapBase, sideBase)) {
                     BlockPos opening = base.above(dy);
-                    openings.add(new BlockPos[]{opening, opening.relative(travel)});
+                    BlockPos beyond = opening.relative(travel);
+                    openings.add(new BlockPos[]{opening, beyond});
+                    if (!entering && residentialSite(camp)) {
+                        // The path outside the fence may descend below the levelled plot.
+                        openings.add(new BlockPos[]{opening, beyond.below()});
+                        openings.add(new BlockPos[]{opening, beyond.above()});
+                    }
                 }
             }
             var navigation = citizen.getNavigation();
@@ -4717,6 +4765,7 @@ public final class NewTownLive {
                 BlockPos opening = pair[0];
                 BlockPos beyond = pair[1];
                 if (McNavPassage.canStand(level, opening) && canReachStand(beyond)) {
+                    if (!entering && residentialSite(camp)) homeExit = beyond;
                     moveToStand(beyond);
                     break;
                 }
