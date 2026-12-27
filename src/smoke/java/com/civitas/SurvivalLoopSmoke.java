@@ -1333,6 +1333,18 @@ public final class SurvivalLoopSmoke {
                                     }
                                     Civitas.LOGGER.info("Double home beds, stone, timber and station verified");
                                 }
+                                if (doubleHome && house.placedSteps > 318) {
+                                    var level = server.overworld();
+                                    var steps = house.type().buildSteps(house.level);
+                                    for (int i = 318; i < house.placedSteps; i++) {
+                                        var cell = com.civitas.town.TownStructures.targetFor(house, steps.get(i));
+                                        if (!com.civitas.town.TownStructures.equivalent(level.getBlockState(cell.pos()), cell.state()))
+                                            throw new AssertionError("missing double roof step " + i + " " + cell.pos());
+                                    }
+                                    Civitas.LOGGER.info("Double roof checked through {}, access={}, homes={}, pending={} planner={}",
+                                            house.placedSteps - 1, com.civitas.ai.mc.NewTownAccessSavedData.get(server).find(house.id),
+                                            town.homeOccupancy(), town.proposalList().stream().map(p -> p.typeId).toList(), town.plannerStatus);
+                                }
                                 var nextHome = com.civitas.town.TownStructures.currentBuildTarget(house);
                                 Civitas.LOGGER.info("House paid owner={} steps={} next={} wages={}", house.ownerId, house.placedSteps,
                                         nextHome == null ? "done" : nextHome.itemId(), town.wageExpense);
@@ -1987,6 +1999,7 @@ public final class SurvivalLoopSmoke {
             case "oak_log" -> Items.OAK_LOG;
             case "lectern" -> Items.LECTERN;
             case "flowering_azalea_leaves" -> Items.FLOWERING_AZALEA_LEAVES;
+            case "polished_deepslate" -> Items.POLISHED_DEEPSLATE;
             default -> null;
         };
         if (material == null) return;

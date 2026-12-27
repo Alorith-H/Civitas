@@ -6723,6 +6723,25 @@ public final class NewTownLive {
                         live.activity("绕行住宅外墙");
                         return true;
                     }
+                    if (goal.getY() >= building.originY + 4) {
+                        // A close path to furniture can end just outside sight. Prefer a
+                        // reachable stand under the work cell, then hold it through the approach.
+                        List<BlockPos> interior = new ArrayList<>();
+                        for (var pos : BlockPos.betweenClosed(goal.offset(-4,-5,-4),goal.offset(4,-1,4))) {
+                            if (!building.contains(pos) || !level.isLoaded(pos) || !McNavPassage.canStand(level,pos)
+                                    || !CitizenBlocks.clearSight(level,pos,goal,live.citizen)) continue;
+                            interior.add(pos.immutable());
+                        }
+                        interior.sort(Comparator.comparingDouble(p -> p.distSqr(goal) + 0.25 * p.distSqr(from)));
+                        for (var pos : interior) {
+                            if (!live.canReachStand(pos)) continue;
+                            wait.roofStand = pos;
+                            wait.standUntil = now + 80;
+                            live.moveToStand(pos);
+                            live.activity("从室内接近屋顶");
+                            return true;
+                        }
+                    }
                     // A two-deep pocket can have a valid incoming path but no exit.
                     // Cut one natural gravel step only when every adjacent ledge is too high.
                     var sides = List.of(from.north(),from.south(),from.east(),from.west());
