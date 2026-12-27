@@ -9,6 +9,45 @@ import unittest
 from unittest.mock import patch
 
 import acceptance as suite
+from check_blueprints import check_layers
+
+
+class BlueprintTests(unittest.TestCase):
+    def setUp(self):
+        self.data = dict(size=[3, 3, 3], anchor=dict(x=0, y=0, z=0),
+                         palette={"O": "minecraft:oak_slab", "P": "minecraft:oak_leaves",
+                                  "d": "minecraft:birch_door", "g": "minecraft:glass_pane",
+                                  "k": "minecraft:barrel", "t": "minecraft:oak_trapdoor"})
+        self.layers = [["OOO"] * 3, ["...", ".g.", ".d."], ["...", ".g.", "._."]]
+
+    def check(self):
+        return check_layers(self.data, self.layers, "L2")
+
+    def test_palette_and_reserved_air(self):
+        self.assertEqual([], self.check())
+        self.data["palette"]["g"] = "minecraft:light_blue_stained_glass"
+        self.assertEqual([], self.check())
+        self.layers[1] = ["...", ".P.", "Ot."]
+        self.layers[2] = ["..."] * 3
+        self.assertEqual(["L2 no door", "L2 windows missing N,S,W,E"], self.check())
+
+    def test_obstructed_door(self):
+        self.layers[1][2] = "kd."
+        self.layers[2] = ["...", "g..", ".O."]
+        self.assertEqual(["L2 door blocked above 1,1,2 by O",
+                          "L2 furniture blocks door at 0,2"], self.check())
+
+    def test_open_plot(self):
+        self.data["open_plot"] = True
+        self.layers[1] = self.layers[2] = ["..."] * 3
+        self.assertEqual([], self.check())
+        self.layers[0][2] = "O.O"
+        self.assertEqual(["L2 blocked open street entrance"], self.check())
+
+    def test_broken_upper_layer(self):
+        self.layers[2].pop()
+        self.assertEqual(["L2 depth y=2"], self.check())
+
 
 
 class AcceptanceTests(unittest.TestCase):
