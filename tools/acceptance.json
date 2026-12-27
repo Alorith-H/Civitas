@@ -4,6 +4,7 @@
   "blueprints": {"tags":["audit"], "timeout":120},
   "regression": {"tags":["gradle"], "timeout":600},
   "gather": {"tags":["game","pair"], "timeout":420, "scenario":"citizen-gathering", "condition":"generated fixture, stop and restart"},
+  "farm-cycle": {"tags":["game","cycle"], "timeout":600, "scenario":"farm", "condition":"generated single plot, harvest, replant and delivery across restart"},
   "farm-reload": {"tags":["game","pair"], "timeout":240, "scenario":"survival-loop", "source":"r208bo", "ticks":600, "rate":20, "condition":"assisted history, no new supplies"},
   "farm-day": {"tags":["game","day"], "timeout":900, "scenario":"survival-loop", "source":"r208bo", "ticks":11000, "rate":20, "condition":"assisted history, overnight, no new supplies"},
   "farm-produce": {"tags":["game","production"], "timeout":900, "scenario":"survival-loop", "source":"r208bl", "ticks":23000, "rate":150, "condition":"accelerated construction and harvest, mayor request fixture", "assist":true}

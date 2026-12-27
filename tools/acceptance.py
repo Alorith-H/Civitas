@@ -140,6 +140,11 @@ def client(folder, deadline, case, record):
     launcher = folder.parent / 'prepare'
     launch = json.loads((launcher / 'launch.json').read_text(encoding='utf8'))
     farm = case['scenario'] == 'survival-loop'
+    if not farm:
+        result_name, world_prefix = {
+            'citizen-gathering': ('CITIZEN-GATHERING', 'CitizenGatheringAi-'),
+            'farm': ('FARM', 'LumberAi-'),
+        }[case['scenario']]
     game = folder / ('r208-farm/game' if farm else 'game')
     record['game'] = str(game)
     temp = game / 'tmp'
@@ -181,7 +186,7 @@ def client(folder, deadline, case, record):
                                    log.read_text(errors='replace'))
                 if rates:
                     phase['tps'] = dict(zip(('target', 'actual', 'restored'), map(float, rates[-1])))
-        expected = 'PASS SURVIVAL RESTART ' + WORLD if farm else 'PASS CITIZEN-GATHERING ' + stage.upper()
+        expected = 'PASS SURVIVAL RESTART ' + WORLD if farm else f'PASS {result_name} {stage.upper()} '
         if farm and (phase.get('tps', {}).get('restored') != 20 or phase['tps']['target'] != case['rate']):
             raise ValueError(phase.get('result', 'missing TPS restoration'))
         if not phase.get('result', '').startswith(expected):
@@ -189,7 +194,7 @@ def client(folder, deadline, case, record):
         if stage == 'stop':
             if 'restart fixture ready ' + token not in phase['result']:
                 raise ValueError('missing restart marker')
-            previous, world = token, 'CitizenGatheringAi-' + token
+            previous, world = token, world_prefix + token
         if not (game / 'saves' / world / 'level.dat').exists():
             raise ValueError('missing world')
 

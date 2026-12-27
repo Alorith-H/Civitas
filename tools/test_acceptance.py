@@ -1,6 +1,7 @@
 """Offline failure-path checks, run with python -B tools/test_acceptance.py."""
 import contextlib
 import io
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -70,6 +71,34 @@ class AcceptanceTests(unittest.TestCase):
                    else ['sh', str(suite.ROOT / 'gradlew')])
         self.assertEqual(run.call_args.args[0], wrapper + [
             '--offline', '--no-daemon', '--console=plain', 'logicCore', 'regression', 'needActivity'])
+
+    def test_farm_cycle_rejects_wrong_restart_receipt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'prepare/mods').mkdir(parents=True)
+            launch = dict(java='java', args=['--gameDir', 'unused'], jvm=[], cp='cp', main='main')
+            (root / 'prepare/launch.json').write_text(json.dumps(launch), encoding='utf8')
+            record = {}
+            case = dict(suite.CASES['farm-cycle'], heap_mb=1280)
+
+            def fake_client(cmd, log, deadline, game):
+                token = record['phases'][-1]['id']
+                world = 'LumberAi-' + record['phases'][0]['id']
+                if log.stem == 'stop':
+                    save = game / 'saves' / world
+                    save.mkdir(parents=True)
+                    (save / 'level.dat').touch()
+                    result = 'PASS FARM STOP restart fixture ready ' + token
+                else:
+                    args = Path(cmd[1][1:]).read_text(encoding='ascii', errors='replace')
+                    self.assertIn(world, args)
+                    self.assertIn('-Dcivitas.resume=' + record['phases'][0]['id'], args)
+                    result = 'PASS CITIZEN-GATHERING RESTART tick=48'
+                (game / f'result-{token}.txt').write_text(result, encoding='utf8')
+
+            with patch.object(suite, 'run', fake_client), self.assertRaisesRegex(ValueError, 'CITIZEN-GATHERING'):
+                suite.client(root / 'farm-cycle', time.monotonic() + 30, case, record)
+            self.assertEqual(['stop', 'restart'], [row['stage'] for row in record['phases']])
 
     def test_logic_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
