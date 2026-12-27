@@ -88,13 +88,46 @@ public final class BuildingInstance {
         this.originZ = originZ;
         this.facing = facing;
         this.status = status;
-        // The yard layout is needed before the first construction marker. load() restores the saved version.
-        if (BuildingType.isKind(typeId, "lumber_camp") && type() != null) {
+        // Select current layouts for new sites. load() restores the saved version before resolving levels.
+        if ((BuildingType.isKind(typeId, "lumber_camp") || BuildingType.isKind(typeId, "builder_hut")) && type() != null) {
             blueprintVersion = type().blueprintVersion();
         }
     }
 
+    // Version 25 moved the workbench and stairs. Never reinterpret paid
+    // v17 cells as missing pieces of a new building on load.
+    private static final class OldHut {
+        private static final java.util.Map<ResourceLocation, BuildingType> TYPES =
+                new java.util.concurrent.ConcurrentHashMap<>();
+
+        static BuildingType read(ResourceLocation id) {
+            String asset = switch (id.getPath()) {
+                case "builder_hut", "styles/medieval_oak/builder_hut" -> "builder_hut_v17";
+                case "eras/traditional/builder_hut", "styles/medieval_oak/eras/traditional/builder_hut" -> "base_traditional";
+                case "styles/colonial/builder_hut" -> "colonial";
+                case "styles/colonial/eras/traditional/builder_hut" -> "colonial_traditional";
+                case "styles/nordic/builder_hut" -> "nordic";
+                case "styles/nordic/eras/traditional/builder_hut" -> "nordic_traditional";
+                default -> null;
+            };
+            if (asset == null) return null;
+            try (var stream = BuildingInstance.class.getResourceAsStream("/civitas-legacy/" + asset + ".json")) {
+                if (stream == null) throw new IllegalStateException("Missing historical builder hut");
+                var json = com.google.gson.JsonParser.parseReader(new java.io.InputStreamReader(stream,
+                        java.nio.charset.StandardCharsets.UTF_8)).getAsJsonObject();
+                return BuildingType.parse(id, json);
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        }
+    }
+
     public BuildingType type() {
+        if ((blueprintVersion == 17 || blueprintVersion == 1 && totalSteps == 246)
+                && typeId.getNamespace().equals("civitas") && BuildingType.isKind(typeId, "builder_hut")) {
+            var old = OldHut.TYPES.computeIfAbsent(typeId, OldHut::read);
+            if (old != null) return old;
+        }
         return CivitasData.buildingOrNull(typeId);
     }
 
@@ -296,6 +329,7 @@ public final class BuildingInstance {
         building.workTicks = tag.getInt("work");
         building.createdTick = tag.getLong("created");
         building.level = Math.max(1, tag.getInt("level"));
+        building.blueprintVersion = tag.contains("blueprintVersion") ? tag.getInt("blueprintVersion") : 1;
         BuildingType loadedType = building.type();
         if (loadedType != null) {
             building.level = Math.min(building.level, loadedType.maxLevel());
@@ -337,7 +371,7 @@ public final class BuildingInstance {
         }
         building.districtId = tag.contains("districtId") ? tag.getUUID("districtId") : null;
         building.builtEra = Era.parse(tag.getString("builtEra"));
-        building.blueprintVersion = tag.contains("blueprintVersion") ? tag.getInt("blueprintVersion") : 1;
+
         building.customName = tag.getString("customName");
         building.historical = tag.getBoolean("historical");
         if (tag.contains("relocateType")) {

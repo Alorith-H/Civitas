@@ -1,0 +1,302 @@
+"""Offline acceptance runner. No Gradle or game installation needed for --tag fast."""
+import argparse
+import concurrent.futures
+import ctypes
+import datetime
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import time
+import uuid
+
+ROOT = Path(__file__).resolve().parents[1]
+BUILD = ROOT / 'build'
+CASES = json.loads(Path(__file__).with_suffix('.json').read_text(encoding='utf8'))
+WORLD = 'aee1e945-0d8e-43aa-ae31-a384f0e1e0d2'
+
+
+def memory_mb():
+    if os.name == 'nt':
+        data = (ctypes.c_ulonglong * 8)()
+        data[0] = ctypes.sizeof(data)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(data)):
+            return data[2] // 1048576
+    return 0
+
+
+def run(cmd, log, deadline, cwd=ROOT):
+    with log.open('wb') as out:
+        proc = subprocess.Popen(cmd, cwd=cwd, stdout=out, stderr=subprocess.STDOUT,
+                                env=dict(os.environ, PYTHONOPTIMIZE='0', GRADLE_USER_HOME=str(ROOT / '.gradle-home'),
+                                         PYTHONUTF8='1'))
+        try:
+            code = proc.wait(timeout=max(0, deadline - time.monotonic()))
+        except BaseException:
+            if proc.poll() is None:
+                if os.name == 'nt':
+                    subprocess.run(['taskkill', '/PID', str(proc.pid), '/T', '/F'],
+                                   stdout=out, stderr=out)
+                if proc.poll() is None:
+                    proc.kill()
+            proc.wait()
+            raise
+        if code:
+            raise RuntimeError(f'exit {code}, see {log.name}')
+
+
+def argfile(path, args, encoding='utf8'):
+    def quote(value):
+        return '"' + str(value).replace('\\', '\\\\').replace('"', '\\"') + '"'
+    path.write_text('\n'.join(map(quote, args)), encoding=encoding)
+    return '@' + str(path)
+
+
+def logic(folder, deadline, tests=ROOT / 'src/logic/java'):
+    ai = ROOT / 'src/main/java/com/civitas/ai'
+    files = [p for p in ai.rglob('*.java') if 'mc' not in p.relative_to(ai).parts]
+    classes = folder / 'classes'
+    classes.mkdir()
+    run(['javac', '--release', '21', '-encoding', 'UTF-8', '-classpath', str(classes),
+         '-d', str(classes), argfile(folder / 'sources', files + list(tests.rglob('*.java')))],
+        folder / 'compile.log', deadline)
+    run(['java', '-ea', '-cp', str(classes), 'com.civitas.ai.core.LogicCoreTests'],
+        folder / 'logic.log', deadline, folder)
+
+
+def prepare(folder, deadline, jobs):
+    args = [str(ROOT / ('gradlew.bat' if os.name == 'nt' else 'gradlew')),
+            '--offline', '--no-daemon', '--console=plain']
+    if 'regression' in jobs:
+        args += ['logicCore', 'regression', 'needActivity']
+    if any('scenario' in CASES[j] for j in jobs):
+        args += ['-PconstructionSmoke=true', '-PisolatedGameDir=' + folder.relative_to(ROOT).as_posix(),
+                 'exportSmokeLaunch']
+    run(args, folder / 'gradle.log', deadline)
+
+
+def snapshot(world):
+    return {p: (p.stat().st_size, p.stat().st_mtime_ns) for p in world.rglob('*') if p.is_file()}
+
+
+def copy_farm(case, game, record):
+    src = BUILD / case['source'] / 'r208-farm/game'
+    if 'checkpoint' in case:
+        prior = Path(case['checkpoint']).resolve(strict=True)
+        if not prior.is_relative_to((BUILD / 'acceptance').resolve()) or prior.name != 'report.json':
+            raise ValueError('expected a local acceptance case report')
+        proof = json.loads(prior.read_text(encoding='utf8'))
+        if proof['status'] != 'PASS' or proof['name'] not in ('farm-day', 'farm-produce', 'farm-reload'):
+            raise ValueError('expected a successful farm case')
+        src = prior.parent / 'r208-farm/game'
+        token = str(uuid.UUID(proof['phases'][-1]['id']))
+        if not (src / f'result-{token}.txt').read_text(encoding='utf8').startswith('PASS SURVIVAL RESTART ' + WORLD):
+            raise ValueError('unverified checkpoint')
+    record['source'] = str(src)
+    save = src / 'saves' / ('SurvivalLoop-' + WORLD)
+    if not (save / 'level.dat').is_file():
+        raise FileNotFoundError(f'local reference unavailable: {save}')
+    marker = 'result-' + WORLD + '.txt'
+    if not (src / marker).read_text(encoding='utf8').startswith('PASS SURVIVAL STOP restart fixture ready ' + WORLD):
+        raise ValueError('invalid survival restart marker')
+    receipt = src / 'farm-production.txt'
+    if receipt.exists() == bool(case.get('assist')):
+        raise ValueError('wrong farm phase')
+    if receipt.exists() and not any(p.read_text(encoding='utf8').startswith('PASS SURVIVAL RESTART ' + WORLD)
+                                    for p in src.glob('result-*.txt')):
+        raise ValueError('missing accepted production result')
+    before = snapshot(save)
+    shutil.copytree(save, game / 'saves' / save.name)
+    for p in src.glob('*.txt'):
+        if p.name != 'farm-mayor-fixture.txt' and (not p.name.startswith('result-') or p.name == marker):
+            shutil.copyfile(p, game / p.name)
+    if before != snapshot(save):
+        raise ValueError('source changed during copy')
+    if case.get('assist'):
+        (game / 'farm-mayor-fixture.txt').touch()
+    watch = game / f'watch-{WORLD}.txt'
+    fields = watch.read_text(encoding='utf-8-sig').split()
+    fields[3] = str(case['ticks'])
+    fields[fields.index('depot') + 1] = str(case['rate'])
+    watch.write_text(' '.join(fields) + '\n', encoding='utf8')
+    return save.name
+
+
+def client(folder, deadline, case, record):
+    launcher = folder.parent / 'prepare'
+    launch = json.loads((launcher / 'launch.json').read_text(encoding='utf8'))
+    farm = case['scenario'] == 'survival-loop'
+    game = folder / ('r208-farm/game' if farm else 'game')
+    record['game'] = str(game)
+    temp = game / 'tmp'
+    temp.mkdir(parents=True)
+    shutil.copytree(launcher / 'mods', game / 'mods')
+    world = copy_farm(case, game, record) if farm else None
+    (game / 'options.txt').write_text(
+        'version:3955\nlang:zh_cn\nrenderDistance:6\nsimulationDistance:8\nonboardAccessibility:false\nguiScale:2\nsoundCategory_master:0.0\n',
+        encoding='utf8')
+    previous = WORLD if farm else None
+    for stage in (['restart'] if farm else ['stop', 'restart']):
+        token = str(uuid.uuid4())
+        args = launch['args'].copy()
+        args[args.index('--gameDir') + 1] = str(game)
+        jvm = [s for s in launch['jvm'] if not s.startswith(('-Dcivitas.smoke', '-Xmx',
+               '-Djava.io.tmpdir=', '-Djna.tmpdir=', '-Dorg.lwjgl.system.SharedLibraryExtractPath=',
+               '-Dio.netty.native.workdir='))]
+        jvm += [f"-Xmx{case['heap_mb']}m", '-XX:+UseSerialGC', '-XX:ActiveProcessorCount=3', '-Dcivitas.smoke=' + token,
+                '-Dcivitas.smokeScenario=' + case['scenario']]
+        for key in ['java.io.tmpdir', 'jna.tmpdir', 'org.lwjgl.system.SharedLibraryExtractPath',
+                    'io.netty.native.workdir']:
+            jvm.append(f'-D{key}={temp}')
+        if previous:
+            jvm.append('-Dcivitas.resume=' + previous)
+            args += ['--quickPlaySingleplayer', world]
+        command = jvm + ['-cp', launch['cp'], launch['main']] + args
+        log = folder / (stage + '.log')
+        phase = {'stage': stage, 'id': token, 'start': time.time(), 'log': str(log)}
+        record.setdefault('phases', []).append(phase)
+        result = game / f'result-{token}.txt'
+        try:
+            run([launch['java'], argfile(folder / (stage + '.args'), command, 'mbcs' if os.name == 'nt' else 'utf8')], log, deadline, game)
+        finally:
+            phase['end'] = time.time()
+            if result.exists():
+                phase['result'] = result.read_text(encoding='utf8').splitlines()[0][:240]
+            if log.exists():
+                rates = re.findall(r'TEST RATE target=(\S+) actual=(\S+) restored=(\S+)',
+                                   log.read_text(errors='replace'))
+                if rates:
+                    phase['tps'] = dict(zip(('target', 'actual', 'restored'), map(float, rates[-1])))
+        expected = 'PASS SURVIVAL RESTART ' + WORLD if farm else 'PASS CITIZEN-GATHERING ' + stage.upper()
+        if farm and (phase.get('tps', {}).get('restored') != 20 or phase['tps']['target'] != case['rate']):
+            raise ValueError(phase.get('result', 'missing TPS restoration'))
+        if not phase.get('result', '').startswith(expected):
+            raise ValueError(phase.get('result', 'missing result'))
+        if stage == 'stop':
+            if 'restart fixture ready ' + token not in phase['result']:
+                raise ValueError('missing restart marker')
+            previous, world = token, 'CitizenGatheringAi-' + token
+        if not (game / 'saves' / world / 'level.dat').exists():
+            raise ValueError('missing world')
+
+
+def execute(root, name, config, action):
+    folder = root / name
+    folder.mkdir()
+    record = dict(name=name, config=config, start=time.time(), status='PASS')
+    try:
+        action(folder, time.monotonic() + config['timeout'], record)
+    except subprocess.TimeoutExpired as exc:
+        record.update(status='TIMEOUT', error=str(exc)[:300])
+    except Exception as exc:
+        record.update(status='FAIL', error=str(exc)[:300])
+    record['seconds'] = round(time.time() - record['start'], 2)
+    (folder / 'report.json').write_text(json.dumps(record, indent=2), encoding='utf8')
+    print(name, record['status'], record['seconds'], record.get('error', ''), flush=True)
+    return record
+
+
+def check(folder, deadline, record):
+    name = record['name']
+    if name == 'logic':
+        logic(folder, deadline)
+    elif name in ('assets', 'blueprints'):
+        script = 'audit_era_assets' if name == 'assets' else 'check_blueprints'
+        log = folder / 'audit.log'
+        run([sys.executable, 'tools/' + script + '.py'], log, deadline)
+        if name == 'blueprints' and not re.search(r'failed 0 of [1-9]\d*\s*$', log.read_text(encoding='utf8')):
+            raise ValueError(log.read_text(encoding='utf8').splitlines()[-1])
+    else:
+        client(folder, deadline, record['config'], record)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--list', action='store_true')
+    parser.add_argument('--case', action='append', choices=CASES, default=[])
+    parser.add_argument('--tag', action='append', default=[],
+                        choices=sorted({t for c in CASES.values() for t in c['tags']}))
+    parser.add_argument('--retry', type=Path)
+    parser.add_argument('--resume', type=Path, help='copy a PASS farm case report into farm-reload')
+    parser.add_argument('--workers', type=int, choices=[1, 2], default=2)
+    parser.add_argument('--timeout', type=int, help='override individual client timeout in seconds')
+    args = parser.parse_args()
+    if args.list:
+        print(json.dumps(CASES, indent=2))
+        return 0
+    if args.timeout is not None and args.timeout < 1:
+        parser.error('timeout must be positive')
+    jobs = set(args.case)
+    if args.resume:
+        jobs.add('farm-reload')
+    if args.retry:
+        try:
+            old = json.loads(args.retry.read_text(encoding='utf8'))
+            jobs.update(j['name'] for j in old['results'] if j['status'] != 'PASS' and j['name'] in CASES)
+            if not jobs:
+                parser.error('nothing to retry')
+        except (ValueError, OSError, KeyError, TypeError) as exc:
+            parser.error(str(exc))
+    tags = set(args.tag or ([] if jobs else ['fast']))
+    jobs.update(k for k, v in CASES.items() if tags.intersection(v['tags']))
+    root = BUILD / 'acceptance' / (datetime.datetime.now().strftime('%Y%m%d-%H%M%S-') + uuid.uuid4().hex[:8])
+    root.mkdir(parents=True)
+    print(root, flush=True)
+    results = []
+    report = dict(results=results, requested=args.workers, workers=0, jobs=sorted(jobs))
+
+    def save():
+        (root / 'report.json').write_text(json.dumps(report, indent=2), encoding='utf8')
+        lines = [f"Workers {report['workers']} of {args.workers}, available MB {report.get('free_mb', '-')}"]
+        for r in results:
+            lines.append(f"{r['status']} {r['name']} {r['seconds']}s {r.get('error', '')}")
+            lines.append(f"  {r.get('source', '')} {r['config']}")
+            for phase in r.get('phases', []):
+                lines.append(f"  {phase['log']} TPS {phase.get('tps', 'unmeasured')} {phase.get('result', '')}")
+        (root / 'summary.txt').write_text('\n'.join(lines), encoding='utf8')
+
+    games = sorted(j for j in jobs if 'scenario' in CASES[j])
+    for name in sorted(jobs - set(games) - {'regression'}):
+        results.append(execute(root, name, CASES[name], check))
+        save()
+    if games or 'regression' in jobs:
+        prep = execute(root, 'prepare', CASES['regression'], lambda f, d, r: prepare(f, d, jobs))
+        results.append(prep)
+        if 'regression' in jobs:
+            results.append(dict(prep, name='regression'))
+        free = memory_mb()
+        if games and args.workers == 2 and free < 4200:
+            # The single-use Gradle JVM may still be releasing its heap.
+            time.sleep(5)
+            free = memory_mb()
+        report['free_mb'] = free
+        count = report['workers'] = min(args.workers, len(games), 2 if free >= 3400 else 1)
+        if prep['status'] != 'PASS' or 0 < free < 2250:
+            for name in games:
+                results.append(dict(name=name, config=CASES[name], status='SKIP', seconds=0,
+                                    error='build failed' if prep['status'] != 'PASS' else 'insufficient RAM'))
+        elif games:
+            print(f'Free {free} MB, running {count} clients', flush=True)
+            with concurrent.futures.ThreadPoolExecutor(count) as pool:
+                tasks = []
+                for name in games:
+                    cfg = CASES[name].copy()
+                    cfg['heap_mb'] = 1024 if count == 2 and free < 4200 else 1280
+                    if name == 'farm-reload' and args.resume:
+                        cfg['checkpoint'] = str(args.resume.resolve())
+                    if args.timeout:
+                        cfg['timeout'] = args.timeout
+                    tasks.append(pool.submit(execute, root, name, cfg, check))
+                for task in concurrent.futures.as_completed(tasks):
+                    results.append(task.result())
+                    save()
+    save()
+    states = {r['status'] for r in results}
+    return 3 if 'TIMEOUT' in states else 1 if 'FAIL' in states else 4 if 'SKIP' in states else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

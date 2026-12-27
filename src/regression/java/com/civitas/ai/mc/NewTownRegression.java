@@ -16,6 +16,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import net.minecraft.core.BlockPos;
 
 /**
@@ -37,8 +38,108 @@ public final class NewTownRegression {
         groundIsClearedAndFilledBeforePlacement();
         clearingUsesLiveReach();
         rawBatchReachesBuilder();
+        spruceNurseryConsumesBothSpecies();
+        splitSpruceStock();
+        stairBatchWithoutDepot();
+        oneBenchWithoutDepot();
+        String cutter = "minecraft:stonecutter";
+        assert NewTownLive.mayYieldForIron(cutter, true, false, false, false);
+        assert !NewTownLive.mayYieldForIron(cutter, false, false, false, false);
+        assert !NewTownLive.mayYieldForIron(cutter, true, true, false, false);
+        assert !NewTownLive.mayYieldForIron(cutter, true, false, true, false);
+        assert !NewTownLive.mayYieldForIron(cutter, true, false, false, true);
+        assert !NewTownLive.mayYieldForIron("minecraft:torch", true, false, false, false);
+        var kilnCrew = Fixture.founded();
+        var kilnWorker = kilnCrew.builder("lin");
+        var spare = kilnCrew.builder("su");
+        kilnWorker.give(NewTownBrain.COBBLE, 3);
+        kilnWorker.give("minecraft:oak_log", 1);
+        assert NewTownBrain.cutterStock(kilnWorker) > NewTownBrain.cutterStock(spare);
+        spare.give("minecraft:stone", 3);
+        assert NewTownBrain.cutterStock(spare) > NewTownBrain.cutterStock(kilnWorker);
+        assert NewTownBrain.COBBLE.equals(NewTownBrain.stairInput("minecraft:cobblestone_stairs"));
+        assert "minecraft:oak_planks".equals(NewTownBrain.stairInput("minecraft:oak_stairs"));
+        assert NewTownBrain.stairInput("minecraft:stone_stairs") == null;
+        assert NewTownBrain.stickFuel(200, 100, 2) == 2;
+        assert NewTownBrain.stickFuel(201, 100, 3) == 3;
+        assert NewTownBrain.stickFuel(200, 100, 1) == 0;
+        assert NewTownBrain.stickFuel(200, 0, 64) == 0;
+        entranceRepairAccounting();
+        assert NewTownBrain.canPrune(false, 3, true, true);
+        assert !NewTownBrain.canPrune(true, 7, true, true);
+        assert !NewTownBrain.canPrune(false, 2, true, true);
+        assert !NewTownBrain.canPrune(false, 4, false, true);
+        assert !NewTownBrain.canPrune(false, 4, true, false);
+        glassPaneRequiresFullBatch();
+        surplusNeedsPhysicalPickup();
+        var turf = Fixture.founded();
+        assert NewTownLive.useDirtForTurf(0, turf.people);
+        assert !NewTownLive.useDirtForTurf(1, turf.people);
+        turf.builder("su").give("minecraft:grass_block", 1);
+        assert !NewTownLive.useDirtForTurf(0, turf.people);
+        assert com.civitas.town.CitizenGathering.working("去整地");
+        assert com.civitas.town.CitizenGathering.working("去填坑");
+        assert com.civitas.town.CitizenGathering.working("去仓库领取住宅木料");
+        assert !com.civitas.town.CitizenGathering.working("在大厅集会");
+        stoneBatchConservesInputs();
+        slabTransferOnlyOnDemand();
+        var start = new BlockPos(201, 67, 246);
+        var kiln = new BlockPos(121, 71, 162);
+        assert NewTownLive.returnLeg(start, kiln, start.north(20));
+        assert !NewTownLive.returnLeg(start, kiln, start.south(20));
+        assert !NewTownLive.returnLeg(kiln.east(12), kiln, kiln.east(6));
+        Fixture harvest = Fixture.oneBuilder(new SiteStub());
+        var logger = harvest.builder("lin");
+        var actual = new BatchGrove(2, 64, 0) {
+            @Override public boolean harvestLog(NewTownBrain.Body worker, NewTownBrain.Pos pos, String log) {
+                if (left-- != 3) return false;
+                worker.give(log, 1);
+                return true;
+            }
+        };
+        NewTownBrain.tick(true, harvest.people, List.of(new SiteStub()), actual,
+                harvest.owners, harvest.ledger, harvest.session, "dev");
+        assert logger.count("minecraft:oak_log") == 1 : "real loot must not be credited twice";
         coarseDirtRequiresBothInputs();
+        accessOwnershipNormalizesAndDeduplicates();
+        var base = new BlockPos(121,72,158);
+        var stairs = List.of(base.south(), base.south(2).above());
+        assert !NewTownLive.jumpSpace(base, stairs, p -> !p.equals(base.above(2)));
+        assert !NewTownLive.jumpSpace(base, stairs, p -> !p.equals(base.south().above(3)));
+        assert NewTownLive.jumpSpace(base, stairs, p -> !p.equals(base.above(3)));
+        var edge = base.east().below();
+        assert NewTownLive.aboveSitePost(List.of(base), base.above(7));
+        assert !NewTownLive.aboveSitePost(List.of(base), base);
+        assert !NewTownLive.aboveSitePost(List.of(base), base.above(8));
+        assert !NewTownLive.aboveSitePost(List.of(base), base.east().above());
+        assert !NewTownLive.safeToRemoveStep(75, 73, true);
+        assert !NewTownLive.safeToRemoveStep(74, 73, false);
+        assert NewTownLive.safeToRemoveStep(74, 73, true);
+        assert NewTownLive.safeToRemoveStep(71, 73, true);
+        assert NewTownLive.canStepOffEdge(base, edge, p -> !p.equals(base.above()), base.below(2)::equals);
+        assert !NewTownLive.canStepOffEdge(base, edge, p -> !p.equals(base.above()), p -> false);
+        assert !NewTownLive.canStepOffEdge(base, edge, p -> true, p -> true);
+        assert !NewTownLive.canStepOffEdge(base, edge.east(), p -> !p.equals(base.above()), p -> true);
+        accessMaterialPreservesTargetBlock();
+        accessSavedDataRoundTrip();
+        depotReachSkipsLongWalk();
+        woolTransferOnlyOnDemand();
+        whiteFeltRequiresStick();
+        assert !NewTownBrain.surplusApples(6, 100);
+        assert !NewTownBrain.surplusApples(10, 59);
+        assert NewTownBrain.surplusApples(7, 60);
         Fixture kit = Fixture.founded();
+        var grower = kit.builder("zhou");
+        var bill = Map.of("minecraft:oak_sapling", 2, "minecraft:bone_meal", 1);
+        grower.give("minecraft:oak_sapling", 2);
+        assert !NewTownBrain.craftBatch(kit.session, grower, bill, "minecraft:poppy", 3);
+        assert grower.count("minecraft:oak_sapling") == 2 && grower.count("minecraft:poppy") == 0;
+        grower.give("minecraft:bone_meal", 1);
+        assert NewTownBrain.flowerScore(grower, "minecraft:poppy") == 6;
+        assert NewTownBrain.craftBatch(kit.session, grower, bill, "minecraft:poppy", 3);
+        assert grower.count("minecraft:oak_sapling") == 0 && grower.count("minecraft:bone_meal") == 0;
+        assert !NewTownBrain.craftBatch(kit.session, grower, bill, "minecraft:poppy", 3);
+        assert grower.count("minecraft:poppy") == 3;
         var maker = kit.builder("lin");
         String plank = "minecraft:birch_planks";
         maker.give(plank, 7);
@@ -47,14 +148,40 @@ public final class NewTownRegression {
         maker.give(plank, 1);
         assert !NewTownBrain.consumeForSite(kit.session, maker, plank, 8, () -> false);
         assert maker.count(plank) == 8 && kit.session.service().backpack("lin").quantity(plank) == 8;
+        String sticks = "minecraft:stick", fence = "minecraft:oak_fence", boards = "minecraft:oak_planks";
+        maker.give(boards, 4);
+        maker.give(sticks, 1);
+        var cost = Map.of(boards, 4, sticks, 2);
+        assert !NewTownBrain.craftBatch(kit.session, maker, cost, fence, 3);
+        assert maker.count(boards) == 4 && maker.count(sticks) == 1 && maker.count(fence) == 0;
+        maker.give(sticks, 1);
+        assert NewTownBrain.craftBatch(kit.session, maker, cost, fence, 3);
+        assert maker.count(boards) == 0 && maker.count(sticks) == 0 && maker.count(fence) == 3;
+        assert !NewTownBrain.craftBatch(kit.session, maker, cost, fence, 3);
+        assert kit.session.service().backpack("lin").quantity(fence) == 3;
         assert NewTownBrain.consumeForSite(kit.session, maker, plank, 8, () -> true);
         assert maker.count(plank) == 0 && kit.session.service().backpack("lin").quantity(plank) == 0;
         maker.give("minecraft:paper", 3);
         assert !NewTownBrain.consumeForSite(kit.session, maker, "minecraft:paper", 3,
                 () -> NewTownBrain.consumeForSite(kit.session, maker, "minecraft:leather", 1, () -> true));
         assert maker.count("minecraft:paper") == 3 && kit.session.service().backpack("lin").quantity("minecraft:paper") == 3;
+        String birch = "minecraft:birch_log", oak = "minecraft:oak_log";
+        maker.give(birch, 1);
+        maker.give(oak, 3);
+        assert !NewTownBrain.consumeForSite(kit.session, maker, birch, 1,
+                () -> NewTownBrain.consumeForSite(kit.session, maker, oak, 4, () -> { throw new AssertionError(); }));
+        assert maker.count(birch) == 1 && maker.count(oak) == 3;
+        assert kit.session.service().backpack("lin").quantity(birch) == 1;
+        assert !NewTownBrain.consumeForSite(kit.session, maker, birch, 2, () -> { throw new AssertionError(); });
+        assert maker.count(birch) == 1;
+        maker.give(plank, 8);
+        assert !NewTownBrain.consumeForSite(kit.session, maker, plank, 8,
+                () -> NewTownBrain.consumeForSite(kit.session, maker, "minecraft:charcoal", 1, () -> true));
+        assert maker.count(plank) == 8 && kit.session.service().backpack("lin").quantity(plank) == 8;
         for (String item : List.of("minecraft:gravel", "minecraft:sand", NewTownBrain.DIRT, NewTownBrain.COBBLE,
-                "minecraft:crafting_table", "minecraft:chest", "minecraft:barrel", "minecraft:lectern")) {
+                "minecraft:crafting_table", "minecraft:chest", "minecraft:barrel", "minecraft:lectern", "minecraft:furnace",
+                "minecraft:spruce_slab", "minecraft:spruce_planks", "minecraft:poppy", "minecraft:dandelion",
+                "minecraft:red_wool", "minecraft:glass")) {
             var site = new SiteStub() {
                 @Override public String itemId() { return item; }
             };
@@ -73,11 +200,14 @@ public final class NewTownRegression {
         assert grove.timber(1, center, worker, trees).x() == 9;
         trees.wood.remove(pack(9, 64, 0));
         assert grove.timber(2, center, worker, trees).x() == 1;
+        irrigationReturnsOnlySpentBuckets();
+        buildersPoolRecipeInputs();
         blockedCellIsDugBeforeItIsPlaced();
         sprintTurnsOffBesideTheWork();
         batchesCraftAndHandOff();
         crewBoardExclusivityDependenciesAndRequests();
         multiSiteLogisticsBoardIsFairAndRecoverable();
+        stockedPlanksPreserveLogs();
         depotPerformsFetchAndHaul();
         playerLockExpires();
         McBuildLedger orders = new McBuildLedger();
@@ -98,6 +228,8 @@ public final class NewTownRegression {
                 : "the r44 roof column overlaps a future blueprint block above the worker";
         BlockPos altBase = new BlockPos(1, -61, -18);
         BlockPos altTop = new BlockPos(1, -55, -18);
+        assert CitizenBlocks.couldReach(altBase, altBase.above(5).east(), 0.6D);
+        assert !CitizenBlocks.couldReach(altBase, altBase.above(6), 0.6D);
         assert !NewTownLive.ScaffoldAccess.scaffoldColumnCollides(
                 pending, 1, -18, -61, -56, altBase, altTop)
                 : "outside-edge column must stay available";
@@ -158,6 +290,19 @@ public final class NewTownRegression {
                 world.owners, world.ledger, world.session, "dev");
         assert world.site.placements == 1 : "a second tick placed the same cell again";
         assert "核对已有方块".equals(world.builder("lin").activity);
+    }
+
+    private static void stockedPlanksPreserveLogs() {
+        Fixture world = Fixture.founded();
+        FakeDepot depot = new FakeDepot(1, 64, 10);
+        depot.stock.put("minecraft:oak_planks", 4);
+        var builder = world.people.getFirst();
+        builder.give("minecraft:oak_log", 2);
+        for (int tick = 0; tick < 60 && !world.site.placed; tick++)
+            NewTownBrain.tick(true, world.people, List.of(world.site), world.grove,
+                    world.owners, world.ledger, world.session, "dev", depot);
+        assert world.site.placed && depot.withdrawn > 0;
+        assert builder.count("minecraft:oak_log") == 2;
     }
 
     private static void depotPerformsFetchAndHaul() {
@@ -294,6 +439,199 @@ public final class NewTownRegression {
         assert worker.count(site.itemId()) == 4 && world.grove.standing;
     }
 
+    private static void stoneBatchConservesInputs() {
+        var world = Fixture.founded();
+        var worker = world.builder("su");
+        String stone = "minecraft:stone", brick = "minecraft:stone_bricks", slab = "minecraft:stone_brick_slab";
+        assert NewTownBrain.fittings(slab);
+        assert NewTownBrain.fittings("minecraft:smooth_stone");
+        assert !NewTownBrain.fittings("minecraft:smooth_stone_slab");
+        assert com.civitas.town.CitizenGathering.working("等待石料出炉");
+        worker.give(stone, 3);
+        assert !NewTownBrain.craftBatch(world.session, worker, Map.of(stone, 4), brick, 4);
+        assert worker.count(stone) == 3 && worker.count(brick) == 0;
+        worker.give(stone, 1);
+        assert NewTownBrain.craftBatch(world.session, worker, Map.of(stone, 4), brick, 4);
+        assert NewTownBrain.craftBatch(world.session, worker, Map.of(brick, 3), slab, 6);
+        assert !NewTownBrain.craftBatch(world.session, worker, Map.of(brick, 3), slab, 6);
+        assert worker.count(stone) == 0 && worker.count(brick) == 1 && worker.count(slab) == 6;
+    }
+
+    private static void surplusNeedsPhysicalPickup() {
+        var world = Fixture.founded();
+        var source = new FakeDepot(20, 64, 20);
+        var site = new SiteStub() {
+            @Override public NewTownBrain.Depot surplus(String item) { return source; }
+        };
+        var depot = new FakeDepot(1, 64, 0);
+        source.stock.put(site.itemId(), 32);
+        Runnable tick = () -> NewTownBrain.tick(true, world.people, List.of(site), world.grove,
+                world.owners, world.ledger, world.session, "dev", depot);
+        tick.run();
+        assert source.withdrawn == 0 && depot.deposited == 0;
+        for (var worker : world.people) ((Fixture.FakeBody) worker).depotReach = true;
+        tick.run();
+        assert source.withdrawn == 16 && depot.deposited == 0;
+        tick.run();
+        assert depot.deposited == 16 && source.withdrawn == 16;
+    }
+
+    private static void glassPaneRequiresFullBatch() {
+        var world = Fixture.founded();
+        var worker = world.builder("zhou");
+        String glass = "minecraft:glass", pane = "minecraft:glass_pane";
+        assert NewTownBrain.fittings(pane);
+        worker.give(glass, 5);
+        var bill = Map.of(glass, 6);
+        assert !NewTownBrain.craftBatch(world.session, worker, bill, pane, 16);
+        assert worker.count(glass) == 5 && worker.count(pane) == 0;
+        worker.give(glass, 1);
+        assert NewTownBrain.craftBatch(world.session, worker, bill, pane, 16);
+        assert !NewTownBrain.craftBatch(world.session, worker, bill, pane, 16);
+        assert worker.count(glass) == 0 && worker.count(pane) == 16;
+    }
+
+    private static void entranceRepairAccounting() {
+        var world = Fixture.founded();
+        var worker = world.builder("lin");
+        String dirt = "minecraft:coarse_dirt";
+        worker.give(dirt, 1);
+        assert !NewTownBrain.consumeForSite(world.session, worker, dirt, 1, () -> false);
+        assert worker.count(dirt) == 1;
+        assert NewTownBrain.consumeForSite(world.session, worker, dirt, 1, () -> true);
+        assert !NewTownBrain.consumeForSite(world.session, worker, dirt, 1, () -> { throw new AssertionError(); });
+        assert worker.count(dirt) == 0 && world.session.service().backpack("lin").quantity(dirt) == 0;
+    }
+
+    private static void oneBenchWithoutDepot() {
+        var world = Fixture.founded();
+        String bench = "minecraft:crafting_table", wood = "minecraft:oak_planks";
+        var target = new SiteStub() { @Override public String itemId() { return bench; } };
+        var grove = new FakeGrove() {
+            int calls;
+            @Override public void furnish(NewTownBrain.Body maker, McSettleSession session, String item) {
+                calls++;
+                assert NewTownBrain.craftBatch(session, maker, Map.of(wood, 4), bench, 1);
+            }
+        };
+        world.builder("lin").give(wood, 4);
+        world.builder("su").give(wood, 8);
+        for (int i = 0; i < 3; i++) NewTownBrain.tick(true, world.people, List.of(target), grove,
+                world.owners, world.ledger, world.session, "dev");
+        assert grove.calls == 1 && target.placed;
+        assert world.builder("lin").count(wood) == 4 && world.builder("su").count(wood) == 4;
+        assert world.people.stream().noneMatch(b -> b.count(bench) > 0);
+    }
+
+    private static void stairBatchWithoutDepot() {
+        var world = Fixture.founded();
+        String stairs = "minecraft:cobblestone_stairs";
+        var target = new SiteStub() { @Override public String itemId() { return stairs; } };
+        var grove = new FakeGrove() {
+            @Override public void furnish(NewTownBrain.Body maker, McSettleSession session, String item) {
+                assert item.equals(stairs);
+                assert NewTownBrain.craftBatch(session, maker, Map.of(NewTownBrain.COBBLE, 6), stairs, 4);
+            }
+        };
+        var mason = world.builder("su");
+        var builder = world.builder("lin");
+        mason.give(NewTownBrain.COBBLE, 5);
+        Runnable tick = () -> NewTownBrain.tick(true, world.people, List.of(target), grove,
+                world.owners, world.ledger, world.session, "dev");
+        tick.run();
+        assert !target.placed && mason.count(stairs) == 0 && mason.count(NewTownBrain.COBBLE) == 5;
+        builder.give(NewTownBrain.COBBLE, 3);
+        tick.run();
+        assert builder.count(NewTownBrain.COBBLE) == 2 && mason.count(NewTownBrain.COBBLE) == 6;
+        tick.run();
+        assert mason.count(stairs) == 4 && mason.count(NewTownBrain.COBBLE) == 0;
+        tick.run();
+        assert builder.count(stairs) == 4 && mason.count(stairs) == 0;
+        tick.run();
+        assert target.placed && builder.count(stairs) == 3;
+    }
+
+    private static void splitSpruceStock() {
+        var world = Fixture.founded();
+        var depot = new FakeDepot(1, 64, 0);
+        var donor = world.builder("lin");
+        var maker = world.builder("su");
+        var builder = world.builder("zhou");
+        String birch = "minecraft:birch_sapling";
+        maker.depotReach = donor.depotReach = true;
+        donor.give(birch, 2);
+        donor.give(NewTownBrain.SAPLING, 2);
+        maker.give(NewTownBrain.SAPLING, 4);
+        assert !NewTownBrain.supplySpruce(world.session, world.people, builder, depot);
+        maker.seeking = true;
+        assert NewTownBrain.supplySpruce(world.session, world.people, builder, depot);
+        assert depot.count(birch) == 1 && donor.count(birch) == 1;
+        assert NewTownBrain.supplySpruce(world.session, world.people, builder, depot);
+        assert !NewTownBrain.supplySpruce(world.session, world.people, builder, depot);
+        assert maker.count(birch) == 1 && depot.count(birch) == 0 && depot.deposited == 1;
+
+        var split = Fixture.founded();
+        var carrier = split.builder("lin");
+        var grower = split.builder("su");
+        carrier.depotReach = grower.depotReach = grower.seeking = true;
+        carrier.give(NewTownBrain.SAPLING, 2);
+        grower.give(birch, 1);
+        assert !NewTownBrain.supplySpruce(split.session, split.people, carrier, depot);
+        assert carrier.count(NewTownBrain.SAPLING) == 2 && depot.count(NewTownBrain.SAPLING) == 0;
+        carrier.give(NewTownBrain.SAPLING, 2);
+        assert NewTownBrain.supplySpruce(split.session, split.people, carrier, depot);
+        assert carrier.count(NewTownBrain.SAPLING) == 1 && depot.count(NewTownBrain.SAPLING) == 3;
+        assert NewTownBrain.supplySpruce(split.session, split.people, carrier, depot);
+        assert !NewTownBrain.supplySpruce(split.session, split.people, carrier, depot);
+        assert grower.count(NewTownBrain.SAPLING) == 3 && depot.count(NewTownBrain.SAPLING) == 0;
+        grower.give("minecraft:oak_planks", 8);
+        grower.give("minecraft:oak_log", 1);
+        assert NewTownBrain.spruceStock(grower) > NewTownBrain.spruceStock(carrier);
+        carrier.give("minecraft:spruce_log", 1);
+        assert NewTownBrain.spruceStock(carrier) > NewTownBrain.spruceStock(grower);
+        var kiln = Fixture.founded();
+        var source = kiln.builder("lin");
+        var burner = kiln.builder("su");
+        source.depotReach = burner.depotReach = true;
+        String wood = "minecraft:birch_log";
+        assert !NewTownBrain.supplyBirch(kiln.session, kiln.people, burner, depot);
+        source.give(wood, 5);
+        assert NewTownBrain.supplyBirch(kiln.session, kiln.people, burner, depot);
+        assert !NewTownBrain.supplyBirch(kiln.session, kiln.people, burner, depot);
+        assert source.count(wood) == 4 && depot.count(wood) == 1;
+        assert NewTownBrain.fetchExactFromDepot(kiln.session, burner, depot, wood, 1) == 1;
+        assert !NewTownBrain.supplyBirch(kiln.session, kiln.people, burner, depot);
+        String stick = "minecraft:stick";
+        source.give(stick, 1);
+        assert !NewTownBrain.supplySticks(kiln.session, kiln.people, burner, depot, 2);
+        source.give(stick, 6);
+        assert NewTownBrain.supplySticks(kiln.session, kiln.people, burner, depot, 2);
+        assert source.count(stick) == 5 && depot.count(stick) == 2;
+        assert NewTownBrain.supplySticks(kiln.session, kiln.people, burner, depot, 2);
+        assert burner.count(stick) == 2 && depot.count(stick) == 0;
+        assert !NewTownBrain.supplySticks(kiln.session, kiln.people, burner, depot, 0);
+        String oak = "minecraft:oak_planks";
+        source.give(oak, 10);
+        burner.give(oak, 2);
+        assert NewTownBrain.supplyBatch(kiln.session, kiln.people, burner, depot, oak, 6);
+        assert NewTownBrain.supplyBatch(kiln.session, kiln.people, burner, depot, oak, 6);
+        assert burner.count(oak) == 8 && source.count(oak) == 4 && depot.count(oak) == 0;
+    }
+
+    private static void spruceNurseryConsumesBothSpecies() {
+        var world = Fixture.founded();
+        var worker = world.builder("zhou");
+        String oak = "minecraft:oak_sapling", birch = "minecraft:birch_sapling", spruce = "minecraft:spruce_sapling";
+        var bill = Map.of(oak, 2, birch, 1);
+        worker.give(oak, 2);
+        assert !NewTownBrain.craftBatch(world.session, worker, bill, spruce, 2);
+        assert worker.count(oak) == 2 && worker.count(spruce) == 0;
+        worker.give(birch, 1);
+        assert NewTownBrain.craftBatch(world.session, worker, bill, spruce, 2);
+        assert !NewTownBrain.craftBatch(world.session, worker, bill, spruce, 2);
+        assert worker.count(oak) == 0 && worker.count(birch) == 0 && worker.count(spruce) == 2;
+    }
+
     private static void rawBatchReachesBuilder() {
         var site = new SiteStub() {
             @Override public String itemId() { return "minecraft:oak_log"; }
@@ -305,6 +643,127 @@ public final class NewTownRegression {
                 world.owners, world.ledger, world.session, "dev");
         assert site.placed && world.builder("su").count(site.itemId()) == 0;
         assert world.builder("lin").count(site.itemId()) == 1 + NewTownBrain.GATHER_BATCH;
+    }
+
+    private static void accessOwnershipNormalizesAndDeduplicates() {
+        BlockPos a = new BlockPos(1, 70, 1);
+        BlockPos b = new BlockPos(2, 71, 1);
+        BlockPos c = new BlockPos(3, 72, 1);
+        BlockPos outside = new BlockPos(9, 70, 9);
+        List<BlockPos> planned = List.of(a, b, c, b);
+        assert NewTownLive.normalizeAccessPlanned(planned).equals(List.of(a, b, c));
+        assert NewTownLive.normalizeAccessOwned(planned, List.of(c, a, c, outside))
+                .equals(List.of(a, c));
+        assert NewTownLive.normalizeAccessOwned(planned, List.of(outside)).isEmpty();
+    }
+
+    private static void accessMaterialPreservesTargetBlock() {
+        String cobble = "minecraft:cobblestone";
+        String dirt = "minecraft:dirt";
+        assert NewTownLive.selectAccessMaterial(cobble, 1, 0, 0, 0, 1) == null;
+        assert NewTownLive.selectAccessMaterial(cobble, 0, 5, 0, 0, 5) == null;
+        assert cobble.equals(NewTownLive.selectAccessMaterial(cobble, 1, 5, 0, 0, 5));
+        assert cobble.equals(NewTownLive.selectAccessMaterial(cobble, 2, 0, 0, 0, 1));
+        assert cobble.equals(NewTownLive.selectAccessMaterial(cobble, 1, 1, 0, 0, 1));
+        assert dirt.equals(NewTownLive.selectAccessMaterial("minecraft:spruce_planks", 0, 0, 2, 0, 2));
+        assert NewTownLive.selectAccessMaterial("minecraft:spruce_planks", 0, 0, 1, 0, 2) == null;
+        assert dirt.equals(NewTownLive.selectAccessMaterial(cobble, 0, 1, 2, 0, 2));
+    }
+
+    private static void accessSavedDataRoundTrip() {
+        UUID building = UUID.fromString("743978f8-f7e4-4318-82fa-5571d392b1f7");
+        UUID builder = UUID.fromString("492ee4a5-fff2-4548-9a37-d5c23250e314");
+        BlockPos target = new BlockPos(119, 74, 156);
+        BlockPos base = new BlockPos(121, 72, 158);
+        List<BlockPos> planned = List.of(new BlockPos(121, 72, 159), new BlockPos(121, 73, 158));
+        List<BlockPos> owned = List.of(planned.getFirst());
+        NewTownAccessSavedData original = new NewTownAccessSavedData();
+        original.put(new NewTownAccessSavedData.Entry(building, builder, "minecraft:overworld",
+                target, base, "minecraft:cobblestone", planned, owned));
+        var tag = original.save(new net.minecraft.nbt.CompoundTag(), null);
+        NewTownAccessSavedData restored = NewTownAccessSavedData.load(tag, null);
+        assert restored.entries().size() == 1;
+        assert original.find(building).equals(restored.find(building));
+        restored.remove(building);
+        assert restored.find(building) == null && restored.entries().isEmpty();
+    }
+
+    private static void slabTransferOnlyOnDemand() {
+        var world = Fixture.founded();
+        var depot = new FakeDepot(1, 64, 0);
+        var builder = world.builder("lin");
+        var slab = new SiteStub() {
+            @Override public String itemId() { return "minecraft:spruce_slab"; }
+        };
+        String pine = "minecraft:spruce_planks";
+        Runnable tick = () -> NewTownBrain.tick(true, world.people, List.of(slab), world.grove,
+                world.owners, world.ledger, world.session, "dev", depot);
+        builder.give(pine, 2);
+        tick.run();
+        assert depot.deposited == 0;
+        depot.stock.put(pine, 2);
+        tick.run();
+        assert builder.count(pine) == 1 && depot.count(pine) == 3 && depot.deposited == 1;
+        tick.run();
+        assert depot.deposited == 1;
+    }
+
+    private static void whiteFeltRequiresStick() {
+        var world = Fixture.founded();
+        var maker = world.builder("su");
+        String white = "minecraft:white_wool", stick = "minecraft:stick";
+        assert stick.equals(NewTownBrain.feltBinder(white));
+        assert NewTownBrain.POPPY.equals(NewTownBrain.feltBinder(NewTownBrain.RED_WOOL));
+        var bill = Map.of(NewTownBrain.SAPLING, 4, stick, 1);
+        maker.give(NewTownBrain.SAPLING, 4);
+        maker.give(NewTownBrain.POPPY, 1);
+        assert !NewTownBrain.craftBatch(world.session, maker, bill, white, 2);
+        assert maker.count(NewTownBrain.SAPLING) == 4 && maker.count(white) == 0;
+        maker.give(stick, 1);
+        assert NewTownBrain.craftBatch(world.session, maker, bill, white, 2);
+        assert maker.count(NewTownBrain.POPPY) == 1 && maker.count(white) == 2 && maker.count(stick) == 0;
+    }
+
+    private static void woolTransferOnlyOnDemand() {
+        var world = Fixture.founded();
+        var depot = new FakeDepot(1, 64, 0);
+        var donor = world.builder("lin");
+        var maker = world.builder("su");
+        donor.give(NewTownBrain.POPPY, 2);
+        maker.give(NewTownBrain.SAPLING, 3);
+        var wool = new SiteStub() {
+            @Override public String itemId() { return NewTownBrain.RED_WOOL; }
+        };
+        Runnable tick = () -> NewTownBrain.tick(true, world.people, List.of(wool), world.grove,
+                world.owners, world.ledger, world.session, "dev", depot);
+        tick.run();
+        assert donor.count(NewTownBrain.POPPY) == 2 && depot.deposited == 0;
+        maker.give(NewTownBrain.SAPLING, 1);
+        tick.run();
+        tick.run();
+        assert donor.count(NewTownBrain.POPPY) == 1 && depot.count(NewTownBrain.POPPY) == 1;
+        assert depot.deposited == 1 && maker.count(NewTownBrain.SAPLING) == 4 && !wool.placed;
+    }
+
+    private static void depotReachSkipsLongWalk() {
+        Fixture world = Fixture.founded();
+        FakeDepot depot = new FakeDepot(20, 64, 20);
+        Fixture.FakeBody body = world.builder("lin");
+        body.x = 0;
+        body.y = 64;
+        body.z = 0;
+        body.depotReach = true;
+        body.give(NewTownBrain.COBBLE, 3);
+        int moves = world.moves;
+        assert NewTownBrain.depositToDepot(world.session, body, depot, NewTownBrain.COBBLE);
+        assert world.moves == moves && body.count(NewTownBrain.COBBLE) == 0 && depot.count(NewTownBrain.COBBLE) == 3;
+        assert NewTownBrain.fetchExactFromDepot(world.session, body, depot, NewTownBrain.COBBLE, 2) == 2;
+        assert world.moves == moves && body.count(NewTownBrain.COBBLE) == 2 && depot.count(NewTownBrain.COBBLE) == 1;
+        assert NewTownBrain.fetchFromDepot(world.session, body, depot, NewTownBrain.COBBLE);
+        assert world.moves == moves && body.count(NewTownBrain.COBBLE) == 3 && depot.count(NewTownBrain.COBBLE) == 0;
+        body.depotReach = false;
+        assert NewTownBrain.depositToDepot(world.session, body, depot, NewTownBrain.COBBLE);
+        assert world.moves == moves + 1 && body.count(NewTownBrain.COBBLE) == 3 && depot.count(NewTownBrain.COBBLE) == 0;
     }
 
     private static void clearingUsesLiveReach() {
@@ -343,6 +802,46 @@ public final class NewTownRegression {
         assert site.filled && world.builder("lin").count(NewTownBrain.DIRT) == 0;
         assert !site.placed : "the blueprint cell waits until the hole is filled";
         assert site.filledWithDirt;
+    }
+
+    private static void buildersPoolRecipeInputs() {
+        for (boolean binding : new boolean[]{true, false}) {
+            var site = new SiteStub() {
+                @Override public String itemId() { return binding ? "minecraft:lectern" : "minecraft:furnace"; }
+            };
+            Fixture world = Fixture.oneBuilder(site);
+            var maker = world.builder("lin");
+            var donor = world.body("su", "builder", 1, 64, 0);
+            world.people.add(donor);
+            String input = binding ? "minecraft:leather" : NewTownBrain.COBBLE;
+            int cost = binding ? 3 : 8;
+            maker.give(input, cost - 1);
+            donor.give(input, 1);
+            donor.give("minecraft:oak_log", 4);
+            NewTownBrain.tick(true, world.people, List.of(site), world.grove,
+                    world.owners, world.ledger, world.session, "dev");
+            assert donor.count(input) == 0 && maker.count(input) == cost;
+            assert !site.placed && donor.count("minecraft:oak_log") == 4;
+        }
+    }
+
+    private static void irrigationReturnsOnlySpentBuckets() {
+        for (boolean allowed : new boolean[]{false, true}) {
+            var site = new SiteStub() {
+                @Override public String itemId() { return "minecraft:water_bucket"; }
+                @Override public boolean complete() { return allowed && super.complete(); }
+            };
+            Fixture world = Fixture.oneBuilder(site);
+            var builder = world.builder("lin");
+            builder.give(site.itemId(), 1);
+            for (int tick = 0; tick < 2; tick++) {
+                NewTownBrain.tick(true, world.people, List.of(site), world.grove,
+                        world.owners, world.ledger, world.session, "dev");
+                assert builder.count(site.itemId()) == (allowed ? 0 : 1);
+                assert builder.count("minecraft:bucket") == (allowed ? 1 : 0);
+                assert site.placements == (allowed ? 1 : 0);
+            }
+        }
     }
 
     private static void blockedCellIsDugBeforeItIsPlaced() {
@@ -633,7 +1132,7 @@ public final class NewTownRegression {
         }
     }
 
-    private static final class BatchGrove implements NewTownBrain.Grove {
+    private static class BatchGrove implements NewTownBrain.Grove {
         final int x;
         final int y;
         final int z;
@@ -756,6 +1255,9 @@ public final class NewTownRegression {
             int z;
             String activity = "旧状态";
             final Map<String, Integer> bag = new LinkedHashMap<>();
+            boolean depotReach;
+            boolean seeking;
+            @Override public boolean seekingSpruce() { return seeking; }
 
             FakeBody(String id, String job, int x, int y, int z) {
                 this.id = id;
@@ -813,6 +1315,11 @@ public final class NewTownRegression {
                     bag.put(itemId, left);
                 }
                 return true;
+            }
+
+            @Override
+            public boolean atDepot(NewTownBrain.Depot depot) {
+                return depotReach;
             }
 
             @Override
@@ -874,7 +1381,7 @@ public final class NewTownRegression {
         }
     }
 
-    private static final class FakeGrove implements NewTownBrain.Grove {
+    private static class FakeGrove implements NewTownBrain.Grove {
         boolean standing = true;
 
         @Override

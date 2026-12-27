@@ -711,6 +711,9 @@ public final class TownScreen extends Screen {
             String hint = "箱 " + site.getString("boxPos") + "  六格内可交料，同类补齐会取背包内相同材料。";
             if (site.getString("siteId").equals(snapshot.getString("supplySite"))) hint = snapshot.getString("supplyNotice");
             g.drawString(font, fit(hint, 420), left + 14, top + 51, GOLD, false);
+        } else if (site.contains("cutterBox")) {
+            g.drawString(font, fit("补料箱 " + site.getString("cutterBox")
+                    + "  " + site.getString("cutterNotice"), 420), left + 14, top + 51, GOLD, false);
         }
         int percent = Math.clamp(site.getInt("progress"), 0, 100);
         g.fill(x, y, x + 428, y + 64, 0xFF22383D);
@@ -985,7 +988,8 @@ public final class TownScreen extends Screen {
         graphics.drawString(font, "§6CIVITAS  §f/  " + fit(name, 300), left + 10, top + 7, 0xFFFFFF, true);
         // These panels use the summary line for their own heading or deposit feedback.
         if (tab == HOUSING || tab == 3 || showingDecrees
-                || tab == 5 && snapshot.getList("sites", 10).getCompound(sitePage).contains("supplyBox")) return;
+                || tab == 5 && (snapshot.getList("sites", 10).getCompound(sitePage).contains("supplyBox")
+                || snapshot.getList("sites", 10).getCompound(sitePage).contains("cutterBox"))) return;
         int avgSat = snapshot.getInt("averageSatisfaction");
         String avgTone = avgSat >= 70 ? "§a" : (avgSat >= 40 ? "§e" : "§c");
         graphics.drawString(font, "角色 " + snapshot.getString("role")
@@ -1101,8 +1105,14 @@ public final class TownScreen extends Screen {
             String materialStatus = proposal.getBoolean("enough")
                     ? "§a材料充足" : "§c缺少 " + proposal.getString("missing");
             graphics.drawString(font, fit(materialStatus, 409), x + 4, y + 49, 0xFFFFFF, false);
-            graphics.drawString(font, "§7提案 " + (i + 1) + "/" + proposals.size()
-                    + (snapshot.getBoolean("canManage") ? "" : "（无审批权限）"), x + 4, y + 62, 0x777777, false);
+            String caption = "§7提案 " + (i + 1) + "/" + proposals.size()
+                    + (snapshot.getBoolean("canManage") ? "" : "（无审批权限）");
+            if (proposal.contains("landPrice")) {
+                String buyer = proposal.getBoolean("landVaultFull") ? "§c金库已满"
+                        : proposal.getBoolean("landBuyer") ? "§a购地市民支付至金库" : "§c暂无市民付得起";
+                caption = "§6宅地 " + proposal.getInt("landArea") + " 格 · 地价 " + proposal.getInt("landPrice") + " 元  " + buyer;
+            }
+            graphics.drawString(font, fit(caption, panelWidth - 174), x + 4, y + 66, 0x777777, false);
             y += 94;
         }
         if (pages > 1) {

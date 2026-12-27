@@ -1122,7 +1122,18 @@ public final class TownManager {
             if (ready) {
                 building.paidMaterials.clear();
                 building.paidMaterials.putAll(type.buildMaterials());
-                TownStructures.startConstruction(level, building);
+                if (building.placedSteps > 0 && building.buildTasks.isEmpty()) {
+                    // NEW crews can already have built a prefix before the chest arrived.
+                    building.status = BuildingStatus.CONSTRUCTION;
+                    building.totalSteps = type.buildSteps(building.level).size();
+                    building.containersReady = false;
+                    if (TownStructures.reconcileBuiltPrefix(level, building)) {
+                        onBuildingCompleted(level, town, building, null);
+                        continue;
+                    }
+                } else {
+                    TownStructures.startConstruction(level, building);
+                }
                 markDirty(level);
                 notifyTown(level, town, missing.isEmpty()
                         ? "§a材料已备齐：" + type.name() + " 开始施工。"
@@ -1455,6 +1466,33 @@ public final class TownManager {
             Civitas.LOGGER.info("Assigned job {} to unemployed citizen {} in {}",
                     record.jobId, record.name, town.name);
         }
+        reassignFarmers(level, town);
+    }
+
+    /** After the farm is operational and no site is under works, fill farmer posts from surplus builders. */
+    private static void reassignFarmers(ServerLevel level, Town town) {
+        int slots = town.jobSlots("civitas:farmer");
+        int farmers = town.workers("civitas:farmer");
+        if (slots <= farmers || needsConstructionWorkers(town)) {
+            return;
+        }
+        for (CitizenRecord record : town.aliveCitizens()) {
+            if (farmers >= slots) {
+                break;
+            }
+            if (!"civitas:builder".equals(record.jobId) || town.workers("civitas:builder") <= 1) {
+                continue;
+            }
+            record.jobId = "civitas:farmer";
+            farmers++;
+            CitizenEntity entity = getCitizen(level, record.entityId);
+            if (entity != null) {
+                entity.setJobId(record.jobId);
+                entity.setActivity("接取工作：农夫");
+            }
+            markDirty(level);
+            Civitas.LOGGER.info("Assigned job civitas:farmer to builder {} in {}", record.name, town.name);
+        }
     }
 
     public static CitizenEntity getCitizenPublic(ServerLevel level, UUID uuid) {
@@ -1503,7 +1541,42 @@ public final class TownManager {
             }
             return false;
         }
+        int[] pad = type.rotateSize(proposal.facing);
+        for (int x = proposal.originX >> 4; x <= (proposal.originX + pad[0] - 1) >> 4; x++) {
+            for (int z = proposal.originZ >> 4; z <= (proposal.originZ + pad[1] - 1) >> 4; z++) {
+                if (!level.hasChunk(x, z)) {
+                    if (actor != null) msg(actor, "§e地块未完全加载，请靠近后再批准。原提案保留，未扣款。");
+                    return false;
+                }
+            }
+        }
         TownStructures.removePreview(level, proposal);
+        // Revalidate before charging land. An approval never follows a change of address.
+        if (BuildingType.isKind(type.id(), "farm")
+                ? proposal.originY != TownStructures.farmFloor(level, type, proposal.originX, proposal.originZ,
+                    proposal.facing, new java.util.HashMap<>())
+                : !TownStructures.gradeable(level, type, proposal.originX, proposal.originZ, proposal.facing)) {
+            Proposal next = null;
+            if (!automated && actor != null) {
+                town.proposals.remove(proposal.id);
+                try {
+                    next = Planner.propose(level, town, type, proposal.reason);
+                } finally {
+                    if (next == null) town.proposals.put(proposal.id, proposal);
+                }
+            }
+            if (next != null) {
+                next.createdTick = proposal.createdTick;
+                town.proposals.put(next.id, next);
+                TownStructures.placePreview(level, next);
+                markDirty(level);
+                msg(actor, "§e原地块无法整平，未扣款。新选址 " + next.originX + ", " + next.originZ + "，请查看后重新批准。");
+            } else {
+                TownStructures.placePreview(level, proposal);
+                if (actor != null) msg(actor, "§c地块过陡，暂无合适新址。原提案保留，未扣款。");
+            }
+            return false;
+        }
         BuildingInstance building = new BuildingInstance(UUID.randomUUID(), type.id(),
                 proposal.originX, proposal.originY, proposal.originZ, proposal.facing,
                 BuildingStatus.AWAITING_MATERIALS);
@@ -1511,6 +1584,11 @@ public final class TownManager {
         building.createdTick = level.getGameTime();
         if (type.effectiveHousing(1) > 0 && !type.lodging()) {
             int cost = TownEconomy.landCost(type);
+            if (town.treasuryYuan > Integer.MAX_VALUE - cost) {
+                if (actor != null) msg(actor, "§c金库余额将超出上限，未收取地价。");
+                TownStructures.placePreview(level, proposal);
+                return false;
+            }
             java.util.List<CitizenRecord> buyers = TownEconomy.pickLandBuyers(town, cost);
             if (buyers.isEmpty() || !TownEconomy.chargeLand(level, town, building, buyers)) {
                 if (actor != null) {
@@ -2845,9 +2923,17 @@ public final class TownManager {
             return "";
         }
         String materials = formatMaterials(new LinkedHashMap<>(Map.of(itemId, missing)));
+        if ("minecraft:lantern".equals(itemId) && site.hasSiteChest) {
+            materials = "铁锭 ×1（制作灯笼，也可直接提供 1 个灯笼）";
+        } else if ("minecraft:anvil".equals(itemId) && site.hasSiteChest) {
+            materials = "铁锭 ×" + missing + "（制作铁砧，也可直接提供 1 个铁砧）";
+        } else if ("minecraft:iron_ingot".equals(itemId) && !site.hasSiteChest) {
+            materials = "铁锭或粗铁 ×" + missing + "（制作切石机）";
+        }
+        String destination = site.hasSiteChest ? "其工地箱或共享仓库" : "共享仓库";
         String text = "§e[Civitas] 镇长补给请求：" + site.typeName()
                 + " §7(" + site.originX + ", " + site.originY + ", " + site.originZ + ") §e缺 §f"
-                + materials + "§e；请补入其工地箱或共享仓库，补入后会自动续工。";
+                + materials + "§e；请补入" + destination + "，补入后会自动续工。";
         msg(player, text);
         return text;
     }
@@ -3291,6 +3377,14 @@ public final class TownManager {
             entry.putInt("z", proposal.originZ);
             entry.putString("facing", proposal.facingName());
             entry.putString("reason", proposal.reason);
+            var proposedType = proposal.type();
+            if (canView && proposedType != null && proposedType.effectiveHousing(1) > 0 && !proposedType.lodging()) {
+                int price = TownEconomy.landCost(proposedType);
+                entry.putInt("landPrice", price);
+                entry.putInt("landArea", proposedType.footprintArea());
+                entry.putBoolean("landBuyer", !TownEconomy.pickLandBuyers(town, price).isEmpty());
+                entry.putBoolean("landVaultFull", town.treasuryYuan > Integer.MAX_VALUE - price);
+            }
             Map<String, Integer> missing = missingMaterials(level, town, proposal.materials);
             entry.putBoolean("enough", missing.isEmpty());
             entry.putString("missing", formatMaterials(missing));
@@ -3345,6 +3439,30 @@ public final class TownManager {
             site.putInt("total", building.status == BuildingStatus.UPGRADING ? building.upgradeTotal : building.totalSteps);
             site.putInt("stores", TownStorage.siteSlots(level, building).size());
             if (canView) PlayerSiteSupply.describe(site, building);
+            if (canView && !building.hasSiteChest && building.status.underWorks()) {
+                var current = TownStructures.currentBuildTarget(building);
+                if (current != null && "minecraft:stonecutter".equals(current.itemId())) {
+                    var boxes = TownStorage.warehouseContainers(level, town);
+                    String notice = "可交切石机，或铁锭 / 粗铁 ×1、石头 ×3";
+                    for (var person : town.aliveCitizens()) {
+                        if (person.entityId != null && level.getEntity(person.entityId) instanceof com.civitas.entity.CitizenEntity worker
+                                && worker.countItem("minecraft:stone") >= 3) {
+                            notice = worker.countItem("minecraft:iron_ingot") + worker.countItem("minecraft:raw_iron")
+                                    + TownStorage.count(boxes, "minecraft:iron_ingot") + TownStorage.count(boxes, "minecraft:raw_iron") > 0
+                                    ? "切石机材料已备" : "切石机缺铁锭或粗铁 ×1";
+                            break;
+                        }
+                    }
+                    site.putString("cutterNotice", TownStorage.count(boxes, "minecraft:stonecutter") > 0
+                            ? "切石机已入库" : notice);
+                    for (var box : boxes) {
+                        if (box instanceof net.minecraft.world.level.block.entity.BlockEntity be) {
+                            site.putString("cutterBox", be.getBlockPos().toShortString());
+                            break;
+                        }
+                    }
+                }
+            }
             WorkRamp ramp = building.ramp;
             if (ramp.active()) {
                 site.putInt("stairs", ramp.size());

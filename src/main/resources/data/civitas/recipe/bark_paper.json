@@ -1,0 +1,9 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    { "item": "minecraft:birch_log" },
+    { "item": "minecraft:birch_log" }
+  ],
+  "result": { "id": "minecraft:paper", "count": 3 }
+}

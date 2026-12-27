@@ -166,6 +166,13 @@ public final class SitePlots {
         int doorZ = building.originZ + size[1] - 1;
         BuildingType type = building.type();
         if (type != null) {
+            if (type.openPlot()) {
+                // An open shed or square has no door block. Project its local +Z entry
+                // before rotating, otherwise three facings get a supply box on the wrong edge.
+                BlockPos front = TownStructures.worldPos(building, type.sizeX() / 2, 0, type.sizeZ() - 1);
+                doorX = front.getX();
+                doorZ = front.getZ();
+            }
             for (BuildingType.BuildStep step : type.buildSteps(Math.max(1, building.level))) {
                 if (!step.door()) {
                     continue;
@@ -387,10 +394,13 @@ public final class SitePlots {
         if (building == null || building.type() == null || !level.isLoaded(building.corePos())) {
             return;
         }
-        // Keep the street pickup counter open. The compact bakery has no
-        // permanent perimeter; its temporary construction hoarding is removed
-        // by finishPlot.
-        if (BuildingType.isKind(building.typeId, "bakery")) {
+        if (building.type().openPlot()) {
+            forgetRing(building);
+            return;
+        }
+        // Keep street pickup and the police patrol apron open after hoarding comes down.
+        if (BuildingType.isKind(building.typeId, "bakery")
+                || BuildingType.isKind(building.typeId, "police_station")) {
             return;
         }
         boolean created = ensureRingPosts(level, building);

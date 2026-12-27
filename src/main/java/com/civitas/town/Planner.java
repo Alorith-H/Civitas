@@ -24,7 +24,11 @@ public final class Planner {
         int min = Math.max(rules.minDistanceFromHall(), 8);
         int max = Math.max(min + 4, town.radius - 3);
         List<Candidate> candidates = new ArrayList<>();
+        // World reads are shared only within this synchronous search.
+        var heights = new java.util.HashMap<Long, Integer>();
+        long started = System.nanoTime();
         RandomSource random = level.getRandom();
+        boolean field = BuildingType.isKind(type.id(), "farm");
         // Denser rings and angles so outer-ring gaps still get tried.
         for (int distance = min; distance <= max; distance += 2) {
             int steps = 12 + Math.min(24, distance);
@@ -47,9 +51,16 @@ public final class Planner {
                     if (!TownStructures.insideTerritory(town, type, originX, originZ, useFacing)) {
                         continue;
                     }
-                    int originY = TownStructures.resolveFloorY(level, type, originX, originZ, useFacing,
-                            TownStructures.groundY(level, cx, cz));
-                    if (!TownStructures.siteUsable(level, town, type, originX, originY, originZ, useFacing)) {
+                    if (!field && !TownStructures.surfaceFits(level, type, originX, null, originZ, useFacing,
+                            rules.flatnessTolerance())) continue;
+                    int originY = field
+                            ? TownStructures.farmFloor(level, type, originX, originZ, useFacing, heights)
+                            : TownStructures.resolveFloorY(level, type, originX, originZ, useFacing,
+                                TownStructures.groundY(level, cx, cz), heights);
+                    if (originY == Integer.MIN_VALUE) continue;
+                    if (!field && !TownStructures.flatEnough(level, type, originX, originY, originZ, useFacing,
+                            rules.flatnessTolerance())) continue;
+                    if (!TownStructures.siteClear(town, type, originX, originY, originZ, useFacing)) {
                         continue;
                     }
                     double score = zoneScore(town, type, cx, cz, distance);
@@ -63,11 +74,15 @@ public final class Planner {
                 }
             }
         }
+        com.civitas.Civitas.LOGGER.debug("Planning {} columns={} candidates={} ms={}", type.id(), heights.size(),
+                candidates.size(), (System.nanoTime() - started) / 1e6);
         if (candidates.isEmpty()) {
             return null;
         }
         candidates.sort(Comparator.comparingDouble(c -> c.score));
-        Candidate best = candidates.get(0);
+        Candidate best = candidates.stream().filter(c -> field || TownStructures.gradeable(level, type, c.x, c.z, c.facing))
+                .findFirst().orElse(null);
+        if (best == null) return null;
         Proposal proposal = new Proposal(UUID.randomUUID(), type.id(), best.x, best.y, best.z,
                 best.facing, reason, level.getGameTime());
         proposal.materials.putAll(type.buildMaterials());

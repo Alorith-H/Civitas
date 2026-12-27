@@ -54,6 +54,7 @@ public final class Civitas {
 
         NeoForge.EVENT_BUS.addListener(Civitas::addReloadListeners);
         NeoForge.EVENT_BUS.addListener(TownProtection::onBreak);
+        NeoForge.EVENT_BUS.addListener(TownProtection::onDetonate);
         NeoForge.EVENT_BUS.addListener(CivitasCommands::register);
         McNavModule.install();
         McSettleModule.install();

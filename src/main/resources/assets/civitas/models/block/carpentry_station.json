@@ -1,0 +1,28 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "spruce_planks": "minecraft:block/spruce_planks",
+    "birch_planks": "minecraft:block/birch_planks",
+    "dark_oak_planks": "minecraft:block/dark_oak_planks",
+    "oak_planks": "minecraft:block/oak_planks",
+    "iron_block": "minecraft:block/iron_block",
+    "cut_copper": "minecraft:block/cut_copper",
+    "particle": "minecraft:block/spruce_planks"
+  },
+  "elements": [
+    {"name":"spruce_planks","from":[1,0,1],"to":[4,7,4],"faces":{"up":{"texture":"#spruce_planks"},"down":{"texture":"#spruce_planks"},"north":{"texture":"#spruce_planks"},"south":{"texture":"#spruce_planks"},"east":{"texture":"#spruce_planks"},"west":{"texture":"#spruce_planks"}}},
+    {"name":"spruce_planks","from":[1,0,12],"to":[4,7,15],"faces":{"up":{"texture":"#spruce_planks"},"down":{"texture":"#spruce_planks"},"north":{"texture":"#spruce_planks"},"south":{"texture":"#spruce_planks"},"east":{"texture":"#spruce_planks"},"west":{"texture":"#spruce_planks"}}},
+    {"name":"spruce_planks","from":[12,0,1],"to":[15,7,4],"faces":{"up":{"texture":"#spruce_planks"},"down":{"texture":"#spruce_planks"},"north":{"texture":"#spruce_planks"},"south":{"texture":"#spruce_planks"},"east":{"texture":"#spruce_planks"},"west":{"texture":"#spruce_planks"}}},
+    {"name":"spruce_planks","from":[12,0,12],"to":[15,7,15],"faces":{"up":{"texture":"#spruce_planks"},"down":{"texture":"#spruce_planks"},"north":{"texture":"#spruce_planks"},"south":{"texture":"#spruce_planks"},"east":{"texture":"#spruce_planks"},"west":{"texture":"#spruce_planks"}}},
+    {"name":"birch_planks","from":[2,2,2],"to":[14,3,14],"faces":{"up":{"texture":"#birch_planks"},"down":{"texture":"#birch_planks"},"north":{"texture":"#birch_planks"},"south":{"texture":"#birch_planks"},"east":{"texture":"#birch_planks"},"west":{"texture":"#birch_planks"}}},
+    {"name":"spruce_planks","from":[1,5,2],"to":[15,7,14],"faces":{"up":{"texture":"#spruce_planks"},"down":{"texture":"#spruce_planks"},"north":{"texture":"#spruce_planks"},"south":{"texture":"#spruce_planks"},"east":{"texture":"#spruce_planks"},"west":{"texture":"#spruce_planks"}}},
+    {"name":"birch_planks","from":[0,7,0],"to":[16,9,16],"faces":{"up":{"texture":"#birch_planks"},"down":{"texture":"#birch_planks"},"north":{"texture":"#birch_planks"},"south":{"texture":"#birch_planks"},"east":{"texture":"#birch_planks"},"west":{"texture":"#birch_planks"}}},
+    {"name":"dark_oak_planks","from":[2,9,9],"to":[14,12,11],"faces":{"up":{"texture":"#dark_oak_planks"},"down":{"texture":"#dark_oak_planks"},"north":{"texture":"#dark_oak_planks"},"south":{"texture":"#dark_oak_planks"},"east":{"texture":"#dark_oak_planks"},"west":{"texture":"#dark_oak_planks"}}},
+    {"name":"dark_oak_planks","from":[2,9,4],"to":[14,12,6],"faces":{"up":{"texture":"#dark_oak_planks"},"down":{"texture":"#dark_oak_planks"},"north":{"texture":"#dark_oak_planks"},"south":{"texture":"#dark_oak_planks"},"east":{"texture":"#dark_oak_planks"},"west":{"texture":"#dark_oak_planks"}}},
+    {"name":"oak_planks","from":[5,9,6],"to":[11,13,9],"faces":{"up":{"texture":"#oak_planks"},"down":{"texture":"#oak_planks"},"north":{"texture":"#oak_planks"},"south":{"texture":"#oak_planks"},"east":{"texture":"#oak_planks"},"west":{"texture":"#oak_planks"}}},
+    {"name":"iron_block","from":[7,10,0],"to":[9,11,4],"faces":{"up":{"texture":"#iron_block"},"down":{"texture":"#iron_block"},"north":{"texture":"#iron_block"},"south":{"texture":"#iron_block"},"east":{"texture":"#iron_block"},"west":{"texture":"#iron_block"}}},
+    {"name":"cut_copper","from":[5,9.5,0],"to":[11,11.5,1],"faces":{"up":{"texture":"#cut_copper"},"down":{"texture":"#cut_copper"},"north":{"texture":"#cut_copper"},"south":{"texture":"#cut_copper"},"east":{"texture":"#cut_copper"},"west":{"texture":"#cut_copper"}}},
+    {"name":"iron_block","from":[1,9,12],"to":[2,11,14],"faces":{"up":{"texture":"#iron_block"},"down":{"texture":"#iron_block"},"north":{"texture":"#iron_block"},"south":{"texture":"#iron_block"},"east":{"texture":"#iron_block"},"west":{"texture":"#iron_block"}}},
+    {"name":"iron_block","from":[14,9,12],"to":[15,11,14],"faces":{"up":{"texture":"#iron_block"},"down":{"texture":"#iron_block"},"north":{"texture":"#iron_block"},"south":{"texture":"#iron_block"},"east":{"texture":"#iron_block"},"west":{"texture":"#iron_block"}}}
+  ]
+}

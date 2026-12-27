@@ -390,6 +390,11 @@ public final class TownStructures {
      */
     public static int resolveFloorY(ServerLevel level, BuildingType type,
                                     int originX, int originZ, int facing, int hint) {
+        return resolveFloorY(level, type, originX, originZ, facing, hint, null);
+    }
+
+    static int resolveFloorY(ServerLevel level, BuildingType type,
+                             int originX, int originZ, int facing, int hint, java.util.Map<Long,Integer> heights) {
         if (type == null) {
             return hint;
         }
@@ -400,7 +405,13 @@ public final class TownStructures {
                 if (!level.hasChunkAt(new BlockPos(x, hint, z))) {
                     continue;
                 }
-                samples.add(surfaceBlockY(level, x, z));
+                long column = net.minecraft.world.level.ChunkPos.asLong(x, z);
+                Integer y = heights == null ? null : heights.get(column);
+                if (y == null) {
+                    y = surfaceBlockY(level, x, z);
+                    if (heights != null) heights.put(column, y);
+                }
+                samples.add(y);
             }
         }
         if (samples.isEmpty()) {
@@ -731,6 +742,14 @@ public final class TownStructures {
 
     public static boolean flatEnough(ServerLevel level, BuildingType type, int originX, int originY, int originZ,
                                      int facing, int tolerance) {
+        return surfaceFits(level, type, originX, originY, originZ, facing, tolerance);
+    }
+
+    // With no proposed Y this costs only a few columns and retains every pad
+    // that can pass the exact same dry surface and span tests after resolution.
+    static boolean surfaceFits(ServerLevel level, BuildingType type, int originX, Integer floor, int originZ,
+                               int facing, int tolerance) {
+        int originY = floor == null ? 64 : floor;
         int[] size = type.rotateSize(facing);
         int min = Integer.MAX_VALUE;
         int max = Integer.MIN_VALUE;
@@ -745,7 +764,7 @@ public final class TownStructures {
                 int y = surfaceY(level, x, z);
                 min = Math.min(min, y);
                 max = Math.max(max, y);
-                if (Math.abs(y - (originY + 1)) > tolerance + 1) {
+                if (floor != null && Math.abs(y - (originY + 1)) > tolerance + 1) {
                     return false;
                 }
                 BlockState ground = level.getBlockState(new BlockPos(x, y - 1, z));
@@ -762,7 +781,7 @@ public final class TownStructures {
             int y = surfaceY(level, x, z);
             min = Math.min(min, y);
             max = Math.max(max, y);
-            if (Math.abs(y - (originY + 1)) > tolerance + 1) {
+            if (floor != null && Math.abs(y - (originY + 1)) > tolerance + 1) {
                 return false;
             }
         }
@@ -803,12 +822,75 @@ public final class TownStructures {
         return max - min <= 4;
     }
 
+    // Farm crews do the earthwork block by block. Limit both cuts and fills to
+    // two terrain tolerances (at most four blocks) around a single level field.
+    public static final int MAX_FARM_GRADE = 4;
+    static int farmFloor(ServerLevel level, BuildingType type, int x, int z, int facing,
+                         java.util.Map<Long, Integer> heights) {
+        int[] size = type.rotateSize(facing);
+        int tolerance = Math.clamp(CivitasData.rules().flatnessTolerance(), 0, MAX_FARM_GRADE / 2) * 2;
+        int lo = Integer.MAX_VALUE, hi = Integer.MIN_VALUE;
+        int[] samples = new int[size[0] * size[1]];
+        int index = 0;
+        for (int dx = 0; dx < size[0]; dx++) {
+            for (int dz = 0; dz < size[1]; dz++) {
+                int px = x + dx, pz = z + dz;
+                long column = net.minecraft.world.level.ChunkPos.asLong(px, pz);
+                Integer y = heights.get(column);
+                if (y == null) {
+                    if (!level.hasChunk(px >> 4, pz >> 4)) return Integer.MIN_VALUE;
+                    y = terrainTop(level, px, pz);
+                    BlockPos ground = new BlockPos(px, y, pz);
+                    // terrainTop skips replaceable cover, including water over the seabed.
+                    if (!level.getFluidState(ground).isEmpty() || !level.getFluidState(ground.above()).isEmpty()
+                            || level.getBlockState(ground).hasBlockEntity()) y = Integer.MIN_VALUE;
+                    heights.put(column, y);
+                }
+                if (y == Integer.MIN_VALUE) return Integer.MIN_VALUE;
+                lo = Math.min(lo, y);
+                hi = Math.max(hi, y);
+                if (hi - lo > tolerance * 2) return Integer.MIN_VALUE;
+                samples[index++] = y;
+            }
+        }
+        java.util.Arrays.sort(samples);
+        int floor = Math.clamp(samples[samples.length / 2], hi - tolerance, lo + tolerance);
+        for (int px = x; px < x + size[0]; px++) {
+            for (int pz = z; pz < z + size[1]; pz++) {
+                int top = heights.get(net.minecraft.world.level.ChunkPos.asLong(px, pz));
+                for (int y = Math.min(top, floor); y < floor + type.sizeY(); y++) {
+                    var state = level.getBlockState(new BlockPos(px, y, pz));
+                    if (state.hasBlockEntity() || !state.getFluidState().isEmpty()
+                            || com.civitas.ai.mc.build.McBuildModule.playerLocked(level, px, y, pz)
+                            || !isSoil(state) && !isCover(state)
+                                && !state.is(Blocks.GRAVEL) && !state.is(Blocks.SAND)
+                                && !state.is(net.minecraft.tags.BlockTags.BASE_STONE_OVERWORLD)
+                                && !state.is(net.minecraft.tags.BlockTags.LOGS)
+                                && !state.is(net.minecraft.tags.BlockTags.LEAVES)) return Integer.MIN_VALUE;
+                }
+            }
+        }
+        return floor;
+    }
+
+    public static boolean gradeable(ServerLevel level, BuildingType type, int originX, int originZ, int facing) {
+        int[] size = type.rotateSize(facing);
+        if (BuildingType.isKind(type.id(), "farm"))
+            return farmFloor(level, type, originX, originZ, facing, new java.util.HashMap<>()) != Integer.MIN_VALUE;
+        return terrainSpan(level, originX, originZ, originX + size[0] - 1, originZ + size[1] - 1) <= 4;
+    }
+
     public static int gradeBuildingPad(ServerLevel level, BuildingType type,
                                        int originX, int originY, int originZ, int facing) {
         if (type == null) {
             return -1;
         }
         int[] size = type.rotateSize(facing);
+        // A farm crew clears and fills the field through Survey, with real drops
+        // and inventory. Do not create a grass pad over the irrigation channels.
+        if (BuildingType.isKind(type.id(), "farm")) {
+            return originY == farmFloor(level, type, originX, originZ, facing, new java.util.HashMap<>()) ? 0 : -1;
+        }
         int span = terrainSpan(level, originX, originZ, originX + size[0] - 1, originZ + size[1] - 1);
         if (span > 4) {
             com.civitas.Civitas.LOGGER.warn("Refuse grade of {} at {},{} — slope {} blocks",
@@ -1147,12 +1229,22 @@ public final class TownStructures {
         if (!insideTerritory(town, type, originX, originZ, facing)) {
             return false;
         }
-        if (!flatEnough(level, type, originX, originY, originZ, facing,
-                CivitasData.rules().flatnessTolerance())) {
+        if (BuildingType.isKind(type.id(), "farm")
+                ? originY != farmFloor(level, type, originX, originZ, facing, new java.util.HashMap<>())
+                : !flatEnough(level, type, originX, originY, originZ, facing, CivitasData.rules().flatnessTolerance())) {
             return false;
         }
-        if (overlaps(town, type, originX, originY, originZ, facing,
-                CivitasData.rules().minDistanceBetweenBuildings(), null)) {
+        return siteClear(town, type, originX, originY, originZ, facing);
+    }
+
+    static boolean siteClear(Town town, BuildingType type, int originX, int originY, int originZ, int facing) {
+        int padding = CivitasData.rules().minDistanceBetweenBuildings();
+        // Farm leveling searches nearby trunks. Keep that search outside every
+        // existing building so a new field cannot be sited against a house wall.
+        if (BuildingType.isKind(type.id(), "farm")) {
+            padding = Math.max(padding, 6);
+        }
+        if (overlaps(town, type, originX, originY, originZ, facing, padding, null)) {
             return false;
         }
         if (doorBlocked(town, type, originX, originY, originZ, facing)) {
@@ -1167,6 +1259,25 @@ public final class TownStructures {
 
     public static void applyPlacedTarget(ServerLevel level, BuildTarget target) {
         BlockPos pos = target.pos();
+        if (target.state().getBlock() instanceof BedBlock && target.state().getValue(BedBlock.PART) == BedPart.FOOT) {
+            BlockPos head = pos.relative(target.state().getValue(BedBlock.FACING));
+            if (!level.isLoaded(head) || !level.getBlockState(head).canBeReplaced()
+                    || !level.getFluidState(head).isEmpty()) return;
+        }
+        // Farm irrigation water can flow into the next farmland cell before the
+        // builder places it. Seat a dirt cushion, then till, so flowing water
+        // cannot reclaim the cell and leave construction parked on 结算未扣料.
+        if (target.state().is(Blocks.FARMLAND)) {
+            BlockPos soil = pos.below();
+            if (level.getBlockState(soil).canBeReplaced() || !level.getFluidState(soil).isEmpty()) {
+                level.setBlock(soil, Blocks.DIRT.defaultBlockState(), net.minecraft.world.level.block.Block.UPDATE_CLIENTS);
+            }
+            if (!level.getFluidState(pos).isEmpty() || level.getBlockState(pos).canBeReplaced()) {
+                level.setBlock(pos, Blocks.DIRT.defaultBlockState(), net.minecraft.world.level.block.Block.UPDATE_CLIENTS);
+            }
+            level.setBlock(pos, Blocks.FARMLAND.defaultBlockState(), net.minecraft.world.level.block.Block.UPDATE_ALL);
+            return;
+        }
         level.setBlock(pos, target.state(), net.minecraft.world.level.block.Block.UPDATE_ALL);
         if (target.doorLower() && target.state().getBlock() instanceof DoorBlock) {
             BlockState upper = target.state()
@@ -1245,7 +1356,8 @@ public final class TownStructures {
         Direction[] local = {Direction.SOUTH, Direction.NORTH, Direction.EAST, Direction.WEST};
         for (int i = 0; i < 4; i++) {
             if (type.stateAt(blueprintLevel(building), x + dx[i], y, z + dz[i]).isAir()) {
-                return rotateLocal(local[i], building.facing);
+                // BuildingType.rotate maps south to east at facing 1 (counterclockwise).
+                return rotateLocal(local[i], -building.facing);
             }
         }
         return doorFacing(building.facing);
@@ -1405,9 +1517,12 @@ public final class TownStructures {
     }
 
     private static BlockPos roadAnchor(BuildingInstance building) {
-        return SitePlots.hasLumberLane(building)
-                ? SitePlots.perimeterEntrance(building).relative(doorFacing(building.facing).getOpposite())
-                : firstDoor(building);
+        BlockPos door = firstDoor(building);
+        if (SitePlots.hasLumberLane(building) || (door == null && building != null
+                && building.type() != null && building.type().openPlot())) {
+            return SitePlots.perimeterEntrance(building).relative(doorFacing(building.facing).getOpposite());
+        }
+        return door;
     }
 
     /** Straight one-block alley from the door to the main street. No gaps, no wander. */

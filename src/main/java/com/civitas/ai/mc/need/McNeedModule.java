@@ -112,6 +112,7 @@ public final class McNeedModule implements CivitasWorldModule {
         if (!(accessor instanceof ServerLevel level) || !(actor instanceof ServerPlayer player) || pos == null) {
             return;
         }
+        com.civitas.ai.mc.NewTownLive.playerEditedAccess(level, pos);
         Town town = TownSavedData.get(level.getServer()).findTownAt(level.dimension(), pos, 3.0D);
         if (town == null || !CivitasAiRuntime.get(level).isNewAiEnabled(town.id)) {
             return;

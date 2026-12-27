@@ -80,6 +80,31 @@ public final class CitizenEntity extends PathfinderMob {
                 .add(Attributes.ATTACK_DAMAGE, 4.0D);
     }
 
+    /** A 0.6-wide citizen can fall into the 0.75-wide pocket between four posts. */
+    public boolean caughtBetweenFences() {
+        if (!onGround() || getY() != getBlockY() || Math.abs(getX() - Math.rint(getX())) > 0.08
+                || Math.abs(getZ() - Math.rint(getZ())) > 0.08) return false;
+        var corner = net.minecraft.core.BlockPos.containing(Math.rint(getX()), getY(), Math.rint(getZ()));
+        for (int dx = -1; dx <= 0; dx++) for (int dz = -1; dz <= 0; dz++) {
+            if (!(level().getBlockState(corner.offset(dx, 0, dz)).getBlock()
+                    instanceof net.minecraft.world.level.block.FenceBlock)) return false;
+        }
+        return true;
+    }
+
+    @Override
+    public float maxUpStep() {
+        float step = super.maxUpStep();
+        if (step == 1.0F && caughtBetweenFences()) return 1.5F;
+        // A dirt path sits 1/16 below its block's top. Jumping that extra
+        // fraction wedges a 1.95-high citizen under a two-block porch.
+        if (step == 1.0F && onGround() && getY() - getBlockY() == 0.9375D
+                && level().getBlockState(blockPosition()).is(net.minecraft.world.level.block.Blocks.DIRT_PATH)) {
+            return step + 0.0625F;
+        }
+        return step;
+    }
+
     @Override
     public void tick() {
         super.tick();
@@ -166,7 +191,7 @@ public final class CitizenEntity extends PathfinderMob {
             }
             // Ignore player-dropped building supplies, but never ignore edible
             // drops: a starving citizen must be able to pick up a nearby loaf.
-            if (CitizenBlocks.isPlayerDrop(item) && !CitizenBlocks.edible(stack)) {
+            if (isReserved(stack) || (CitizenBlocks.isPlayerDrop(item) && !CitizenBlocks.edible(stack))) {
                 continue;
             }
             int before = stack.getCount();

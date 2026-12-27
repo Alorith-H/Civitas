@@ -1,0 +1,17 @@
+PASS police-assets
+Lv1 facing=3 steps=689 desk=-3, -60, 5/east lights=13 enabled=true slots=1 door=open+close reachable=103 standby=4 patrol=4 lanes=26 chests=2
+Lv2 facing=3 steps=1126 desk=-3, -60, 5/east lights=16 enabled=true slots=2 door=open+close reachable=86 standby=4 patrol=4 lanes=26 chests=2
+Lv3 facing=3 steps=1229 desk=-3, -60, 5/east lights=16 enabled=true slots=3 door=open+close reachable=86 standby=4 patrol=4 lanes=26 chests=2
+Lv4 facing=3 steps=1154 desk=-3, -60, 5/east lights=19 enabled=true slots=4 door=open+close reachable=86 standby=4 patrol=4 lanes=26 chests=2
+Lv1 facing=2 steps=689 desk=-2, -60, 0/south lights=13 enabled=true slots=1 door=open+close reachable=103 standby=4 patrol=4 lanes=26 chests=2
+Lv2 facing=2 steps=1126 desk=-2, -60, 0/south lights=16 enabled=true slots=2 door=open+close reachable=86 standby=4 patrol=4 lanes=26 chests=2
+Lv3 facing=2 steps=1229 desk=-2, -60, 0/south lights=16 enabled=true slots=3 door=open+close reachable=86 standby=4 patrol=4 lanes=26 chests=2
+Lv4 facing=2 steps=1154 desk=-2, -60, 0/south lights=19 enabled=true slots=4 door=open+close reachable=86 standby=4 patrol=4 lanes=26 chests=2
+Lv1 facing=1 steps=689 desk=-4, -60, 1/west lights=13 enabled=true slots=1 door=open+close reachable=103 standby=4 patrol=4 lanes=26 chests=2
+Lv2 facing=1 steps=1126 desk=-4, -60, 1/west lights=16 enabled=true slots=2 door=open+close reachable=86 standby=4 patrol=4 lanes=26 chests=2
+Lv3 facing=1 steps=1229 desk=-4, -60, 1/west lights=16 enabled=true slots=3 door=open+close reachable=86 standby=4 patrol=4 lanes=26 chests=2
+Lv4 facing=1 steps=1154 desk=-4, -60, 1/west lights=19 enabled=true slots=4 door=open+close reachable=86 standby=4 patrol=4 lanes=26 chests=2
+Lv1 facing=0 steps=689 desk=2, -60, -1/north lights=13 enabled=true slots=1 door=open+close reachable=103 standby=4 patrol=4 lanes=26 chests=2
+Lv2 facing=0 steps=1126 desk=2, -60, -1/north lights=16 enabled=true slots=2 door=open+close reachable=86 standby=4 patrol=4 lanes=26 chests=2
+Lv3 facing=0 steps=1229 desk=2, -60, -1/north lights=16 enabled=true slots=3 door=open+close reachable=86 standby=4 patrol=4 lanes=26 chests=2
+Lv4 facing=0 steps=1154 desk=2, -60, -1/north lights=19 enabled=true slots=4 door=open+close reachable=86 standby=4 patrol=4 lanes=26 chests=2

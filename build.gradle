@@ -286,6 +286,7 @@ tasks.register('runClient', JavaExec) {
             if (smokeScenario == 'vault-recovery') prefix = 'VaultRecoveryAi-'
             if (smokeScenario == 'bakery') prefix = 'BakeryAi-'
             if (smokeScenario == 'upgrade') prefix = 'UpgradeAi-'
+            if (smokeScenario == 'roadmap-quarry') prefix = 'QuarryAi-'
             if (smokeScenario == 'police-station') prefix = 'PoliceAi-'
             if (smokeScenario == 'police-duty') prefix = 'PoliceDutyAi-'
             if (smokeScenario == 'police-multi') prefix = 'PoliceMultiAi-'
@@ -483,3 +484,18 @@ tasks.register('verifyReleaseJar') {
     }
 }
 tasks.named('check') { dependsOn 'verifyReleaseJar' }
+
+// Prepare once per suite. Workers launch this same classpath in private game directories.
+tasks.register('exportSmokeLaunch') {
+    group = 'verification'
+    dependsOn tasks.named('prepareRunClient')
+    doLast {
+        if (!smoke || !isolatedGameDir) throw new GradleException('Expected isolated smoke build')
+        def client = tasks.named('runClient').get()
+        new File(gameDir, 'launch.json').setText(groovy.json.JsonOutput.toJson([
+            java: client.javaLauncher.get().executablePath.asFile.absolutePath,
+            jvm: client.allJvmArgs, cp: client.classpath.asPath,
+            main: client.mainClass.get(), args: client.args
+        ]), 'UTF-8')
+    }
+}
