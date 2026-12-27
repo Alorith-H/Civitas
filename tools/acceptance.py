@@ -68,8 +68,19 @@ def logic(folder, deadline, tests=ROOT / 'src/logic/java'):
 
 
 def prepare(folder, deadline, jobs):
-    args = [str(ROOT / ('gradlew.bat' if os.name == 'nt' else 'gradlew')),
-            '--offline', '--no-daemon', '--console=plain']
+    gradle = os.environ.get('CIVITAS_GRADLE')
+    if gradle:
+        args = [gradle]
+    elif os.name == 'nt':
+        args = [str(ROOT / 'gradlew.bat')]
+    else:
+        # The checked-in wrapper may not have an executable bit.
+        args = ['sh', str(ROOT / 'gradlew')]
+    args += ['--offline', '--no-daemon', '--console=plain']
+    # The checked-in minecraft_home property shadows build.gradle's env fallback.
+    home = os.environ.get('CIVITAS_MC_HOME') or os.environ.get('MINECRAFT_HOME')
+    if home:
+        args.append('-Pminecraft_home=' + home)
     if 'regression' in jobs:
         args += ['logicCore', 'regression', 'needActivity']
     if any('scenario' in CASES[j] for j in jobs):

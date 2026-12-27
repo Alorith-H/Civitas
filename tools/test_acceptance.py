@@ -51,6 +51,26 @@ class BlueprintTests(unittest.TestCase):
 
 
 class AcceptanceTests(unittest.TestCase):
+    def test_offline_gradle_paths(self):
+        folder = suite.ROOT / 'build' / 'test prepare'
+        env = {'CIVITAS_GRADLE': '/local tools/gradle', 'CIVITAS_MC_HOME': '/游戏 files',
+               'MINECRAFT_HOME': '/fallback'}
+        with patch.dict(suite.os.environ, env), patch.object(suite, 'run') as run:
+            suite.prepare(folder, 100, {'regression', 'gather'})
+        self.assertEqual(run.call_args.args[0], [
+            '/local tools/gradle', '--offline', '--no-daemon', '--console=plain',
+            '-Pminecraft_home=/游戏 files', 'logicCore', 'regression', 'needActivity',
+            '-PconstructionSmoke=true', '-PisolatedGameDir=build/test prepare', 'exportSmokeLaunch'])
+
+    def test_default_gradle_wrapper(self):
+        folder = suite.ROOT / 'build'
+        with patch.dict(suite.os.environ, {}, clear=True), patch.object(suite, 'run') as run:
+            suite.prepare(folder, 100, {'regression'})
+        wrapper = ([str(suite.ROOT / 'gradlew.bat')] if suite.os.name == 'nt'
+                   else ['sh', str(suite.ROOT / 'gradlew')])
+        self.assertEqual(run.call_args.args[0], wrapper + [
+            '--offline', '--no-daemon', '--console=plain', 'logicCore', 'regression', 'needActivity'])
+
     def test_logic_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
