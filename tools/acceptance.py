@@ -143,6 +143,7 @@ def client(folder, deadline, case, record):
     if not farm:
         result_name, world_prefix = {
             'citizen-gathering': ('CITIZEN-GATHERING', 'CitizenGatheringAi-'),
+            'farm-field': ('FARM-FIELD', 'LumberAi-'),
             'farm': ('FARM', 'LumberAi-'),
         }[case['scenario']]
     game = folder / ('r208-farm/game' if farm else 'game')
@@ -155,7 +156,10 @@ def client(folder, deadline, case, record):
         'version:3955\nlang:zh_cn\nrenderDistance:6\nsimulationDistance:8\nonboardAccessibility:false\nguiScale:2\nsoundCategory_master:0.0\n',
         encoding='utf8')
     previous = WORLD if farm else None
-    for stage in (['restart'] if farm else ['stop', 'restart']):
+    stages = ['restart'] if farm else ['stop', 'restart']
+    if case['scenario'] == 'farm-field':
+        stages = ['run']
+    for stage in stages:
         token = str(uuid.uuid4())
         args = launch['args'].copy()
         args[args.index('--gameDir') + 1] = str(game)
@@ -191,6 +195,8 @@ def client(folder, deadline, case, record):
             raise ValueError(phase.get('result', 'missing TPS restoration'))
         if not phase.get('result', '').startswith(expected):
             raise ValueError(phase.get('result', 'missing result'))
+        if stage == 'run':
+            world = world_prefix + token
         if stage == 'stop':
             if 'restart fixture ready ' + token not in phase['result']:
                 raise ValueError('missing restart marker')

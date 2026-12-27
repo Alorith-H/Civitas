@@ -150,8 +150,9 @@ public final class LumberProductionSmoke {
     private final boolean trunkCarryStop = replantTrunk && !replantCycle && TRUNK_CARRY_STOP.equals(stopMode);
     private final boolean restartedReplant = resume != null && replantPositive;
     private final boolean restartedTrunk = resume != null && replantTrunk;
+    private final FarmFieldSmoke field = "farm-field".equals(scenario) ? new FarmFieldSmoke() : null;
     private final FarmProductionSmoke farmProbe = "farm".equals(scenario) ? new FarmProductionSmoke() : null;
-    private final boolean toolScenario = farmProbe != null || "lumber-production".equals(scenario)
+    private final boolean toolScenario = field != null || farmProbe != null || "lumber-production".equals(scenario)
             || "lumber-tool".equals(scenario) || "lumber-tool-short".equals(scenario)
             || "lumber-tool-blocked".equals(scenario) || replantScenario || layoutProbe || "lumber-yard".equals(scenario);
     private final boolean shortMaterial = "lumber-tool-short".equals(scenario);
@@ -368,7 +369,7 @@ public final class LumberProductionSmoke {
                     new WorldOptions(42L, false, false), access -> {
                         var dimensions = access.registryOrThrow(Registries.WORLD_PRESET).getOrThrow(WorldPresets.FLAT)
                                 .createWorldDimensions();
-                        return farmProbe == null ? dimensions : dimensions.replaceOverworldGenerator(access,
+                        return field == null && farmProbe == null ? dimensions : dimensions.replaceOverworldGenerator(access,
                                 FarmProductionSmoke.flat(access.registryOrThrow(Registries.BIOME)));
                     }, title);
         }
@@ -417,6 +418,11 @@ public final class LumberProductionSmoke {
         ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
         try {
             ticks++;
+            if (field != null && ticks > 20) {
+                String outcome = field.tick(level, town, ticks, this::note);
+                if (outcome != null) freezeAndFinish(server, outcome);
+                return;
+            }
             if (farmProbe != null && (resume != null || ticks > 20)) {
                 if (resume != null && ticks == 1) {
                     farmProbe.restore(level, player, resume);
@@ -508,8 +514,14 @@ public final class LumberProductionSmoke {
 
         warehouse = placeCompleted(level, town, "warehouse",
                 town.center.getX() - 42, town.center.getZ() - 8);
-        if (farmProbe != null) {
+        if (field != null || farmProbe != null) {
             var farm = placeCompleted(level, town, "farm", town.center.getX() + 10, town.center.getZ() - 8);
+            if (field != null) {
+                for (int i = 0; i < 2; i++) check(TownManager.debugSpawnCitizen(player, town, "civitas:farmer"), "farmer");
+                check(town.workers("civitas:farmer") == 2, "missing farmers");
+                field.setup(level, town, farm);
+                return;
+            }
             farmProbe.setup(level, player, town, farm, toolDockContainer(level));
             server.tickRateManager().setTickRate(TICK_RATE);
             return;
