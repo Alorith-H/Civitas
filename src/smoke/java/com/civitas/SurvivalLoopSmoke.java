@@ -465,7 +465,7 @@ public final class SurvivalLoopSmoke {
                 doubleChecks.checkPorch(server.overworld(), town, ticks, duration);
             }
             if (ticks < 20 && !(accessResume && ticks == 1)) return;
-            if (testRate > 20 && startedAt == 0 && player.isAlive()) {
+            if ((testRate > 20 || production != null) && startedAt == 0 && player.isAlive()) {
                 server.tickRateManager().setTickRate(testRate);
                 rateStart = ticks;
                 startedAt = System.nanoTime();

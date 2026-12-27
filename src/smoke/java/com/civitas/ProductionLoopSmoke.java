@@ -186,6 +186,46 @@ final class ProductionLoopSmoke {
             if (!farm.isOperational())
                 throw new AssertionError("farm not operational " + farm.status + " " + farm.placedSteps + "/" + farm.totalSteps);
             if (farm.placedSteps != farm.totalSteps) throw new AssertionError("farm progress");
+            verifyHuts(level, town);
+            // A seven-block trench is fed by one bucket. Follow flowing cells
+            // upstream to a real source and verify the planted soil stays wet.
+            int sources = 0, channels = 0, wet = 0;
+            for (var step : farm.type().buildSteps(farm.level)) {
+                var pos = TownStructures.worldPos(farm, step.x(), step.y(), step.z());
+                if (step.state().is(Blocks.WHEAT)) {
+                    var soil = level.getBlockState(pos.below());
+                    if (!soil.is(Blocks.FARMLAND) || soil.getValue(net.minecraft.world.level.block.FarmBlock.MOISTURE) == 0)
+                        throw new AssertionError("dry crop " + pos);
+                    wet++;
+                }
+                if (!step.state().is(Blocks.WATER)) continue;
+                channels++;
+                if (level.getFluidState(pos).isSource()) sources++;
+                var cursor = pos;
+                while (true) {
+                    if (!level.getBlockState(cursor).is(Blocks.WATER))
+                        throw new AssertionError("missing channel " + cursor);
+                    var fluid = level.getFluidState(cursor);
+                    if (fluid.isSource()) break;
+                    var next = cursor;
+                    for (var dir : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+                        var candidate = cursor.relative(dir);
+                        if (level.getBlockState(candidate).is(Blocks.WATER)
+                                && level.getFluidState(candidate).getAmount() > fluid.getAmount()) {
+                            next = candidate;
+                            break;
+                        }
+                    }
+                    if (next.equals(cursor)) throw new AssertionError("unfed channel " + pos);
+                    cursor = next;
+                }
+            }
+            if (wet == 0) throw new AssertionError("no irrigated crops");
+            Civitas.LOGGER.info("Farm water channels={} wet crop beds={}", channels, wet);
+            if (sources == 0 || farm.hasSiteChest
+                    || com.civitas.ai.mc.NewTownAccessSavedData.get(level.getServer()).find(farm.id) != null)
+                throw new AssertionError("farm handover sources=" + sources + " chest=" + farm.hasSiteChest);
+            Civitas.LOGGER.info("Farm handover sources={} gaps={} no site chest or temporary access", sources, gaps);
             String identity = productionIdentity(town, farm.id);
             if (restartIdentity != null) {
                 if (!identity.equals(restartIdentity)) throw new AssertionError("farmer reassigned during reload");
@@ -194,6 +234,32 @@ final class ProductionLoopSmoke {
                 Files.writeString(productionReceipt, identity);
             }
         }
+    }
+
+    private static void verifyHuts(ServerLevel level, Town town) {
+        var huts = town.buildingList().stream().filter(b -> BuildingType.isKind(b.typeId, "builder_hut")).toList();
+        if (huts.size() != 1) throw new AssertionError("hut count " + huts.size());
+        var hut = huts.getFirst();
+        if (!hut.isOperational() || hut.blueprintVersion != 17 || hut.placedSteps != 246
+                || TownStorage.siteContainer(level, hut) == null
+                || hut.history.stream().filter(h -> "completed".equals(h.event)).count() != 1
+                || town.aliveCitizens().stream().noneMatch(c -> "civitas:builder".equals(c.jobId)))
+            throw new AssertionError("legacy worksite changed");
+        // Detached probes validate lookup only. Never place them in the town.
+        for (String style : java.util.List.of("", "styles/medieval_oak/", "styles/colonial/", "styles/nordic/")) {
+            for (String era : java.util.List.of("", "eras/traditional/")) {
+                var id = ResourceLocation.fromNamespaceAndPath("civitas", style + era + "builder_hut");
+                var probe = new com.civitas.town.BuildingInstance(UUID.randomUUID(), id, 0, 0, 0, 0, hut.status);
+                if (probe.blueprintVersion < 25 || probe.type().buildSteps(1).stream().noneMatch(step ->
+                        BuiltInRegistries.BLOCK.getKey(step.state().getBlock()).toString().equals("civitas:builder_hut_station")))
+                    throw new AssertionError("missing current station " + id);
+                probe.blueprintVersion = 17;
+                if (probe.type().blueprintVersion() != 17 || probe.type().buildSteps(1).stream()
+                        .noneMatch(step -> step.state().is(Blocks.CRAFTING_TABLE)))
+                    throw new AssertionError("missing legacy table " + id);
+            }
+        }
+        Civitas.LOGGER.info("Verified legacy worksite and eight old/current hut lookups");
     }
 
     private static String productionIdentity(Town town, UUID id) {
