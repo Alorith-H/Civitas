@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "civitas:block/weaponsmith_station"
+    },
+    "facing=east": {
+      "model": "civitas:block/weaponsmith_station",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "civitas:block/weaponsmith_station",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "civitas:block/weaponsmith_station",
+      "y": 270
+    }
+  }
+}

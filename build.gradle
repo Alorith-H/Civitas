@@ -286,6 +286,7 @@ tasks.register('runClient', JavaExec) {
             if (smokeScenario == 'vault-recovery') prefix = 'VaultRecoveryAi-'
             if (smokeScenario == 'bakery') prefix = 'BakeryAi-'
             if (smokeScenario == 'upgrade') prefix = 'UpgradeAi-'
+            if (smokeScenario == 'roadmap-quarry') prefix = 'QuarryAi-'
             if (smokeScenario == 'police-station') prefix = 'PoliceAi-'
             if (smokeScenario == 'police-duty') prefix = 'PoliceDutyAi-'
             if (smokeScenario == 'police-multi') prefix = 'PoliceMultiAi-'

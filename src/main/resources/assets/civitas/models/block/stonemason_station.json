@@ -1,0 +1,27 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "stone_bricks": "minecraft:block/stone_bricks",
+    "polished_andesite": "minecraft:block/polished_andesite",
+    "quartz_block_side": "minecraft:block/quartz_block_side",
+    "quartz_pillar": "minecraft:block/quartz_pillar",
+    "chiseled_quartz_block": "minecraft:block/chiseled_quartz_block",
+    "iron_block": "minecraft:block/iron_block",
+    "dark_oak_planks": "minecraft:block/dark_oak_planks",
+    "particle": "minecraft:block/stone_bricks"
+  },
+  "elements": [
+    {"name":"stone_bricks","from":[1,0,1],"to":[15,1,15],"faces":{"up":{"texture":"#stone_bricks"},"down":{"texture":"#stone_bricks"},"north":{"texture":"#stone_bricks"},"south":{"texture":"#stone_bricks"},"east":{"texture":"#stone_bricks"},"west":{"texture":"#stone_bricks"}}},
+    {"name":"polished_andesite","from":[2,1,2],"to":[14,7,14],"faces":{"up":{"texture":"#polished_andesite"},"down":{"texture":"#polished_andesite"},"north":{"texture":"#polished_andesite"},"south":{"texture":"#polished_andesite"},"east":{"texture":"#polished_andesite"},"west":{"texture":"#polished_andesite"}}},
+    {"name":"stone_bricks","from":[1,7,1],"to":[15,8,15],"faces":{"up":{"texture":"#stone_bricks"},"down":{"texture":"#stone_bricks"},"north":{"texture":"#stone_bricks"},"south":{"texture":"#stone_bricks"},"east":{"texture":"#stone_bricks"},"west":{"texture":"#stone_bricks"}}},
+    {"name":"stone_bricks","from":[1,1,1],"to":[3,7,3],"faces":{"up":{"texture":"#stone_bricks"},"down":{"texture":"#stone_bricks"},"north":{"texture":"#stone_bricks"},"south":{"texture":"#stone_bricks"},"east":{"texture":"#stone_bricks"},"west":{"texture":"#stone_bricks"}}},
+    {"name":"stone_bricks","from":[1,1,13],"to":[3,7,15],"faces":{"up":{"texture":"#stone_bricks"},"down":{"texture":"#stone_bricks"},"north":{"texture":"#stone_bricks"},"south":{"texture":"#stone_bricks"},"east":{"texture":"#stone_bricks"},"west":{"texture":"#stone_bricks"}}},
+    {"name":"stone_bricks","from":[13,1,1],"to":[15,7,3],"faces":{"up":{"texture":"#stone_bricks"},"down":{"texture":"#stone_bricks"},"north":{"texture":"#stone_bricks"},"south":{"texture":"#stone_bricks"},"east":{"texture":"#stone_bricks"},"west":{"texture":"#stone_bricks"}}},
+    {"name":"stone_bricks","from":[13,1,13],"to":[15,7,15],"faces":{"up":{"texture":"#stone_bricks"},"down":{"texture":"#stone_bricks"},"north":{"texture":"#stone_bricks"},"south":{"texture":"#stone_bricks"},"east":{"texture":"#stone_bricks"},"west":{"texture":"#stone_bricks"}}},
+    {"name":"quartz_block_side","from":[3,8,3],"to":[13,10,13],"faces":{"up":{"texture":"#quartz_block_side"},"down":{"texture":"#quartz_block_side"},"north":{"texture":"#quartz_block_side"},"south":{"texture":"#quartz_block_side"},"east":{"texture":"#quartz_block_side"},"west":{"texture":"#quartz_block_side"}}},
+    {"name":"quartz_pillar","from":[5,10,5],"to":[11,14,11],"faces":{"up":{"texture":"#quartz_pillar"},"down":{"texture":"#quartz_pillar"},"north":{"texture":"#quartz_pillar"},"south":{"texture":"#quartz_pillar"},"east":{"texture":"#quartz_pillar"},"west":{"texture":"#quartz_pillar"}}},
+    {"name":"chiseled_quartz_block","from":[4,14,4],"to":[12,16,12],"faces":{"up":{"texture":"#chiseled_quartz_block"},"down":{"texture":"#chiseled_quartz_block"},"north":{"texture":"#chiseled_quartz_block"},"south":{"texture":"#chiseled_quartz_block"},"east":{"texture":"#chiseled_quartz_block"},"west":{"texture":"#chiseled_quartz_block"}}},
+    {"name":"iron_block","from":[1,8,1],"to":[8,9,2],"faces":{"up":{"texture":"#iron_block"},"down":{"texture":"#iron_block"},"north":{"texture":"#iron_block"},"south":{"texture":"#iron_block"},"east":{"texture":"#iron_block"},"west":{"texture":"#iron_block"}}},
+    {"name":"dark_oak_planks","from":[8,8,1],"to":[12,9,2],"faces":{"up":{"texture":"#dark_oak_planks"},"down":{"texture":"#dark_oak_planks"},"north":{"texture":"#dark_oak_planks"},"south":{"texture":"#dark_oak_planks"},"east":{"texture":"#dark_oak_planks"},"west":{"texture":"#dark_oak_planks"}}}
+  ]
+}

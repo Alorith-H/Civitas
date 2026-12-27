@@ -1,0 +1,33 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "oxidized_copper": "minecraft:block/oxidized_copper",
+    "spruce_planks": "minecraft:block/spruce_planks",
+    "green_terracotta": "minecraft:block/green_terracotta",
+    "cut_copper": "minecraft:block/cut_copper",
+    "quartz_block_side": "minecraft:block/quartz_block_side",
+    "birch_planks": "minecraft:block/birch_planks",
+    "dark_prismarine": "minecraft:block/dark_prismarine",
+    "particle": "minecraft:block/oxidized_copper"
+  },
+  "elements": [
+    {"name":"oxidized_copper","from":[1,0,1],"to":[4,4,4],"faces":{"up":{"texture":"#oxidized_copper"},"down":{"texture":"#oxidized_copper"},"north":{"texture":"#oxidized_copper"},"south":{"texture":"#oxidized_copper"},"east":{"texture":"#oxidized_copper"},"west":{"texture":"#oxidized_copper"}}},
+    {"name":"oxidized_copper","from":[1,0,12],"to":[4,4,15],"faces":{"up":{"texture":"#oxidized_copper"},"down":{"texture":"#oxidized_copper"},"north":{"texture":"#oxidized_copper"},"south":{"texture":"#oxidized_copper"},"east":{"texture":"#oxidized_copper"},"west":{"texture":"#oxidized_copper"}}},
+    {"name":"oxidized_copper","from":[12,0,1],"to":[15,4,4],"faces":{"up":{"texture":"#oxidized_copper"},"down":{"texture":"#oxidized_copper"},"north":{"texture":"#oxidized_copper"},"south":{"texture":"#oxidized_copper"},"east":{"texture":"#oxidized_copper"},"west":{"texture":"#oxidized_copper"}}},
+    {"name":"oxidized_copper","from":[12,0,12],"to":[15,4,15],"faces":{"up":{"texture":"#oxidized_copper"},"down":{"texture":"#oxidized_copper"},"north":{"texture":"#oxidized_copper"},"south":{"texture":"#oxidized_copper"},"east":{"texture":"#oxidized_copper"},"west":{"texture":"#oxidized_copper"}}},
+    {"name":"spruce_planks","from":[2,2,2],"to":[14,3,14],"faces":{"up":{"texture":"#spruce_planks"},"down":{"texture":"#spruce_planks"},"north":{"texture":"#spruce_planks"},"south":{"texture":"#spruce_planks"},"east":{"texture":"#spruce_planks"},"west":{"texture":"#spruce_planks"}}},
+    {"name":"oxidized_copper","from":[1,2,2],"to":[15,4,14],"faces":{"up":{"texture":"#oxidized_copper"},"down":{"texture":"#oxidized_copper"},"north":{"texture":"#oxidized_copper"},"south":{"texture":"#oxidized_copper"},"east":{"texture":"#oxidized_copper"},"west":{"texture":"#oxidized_copper"}}},
+    {"name":"spruce_planks","from":[0,4,0],"to":[16,6,16],"faces":{"up":{"texture":"#spruce_planks"},"down":{"texture":"#spruce_planks"},"north":{"texture":"#spruce_planks"},"south":{"texture":"#spruce_planks"},"east":{"texture":"#spruce_planks"},"west":{"texture":"#spruce_planks"}}},
+    {"name":"green_terracotta","from":[1,6,10],"to":[15,16,11],"faces":{"up":{"texture":"#green_terracotta"},"down":{"texture":"#green_terracotta"},"north":{"texture":"#green_terracotta"},"south":{"texture":"#green_terracotta"},"east":{"texture":"#green_terracotta"},"west":{"texture":"#green_terracotta"}}},
+    {"name":"cut_copper","from":[1,6,9],"to":[2,16,10],"faces":{"up":{"texture":"#cut_copper"},"down":{"texture":"#cut_copper"},"north":{"texture":"#cut_copper"},"south":{"texture":"#cut_copper"},"east":{"texture":"#cut_copper"},"west":{"texture":"#cut_copper"}}},
+    {"name":"cut_copper","from":[14,6,9],"to":[15,16,10],"faces":{"up":{"texture":"#cut_copper"},"down":{"texture":"#cut_copper"},"north":{"texture":"#cut_copper"},"south":{"texture":"#cut_copper"},"east":{"texture":"#cut_copper"},"west":{"texture":"#cut_copper"}}},
+    {"name":"cut_copper","from":[2,6,9],"to":[14,7,10],"faces":{"up":{"texture":"#cut_copper"},"down":{"texture":"#cut_copper"},"north":{"texture":"#cut_copper"},"south":{"texture":"#cut_copper"},"east":{"texture":"#cut_copper"},"west":{"texture":"#cut_copper"}}},
+    {"name":"cut_copper","from":[2,15,9],"to":[14,16,10],"faces":{"up":{"texture":"#cut_copper"},"down":{"texture":"#cut_copper"},"north":{"texture":"#cut_copper"},"south":{"texture":"#cut_copper"},"east":{"texture":"#cut_copper"},"west":{"texture":"#cut_copper"}}},
+    {"name":"quartz_block_side","from":[3,10,8.5],"to":[6,14,9],"faces":{"up":{"texture":"#quartz_block_side"},"down":{"texture":"#quartz_block_side"},"north":{"texture":"#quartz_block_side"},"south":{"texture":"#quartz_block_side"},"east":{"texture":"#quartz_block_side"},"west":{"texture":"#quartz_block_side"}}},
+    {"name":"birch_planks","from":[7,8,8.5],"to":[10,12,9],"faces":{"up":{"texture":"#birch_planks"},"down":{"texture":"#birch_planks"},"north":{"texture":"#birch_planks"},"south":{"texture":"#birch_planks"},"east":{"texture":"#birch_planks"},"west":{"texture":"#birch_planks"}}},
+    {"name":"quartz_block_side","from":[11,9,8.5],"to":[14,13,9],"faces":{"up":{"texture":"#quartz_block_side"},"down":{"texture":"#quartz_block_side"},"north":{"texture":"#quartz_block_side"},"south":{"texture":"#quartz_block_side"},"east":{"texture":"#quartz_block_side"},"west":{"texture":"#quartz_block_side"}}},
+    {"name":"spruce_planks","from":[1,6,4],"to":[15,7,10],"faces":{"up":{"texture":"#spruce_planks"},"down":{"texture":"#spruce_planks"},"north":{"texture":"#spruce_planks"},"south":{"texture":"#spruce_planks"},"east":{"texture":"#spruce_planks"},"west":{"texture":"#spruce_planks"}}},
+    {"name":"dark_prismarine","from":[4,7,1],"to":[9,9,8],"faces":{"up":{"texture":"#dark_prismarine"},"down":{"texture":"#dark_prismarine"},"north":{"texture":"#dark_prismarine"},"south":{"texture":"#dark_prismarine"},"east":{"texture":"#dark_prismarine"},"west":{"texture":"#dark_prismarine"}}},
+    {"name":"quartz_block_side","from":[4.5,7.5,0.875],"to":[8.5,8.5,1.125],"faces":{"up":{"texture":"#quartz_block_side"},"down":{"texture":"#quartz_block_side"},"north":{"texture":"#quartz_block_side"},"south":{"texture":"#quartz_block_side"},"east":{"texture":"#quartz_block_side"},"west":{"texture":"#quartz_block_side"}}}
+  ]
+}
