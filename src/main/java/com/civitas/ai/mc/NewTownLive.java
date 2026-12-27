@@ -583,7 +583,7 @@ public final class NewTownLive {
                 removeLogisticsBoard(level, town.id);
                 removeGatherNoticeBoards(level);
             } else if (!multiBoardActive && sites.getFirst() instanceof LiveSite home
-                    && (BuildingType.isKind(home.building.typeId, "house")
+                    && (residentialSite(home.building)
                         || BuildingType.isKind(home.building.typeId, "builder_hut") && "minecraft:white_carpet".equals(home.itemId()))
                     && home.building.status == BuildingStatus.AWAITING_MATERIALS
                     && !home.building.hasSiteChest && home.building.buildTasks.isEmpty()
@@ -591,11 +591,11 @@ public final class NewTownLive {
                 prepareFoundation(level, town, home.building, sitePeople, grove, session, runtime, ledger);
                 crewHandled = true;
             } else if (!multiBoardActive && depot instanceof LiveDepot && sites.getFirst() instanceof LiveSite home
-                    && BuildingType.isKind(home.building.typeId, "house")
+                    && residentialSite(home.building)
                     && TownStorage.foundationDepot(level, home.building) && home.building.buildTasks.isEmpty()
                     && ("minecraft:oak_planks".equals(home.itemId()) || home.itemId().endsWith("_log"))
                     && depot.count(home.itemId()) == 0
-                    && fetchHouseTimber(level, town, home.itemId(), sitePeople, session, runtime, ledger)) {
+                    && (deliverTimber(level,town,home.itemId(),sitePeople,session,runtime,ledger,grove,depot) || fetchHouseTimber(level, town, home.itemId(), sitePeople, session, runtime, ledger))) {
                 crewHandled = true;
             } else if (sites.size() == 1 && !multiBoardActive && sites.getFirst() instanceof LiveSite liveSite) {
                 var site = liveSite.building;
@@ -607,7 +607,11 @@ public final class NewTownLive {
                         && site.buildTasks.isEmpty() && !site.hasSiteChest && !liveSite.needsLeveling()) {
                     prepareFoundation(level, town, site, sitePeople, grove, session, runtime, ledger);
                     crewHandled = true;
-                } else if (!(depot instanceof LiveDepot && TownStorage.foundationDepot(level, site))) {
+                } else if (!(depot instanceof LiveDepot && TownStorage.foundationDepot(level, site))
+                        || BuildingType.isKind(site.typeId,"house_double") && depot != null
+                        && ("minecraft:oak_planks".equals(liveSite.itemId()) || liveSite.itemId().endsWith("_log") || "minecraft:stone_bricks".equals(liveSite.itemId()))
+                        && depot.count(liveSite.itemId()) >= 2
+                        && NewTownAccessSavedData.get(level.getServer()).find(site.id) == null) {
                     crewHandled = tickCrew(level, runtime.owners(), townKey, town, liveSite, sitePeople, ledger, session,
                         depot, productionInProgress, mineInProgress);
                 }
@@ -688,6 +692,27 @@ public final class NewTownLive {
         }
     }
 
+    private static boolean residentialSite(BuildingInstance site) {
+        return BuildingType.isKind(site.typeId, "house") || BuildingType.isKind(site.typeId, "house_double");
+    }
+
+    private static boolean deliverTimber(ServerLevel level, Town town, String item, List<NewTownBrain.Body> people,
+                                         McSettleSession session, CivitasAiRuntime runtime, McNeedLedger ledger,
+                                         LiveGrove grove, NewTownBrain.Depot depot) {
+        var hauler = people.stream().filter(w -> w.job().contains("hauler")).map(w -> (LiveBody)w).findFirst().orElse(null);
+        if (hauler == null || people.stream().anyMatch(w -> w.job().contains("builder") && w.count(item)>0)) return false;
+        var supplies = TownStorage.warehouseContainers(level,town);
+        if (hauler.count(item)==0 && (hauler.roomFor(item)==0 || TownStorage.count(supplies,item)==0)) return false;
+        NewTownBrain.claim(runtime.owners(),hauler.id(),town.id.toString());
+        ledger.noteWorker(hauler.id());
+        if (hauler.count(item)>0) {
+            int before = hauler.count(item);
+            NewTownBrain.depositToDepot(session,hauler,depot,item);
+            if (before > hauler.count(item)) Civitas.LOGGER.info("Housing delivery {} x{} stock={}",item,before-hauler.count(item),depot.count(item));
+        } else grove.fetchFurnitureSupply(hauler,session,supplies,item,8);
+        return true;
+    }
+
     private static boolean fetchHouseTimber(ServerLevel level, Town town, String item, List<NewTownBrain.Body> people,
                                              McSettleSession session, CivitasAiRuntime runtime, McNeedLedger ledger) {
         var builder = people.stream().filter(b -> b.job().contains("builder")).map(b -> (LiveBody)b).findFirst().orElse(null);
@@ -714,7 +739,10 @@ public final class NewTownLive {
                                           List<NewTownBrain.Body> people, LiveGrove grove, McSettleSession session,
                                           CivitasAiRuntime runtime, McNeedLedger ledger) {
         LiveBody maker = people.stream().filter(b -> b.job().contains("builder"))
-                .map(b -> (LiveBody)b).min(Comparator.comparing(LiveBody::id)).orElse(null);
+                .map(b -> (LiveBody)b).min(Comparator.comparingInt((LiveBody b) ->
+                        BuildingType.isKind(site.typeId, "house_double")
+                                ? -Math.min(12, b.count("minecraft:oak_planks") + 4 * b.count("minecraft:oak_log")) : 0)
+                        .thenComparing(LiveBody::id)).orElse(null);
         if (maker == null) return;
         NewTownBrain.claim(runtime.owners(), maker.id(), town.id.toString());
         ledger.noteWorker(maker.id());
@@ -989,6 +1017,18 @@ public final class NewTownLive {
                 existingBoard.clearRequest(siteId, itemId);
             }
             return;
+        }
+        if (BuildingType.isKind(building.typeId,"house_double") && itemId.endsWith("_log")) {
+            var plan = building.type().buildSteps(building.level);
+            int batch = 0;
+            for (int i=building.placedSteps; i<Math.min(plan.size(),building.placedSteps+16) && batch<8; i++) {
+                var cell = TownStructures.targetFor(building,plan.get(i));
+                if (cell != null && itemId.equals(cell.itemId()) && level.isLoaded(cell.pos())
+                        && level.getBlockState(cell.pos()).canBeReplaced()
+                        && !McBuildModule.playerLocked(level,cell.pos().getX(),cell.pos().getY(),cell.pos().getZ())) batch++;
+            }
+            if (batch==0) return;
+            missing = batch;
         }
         String waitKey = town.id + "|" + building.id + "|" + itemId;
         Map<String, Long> waits = FALLBACK_GATHER_WAIT.computeIfAbsent(level, ignored -> new HashMap<>());
@@ -3184,6 +3224,7 @@ public final class NewTownLive {
             // The shortage notice is advisory. Reuse the short reach lease instead
             // of solving a fresh route every tick while a tree grows.
             if (body.canReachWorkCached(pos, level.getGameTime(), REACH_CACHE_TICKS)) {
+
                 return true;
             }
         }
@@ -4023,6 +4064,8 @@ public final class NewTownLive {
             if (hasMaterial) {
                 board.clearRequest(builder.id(), item);
                 NewTownBrain.workSite(builder, site, session);
+                if (BuildingType.isKind(building.typeId,"house_double") && TownStructures.equivalent(level.getBlockState(target.pos()), target.state()))
+                    Civitas.LOGGER.info("Double crew {} step={} item={}",builder.id(),claim.stepIndex(),item);
             } else if (depot.count(item) > 0) {
                 int moved = NewTownBrain.fetchExactFromDepot(session, builder, depot, item, 1);
                 if (moved > 0) {
@@ -6701,7 +6744,7 @@ public final class NewTownLive {
             }
             if (planned == null) {
                 if (near && building.status == BuildingStatus.CONSTRUCTION
-                        && BuildingType.isKind(building.typeId, "house") && target.pos().getY() >= building.originY + 5) {
+                        && residentialSite(building) && target.pos().getY() >= building.originY + 5) {
                     var goal = target.pos();
                     for (var pos : BlockPos.betweenClosed(goal.offset(-3, -5, -3), goal.offset(3, -2, 3))) {
                         if (!level.isLoaded(pos) || !CitizenBlocks.couldReach(pos, goal)
@@ -7950,7 +7993,7 @@ public final class NewTownLive {
             boolean slab = output == Items.BARREL && body.count("minecraft:oak_slab") < 2
                     || output == Items.LECTERN && body.count("minecraft:oak_slab") < 4;
             String plank = "minecraft:oak_planks";
-            if ((output == Items.BARREL || output == Items.BOOKSHELF) && BuildingType.isKind(site.typeId, "house")) {
+            if ((output == Items.BARREL || output == Items.BOOKSHELF) && residentialSite(site)) {
                 var boxes = TownStorage.siteAndWarehouse(level, town, site);
                 if (fetchFurnitureSupply(body, session, boxes, item, 1)) return;
                 if (plan == null) {
@@ -8162,7 +8205,7 @@ public final class NewTownLive {
                     return;
                 }
                 body.shortOfCompost = true;
-                if (BuildingType.isKind(site.typeId, "house") || BuildingType.isKind(site.typeId, "builder_hut")) {
+                if (residentialSite(site) || BuildingType.isKind(site.typeId, "builder_hut")) {
                     // Existing trunks do not imply that there are leaves left to prune.
                     if (body.count(seed) > (pot ? 3 : 4) && town.lumberCamp() == null
                             && (body.planting != null || now >= body.plantRetry
@@ -8388,7 +8431,7 @@ public final class NewTownLive {
                 if (depot.count(input) > 0) takeStock(body, site, session, depot, input, missing);
                 else if ("minecraft:stonecutter".equals(item)) body.activity("工地箱缺切石机材料：" + input);
                 else if (input.equals("minecraft:brick")) fireMaterial(body, site, session, depot, Items.BRICK, true);
-                else if (input.equals("minecraft:stone")) fireMaterial(body, site, session, depot, Items.STONE, true);
+                else if (input.equals("minecraft:stone")) fireMaterial(body, site, session, depot, Items.STONE, !"minecraft:stone_bricks".equals(item));
                 else if (input.equals("minecraft:charcoal")) burnCharcoal(body, site, session, depot);
                 else if (input.equals("minecraft:glass")) fireMaterial(body, site, session, depot, Items.GLASS);
                 else if (input.equals(oak) && body.count(log) > 0) sawLog(body, session, log, oak);
@@ -8528,7 +8571,7 @@ public final class NewTownLive {
             boolean smooth = result == Items.SMOOTH_STONE, glass = result == Items.GLASS;
             String marker = glass ? "civitas_glass_site" : "civitas_stone_site";
             String plank = "minecraft:oak_planks", stone = "minecraft:stone";
-            var host = (smooth || glass || cutter) && town.townHall() != null ? town.townHall() : site;
+            var host = (smooth || glass || cutter || residentialSite(site)) && town.townHall() != null ? town.townHall() : site;
             var steps = host.type().buildSteps(host.level);
             boolean iron = result == Items.IRON_INGOT, brick = result == Items.BRICK;
             int batch = iron ? 1 : glass ? 6 : smooth || cutter ? 3 : 4;

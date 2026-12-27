@@ -93,7 +93,9 @@ public final class SurvivalLoopSmoke {
     private boolean ironCopy, ironResume;
     private boolean returnCopy, resumeReturn;
     private volatile int ironGui;
-    private boolean approveHouse, checkHouse, doubleHome;
+    private boolean approveHouse, checkHouse;
+    private volatile boolean doubleHome, bedAsked, lecternAsked;
+    private volatile int pineAsked;
     private volatile int landPrice;
     private java.util.UUID pendingHouse;
     private long beforeSavings;
@@ -127,6 +129,12 @@ public final class SurvivalLoopSmoke {
     private boolean resumedWork;
     private void chat(net.neoforged.neoforge.client.event.ClientChatReceivedEvent event) {
         var text = event.getMessage().getString();
+        if (doubleHome && text.contains("镇长补给请求") && text.contains("双人住宅")) {
+            if (text.contains("lectern×1")) lecternAsked = true;
+            var match = java.util.regex.Pattern.compile("spruce_log×([1-8])(?![0-9])").matcher(text);
+            if (match.find()) pineAsked = Integer.parseInt(match.group(1));
+        }
+        if (doubleHome && text.contains("镇长补给请求") && text.contains("双人住宅") && text.contains("red_bed×1")) bedAsked = true;
         if (text.contains("镇长补给请求") && text.contains("建筑工小屋") && text.contains("铁锭 ×1（制作灯笼")) lanternRequested = true;
         if (text.contains("镇长补给请求") && text.contains("建筑工小屋") && text.contains("铁锭 ×31（制作铁砧")) anvilRequested = true;
         if (text.contains("镇长补给请求") && text.contains("建筑工小屋") && text.contains("制作切石机")) hutRequested = true;
@@ -417,7 +425,7 @@ public final class SurvivalLoopSmoke {
                             ironResume = xyz[11].equals("ironResume");
                             if ((ironCopy || ironResume) && !Path.of("").toRealPath().endsWith(Path.of("r176-iron", "game")))
                                 throw new AssertionError("iron test requires isolated copy");
-                            doubleHome = xyz[11].equals("approveDouble") && Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r199-double", "game"));
+                            doubleHome = xyz[11].equals("approveDouble") && (Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r199-double", "game")) || Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r200-fed", "game")));
                             approveHouse = xyz[11].equals("approveHouse") || doubleHome;
                             resumeReturn = xyz[11].equals("resumeReturn");
                             returnCopy = resumeReturn || xyz[11].equals("returnCopy");
@@ -1245,6 +1253,50 @@ public final class SurvivalLoopSmoke {
                                 }
                                 Civitas.LOGGER.info("Return test iron={} hut={} house={}", iron, hut.placedSteps, houses.getFirst().placedSteps);
                             }
+                            if (doubleHome && pineAsked > 0 && houses.size()==1 && Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r200-fed", "game"))) {
+                                int quantity = pineAsked;
+                                pineAsked = 0;
+                                var project = houses.getFirst();
+                                var target = com.civitas.town.TownStructures.currentBuildTarget(project);
+                                var receipt = Path.of("request-pine-"+project.id+"-"+project.placedSteps+".txt");
+                                var stock = com.civitas.town.TownStorage.siteAndWarehouse(server.overworld(),town,project);
+                                if (target!=null && "minecraft:spruce_log".equals(target.itemId()) && !Files.exists(receipt)
+                                        && com.civitas.town.TownStorage.count(stock,"minecraft:spruce_log")==0) {
+                                    if (com.civitas.town.TownStorage.insert(com.civitas.town.TownStorage.warehouseContainers(server.overworld(),town),
+                                            new net.minecraft.world.item.ItemStack(Items.SPRUCE_LOG,quantity))!=0) throw new AssertionError("pine supply");
+                                    Files.writeString(receipt,Integer.toString(quantity));
+                                    Civitas.LOGGER.info("Mayor supplied requested pine step={} amount={}",project.placedSteps,quantity);
+                                }
+                            }
+                            if (doubleHome && (bedAsked || lecternAsked) && houses.size()==1 && Path.of("").toAbsolutePath().normalize().endsWith(Path.of("r200-fed", "game"))) {
+                                var requested = lecternAsked ? Items.LECTERN : Items.RED_BED;
+                                String requestedId = lecternAsked ? "minecraft:lectern" : "minecraft:red_bed";
+                                bedAsked = lecternAsked = false;
+                                var project = houses.getFirst();
+                                var target = com.civitas.town.TownStructures.currentBuildTarget(project);
+                                var receipt = Path.of("request-"+(requested==Items.LECTERN?"lectern":"bed")+"-"+project.id+"-"+project.placedSteps+".txt");
+                                var stock = com.civitas.town.TownStorage.warehouseContainers(server.overworld(),town);
+                                if (target!=null && requestedId.equals(target.itemId()) && !Files.exists(receipt)
+                                        && com.civitas.town.TownStorage.count(stock,requestedId)==0
+                                        && com.civitas.town.TownStorage.countSite(server.overworld(),project,requestedId)==0) {
+                                    if(com.civitas.town.TownStorage.insert(stock,new net.minecraft.world.item.ItemStack(requested))!=0)
+                                        throw new AssertionError("bed supply");
+                                    Files.writeString(receipt,"1");
+                                    Civitas.LOGGER.info("Mayor supplied requested {} step={}",requestedId,project.placedSteps);
+                                }
+                            }
+                            if (doubleHome && !houses.isEmpty() && (ticks == 20 || ticks % 1000 == 0 || ticks > duration)) {
+                                var project = houses.getFirst();
+                                var level = server.overworld();
+                                var stock = com.civitas.town.TownStorage.warehouseContainers(level,town);
+                                Civitas.LOGGER.info("Double {} steps={} chest={} siteBoards={} warehouseBoards={} warehouseLogs={} next={}",project.status,project.placedSteps,project.hasSiteChest,
+                                        com.civitas.town.TownStorage.countSite(level,project,"minecraft:oak_planks"),
+                                        com.civitas.town.TownStorage.count(stock,"minecraft:oak_planks"),com.civitas.town.TownStorage.count(stock,"minecraft:oak_log"),
+                                        com.civitas.town.TownStructures.currentBuildTarget(project));
+                                for (var c : town.aliveCitizens()) if(level.getEntity(c.entityId) instanceof com.civitas.entity.CitizenEntity e)
+                                    Civitas.LOGGER.info("Timber {} spruce={} pine={} logs={} boards={} seedlings={} job={}",c.entityId,e.countItem("minecraft:spruce_log"),e.countItem("minecraft:spruce_sapling"),e.countItem("minecraft:oak_log"),
+                                            e.countItem("minecraft:oak_planks"),e.countItem("minecraft:oak_sapling"),e.activity());
+                            }
                             if (doubleHome) {
                                 file = Path.of("double-home-" + resume + ".txt");
                                 if (Files.exists(file) && approval == 0) {
@@ -1295,6 +1347,14 @@ public final class SurvivalLoopSmoke {
                                         || town.aliveCitizens().stream().mapToLong(c->c.savings).sum() != 56288
                                         || town.proposalList().stream().anyMatch(p->p.typeId.getPath().equals("house_double"))))
                                     throw new AssertionError("double house settlement changed");
+                                if (doubleHome && house.placedSteps > 142) {
+                                    for(int index : new int[]{118,119,130,132,133,142}) {
+                                        var cell = com.civitas.town.TownStructures.targetFor(house,house.type().buildSteps(house.level).get(index));
+                                        if(!server.overworld().getBlockState(cell.pos()).is(cell.state().getBlock()))
+                                            throw new AssertionError("missing double home component "+index);
+                                    }
+                                    Civitas.LOGGER.info("Double home beds, stone, timber and station verified");
+                                }
                                 var nextHome = com.civitas.town.TownStructures.currentBuildTarget(house);
                                 Civitas.LOGGER.info("House paid owner={} steps={} next={} wages={}", house.ownerId, house.placedSteps,
                                         nextHome == null ? "done" : nextHome.itemId(), town.wageExpense);
