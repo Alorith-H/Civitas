@@ -186,9 +186,10 @@ def copy_growth(path, game, record, *, completed, harvest=False):
 def client(folder, deadline, case, record):
     launcher = folder.parent / 'prepare'
     launch = json.loads((launcher / 'launch.json').read_text(encoding='utf8'))
-    farm = case['scenario'] == 'survival-loop'
+    farm = case['scenario'] == 'survival-loop' and 'source' in case
     if not farm:
         result_name, world_prefix = {
+            'survival-loop': ('SURVIVAL', 'SurvivalLoop-'),
             'citizen-gathering': ('CITIZEN-GATHERING', 'CitizenGatheringAi-'),
             'gather-work': ('GATHER-WORK', 'CitizenGatheringAi-'),
             'farm-seeds': ('FARM-SEEDS', 'LumberAi-'),
@@ -204,8 +205,10 @@ def client(folder, deadline, case, record):
     temp.mkdir(parents=True)
     shutil.copytree(launcher / 'mods', game / 'mods')
     world = copy_farm(case, game, record) if farm else None
+    survival = case['scenario'] == 'survival-loop' and not farm
     (game / 'options.txt').write_text(
-        'version:3955\nlang:zh_cn\nrenderDistance:6\nsimulationDistance:8\nonboardAccessibility:false\nguiScale:2\nsoundCategory_master:0.0\n',
+        'version:3955\nlang:zh_cn\nrenderDistance:6\nsimulationDistance:8\nonboardAccessibility:false\nguiScale:2\nsoundCategory_master:0.0\n'
+        + ('maxFps:10\nenableVsync:false\ngraphicsMode:0\n' if survival else ''),
         encoding='utf8')
     previous = WORLD if farm else None
     if 'stalled' in case:
@@ -238,6 +241,8 @@ def client(folder, deadline, case, record):
             jvm.append('-Dcivitas.continueHarvest=true')
         if case.get('hoe_planks'):
             jvm.append('-Dcivitas.supplyHoePlanks=true')
+        if survival:
+            jvm.append('-Dcivitas.survivalStart=true')
         if previous:
             jvm.append('-Dcivitas.resume=' + previous)
             args += ['--quickPlaySingleplayer', world]
@@ -258,6 +263,8 @@ def client(folder, deadline, case, record):
                 if rates:
                     phase['tps'] = dict(zip(('target', 'actual', 'restored'), map(float, rates[-1])))
         expected = 'PASS SURVIVAL RESTART ' + WORLD if farm else f'PASS {result_name} {stage.upper()} '
+        if survival and stage == 'restart':
+            expected += previous + ' '
         if 'rate' in case and (phase.get('tps', {}).get('restored') != 20 or phase['tps']['target'] != case['rate']):
             raise ValueError(phase.get('result', 'missing TPS restoration'))
         if not phase.get('result', '').startswith(expected):

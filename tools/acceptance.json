@@ -3,6 +3,7 @@
   "assets": {"tags":["fast"], "timeout":120},
   "blueprints": {"tags":["audit"], "timeout":120},
   "regression": {"tags":["gradle"], "timeout":600},
+  "survival-start": {"tags":["game","survival"], "timeout":600, "scenario":"survival-loop", "rate":20, "condition":"new normal survival, mine and craft charter, found once, save and reopen without supplies"},
   "gather": {"tags":["game","pair"], "timeout":420, "scenario":"citizen-gathering", "condition":"generated fixture, stop and restart"},
   "gather-work": {"tags":["game","work"], "timeout":300, "scenario":"gather-work", "condition":"observe production job allocation and gathering during hall construction"},
   "farm-seeds": {"tags":["game","supply"], "timeout":240, "scenario":"farm-seeds", "rate":20, "condition":"step 457 fixture, empty site chest, two seeds in source, real crew routing"},

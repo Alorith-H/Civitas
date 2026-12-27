@@ -243,6 +243,36 @@ class AcceptanceTests(unittest.TestCase):
                 suite.client(root / 'farm-growth', time.monotonic() + 30, case, record)
             self.assertEqual(['stop', 'restart'], [ph['stage'] for ph in record['phases']])
 
+    def test_survival_start_uses_new_charter_world_and_rejects_foreign_receipt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'prepare/mods').mkdir(parents=True)
+            launch = dict(java='java', args=['--gameDir', 'unused'], jvm=[], cp='cp', main='main')
+            (root / 'prepare/launch.json').write_text(json.dumps(launch), encoding='utf8')
+            record = {}
+            case = dict(suite.CASES['survival-start'], heap_mb=1280)
+
+            def fake_client(cmd, log, deadline, game):
+                token = record['phases'][-1]['id']
+                first = record['phases'][0]['id']
+                args = Path(cmd[1][1:]).read_text(encoding='ascii', errors='replace')
+                self.assertIn('-Dcivitas.survivalStart=true', args)
+                self.assertNotIn(suite.WORLD, args)
+                if log.stem == 'stop':
+                    self.assertNotIn('--quickPlaySingleplayer', args)
+                    save = game / 'saves' / ('SurvivalLoop-' + first)
+                    save.mkdir(parents=True)
+                    (save / 'level.dat').touch()
+                    result = 'PASS SURVIVAL STOP restart fixture ready ' + token
+                else:
+                    self.assertIn('SurvivalLoop-' + first, args)
+                    result = 'PASS SURVIVAL RESTART wrong-world identity'
+                log.write_text('TEST RATE target=20 actual=19.9 restored=20\n', encoding='utf8')
+                (game / f'result-{token}.txt').write_text(result, encoding='utf8')
+
+            with patch.object(suite, 'run', fake_client), self.assertRaisesRegex(ValueError, 'wrong-world'):
+                suite.client(root / 'survival-start', time.monotonic() + 30, case, record)
+
     def test_farm_cycle_rejects_wrong_restart_receipt(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

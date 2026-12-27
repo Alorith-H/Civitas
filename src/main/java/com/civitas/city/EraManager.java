@@ -28,29 +28,34 @@ public final class EraManager {
         town.cityEra = era;
     }
 
+    /** Shared by the planner and the member-only proposal panel. */
+    public record Goal(Era era, int population, int treasury) {
+        public boolean metBy(Town town) {
+            return town.citizenCount() >= population && town.treasuryYuan >= treasury;
+        }
+    }
+
+    public static Goal goal(Town town) {
+        if (town == null) return null;
+        return switch (getEra(town)) {
+            case PRIMITIVE -> new Goal(Era.TRADITIONAL, 8, 50_000);
+            case TRADITIONAL -> new Goal(Era.INDUSTRIAL, 20, 200_000);
+            case INDUSTRIAL -> new Goal(Era.MODERN, 40, 800_000);
+            case MODERN -> null;
+        };
+    }
+
     public static boolean canAdvance(Town town) {
-        if (town == null) {
-            return false;
-        }
-        Era next = nextEra(getEra(town));
-        if (next == null) {
-            return false;
-        }
-        return town.citizenCount() >= thresholdFor(next)
-                && town.treasuryYuan >= treasuryThreshold(next);
+        Goal next = goal(town);
+        return next != null && next.metBy(town);
     }
 
     public static boolean tryAdvance(Town town) {
-        if (!canAdvance(town)) {
-            return false;
-        }
-        Era next = nextEra(getEra(town));
-        if (next == null) {
-            return false;
-        }
+        Goal next = goal(town);
+        if (next == null || !next.metBy(town)) return false;
         Era previous = getEra(town);
-        setEra(town, next);
-        DistrictManager.onEraAdvanced(town, previous, next);
+        setEra(town, next.era());
+        DistrictManager.onEraAdvanced(town, previous, next.era());
         return true;
     }
 
@@ -120,33 +125,6 @@ public final class EraManager {
             return true;
         }
         return blueprintEra.rank() <= getEra(town).rank();
-    }
-
-    private static Era nextEra(Era current) {
-        return switch (current) {
-            case PRIMITIVE -> Era.TRADITIONAL;
-            case TRADITIONAL -> Era.INDUSTRIAL;
-            case INDUSTRIAL -> Era.MODERN;
-            case MODERN -> null;
-        };
-    }
-
-    private static int thresholdFor(Era era) {
-        return switch (era) {
-            case TRADITIONAL -> 8;
-            case INDUSTRIAL -> 20;
-            case MODERN -> 40;
-            default -> Integer.MAX_VALUE;
-        };
-    }
-
-    private static int treasuryThreshold(Era era) {
-        return switch (era) {
-            case TRADITIONAL -> 50_000;
-            case INDUSTRIAL -> 200_000;
-            case MODERN -> 800_000;
-            default -> 0;
-        };
     }
 
     public static void saveTown(CompoundTag townTag, Town town) {

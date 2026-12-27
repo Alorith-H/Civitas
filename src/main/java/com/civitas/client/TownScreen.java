@@ -1076,6 +1076,7 @@ public final class TownScreen extends Screen {
     private void renderProposals(GuiGraphics graphics, int mouseX, int mouseY) {
         int x = left + 10;
         int y = top + 68;
+        if (snapshot.getBoolean("member")) renderGrowth(graphics, x, top + 254);
         ListTag proposals = snapshot.getList("proposals", 10);
         if (proposals.isEmpty()) {
             graphics.drawString(font, "§7暂无提案。规划者会周期检查住房、食物、矿产、木材与市场缺口。", x, y, 0xBBBBBB, false);
@@ -1119,6 +1120,27 @@ public final class TownScreen extends Screen {
             graphics.drawString(font, "§7第 " + (proposalPage + 1) + "/" + pages + " 页", left + 150,
                     top + panelHeight - 24, 0xAAAAAA, false);
         }
+    }
+
+    private void renderGrowth(GuiGraphics g, int x, int y) {
+        g.fill(x, y, x + 428, y + 53, 0xFF20343A);
+        String era = com.civitas.city.Era.parse(snapshot.getString("cityEra")).display();
+        String next = snapshot.getString("nextEra");
+        String progress = next.isEmpty() ? era + "   已达到最高时代"
+                : era + " → " + next + "   人口 " + snapshot.getInt("population") + "/"
+                + snapshot.getInt("eraPopulation") + "   金库 " + snapshot.getInt("treasuryYuan")
+                + "/" + snapshot.getInt("eraTreasury") + " 元";
+        g.drawString(font, fit(progress, 414), x + 7, y + 6, GOLD, false);
+        String migration = "迁入条件   空床 " + snapshot.getInt("migrationBeds") + "/1"
+                + "   食物 " + snapshot.getInt("food") + "/" + snapshot.getInt("migrationFood")
+                + "   满意度 " + snapshot.getInt("averageSatisfaction") + "/" + snapshot.getInt("migrationMood");
+        g.drawString(font, fit(migration, 414), x + 7, y + 21, TEXT, false);
+        String detail = !snapshot.getBoolean("hallReady") ? "市政厅完工后开始规划，并检查时代晋升条件。"
+                : !snapshot.getBoolean("migrationEnabled") ? "迁入已关闭，镇长可在权限页修改城镇法令。"
+                : snapshot.getBoolean("migrationFull") ? "已达到迁入人口上限。"
+                : snapshot.getBoolean("migrationToday") ? "今日已有新市民迁入，明日再检查。"
+                : "每日最多迁入一人。空床已扣除玩家和现有市民所需床位。";
+        g.drawString(font, fit(detail, 414), x + 7, y + 36, MUTED, false);
     }
 
     private void renderCitizens(GuiGraphics graphics, int mouseX, int mouseY) {

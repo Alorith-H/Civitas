@@ -852,7 +852,7 @@ public final class CivitasCommands {
                 TownManager.msg(player, "§8- " + line);
             }
         }
-        int spare = Math.max(0, town.housingCapacity() - town.citizenCount());
+        int spare = com.civitas.town.CitizenMigration.spareBeds(town);
         boolean eligible = com.civitas.town.CitizenMigration.immigrationEligible(player.serverLevel(), town);
         TownManager.msg(player, "§7空余住房：" + spare
                 + " §7移民：" + (town.immigrationEnabled ? "开" : "关")

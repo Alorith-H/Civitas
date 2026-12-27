@@ -5,6 +5,10 @@ import com.civitas.city.ConstructionManager;
 import com.civitas.ai.mc.LumberCampReplant;
 import com.civitas.town.BuildingInstance;
 import com.civitas.town.BuildingStatus;
+import com.civitas.town.CitizenHappiness;
+import com.civitas.town.CitizenMigration;
+import com.civitas.town.CitizenRecord;
+import com.civitas.town.Member;
 import com.civitas.town.FetchPlanner;
 import com.civitas.town.Town;
 import com.civitas.town.TownStorage;
@@ -33,6 +37,7 @@ public final class ConstructionRegression {
             throw new AssertionError(ex);
         }
         var site = new BuildingInstance(UUID.randomUUID(), id, 0, 70, 0, 1, BuildingStatus.CONSTRUCTION);
+        playerBed(site);
         var first = UUID.randomUUID();
         var second = UUID.randomUUID();
         var task = ConstructionManager.claim(site, first, 0);
@@ -300,6 +305,28 @@ public final class ConstructionRegression {
         } finally {
             CivitasData.setBuildings(saved);
         }
+    }
+
+    private static void playerBed(BuildingInstance site) {
+        var mayor = UUID.randomUUID();
+        var town = new Town(UUID.randomUUID(), "住宅", mayor, Level.OVERWORLD, BlockPos.ZERO);
+        var player = new Member(mayor, "镇长", Member.Role.FOUNDER);
+        town.members.put(mayor, player);
+        town.buildings.put(site.id, site);
+        assert CitizenMigration.spareBeds(town) == 0;
+        var home = new BuildingInstance(UUID.randomUUID(), site.typeId, 20, 70, 0, 0, BuildingStatus.COMPLETE);
+        town.buildings.put(home.id, home);
+        assert CitizenMigration.spareBeds(town) == 1;
+        player.homeId = site.id;
+        assert CitizenMigration.spareBeds(town) == 1;
+        player.homeId = home.id;
+        assert CitizenMigration.spareBeds(town) == 0;
+        var citizen = new CitizenRecord(UUID.randomUUID(), "居民", 0);
+        town.citizens.put(citizen.entityId, citizen);
+        assert !CitizenHappiness.housed(town, citizen);
+        player.homeId = null;
+        assert CitizenHappiness.housed(town, citizen);
+        assert CitizenMigration.spareBeds(town) == 0;
     }
 
     private static int legacyCount(List<BuildingType.BuildStep> plan, int start, String itemId) {

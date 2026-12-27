@@ -34,6 +34,7 @@ public final class SurvivalLoopSmoke {
     private final String run = System.getProperty("civitas.smoke");
     private final String resume = System.getProperty("civitas.resume");
     private final String world = "SurvivalLoop-" + (resume == null ? run : resume);
+    private final boolean freshStart = Boolean.getBoolean("civitas.survivalStart");
     private boolean started;
     private volatile boolean finished;
     private int ticks, age, wait, stage, stop;
@@ -287,6 +288,17 @@ public final class SurvivalLoopSmoke {
                             .getOrThrow(WorldPresets.NORMAL).createWorldDimensions(), title);
         }
         if (stage == 3 && mc.screen instanceof com.civitas.client.TownScreen screen) {
+            if (freshStart && !sawOverview) {
+                try {
+                    SurvivalStartSmoke.inspect(screen);
+                } catch (Exception | AssertionError error) {
+                    failure = error.toString();
+                }
+                sawOverview = true;
+                wait = 5;
+                return;
+            }
+            if (freshStart && wait-- > 0) return;
             sawOverview = true;
             screen.onClose();
             wait = 5;
@@ -465,7 +477,9 @@ public final class SurvivalLoopSmoke {
                 doubleChecks.checkPorch(server.overworld(), town, ticks, duration);
             }
             if (ticks < 20 && !(accessResume && ticks == 1)) return;
-            if ((testRate > 20 || production != null) && startedAt == 0 && player.isAlive()) {
+            if ((testRate > 20 || production != null || freshStart) && startedAt == 0 && player.isAlive()) {
+                if (testRate == 20 && server.tickRateManager().tickrate() != 20)
+                    throw new AssertionError("survival did not start at normal speed");
                 server.tickRateManager().setTickRate(testRate);
                 rateStart = ticks;
                 startedAt = System.nanoTime();
@@ -497,6 +511,10 @@ public final class SurvivalLoopSmoke {
                 Civitas.LOGGER.info("WATCH {} {} {} birchLogs={}", ticks, watch, server.overworld().getBlockState(watch), logs);
             }
             var hall = town.buildingList().getFirst();
+            if (freshStart && (ticks == 20 && resume != null || resume == null && ticks > 2400
+                    || resume != null && ticks > duration)) {
+                SurvivalStartSmoke.verify(server.overworld(), town, hall, run, resume);
+            }
             if (seedCopy && ticks == 20) {
                 var level = server.overworld();
                 for (var record : town.aliveCitizens())

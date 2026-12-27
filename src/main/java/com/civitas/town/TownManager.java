@@ -1213,16 +1213,17 @@ public final class TownManager {
             town.plannerStatus = "市政厅尚未建成，暂不提出其他建筑";
             return;
         }
-        if (town.proposals.size() >= rules.maxPendingProposals()) {
-            town.plannerStatus = "提案已满，等待审批";
-            return;
-        }
         com.civitas.city.DistrictManager.ensureDefaultDistricts(town);
         if (com.civitas.city.EraManager.tryAdvance(town)) {
             notifyTown(level, town, "§a城镇时代演进至 §f"
                     + com.civitas.city.EraManager.getEra(town).display()
                     + "§a。新区将使用新时代蓝图，旧建筑不会被强制替换。");
             markDirty(level);
+        }
+        // Advancing the era does not consume a proposal slot.
+        if (town.proposals.size() >= rules.maxPendingProposals()) {
+            town.plannerStatus = "提案已满，等待审批";
+            return;
         }
 
         BuildingType target = com.civitas.city.CityPlanner.nextNeed(level, town);
@@ -3380,6 +3381,21 @@ public final class TownManager {
         tag.putInt("playerCurrency", Banknotes.valueIn(List.of(player.getInventory())));
         if (canView) tag.putInt("treasuryYuan", Math.max(0, town.treasuryYuan));
         tag.putString("cityEra", com.civitas.city.EraManager.getEra(town).saveId());
+        if (canView) {
+            var next = com.civitas.city.EraManager.goal(town);
+            if (next != null) {
+                tag.putString("nextEra", next.era().display());
+                tag.putInt("eraPopulation", next.population());
+                tag.putInt("eraTreasury", next.treasury());
+            }
+            tag.putInt("migrationBeds", CitizenMigration.spareBeds(town));
+            tag.putInt("migrationFood", CitizenMigration.foodNeed(town.citizenCount()));
+            tag.putInt("migrationMood", CitizenMigration.IMMIGRATION_SATISFACTION);
+            tag.putBoolean("migrationEnabled", town.immigrationEnabled);
+            tag.putBoolean("migrationToday", town.lastImmigrationDay == CitizenMigration.minecraftDay(level.getDayTime()));
+            tag.putBoolean("migrationFull", town.citizenCount() >= CitizenMigration.MAX_CITIZENS);
+            tag.putBoolean("hallReady", town.firstCompletedKind("town_hall") != null);
+        }
         tag.putInt("districtCount", town.districts.size());
 
         tag.put("stock", itemList(TownStorage.aggregate(warehouse)));

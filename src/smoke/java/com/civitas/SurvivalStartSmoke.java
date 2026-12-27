@@ -1,0 +1,64 @@
+package com.civitas;
+
+import com.civitas.client.TownScreen;
+import com.civitas.entity.CitizenEntity;
+import com.civitas.town.BuildingInstance;
+import com.civitas.town.Town;
+import com.civitas.town.TownStructures;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.GameRules;
+
+/** Read-only checks for an unassisted charter start on ordinary terrain. */
+final class SurvivalStartSmoke {
+    static void inspect(TownScreen screen) throws ReflectiveOperationException {
+        var field = TownScreen.class.getDeclaredField("snapshot");
+        field.setAccessible(true);
+        var data = (CompoundTag) field.get(screen);
+        if (!data.getBoolean("member") || !data.getBoolean("canManage") || data.getInt("population") != 3
+                || !data.getString("nextEra").equals("传统时代") || data.getInt("eraPopulation") != 8
+                || data.getInt("eraTreasury") != 50_000 || data.getInt("treasuryYuan") != 0
+                || data.getInt("migrationBeds") != 0 || data.getInt("migrationFood") != 6
+                || data.getInt("migrationMood") != 70 || !data.getBoolean("migrationEnabled")
+                || data.getBoolean("hallReady")) throw new AssertionError("founding panel");
+        for (var child : screen.children()) {
+            if (child instanceof Button b && b.active && b.getMessage().getString().equals("提案")) {
+                b.onPress();
+                Civitas.LOGGER.info("SURVIVAL proposals population=3/8 treasury=0/50000 spare=0 foodNeed=6 moodNeed=70");
+                return;
+            }
+        }
+        throw new AssertionError("no proposal tab");
+    }
+
+    static void verify(ServerLevel level, Town town, BuildingInstance hall, String run, String resume)
+            throws IOException {
+        if (level.getServer().tickRateManager().tickrate() != 20
+                || !level.getGameRules().getBoolean(GameRules.RULE_DAYLIGHT)
+                || level.getGameRules().getInt(GameRules.RULE_RANDOMTICKING) != 3
+                || town.citizenCount() != 3 || town.buildings.size() != 1 || !town.proposals.isEmpty()
+                || town.treasuryYuan != 0 || town.autoApprove || !hall.hasSiteChest || hall.placedSteps <= 0
+                || !TownStructures.equivalent(level.getBlockState(TownStructures.targetFor(hall,
+                hall.type().buildSteps(1).getFirst()).pos()), hall.type().buildSteps(1).getFirst().state()))
+            throw new AssertionError("expected real hall construction at 20 TPS, steps=" + hall.placedSteps);
+        var identity = new StringBuilder(town.id + " " + hall.id);
+        for (var resident : town.aliveCitizens()) {
+            if (!(level.getEntity(resident.entityId) instanceof CitizenEntity citizen)
+                    || citizen.savings() != resident.savings || resident.savings <= 0
+                    || !resident.openingGranted) throw new AssertionError("worker balance");
+            identity.append(" ").append(resident.entityId).append("=").append(resident.savings);
+        }
+        Path receipt = Path.of("founding-" + (resume == null ? run : resume) + ".txt");
+        if (resume == null) Files.writeString(receipt, identity + "\n" + hall.placedSteps);
+        else {
+            var lines = Files.readAllLines(receipt);
+            if (!lines.getFirst().contentEquals(identity) || Integer.parseInt(lines.getLast()) > hall.placedSteps)
+                throw new AssertionError("lost progress or changed crew/initial funds");
+        }
+        Civitas.LOGGER.info("SURVIVAL verified {} steps={}/{}", identity, hall.placedSteps, hall.totalSteps);
+    }
+}

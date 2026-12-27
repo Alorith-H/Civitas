@@ -56,6 +56,22 @@ public final class CitizenMigration {
         return housingCapacity > livingCitizens;
     }
 
+    /** A player's occupied bed is unavailable even if all NPCs are housed. */
+    public static int citizenBeds(Town town) {
+        int beds = town.housingCapacity();
+        for (Member member : town.members.values()) {
+            if (member.homeId == null) continue;
+            var home = town.findBuilding(member.homeId);
+            if (home != null && home.isOperational() && home.type() != null
+                    && home.type().effectiveHousing(home.level) > 0) beds--;
+        }
+        return Math.max(0, beds);
+    }
+
+    public static int spareBeds(Town town) {
+        return Math.max(0, citizenBeds(town) - town.citizenCount());
+    }
+
     public static boolean immigrationEligible(boolean enabled, int averageSatisfaction, int housingCapacity,
                                               int livingCitizens, int foodCount, long lastImmigrationDay,
                                               long today) {
@@ -121,7 +137,7 @@ public final class CitizenMigration {
             return false;
         }
         CitizenHappiness.Snapshot snap = CitizenHappiness.snapshot(town);
-        return immigrationEligible(town.immigrationEnabled, snap.average, town.housingCapacity(),
+        return immigrationEligible(town.immigrationEnabled, snap.average, citizenBeds(town),
                 town.citizenCount(), TownManager.foodCount(level, town), town.lastImmigrationDay,
                 minecraftDay(level.getDayTime()));
     }

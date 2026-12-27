@@ -85,7 +85,7 @@ public final class CitizenHappiness {
                 return true;
             }
         }
-        int capacity = town.housingCapacity();
+        int capacity = CitizenMigration.citizenBeds(town);
         return capacity > 0 && capacity >= town.citizenCount();
     }
 
