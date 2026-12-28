@@ -6,12 +6,16 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.LanternBlock;
+import net.minecraft.world.level.block.SupportType;
 import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.ArrayList;
@@ -356,7 +360,10 @@ public final class BuildingType {
     private List<BuildStep> createBuildSteps() {
         List<BuildStep> steps = new ArrayList<>();
         Set<Long> doorColumns = new LinkedHashSet<>();
+        List<BuildStep> hanging = List.of();
         for (int y = 0; y < sizeY; y++) {
+            List<BuildStep> below = hanging;
+            hanging = new ArrayList<>();
             for (int z = 0; z < sizeZ; z++) {
                 for (int x = 0; x < sizeX; x++) {
                     char ch = layers[y][z].charAt(x);
@@ -375,10 +382,20 @@ public final class BuildingType {
                         steps.add(new BuildStep(x, y, z, state, doorItem(state), true));
                         continue;
                     }
-                    steps.add(new BuildStep(x, y, z, state, requiredItemFor(state), false));
+                    var step = new BuildStep(x, y, z, state, requiredItemFor(state), false);
+                    // Lamp positions are authored below their beams. Finish the
+                    // supporting course before fitting each hanging lantern.
+                    if (state.is(Blocks.LANTERN) && blueprintVersion >= 27 && "town_hall".equals(kind)
+                            && stateAt(x, y - 1, z).isAir() && stateAt(x, y + 1, z)
+                            .isFaceSturdy(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, Direction.DOWN, SupportType.CENTER)) {
+                        hanging.add(new BuildStep(x, y, z, state.setValue(LanternBlock.HANGING, true),
+                                step.requiredItem(), false));
+                    } else steps.add(step);
                 }
             }
+            steps.addAll(below);
         }
+        steps.addAll(hanging);
         return List.copyOf(steps);
     }
 

@@ -2981,7 +2981,9 @@ public final class TownManager {
         String materials = formatMaterials(new LinkedHashMap<>(Map.of(itemId, missing)));
         if ("minecraft:wooden_hoe".equals(itemId) && alternativePlanks > 0) {
             materials += "（也可补任意木板×" + alternativePlanks + "，农民会制作木锄）";
-        } else if ("minecraft:lantern".equals(itemId) && site.hasSiteChest) {
+        } else if ("minecraft:lantern".equals(itemId) && site.hasSiteChest
+                && !(BuildingType.isKind(site.typeId, "town_hall") && town.citizenCount() == 1
+                && TownStorage.foundationDepot(level, site))) {
             materials = "铁锭 ×1（制作灯笼，也可直接提供 1 个灯笼）";
         } else if ("minecraft:anvil".equals(itemId) && site.hasSiteChest) {
             materials = "铁锭 ×" + missing + "（制作铁砧，也可直接提供 1 个铁砧）";

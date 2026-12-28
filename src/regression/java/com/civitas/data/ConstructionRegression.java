@@ -230,6 +230,43 @@ public final class ConstructionRegression {
             CivitasData.setBuildings(saved);
         }
         lumberCampReplantPlotsStayScoped();
+        townHallLightsFollowBeams();
+    }
+
+    private static void townHallLightsFollowBeams() {
+        ResourceLocation id = ResourceLocation.parse("civitas:town_hall");
+        BuildingType hall;
+        try (var stream = ConstructionRegression.class.getResourceAsStream(
+                "/data/civitas/buildings/town_hall.json")) {
+            var json = com.google.gson.JsonParser.parseString(new String(stream.readAllBytes(),
+                    java.nio.charset.StandardCharsets.UTF_8)).getAsJsonObject();
+            hall = BuildingType.decodeLevels(id, json, BuildingType::decodeLayerSet);
+        } catch (java.io.IOException ex) {
+            throw new AssertionError(ex);
+        }
+        // The standalone regression only bootstraps vanilla blocks. The live
+        // hall-frame case requires all 1,153 steps and the registered desk.
+        boolean desk = net.minecraft.core.registries.BuiltInRegistries.BLOCK.containsKey(
+                ResourceLocation.parse("civitas:town_hall_station"));
+        assert hall.authoredLevels() == 4;
+        assert hall.buildSteps(1).size() == (desk ? 1153 : 1152) : hall.buildSteps(1).size();
+        for (int level = 1; level <= hall.authoredLevels(); level++) {
+            int hanging = 0, lights = 0;
+            Set<BlockPos> built = new HashSet<>();
+            for (var step : hall.buildSteps(level)) {
+                var pos = new BlockPos(step.x(), step.y(), step.z());
+                assert built.add(pos) : pos;
+                assert step.state().getBlock() == hall.stateAt(level, step.x(), step.y(), step.z()).getBlock();
+                if (!step.state().is(Blocks.LANTERN)) continue;
+                lights++;
+                assert "minecraft:lantern".equals(step.requiredItem());
+                if (!step.state().getValue(net.minecraft.world.level.block.LanternBlock.HANGING)) continue;
+                assert built.contains(pos.above()) : "missing beam at " + pos.above();
+                assert !TownStructures.equivalent(Blocks.LANTERN.defaultBlockState(), step.state());
+                hanging++;
+            }
+            assert hanging == 4 && lights == 11 : "hall level " + level + " lanterns " + hanging + "/" + lights;
+        }
     }
 
     private static void lumberCampReplantPlotsStayScoped() {

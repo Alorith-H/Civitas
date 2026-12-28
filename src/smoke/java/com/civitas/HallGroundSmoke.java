@@ -21,6 +21,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LanternBlock;
 
 /** Track deliveries after the initial run of planks, including mixed layers and the desk. */
 final class HallGroundSmoke {
@@ -40,7 +41,12 @@ final class HallGroundSmoke {
         var plan = hall.type().buildSteps(1);
         start = (int) plan.stream().takeWhile(step -> WOOD.equals(step.requiredItem())).count();
         end = (int) plan.stream().takeWhile(step -> step.y() <= layer).count();
-        check(start == 155 && end == (layer == 0 ? 318 : 466), "unexpected layer");
+        check(start == 155 && end == switch (layer) {
+            case 0 -> 318;
+            case 1 -> 466;
+            case 4 -> 730;
+            default -> throw new AssertionError("unsupported layer " + layer);
+        }, "unexpected layer");
         for (int i = start; i < end; i++) {
             var step = plan.get(i);
             if (!TownStructures.isSoil(step.state())) totals.merge(step.requiredItem(), 1, Integer::sum);
@@ -111,7 +117,7 @@ final class HallGroundSmoke {
         if (checked == hall.placedSteps && tick % 100 != 0 && hall.placedSteps < end - 6) return false;
         checked = hall.placedSteps;
         var installed = new LinkedHashMap<String, Integer>();
-        int soil = 0, desks = 0;
+        int soil = 0, desks = 0, lamps = 0, hanging = 0;
         var steps = hall.type().buildSteps(1);
         for (int i = start; i < hall.placedSteps; i++) {
             var target = TownStructures.targetFor(hall, steps.get(i));
@@ -125,6 +131,11 @@ final class HallGroundSmoke {
                 check("minecraft:lectern".equals(target.itemId()), "station cost");
                 desks++;
             }
+            if (actual.is(Blocks.LANTERN)) {
+                check(actual.canSurvive(level, target.pos()), "unsupported lantern " + target.pos());
+                if (actual.getValue(LanternBlock.HANGING)) hanging++;
+                lamps++;
+            }
         }
         for (String item : totals.keySet()) {
             int held = worker.countItem(item), stock = TownStorage.count(List.of(depot), item);
@@ -136,11 +147,12 @@ final class HallGroundSmoke {
             if (tick < 800) return false;
             check(hall.placedSteps == end && soil == 56 && installed.equals(totals) && temporary.isEmpty()
                     && desks == (layer == 0 ? 0 : 1), "unfinished layer " + installed);
+            if (layer >= 4) check(lamps == 11 && hanging == 4, "wrong lighting " + lamps + " " + hanging);
         } else if (!sent.equals(totals) || !temporary.isEmpty() || (layer == 0 ? worker.countItem(STONE) == 0
                 : hall.placedSteps < end - 6 || hall.placedSteps >= end
                 || worker.countItem(steps.get(hall.placedSteps).requiredItem()) == 0)) return false;
-        Civitas.LOGGER.info("HALL layer {} {} step={} installed={} soil={} desks={} recycled={} sent={}",
-                layer, restart ? "restart" : "save", hall.placedSteps, installed, soil, desks, recycled, sent);
+        Civitas.LOGGER.info("HALL layer {} {} step={} installed={} soil={} desks={} lamps={} hanging={} recycled={} sent={}",
+                layer, restart ? "restart" : "save", hall.placedSteps, installed, soil, desks, lamps, hanging, recycled, sent);
         return true;
     }
 

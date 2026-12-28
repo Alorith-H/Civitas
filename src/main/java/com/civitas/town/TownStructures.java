@@ -108,6 +108,10 @@ public final class TownStructures {
         if (existing.getBlock() != wanted.getBlock()) {
             return false;
         }
+        if (wanted.is(Blocks.LANTERN)) {
+            var hanging = net.minecraft.world.level.block.LanternBlock.HANGING;
+            return existing.getValue(hanging).equals(wanted.getValue(hanging));
+        }
         if (existing.getBlock() instanceof StairBlock) {
             return existing.getValue(StairBlock.FACING) == wanted.getValue(StairBlock.FACING)
                     && existing.getValue(StairBlock.HALF) == wanted.getValue(StairBlock.HALF);

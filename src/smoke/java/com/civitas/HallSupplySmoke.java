@@ -44,6 +44,7 @@ final class HallSupplySmoke {
         ground = switch (scenario) {
             case "hall-ground" -> new HallGroundSmoke(0);
             case "hall-fitout" -> new HallGroundSmoke(1);
+            case "hall-frame" -> new HallGroundSmoke(4);
             default -> null;
         };
         solo = ground != null || "hall-solo".equals(scenario);
@@ -92,7 +93,7 @@ final class HallSupplySmoke {
         check(town.citizenCount() == (solo ? 1 : 3) && town.buildingList().size() == 1 && town.treasuryYuan == 0
                 && town.foundingGrant == -1 && ledger == CitizenMigration.moneyLedger(town)
                 && hall.history.stream().noneMatch(h -> h.event.equals("completed")), "premature settlement");
-        check(hall.placedSteps >= prior && tick <= (ground != null ? 32000 : solo ? 10000 : 6000), "stalled or rolled back at " + hall.placedSteps);
+        check(hall.placedSteps >= prior && tick <= ("hall-frame".equals(scenario) ? 56000 : ground != null ? 32000 : solo ? 10000 : 6000), "stalled or rolled back at " + hall.placedSteps);
         if (resume == null) {
             for (String message; (message = requests.poll()) != null;) offer(level, town, player, tick, message);
         }
@@ -162,7 +163,10 @@ final class HallSupplySmoke {
                     stock, mat.getInt("need"), mat.getInt("lack"));
             return;
         }
-        throw new AssertionError("missing wood bill");
+        // Fully paid materials disappear from the outstanding bill. From
+        // the top beam onward the remaining roof uses spruce, not oak.
+        check(installed == full && stock == 0, "missing wood bill");
+        Civitas.LOGGER.info("HALL panel {} oak complete installed={} stock=0", scenario, installed);
     }
 
     private void offer(ServerLevel level, Town town, ServerPlayer player, int tick, String text) throws IOException {
