@@ -2,12 +2,12 @@ package com.civitas.city;
 
 import java.util.Locale;
 
-/** Settlement development era; persisted as lowercase {@link #saveId()}. */
+/** Medieval settlement tier (historic wire names); persisted as lowercase {@link #saveId()}. */
 public enum Era {
-    PRIMITIVE("原始时代", 0),
-    TRADITIONAL("传统时代", 1),
-    INDUSTRIAL("工业时代", 2),
-    MODERN("现代时代", 3);
+    PRIMITIVE("I 级 · 朴素实用", 0),
+    TRADITIONAL("II 级 · 成熟乡镇", 1),
+    INDUSTRIAL("III 级 · 精工繁荣", 2),
+    MODERN("IV 级 · 华丽高等级", 3);
 
     private final String display;
     private final int rank;

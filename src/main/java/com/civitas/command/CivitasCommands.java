@@ -260,7 +260,7 @@ public final class CivitasCommands {
                             var stylePack = CivitasData.styleOrNull(town.colonyStyle);
                             String styleLabel = stylePack == null ? town.colonyStyle : stylePack.name();
                             player.sendSystemMessage(Component.literal("§7风格：§f" + styleLabel
-                                    + "§7（" + town.colonyStyle + "）  时代："
+                                    + "§7（" + town.colonyStyle + "）  城镇等级："
                                     + com.civitas.city.EraManager.getEra(town).display()
                                     + "  城区：" + town.districts.size()
                                     + "  建筑：" + town.buildings.size()
@@ -273,39 +273,8 @@ public final class CivitasCommands {
                             }
                             return 1;
                         }))
-                .then(Commands.literal("era")
-                        .executes(ctx -> {
-                            ServerPlayer player = ctx.getSource().getPlayerOrException();
-                            Town town = ownedTown(player);
-                            if (town == null) {
-                                return 0;
-                            }
-                            com.civitas.city.Era era = com.civitas.city.EraManager.getEra(town);
-                            TownManager.msg(player, "§e当前时代：§f" + era.display()
-                                    + "§e。人口 " + town.citizenCount()
-                                    + "，金库 " + town.treasuryYuan + " 元。");
-                            if (com.civitas.city.EraManager.canAdvance(town)) {
-                                TownManager.msg(player, "§a已满足演进条件，下一次规划时会自动尝试晋级。");
-                            }
-                            return 1;
-                        })
-                        .then(Commands.literal("advance")
-                                .requires(source -> source.hasPermission(2))
-                                .executes(ctx -> {
-                                    ServerPlayer player = ctx.getSource().getPlayerOrException();
-                                    Town town = ownedTown(player);
-                                    if (town == null) {
-                                        return 0;
-                                    }
-                                    if (com.civitas.city.EraManager.tryAdvance(town)) {
-                                        TownManager.msg(player, "§a时代已演进至 §f"
-                                                + com.civitas.city.EraManager.getEra(town).display());
-                                        TownManager.markDirty(player.serverLevel());
-                                        return 1;
-                                    }
-                                    TownManager.msg(player, "§c尚不满足演进条件（人口/金库）。");
-                                    return 0;
-                                })))
+                .then(levelCommand("level"))
+                .then(levelCommand("era"))
                 .then(Commands.literal("districts")
                         .executes(ctx -> {
                             ServerPlayer player = ctx.getSource().getPlayerOrException();
@@ -1090,5 +1059,42 @@ public final class CivitasCommands {
             return;
         }
         TownManager.hintSiteAt(player, pos);
+    }
+    // Keep the historical command spelling usable by existing command blocks.
+    private static com.mojang.brigadier.builder.LiteralArgumentBuilder<net.minecraft.commands.CommandSourceStack>
+            levelCommand(String label) {
+        return Commands.literal(label)
+            .executes(ctx -> {
+                ServerPlayer player = ctx.getSource().getPlayerOrException();
+                Town town = ownedTown(player);
+                if (town == null) {
+                    return 0;
+                }
+                com.civitas.city.Era era = com.civitas.city.EraManager.getEra(town);
+                TownManager.msg(player, "§e当前城镇等级：§f" + era.display()
+                        + "§e。人口 " + town.citizenCount()
+                        + "，金库 " + town.treasuryYuan + " 元。");
+                if (com.civitas.city.EraManager.canAdvance(town)) {
+                    TownManager.msg(player, "§a已满足晋级条件，下一次规划时会自动尝试晋级。");
+                }
+                return 1;
+            })
+            .then(Commands.literal("advance")
+                    .requires(source -> source.hasPermission(2))
+                    .executes(ctx -> {
+                        ServerPlayer player = ctx.getSource().getPlayerOrException();
+                        Town town = ownedTown(player);
+                        if (town == null) {
+                            return 0;
+                        }
+                        if (com.civitas.city.EraManager.tryAdvance(town)) {
+                            TownManager.msg(player, "§a城镇已升至 §f"
+                                    + com.civitas.city.EraManager.getEra(town).display());
+                            TownManager.markDirty(player.serverLevel());
+                            return 1;
+                        }
+                        TownManager.msg(player, "§c尚不满足晋级条件（人口/金库）。");
+                        return 0;
+                    }));
     }
 }

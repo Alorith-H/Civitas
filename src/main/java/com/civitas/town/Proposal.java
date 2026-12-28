@@ -23,12 +23,15 @@ public final class Proposal {
     public int facing;
     public String reason;
     public long createdTick;
+    private int blueprintVersion;
     public final Map<String, Integer> materials = new LinkedHashMap<>();
 
     public Proposal(UUID id, ResourceLocation typeId, int originX, int originY, int originZ,
                     int facing, String reason, long createdTick) {
         this.id = id;
         this.typeId = typeId;
+        var selected = CivitasData.buildingOrNull(typeId);
+        blueprintVersion = selected == null ? 1 : selected.blueprintVersion();
         this.originX = originX;
         this.originY = originY;
         this.originZ = originZ;
@@ -38,7 +41,7 @@ public final class Proposal {
     }
 
     public BuildingType type() {
-        return CivitasData.buildingOrNull(typeId);
+        return BuildingInstance.versionedType(typeId, blueprintVersion);
     }
 
     public String typeName() {
@@ -89,6 +92,7 @@ public final class Proposal {
         tag.putInt("facing", facing);
         tag.putString("reason", reason == null ? "" : reason);
         tag.putLong("created", createdTick);
+        tag.putInt("blueprintVersion", blueprintVersion);
         CompoundTag mats = new CompoundTag();
         materials.forEach(mats::putInt);
         tag.put("materials", mats);
@@ -103,6 +107,7 @@ public final class Proposal {
         Proposal proposal = new Proposal(tag.getUUID("id"), typeId,
                 tag.getInt("x"), tag.getInt("y"), tag.getInt("z"), tag.getInt("facing"),
                 tag.getString("reason"), tag.getLong("created"));
+        proposal.blueprintVersion = tag.contains("blueprintVersion") ? tag.getInt("blueprintVersion") : 1;
         CompoundTag mats = tag.getCompound("materials");
         for (String key : mats.getAllKeys()) {
             proposal.materials.put(key, mats.getInt(key));

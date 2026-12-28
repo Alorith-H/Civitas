@@ -1215,9 +1215,9 @@ public final class TownManager {
         }
         com.civitas.city.DistrictManager.ensureDefaultDistricts(town);
         if (com.civitas.city.EraManager.tryAdvance(town)) {
-            notifyTown(level, town, "§a城镇时代演进至 §f"
+            notifyTown(level, town, "§a城镇升至 §f"
                     + com.civitas.city.EraManager.getEra(town).display()
-                    + "§a。新区将使用新时代蓝图，旧建筑不会被强制替换。");
+                    + "§a。可规划新设施，已有建筑保留原等级。");
             markDirty(level);
         }
         // Advancing the era does not consume a proposal slot.
@@ -1235,10 +1235,10 @@ public final class TownManager {
         if (!com.civitas.city.EraManager.categoryUnlocked(town, target.category())
                 || !com.civitas.city.EraManager.blueprintEraAllowed(town,
                 com.civitas.city.BlueprintRegistry.eraOf(target))) {
-            town.plannerStatus = "时代未解锁：" + target.name();
+            town.plannerStatus = "城镇等级未解锁：" + target.name();
             return;
         }
-        reason = "时代 " + com.civitas.city.EraManager.getEra(town).display()
+        reason = "城镇等级 " + com.civitas.city.EraManager.getEra(town).display()
                 + " 规划需求：" + target.name();
 
         Proposal proposal = Planner.propose(level, town, target, reason);
@@ -1584,6 +1584,7 @@ public final class TownManager {
         BuildingInstance building = new BuildingInstance(UUID.randomUUID(), type.id(),
                 proposal.originX, proposal.originY, proposal.originZ, proposal.facing,
                 BuildingStatus.AWAITING_MATERIALS);
+        building.blueprintVersion = type.blueprintVersion();
         building.totalSteps = type.buildSteps().size();
         building.createdTick = level.getGameTime();
         if (type.effectiveHousing(1) > 0 && !type.lodging()) {
@@ -3024,7 +3025,7 @@ public final class TownManager {
             }
             if (TownEconomy.tryOwnerFundedUpgrade(level, town, building)) {
                 notifyTown(level, town, "§a住户出资升级 " + building.typeName()
-                        + "，追求更现代精致的居所。");
+                        + "，追求更精致的木石居所。");
                 break;
             }
         }

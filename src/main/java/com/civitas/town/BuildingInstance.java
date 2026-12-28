@@ -91,9 +91,8 @@ public final class BuildingInstance {
         this.facing = facing;
         this.status = status;
         // Select current layouts for new sites. load() restores the saved version before resolving levels.
-        if ((BuildingType.isKind(typeId, "lumber_camp") || BuildingType.isKind(typeId, "builder_hut")) && type() != null) {
-            blueprintVersion = type().blueprintVersion();
-        }
+        BuildingType selected = CivitasData.buildingOrNull(typeId);
+        if (selected != null) blueprintVersion = selected.blueprintVersion();
     }
 
     // Version 25 moved the workbench and stairs. Never reinterpret paid
@@ -130,7 +129,30 @@ public final class BuildingInstance {
             var old = OldHut.TYPES.computeIfAbsent(typeId, OldHut::read);
             if (old != null) return old;
         }
-        return CivitasData.buildingOrNull(typeId);
+        return versionedType(typeId, blueprintVersion);
+    }
+
+    // R230 instances may carry version 1 if they were saved while under construction.
+    // Do not change their paid prefix or an upgrade already in progress.
+    private static final java.util.Map<ResourceLocation, BuildingType> R230 =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    static BuildingType versionedType(ResourceLocation id, int version) {
+        BuildingType current = CivitasData.buildingOrNull(id);
+        if (current == null || current.blueprintVersion() < 27 || version >= 27
+                || !id.getNamespace().equals("civitas")) return current;
+        BuildingType previous = R230.computeIfAbsent(id, key -> {
+            String path = key.getPath();
+            if (!path.startsWith("styles/")) path = "buildings/" + path;
+            try (var stream = BuildingInstance.class.getResourceAsStream("/civitas-legacy/r230/" + path + ".json")) {
+                if (stream == null) return null; // Third-party data pack.
+                var reader = new java.io.InputStreamReader(stream, java.nio.charset.StandardCharsets.UTF_8);
+                return BuildingType.parse(key, com.google.gson.JsonParser.parseReader(reader).getAsJsonObject());
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        });
+        return previous == null ? current : previous;
     }
 
     public String typeName() {

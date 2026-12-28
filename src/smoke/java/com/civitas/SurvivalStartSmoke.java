@@ -20,7 +20,7 @@ final class SurvivalStartSmoke {
         field.setAccessible(true);
         var data = (CompoundTag) field.get(screen);
         if (!data.getBoolean("member") || !data.getBoolean("canManage") || data.getInt("population") != 3
-                || !data.getString("nextEra").equals("传统时代") || data.getInt("eraPopulation") != 8
+                || !data.getString("nextEra").equals("II 级 · 成熟乡镇") || data.getInt("eraPopulation") != 8
                 || data.getInt("eraTreasury") != 50_000 || data.getInt("treasuryYuan") != 0
                 || data.getInt("pendingGrant") != 500_000
                 || data.getInt("migrationBeds") != 0 || data.getInt("migrationFood") != 6

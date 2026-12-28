@@ -1126,7 +1126,7 @@ public final class TownScreen extends Screen {
         g.fill(x, y, x + 428, y + 53, 0xFF20343A);
         String era = com.civitas.city.Era.parse(snapshot.getString("cityEra")).display();
         String next = snapshot.getString("nextEra");
-        String progress = next.isEmpty() ? era + "   已达到最高时代"
+        String progress = next.isEmpty() ? era + "   已达到最高城镇等级"
                 : era + " → " + next + "   人口 " + snapshot.getInt("population") + "/"
                 + snapshot.getInt("eraPopulation") + "   金库 " + snapshot.getInt("treasuryYuan")
                 + "/" + snapshot.getInt("eraTreasury") + " 元";
@@ -1138,7 +1138,7 @@ public final class TownScreen extends Screen {
         int grant = snapshot.getInt("pendingGrant");
         String detail = !snapshot.getBoolean("hallReady") && grant > 0
                 ? "首座市政厅完工后一次性拨款 " + grant + " 元，并开始规划。"
-                : !snapshot.getBoolean("hallReady") ? "市政厅完工后开始规划，并检查时代晋升条件。"
+                : !snapshot.getBoolean("hallReady") ? "市政厅完工后开始规划，并检查城镇晋级条件。"
                 : !snapshot.getBoolean("migrationEnabled") ? "迁入已关闭，镇长可在权限页修改城镇法令。"
                 : snapshot.getBoolean("migrationFull") ? "已达到迁入人口上限。"
                 : snapshot.getBoolean("migrationToday") ? "今日已有新市民迁入，明日再检查。"
