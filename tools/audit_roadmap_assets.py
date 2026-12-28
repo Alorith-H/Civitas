@@ -85,6 +85,12 @@ def material_bill(blocks, *, delta=False):
             block = "minecraft:lectern"
         elif block == "minecraft:water":
             block = "minecraft:water_bucket"
+        elif block == "minecraft:farmland":
+            block = "minecraft:dirt"
+        elif block == "minecraft:wheat":
+            block = "minecraft:wheat_seeds"
+        elif block == "minecraft:carrots":
+            block = "minecraft:carrot"
         elif block == "minecraft:potted_poppy":
             block = "minecraft:flower_pot"
             bill["minecraft:poppy"] += 1

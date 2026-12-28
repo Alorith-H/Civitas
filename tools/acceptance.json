@@ -1,6 +1,8 @@
 {
   "logic": {"tags":["fast"], "timeout":120},
   "assets": {"tags":["fast"], "timeout":120},
+  "medieval-queue": {"tags":["game","medieval"], "timeout":480, "scenario":"roadmap-queue", "condition":"fresh flat world, all 64 files, four orientations, material quotes, construction queue, 3 successive upgrades and station interactions"},
+  "medieval-place": {"tags":["game","medieval"], "timeout":480, "scenario":"roadmap-assets", "condition":"fresh flat world, all authored levels placed instantly, four orientations, station interactions"},
   "blueprints": {"tags":["audit"], "timeout":120},
   "regression": {"tags":["gradle"], "timeout":600},
   "shop-meal": {"tags":["game","meal"], "timeout":900, "scenario":"shop-meal", "rate":120, "condition":"fresh flat, ready shops and mature field, no food or hunger edits, NPC production, payment and normal restart"},

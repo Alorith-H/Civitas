@@ -67,6 +67,8 @@ public final class RoadmapAssetsSmoke {
     private final ConcurrentHashMap<String,Integer> messages = new ConcurrentHashMap<>();
     private boolean started;
     private volatile boolean finished;
+    private Town pendingTown;
+    private BuildingInstance pendingBuilding;
     private int overviews;
     private volatile int expectedTab = -1;
     private volatile int screenTicks;
@@ -161,17 +163,22 @@ public final class RoadmapAssetsSmoke {
             BuildingType t = designs.get(index / 4);
             int face = index++ % 4;
             var data = TownSavedData.get(server);
-            var town = new Town(UUID.randomUUID(), "Assets", player.getUUID(), level.dimension(), new BlockPos(0,-60,0));
-            town.radius = 27;
-            town.cityEra = Era.MODERN;
-            // A permissive test district exercises the command without modifying town defaults.
-            town.districts.add(new District(UUID.randomUUID(), DistrictType.NEW_DEVELOPMENT, "Test", town.center, 32));
-            data.add(town);
-            var b = new BuildingInstance(UUID.randomUUID(), t.id(), -t.widthForFacing(face)/2,
+            boolean resumed = pendingTown != null;
+            var town = resumed ? pendingTown : new Town(UUID.randomUUID(), "Assets", player.getUUID(), level.dimension(), new BlockPos(0,-60,0));
+            if (!resumed) {
+                town.radius = 27;
+                town.cityEra = Era.MODERN;
+                // A permissive test district exercises the command without modifying town defaults.
+                town.districts.add(new District(UUID.randomUUID(), DistrictType.NEW_DEVELOPMENT, "Test", town.center, 32));
+                data.add(town);
+            }
+            var b = resumed ? pendingBuilding : new BuildingInstance(UUID.randomUUID(), t.id(), -t.widthForFacing(face)/2,
                     -61, -t.depthForFacing(face)/2, face, BuildingStatus.COMPLETE);
+            pendingTown = null;
+            pendingBuilding = null;
             try {
-                if (face == 0) checkSelection(town, t);
-                if (face == 0 && t.id().getPath().equals(t.kind())) {
+                if (!resumed && face == 0) checkSelection(town, t);
+                if (!resumed && face == 0 && t.id().getPath().equals(t.kind())) {
                     server.getCommands().performPrefixedCommand(player.createCommandSourceStack().withPermission(2),
                             "civitas propose " + t.kind());
                     check(town.proposals.size() == 1, "proposal");
@@ -182,13 +189,21 @@ public final class RoadmapAssetsSmoke {
                 }
                 town.buildings.put(b.id, b);
                 var anchor = b.anchorPos();
-                for (int lv = 1; lv <= 4; lv++) {
+                for (int lv = resumed ? b.level + 1 : 1; lv <= 4; lv++) {
                     if (queued) construct(level, town, b, lv);
                     else if (lv == 1) TownStructures.placeInstant(level, b);
                     else TownStructures.applyAuthoredLevel(level, b, lv);
                     check(b.anchorPos().equals(anchor) && b.level == lv, "upgrade");
                     inspect(level, b, player);
                     verified++;
+                    // A packet updates an existing screen. Consume and close it before
+                    // another click so a delayed market snapshot cannot reach the hall.
+                    if (overview(t) && lv < 4) {
+                        pendingTown = town;
+                        pendingBuilding = b;
+                        index--;
+                        return;
+                    }
                 }
                 if (TownStructures.firstDoor(b) == null) {
                     BlockPos edge = SitePlots.perimeterEntrance(b);
@@ -204,15 +219,17 @@ public final class RoadmapAssetsSmoke {
                 Civitas.LOGGER.error("Asset check {} facing {} level {}", t.kind(), face, b.level, e);
                 errors++;
             } finally {
-                data.remove(town.id);
-                player.teleportTo(0.5, -55, 0.5);
-                if (queued && b.status != BuildingStatus.COMPLETE) SitePlots.removeSiteFence(level, b);
-                TownStructures.clearSite(level, b, false);
-                for (int x=0; x<t.sizeX(); x++) for (int z=0; z<t.sizeZ(); z++) {
-                    level.setBlock(worldPos(b, x, 0, z), Blocks.GRASS_BLOCK.defaultBlockState(), 2);
-                    for (int y=1; y<=t.sizeY(); y++) {
-                        BlockPos pos = worldPos(b,x,y,z);
-                        if (!level.isEmptyBlock(pos)) level.setBlock(pos, Blocks.AIR.defaultBlockState(), 2);
+                if (pendingTown == null) {
+                    data.remove(town.id);
+                    player.teleportTo(0.5, -55, 0.5);
+                    if (queued && b.status != BuildingStatus.COMPLETE) SitePlots.removeSiteFence(level, b);
+                    TownStructures.clearSite(level, b, false);
+                    for (int x=0; x<t.sizeX(); x++) for (int z=0; z<t.sizeZ(); z++) {
+                        level.setBlock(worldPos(b, x, 0, z), Blocks.GRASS_BLOCK.defaultBlockState(), 2);
+                        for (int y=1; y<=t.sizeY(); y++) {
+                            BlockPos pos = worldPos(b,x,y,z);
+                            if (!level.isEmptyBlock(pos)) level.setBlock(pos, Blocks.AIR.defaultBlockState(), 2);
+                        }
                     }
                 }
             }
@@ -363,10 +380,8 @@ public final class RoadmapAssetsSmoke {
         if (overview(type)) {
             var town = TownSavedData.get(level.getServer()).findTownAt(level.dimension(), desk, 3.0D);
             check(town != null && b.isOperational() && town.guiTab == -1, "snapshot not sent");
-            if (b.level == 4) {
-                screenTicks = 0;
-                expectedTab = type.kind().equals("market") ? 4 : 0;
-            }
+            screenTicks = 0;
+            expectedTab = type.kind().equals("market") ? 4 : 0;
             overviews++;
         }
         log.append(type.id()).append(" f=").append(b.facing).append(" L").append(b.level)

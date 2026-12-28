@@ -1,4 +1,4 @@
-"""Cross-check the four-era assets, packaged mod, and optional RoadmapAssetsSmoke reports.
+"""Cross-check the medieval levels, packaged mod, and optional RoadmapAssetsSmoke reports.
 
 Python 3.9+. No network or saves required. Each --client-run points at a separate
 isolated game directory with logs/latest.log and exactly one result-*.txt.
@@ -32,7 +32,7 @@ def ground_lighting(grid, palette):
     w, d = len(grid[0][0]), len(grid[0])
     blocks = {(x, y, z): palette.get(c, '').removeprefix('minecraft:') for y, layer in enumerate(grid)
               for z, row in enumerate(layer) for x, c in enumerate(row)}
-    lamps = {p for p, b in blocks.items() if b in {'lantern', 'sea_lantern', 'shroomlight', 'glowstone'}}
+    lamps = {p for p, b in blocks.items() if b in {'lantern', 'sea_lantern', 'shroomlight', 'glowstone', 'torch', 'campfire'}}
     transparent = {p for p, b in blocks.items() if not b or b.startswith('potted_')
                    or b.endswith(('glass', '_pane', '_fence', '_wall', '_carpet'))}
     lit = expand(lamps, transparent, [(x, 0, z) for x, z in DIRS]+[(0, -1, 0), (0, 1, 0)], 7)
@@ -49,11 +49,16 @@ def ground_lighting(grid, palette):
 
 def check_jar(path, kinds):
     files = list((DATA/'buildings').rglob('*.json')) + list((DATA/'styles').rglob('*.json'))
+    files += list((RESOURCES/"civitas-legacy").rglob("*.json"))
     files += [ASSETS/'lang'/lang for lang in ('zh_cn.json', 'en_us.json')]
     for key in kinds:
-        name = key + '_station.json'
+        name = key + ('.json' if key == 'police_station' else '_station.json')
         files.extend(ASSETS/folder/name for folder in ('blockstates', 'models/item', 'models/block'))
-        files.append(DATA/'loot_table/blocks'/name)
+        loot = DATA/'loot_table/blocks'/name
+        if key == 'police_station' and not loot.exists():
+            print('NOTE R230 has no police_station loot table. No new drop behaviour in the level conversion.')
+        else:
+            files.append(loot)
     with ZipFile(path) as jar:
         assert jar.testzip() is None, 'bad JAR entry'
         assert not any('Roadmap' in name and 'Smoke' in name for name in jar.namelist()), 'smoke in release'
@@ -68,10 +73,10 @@ def check_jar(path, kinds):
 def check_run(folder, expected):
     report, = folder.glob('result-*.txt')
     header, *lines = report.read_text(encoding='utf8').splitlines()
-    assert re.fullmatch(r'PASS roadmap-(queue|assets) kinds=45 cases=720 replies=720 errors=0', header), header
+    assert re.fullmatch(r'PASS roadmap-(queue|assets) kinds=64 cases=1024 replies=992 overviews=32 errors=0', header), header
     found = {}
     for line in lines:
-        m = re.fullmatch(r'(\w+) f=([0-3]) L([1-4]) steps=(\d+) lights=([1-9]\d*) reachable=([1-9]\d*) click=CONSUME', line)
+        m = re.fullmatch(r'civitas:([\w/]+) f=([0-3]) L([1-4]) steps=(\d+) lights=([1-9]\d*) reachable=([1-9]\d*) click=CONSUME', line)
         assert m, line
         key = (m[1], int(m[2]), int(m[3]))
         assert key not in found, key
@@ -110,17 +115,20 @@ def main():
     parser.add_argument('--mod-jar', type=Path)
     parser.add_argument('--client-run', action='append', type=Path, default=[])
     parser.add_argument('--quarry-run', type=Path, help='directory with both quarry reports')
-    parser.add_argument('--materials', type=Path, help='write full and upgrade item counts for the 45 main designs')
+    parser.add_argument('--materials', type=Path, help='write full and upgrade item counts for all 64 designs')
     args = parser.parse_args()
     with CATALOG.open(encoding='utf8') as f:
         kinds = [r['kind'] for r in csv.DictReader(f)]
-    kinds += ['builder_hut', 'house_birch', 'house_spruce', 'house_stone']
-    assert len(set(kinds)) == 45
+    files = sorted((DATA/'buildings').rglob('*.json')) + sorted((DATA/'styles').rglob('builder_hut.json'))
+    primary = {p.stem for p in (DATA/'buildings').glob('*.json')}
+    assert len(set(kinds)) == 41 and set(kinds) <= primary
+    assert len(primary) == 57 and len(files) == 64
     expected, enclosed = {}, Counter()
     bills, quantities = [], []
-    for kind in kinds:
+    for file in files:
+        kind = file.relative_to(DATA).with_suffix("").as_posix().removeprefix("buildings/")
         previous = {}
-        data = read(DATA/'buildings'/(kind+'.json'))
+        data = read(file)
         assert data['open_plot'] and len(data['level_layers']) == 4
         for n, grid in enumerate(data['level_layers'], 1):
             blocks = {(x, y, z): data['palette'][c] for y, layer in enumerate(grid)
@@ -131,7 +139,7 @@ def main():
             if kind == 'quarry':
                 quantities.append(sum(change.values()))
             for item, count in sorted(full.items()):
-                bills.append([kind, data['name'], n, data['level_meta'][n-1]['era'], item, count, change[item]])
+                bills.append([kind, data['name'], n, ['I','II','III','IV'][n-1], item, count, change[item]])
             try:
                 dark = ground_lighting(grid, data['palette'])
             except Exception as exc:
@@ -140,9 +148,9 @@ def main():
                 enclosed[kind] += dark
             for f in range(4):
                 expected[kind, f, n] = len(blocks)
-    print('PASS 180 levels, accessible enclosed ground lighting. Other unlit ground cells:', dict(enclosed))
+    print('PASS 256 levels, accessible enclosed ground lighting. Other unlit ground cells:', dict(enclosed))
     if args.mod_jar:
-        check_jar(args.mod_jar, kinds)
+        check_jar(args.mod_jar, primary)
     for folder in args.client_run:
         check_run(folder, expected)
     if args.quarry_run:
@@ -150,7 +158,7 @@ def main():
     if args.materials:
         with args.materials.open('w', encoding='utf-8-sig', newline='') as f:
             writer = csv.writer(f, lineterminator='\n')
-            writer.writerow(['kind', '建筑', '等级', '时代', '原版物品', '本级整图数量', '从上级升级新增数量（首级为初建）'])
+            writer.writerow(['kind', '建筑', '等级', '等级标识', '原版物品', '本级整图数量', '从上级升级新增数量（首级为初建）'])
             writer.writerows(bills)
 
 

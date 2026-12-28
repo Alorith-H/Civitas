@@ -18,6 +18,11 @@ def town_hall(g):
         if m.endswith("_fence"):
             g.put(x, z, y, "glass" if z < 10 else None)
     g.frame(7, 17, 1, 9, bays=3)
+    g.pad(7, 17, 3, 3, 4, g.post)
+    g.pad(7, 17, 7, 7, 4, g.post)
+    for x in (10, 14):
+        for z in (3, 7):
+            g.lamp(x, z)
     g.roof(6, 18, 0, 10, 5, g.pick("hip", "half", "gable", "gable"), slope=2 if t <= 2 else 1)
     for x in (1, 20):
         g.rim(x, x+3, 3, 9, 4, g.post)

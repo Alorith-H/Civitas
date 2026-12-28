@@ -250,6 +250,8 @@ def client(folder, deadline, case, record):
     farm = case['scenario'] == 'survival-loop' and 'source' in case
     if not farm:
         result_name, world_prefix = {
+            'roadmap-queue': ('roadmap-queue', 'RoadmapAssets-'),
+            'roadmap-assets': ('roadmap-assets', 'RoadmapAssets-'),
             'survival-loop': ('SURVIVAL', 'SurvivalLoop-'),
             'shop-meal': ('NATURAL-MEAL', 'ShopBuild-'),
             'shop-return': ('WHEAT-RETURN', 'ShopBuild-'),
@@ -285,7 +287,7 @@ def client(folder, deadline, case, record):
     if 'start_copy' in case:
         previous, world = copy_start(case['start_copy'], game, record)
         stages = ['restart']
-    if case['scenario'] in ('farm-field', 'farm-growth', 'farm-water', 'farm-seeds', 'gather-work'):
+    if case['scenario'] in ('farm-field', 'farm-growth', 'farm-water', 'farm-seeds', 'gather-work', 'roadmap-queue', 'roadmap-assets'):
         stages = ['run']
     if 'accepted' in case:
         previous, world = copy_growth(case['accepted'], game, record, completed=True)
@@ -335,6 +337,8 @@ def client(folder, deadline, case, record):
                 if rates:
                     phase['tps'] = dict(zip(('target', 'actual', 'restored'), map(float, rates[-1])))
         expected = 'PASS SURVIVAL RESTART ' + WORLD if farm else f'PASS {result_name} {stage.upper()} '
+        if case['scenario'] in ('roadmap-queue', 'roadmap-assets'):
+            expected = f'PASS {result_name} kinds=64 cases=1024 replies=992 overviews=32 errors=0'
         if (survival or shop) and stage == 'restart':
             expected += previous + ' '
         if shop:

@@ -41,6 +41,8 @@ def draw(g):
         return "窄面单人小屋。临街门廊通向壁炉与书架，后侧留出床位。"
     if g.k == "house_double":
         g.frame(0, 8, 0, 9, bays=3)
+        g.pad(6, 8, 3, 3, 4, g.post)
+        g.lamp(6, 3)
         g.put(5, 7, 1, None)
         g.put(7, 8, 1, "spruce_slab")
         if t == 1:
@@ -63,6 +65,8 @@ def draw(g):
         return "双人住宅。共用前厅与壁炉，后寝室以木隔墙和侧廊分开。"
     if g.k == "house_family":
         g.frame(0, 12, 0, 11)
+        g.pad(9, 12, 7, 7, 4, g.post)
+        g.lamp(10, 7)
         g.roof(0, 12, 0, 5, 5, "hip" if t == 1 else "gable", "x")
         g.roof(0, 12, 5, 11, 5, g.pick("hip", "half", "gable", "gable"), "x", slope=2 if t == 1 else 1)
         g.flue(0, 8, 2, 8+t//2)
@@ -81,6 +85,9 @@ def draw(g):
     if g.k == "inn":
         g.frame(1, 15, 1, 12, bays=3)
         g.pad(7, 9, 13, 14, 0, g.stone)
+        g.put(3, 8, 2, None)
+        g.pad(1, 3, 8, 8, 4, g.post)
+        g.lamp(3, 8)
         g.roof(0, 16, 0, 6, 5, "hip" if t < 3 else "gable", "x", slope=2 if t == 1 else 1)
         g.roof(0, 16, 6, 13, 5, "hip" if t == 1 else "half", "x")
         g.flue(1, 8, 2, 9+t//2)
