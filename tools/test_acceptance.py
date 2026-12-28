@@ -356,8 +356,11 @@ class AcceptanceTests(unittest.TestCase):
     def test_hall_supply_requires_matching_world_and_normal_restart(self):
         self.check_shop_restart('hall-supply', 'HALL-SUPPLY')
 
+    def test_solo_hall_requires_matching_world_and_normal_restart(self):
+        self.check_shop_restart('hall-solo', 'HALL-SUPPLY')
+
     def check_shop_restart(self, product, receipt):
-        scenario = product if product == 'hall-supply' else 'shop-' + product
+        scenario = product if product.startswith('hall-') else 'shop-' + product
         for mismatch in (None, 'world', 'kind', 'rate', 'slow'):
             with self.subTest(mismatch=mismatch), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)

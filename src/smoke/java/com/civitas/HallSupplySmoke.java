@@ -6,6 +6,7 @@ import com.civitas.town.BuildingInstance;
 import com.civitas.town.CitizenMigration;
 import com.civitas.town.SitePlots;
 import com.civitas.town.Town;
+import com.civitas.town.TownManager;
 import com.civitas.town.TownStorage;
 import com.civitas.town.TownStructures;
 import java.io.IOException;
@@ -22,6 +23,7 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
+import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
 
 /** Start with only the real founders. Supply the named builder, then the chest they make. */
 final class HallSupplySmoke {
@@ -32,6 +34,20 @@ final class HallSupplySmoke {
     private int ledger, supplied, prior;
     private UUID maker;
     private boolean carried;
+    private final String scenario;
+    private final boolean solo;
+    private int joined;
+
+    HallSupplySmoke(String scenario) {
+        this.scenario = scenario;
+        solo = "hall-solo".equals(scenario);
+    }
+
+    /** Simulate only one successful founder spawn. Never remove a live resident or alter a job. */
+    void limitFounders(EntityJoinLevelEvent event) {
+        if (solo && hall == null && event.getLevel() instanceof ServerLevel
+                && event.getEntity() instanceof CitizenEntity && ++joined > 1) event.setCanceled(true);
+    }
 
     void begin(ServerLevel level, Town town, String resume) throws IOException {
         hall = town.buildingList().getFirst();
@@ -42,6 +58,8 @@ final class HallSupplySmoke {
         box = SitePlots.outsideEntrance(hall).relative(left).atY(hall.originY + 1);
         bench = box.relative(left);
         if (resume == null) {
+            if (solo) check(joined == 3 && town.citizenCount() == 1
+                    && "civitas:builder".equals(town.aliveCitizens().iterator().next().jobId), "solo setup");
             check(hall.placedSteps == 0 && !hall.hasSiteChest && level.isEmptyBlock(bench)
                     && level.isEmptyBlock(box) && TownStorage.warehouseContainers(level, town).isEmpty(), "prebuilt");
             for (var c : town.aliveCitizens()) check(((CitizenEntity) level.getEntity(c.entityId)).inventory().isEmpty(), "inventory");
@@ -61,10 +79,10 @@ final class HallSupplySmoke {
 
     String tick(ServerLevel level, Town town, ServerPlayer player, int tick, String run, String resume,
                 Queue<String> requests) throws IOException {
-        check(town.citizenCount() == 3 && town.buildingList().size() == 1 && town.treasuryYuan == 0
+        check(town.citizenCount() == (solo ? 1 : 3) && town.buildingList().size() == 1 && town.treasuryYuan == 0
                 && town.foundingGrant == -1 && ledger == CitizenMigration.moneyLedger(town)
                 && hall.history.stream().noneMatch(h -> h.event.equals("completed")), "premature settlement");
-        check(hall.placedSteps >= prior && tick <= 6000, "stalled or rolled back at " + hall.placedSteps);
+        check(hall.placedSteps >= prior && tick <= (solo ? 10000 : 6000), "stalled or rolled back at " + hall.placedSteps);
         if (resume == null) {
             for (String message; (message = requests.poll()) != null;) offer(level, town, player, tick, message);
         }
@@ -85,15 +103,35 @@ final class HallSupplySmoke {
         }
         check(supplied == fixtures + held + stock + installed, "wood " + supplied + " vs "
                 + fixtures + "+" + held + "+" + stock + "+" + installed);
-        if (resume == null && (!carried || installed < 1) || resume != null && tick < 800) return null;
+        if (resume == null && (!carried || installed < (solo ? 25 : 1)) || resume != null && tick < 800) return null;
+        checkPanel(town, player, installed, stock);
         check(fixtures == 12 && TownStorage.foundationDepot(level, hall) && container != null
                 && level.getEntity(maker) instanceof CitizenEntity, "missing facilities or builder");
         if (resume == null) {
             Files.write(PROOF, List.of(identity(town, run), maker.toString(), "" + supplied, "" + hall.placedSteps));
         } else check(hall.placedSteps > prior && installed == supplied - fixtures, "incomplete batch after restart");
         return "PASS HALL-SUPPLY " + (resume == null ? "STOP restart fixture ready " + run : "RESTART " + resume)
-                + " hall-supply steps=" + hall.placedSteps + "/" + hall.totalSteps + " boards=" + supplied + "="
+                + " " + scenario + " steps=" + hall.placedSteps + "/" + hall.totalSteps + " boards=" + supplied + "="
                 + fixtures + "+" + installed + "+" + held + "+" + stock + " ledger=" + ledger;
+    }
+
+    private void checkPanel(Town town, ServerPlayer player, int installed, int stock) {
+        var sites = TownManager.createSnapshot(player, town).getList("sites", 10);
+        var row = sites.getCompound(0);
+        check(sites.size() == 1 && hall.id.toString().equals(row.getString("siteId"))
+                && row.getInt("placed") == hall.placedSteps && row.getInt("total") == hall.totalSteps, "site row");
+        var materials = row.getList("materials", 10);
+        int full = hall.type().buildMaterials().get(WOOD);
+        for (int i = 0; i < materials.size(); i++) {
+            var mat = materials.getCompound(i);
+            if (!WOOD.equals(mat.getString("item"))) continue;
+            check(mat.getInt("need") == full - installed && mat.getInt("have") == stock
+                    && mat.getInt("lack") == full - installed - stock, "incorrect remaining bill " + mat);
+            Civitas.LOGGER.info("HALL panel {} installed={} stock={} need={} lack={}", scenario, installed,
+                    stock, mat.getInt("need"), mat.getInt("lack"));
+            return;
+        }
+        throw new AssertionError("missing wood bill");
     }
 
     private void offer(ServerLevel level, Town town, ServerPlayer player, int tick, String text) throws IOException {
@@ -124,11 +162,12 @@ final class HallSupplySmoke {
             player.closeContainer();
             check(worker.countItem(WOOD) == amount && player.getInventory().getItem(0).isEmpty(), "handoff");
         } else {
-            if (supplied != 12 || !detail.matches("缺 oak_planks×[1-8]；请补入其工地箱或共享仓库，补入后会自动续工。")) return;
+            if (supplied >= (solo ? 44 : 20) || !detail.matches("缺 oak_planks×[1-8]；请补入其工地箱或共享仓库，补入后会自动续工。")) return;
             amount = Integer.parseInt(detail.substring(detail.indexOf('×') + 1, detail.indexOf('；')));
             var depot = TownStorage.siteContainer(level, hall);
             check(TownStorage.foundationDepot(level, hall) && depot != null && depot.isEmpty(), "no empty site chest");
             check(TownStorage.insertUnreserved(List.of(depot), new ItemStack(Items.OAK_PLANKS, amount)) == 0, "depot");
+            checkPanel(town, player, supplied - 12, amount);
         }
         supplied += amount;
         Files.writeString(Path.of("hall-supply.txt"), tick + " " + amount + " " + text + "\n",

@@ -523,27 +523,32 @@ public final class ConstructionManager {
     public static Map<String, Integer> outstanding(ServerLevel level, BuildingInstance site) {
         if (site.type() == null || site.isOperational() && site.status != BuildingStatus.UPGRADING)
             return Map.of();
-        if (site.buildTasks.isEmpty())
-            return site.status == BuildingStatus.UPGRADING
-                    ? TownStructures.upgradeMaterials(site, Math.max(site.level + 1, site.upgradeTarget))
-                    : site.type().buildMaterials();
+        if (site.buildTasks.isEmpty() && site.status == BuildingStatus.UPGRADING)
+            return TownStructures.upgradeMaterials(site, Math.max(site.level + 1, site.upgradeTarget));
         Map<String, Integer> bill = new LinkedHashMap<>();
         var plan = steps(site);
-        var counted = new java.util.BitSet(plan.size());
-        for (BuildTask task : site.buildTasks) {
-            if (task.done) continue;
-            for (int index : task.steps) {
-                if (index < 0 || index >= plan.size() || counted.get(index)) continue;
-                counted.set(index);
-                var target = TownStructures.targetFor(site, plan.get(index));
-                BlockState actual = level.hasChunkAt(target.pos()) ? level.getBlockState(target.pos()) : null;
-                if (actual != null && TownStructures.equivalent(actual, target.state())) continue;
-                if (target.state().is(Blocks.POTTED_POPPY)) {
-                    if (actual == null || !actual.is(Blocks.FLOWER_POT)) bill.merge("minecraft:flower_pot", 1, Integer::sum);
-                    bill.merge("minecraft:poppy", 1, Integer::sum);
-                } else if (target.itemId() != null && !target.itemId().isBlank()) {
-                    bill.merge(target.itemId(), 1, Integer::sum);
+        var remaining = new java.util.BitSet(plan.size());
+        if (site.buildTasks.isEmpty()) {
+            // NEW workers advance the blueprint directly. Placed cells stay
+            // paid even when the player opens the panel from another chunk.
+            remaining.set(Math.clamp(site.placedSteps, 0, plan.size()), plan.size());
+        } else {
+            for (BuildTask task : site.buildTasks) {
+                if (task.done) continue;
+                for (int index : task.steps) {
+                    if (index >= 0 && index < plan.size()) remaining.set(index);
                 }
+            }
+        }
+        for (int index = remaining.nextSetBit(0); index >= 0; index = remaining.nextSetBit(index + 1)) {
+            var target = TownStructures.targetFor(site, plan.get(index));
+            BlockState actual = level.hasChunkAt(target.pos()) ? level.getBlockState(target.pos()) : null;
+            if (actual != null && TownStructures.equivalent(actual, target.state())) continue;
+            if (target.state().is(Blocks.POTTED_POPPY)) {
+                if (actual == null || !actual.is(Blocks.FLOWER_POT)) bill.merge("minecraft:flower_pot", 1, Integer::sum);
+                bill.merge("minecraft:poppy", 1, Integer::sum);
+            } else if (target.itemId() != null && !target.itemId().isBlank()) {
+                bill.merge(target.itemId(), 1, Integer::sum);
             }
         }
         if (site.ramp.active() && !site.ramp.ready() && !site.ramp.retiring())

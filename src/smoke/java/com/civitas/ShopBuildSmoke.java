@@ -63,7 +63,8 @@ public final class ShopBuildSmoke {
     private final String kind = scenario.replace("shop-", "");
     private final NaturalMealSmoke meal = "shop-meal".equals(scenario) ? new NaturalMealSmoke() : null;
     private final WheatReturnSmoke refund = "shop-return".equals(scenario) ? new WheatReturnSmoke() : null;
-    private final HallSupplySmoke hall = "hall-supply".equals(scenario) ? new HallSupplySmoke() : null;
+    private final HallSupplySmoke hall = List.of("hall-supply", "hall-solo").contains(scenario)
+            ? new HallSupplySmoke(scenario) : null;
     // The integrated server may catch up on work accumulated during login.
     // Observe the entire restart, but time 600 ticks after the warm-up.
     private static final int WARMUP = 200, RESTART_END = WARMUP + 600;
@@ -88,6 +89,7 @@ public final class ShopBuildSmoke {
         NeoForge.EVENT_BUS.addListener(this::client);
         NeoForge.EVENT_BUS.addListener(this::chat);
         NeoForge.EVENT_BUS.addListener(this::server);
+        if (hall != null && resume == null) NeoForge.EVENT_BUS.addListener(hall::limitFounders);
     }
 
     private void chat(ClientChatReceivedEvent event) {
