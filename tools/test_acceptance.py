@@ -350,6 +350,9 @@ class AcceptanceTests(unittest.TestCase):
     def test_meal_requires_matching_world_purchase_and_normal_restart(self):
         self.check_shop_restart('meal', 'NATURAL-MEAL')
 
+    def test_wheat_return_requires_matching_world_and_normal_restart(self):
+        self.check_shop_restart('return', 'WHEAT-RETURN')
+
     def check_shop_restart(self, product, receipt):
         scenario = 'shop-' + product
         for mismatch in (None, 'world', 'kind', 'rate', 'slow'):

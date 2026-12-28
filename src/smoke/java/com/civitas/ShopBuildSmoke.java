@@ -60,6 +60,7 @@ public final class ShopBuildSmoke {
     private final String scenario = System.getProperty("civitas.smokeScenario", "");
     private final String kind = scenario.replace("shop-", "");
     private final NaturalMealSmoke meal = "shop-meal".equals(scenario) ? new NaturalMealSmoke() : null;
+    private final WheatReturnSmoke refund = "shop-return".equals(scenario) ? new WheatReturnSmoke() : null;
     // The integrated server may catch up on work accumulated during login.
     // Observe the entire restart, but time 600 ticks after the warm-up.
     private static final int WARMUP = 200, RESTART_END = WARMUP + 600;
@@ -79,7 +80,7 @@ public final class ShopBuildSmoke {
     private UUID siteId;
 
     public ShopBuildSmoke() {
-        if (run == null || meal == null && !List.of("shop-market", "shop-bakery").contains(scenario)) return;
+        if (run == null || meal == null && refund == null && !List.of("shop-market", "shop-bakery").contains(scenario)) return;
         NeoForge.EVENT_BUS.addListener(this::client);
         NeoForge.EVENT_BUS.addListener(this::chat);
         NeoForge.EVENT_BUS.addListener(this::server);
@@ -176,17 +177,19 @@ public final class ShopBuildSmoke {
             if (tick == 20) {
                 if (server.tickRateManager().tickrate() != 20) throw new AssertionError("unexpected start rate");
                 if (resume == null) setup(level, town);
-                else if (meal == null) restore(town);
+                else if (meal == null && refund == null) restore(town);
                 if (meal != null) meal.begin(level, town, resume);
+                if (refund != null) refund.begin(level, town, resume);
                 start = System.nanoTime();
                 server.tickRateManager().setTickRate(rate);
             }
             if (resume != null && tick == WARMUP) start = System.nanoTime();
-            if (meal != null) {
+            if (meal != null || refund != null) {
                 if (server.tickRateManager().tickrate() != rate || Files.exists(Path.of("stop-shop.txt")))
                     throw new AssertionError("meal clock or stop");
                 if (tick % 1000 == 0) trace(level, town);
-                String result = meal.tick(level, town, tick, run, resume);
+                String result = meal != null ? meal.tick(level, town, tick, run, resume)
+                        : refund.tick(level, town, tick, run, resume, requests);
                 if (result != null) finish(level, result);
                 return;
             }
@@ -266,7 +269,7 @@ public final class ShopBuildSmoke {
         TownManager.onBuildingCompleted(level, town, hall, null);
         fixture(level, town, "warehouse", 28, -8);
         fixture(level, town, "builder_hut", -49, -9);
-        if (meal != null) {
+        if (meal != null || refund != null) {
             fixture(level, town, "bakery", 22, -31);
             fixture(level, town, "market", -6, -38);
         } else {

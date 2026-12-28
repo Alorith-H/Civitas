@@ -4,6 +4,7 @@
   "blueprints": {"tags":["audit"], "timeout":120},
   "regression": {"tags":["gradle"], "timeout":600},
   "shop-meal": {"tags":["game","meal"], "timeout":900, "scenario":"shop-meal", "rate":120, "condition":"fresh flat, ready shops and mature field, no food or hunger edits, NPC production, payment and normal restart"},
+  "shop-return": {"tags":["game","return"], "timeout":900, "scenario":"shop-return", "rate":120, "condition":"fresh flat, fill a real request for three wheat during delivery, restart with cargo, require exact return and conservation"},
   "shop-market": {"tags":["game","shops"], "timeout":900, "scenario":"shop-market", "rate":120, "condition":"fresh flat, mature field and ready prerequisites, migration, real market approval and requested supplies, restart at 20 TPS"},
   "shop-bakery": {"tags":["game","shops"], "timeout":900, "scenario":"shop-bakery", "rate":120, "condition":"fresh flat, mature field and ready prerequisites, migration, real bakery approval and requested supplies, restart at 20 TPS"},
   "survival-start": {"tags":["game","survival"], "timeout":600, "scenario":"survival-loop", "rate":20, "condition":"new normal survival, mine and craft charter, found once, save and reopen without supplies"},

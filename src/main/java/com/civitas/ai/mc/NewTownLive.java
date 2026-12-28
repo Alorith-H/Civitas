@@ -539,7 +539,10 @@ public final class NewTownLive {
                     }
                 }
             }
-            Set<String> bakeryBusy = tickBakeryLogistics(level, town, people, foodBusy, now);
+            Set<String> bakeryBusy = tickBakeryWheat(level, town, people, session, foodBusy, now);
+            var unavailable = new HashSet<>(foodBusy);
+            unavailable.addAll(bakeryBusy);
+            bakeryBusy.addAll(tickBakeryLogistics(level, town, people, unavailable, now));
             Set<String> deliveryUnavailable = new HashSet<>(foodBusy);
             deliveryUnavailable.addAll(bakeryBusy);
             Set<String> deliveryBusy = tickMarketDeliveries(level, town, people, deliveryUnavailable, now);
@@ -3110,7 +3113,6 @@ public final class NewTownLive {
             } else if (body.count(WHEAT) > 0) {
                 hauling = true;
                 body.farmTrip = false;
-                if (supplyBakeryWheat(level, town, body, session, now)) continue;
                 var yard = farms.stream().filter(f -> f.contains(body.feet())
                         || SitePlots.isEntrance(f, body.x(), body.z())).findFirst().orElse(null);
                 var boxes = TownStorage.warehouseContainers(level, town);
@@ -3147,10 +3149,49 @@ public final class NewTownLive {
     // Only a warehouse pickup earmarks wheat for the bakery. Fresh harvest
     // must reach storage first. The actual cargo always stays in the NPC bag.
     private static final String BAKERY_TRIP = "civitas_bakery_wheat";
+    private static final String BAKERY_RETURN = "civitas_bakery_return";
 
-    private static net.minecraft.nbt.CompoundTag bakeryTrip(LiveBody body) {
+    // Resolve claimed wheat before taking a loaf or accepting another haul.
+    // Once a batch is cancelled, a new baking cycle cannot reclaim it in transit.
+    private static Set<String> tickBakeryWheat(ServerLevel level, Town town, List<NewTownBrain.Body> people,
+                                              McSettleSession session, Set<String> foodBusy, long now) {
+        var busy = new HashSet<String>();
+        for (var raw : people) {
+            if (!(raw instanceof LiveBody body) || !"civitas:hauler".equals(body.job())) continue;
+            var route = bakeryTrip(body.citizen);
+            if (!route.hasUUID(BAKERY_TRIP)) continue;
+            if (body.count(WHEAT) == 0) {
+                clearWheatTrip(route);
+                continue;
+            }
+            busy.add(body.id());
+            var bakery = town.buildings.get(route.getUUID(BAKERY_TRIP));
+            if (!route.getBoolean(BAKERY_RETURN) && bakeryDemand(level, town, bakery) == 0)
+                route.putBoolean(BAKERY_RETURN, true);
+            if (now < body.nextFarmTick || foodBusy.contains(body.id())) continue;
+            body.nextFarmTick = now + 10;
+            body.farmTrip = false;
+            if (route.getBoolean(BAKERY_RETURN)) {
+                storeCrop(level, body, session, TownStorage.warehouseContainers(level, town), WHEAT, now);
+                if (body.count(WHEAT) == 0) {
+                    clearWheatTrip(route);
+                    body.activity("烘焙余麦已退回仓库");
+                } else if ("交存收成".equals(body.citizen.activity())) body.activity("退回烘焙余麦");
+            } else {
+                supplyBakeryWheat(level, town, body, session, now);
+            }
+        }
+        return busy;
+    }
+
+    private static void clearWheatTrip(net.minecraft.nbt.CompoundTag route) {
+        route.remove(BAKERY_TRIP);
+        route.remove(BAKERY_RETURN);
+    }
+
+    private static net.minecraft.nbt.CompoundTag bakeryTrip(CitizenEntity citizen) {
         return ((net.neoforged.neoforge.common.extensions.IEntityExtension)
-                (net.minecraft.world.entity.Entity) body.citizen).getPersistentData();
+                (net.minecraft.world.entity.Entity) citizen).getPersistentData();
     }
 
     private static int bakeryDemand(ServerLevel level, Town town, BuildingInstance bakery) {
@@ -3173,6 +3214,13 @@ public final class NewTownLive {
         var bakery = town.firstCompletedKind("bakery");
         int needed = bakeryDemand(level, town, bakery);
         if (needed == 0 || body.roomFor(WHEAT) < needed) return false;
+        for (var resident : town.aliveCitizens()) {
+            if (!(level.getEntity(resident.entityId) instanceof CitizenEntity other)
+                    || !other.isAlive() || other == body.citizen || !"civitas:hauler".equals(other.jobId())
+                    || other.countItem(WHEAT) == 0) continue;
+            var claimed = bakeryTrip(other);
+            if (claimed.hasUUID(BAKERY_TRIP) && bakery.id.equals(claimed.getUUID(BAKERY_TRIP))) return false;
+        }
         var boxes = TownStorage.warehouseContainers(level, town);
         if (TownStorage.count(boxes, WHEAT) < needed) return false;
         var source = findReachableWarehouseSource(body, boxes, WHEAT, now);
@@ -3180,46 +3228,43 @@ public final class NewTownLive {
         if (!approachFarm(body, source.pos(), "去仓库领烘焙用小麦")) return true;
         int moved = pickUpSupply(level, source, body, session, WHEAT, needed);
         if (moved <= 0) return false;
-        bakeryTrip(body).putUUID(BAKERY_TRIP, bakery.id);
+        bakeryTrip(body.citizen).putUUID(BAKERY_TRIP, bakery.id);
         body.activity("领取烘焙用小麦");
         Civitas.LOGGER.info("BAKERY wheat pickup hauler={} count={} warehouse={}", body.id(), moved, source.pos());
         return true;
     }
 
-    private static boolean supplyBakeryWheat(ServerLevel level, Town town, LiveBody body,
+    private static void supplyBakeryWheat(ServerLevel level, Town town, LiveBody body,
                                              McSettleSession session, long now) {
-        var route = bakeryTrip(body);
-        if (!route.hasUUID(BAKERY_TRIP)) return false;
+        var route = bakeryTrip(body.citizen);
         var bakery = town.buildings.get(route.getUUID(BAKERY_TRIP));
         int count = Math.min(body.count(WHEAT), bakeryDemand(level, town, bakery));
         if (count <= 0) {
-            // Player restocked or disabled the station while the hauler was away.
-            // Let the normal grain delivery return every remaining item.
-            route.remove(BAKERY_TRIP);
-            return false;
+            route.putBoolean(BAKERY_RETURN, true);
+            return;
         }
         var pos = BakeryProduction.inputPos(bakery);
         if (!CitizenBlocks.inReach(body.citizen, pos)) {
             approachBakeryContainer(body, pos, now);
             body.activity("送小麦到烘焙坊");
-            return true;
+            return;
         }
         var target = TownStorage.containerAt(level, pos);
         if (target == null || !NewTownBrain.settleTake(session, body, WHEAT, count, "bakery-input-" + body.id()))
-            return true;
+            return;
         var stack = body.citizen.removeItem(WHEAT, count);
         int left = TownStorage.insertUnreserved(List.of(target), stack);
         if (left > 0) body.citizen.addItem(stack.copyWithCount(left));
         int moved = stack.getCount() - left;
         if (moved < count)
             NewTownBrain.settleGive(session, body, WHEAT, count - moved, "bakery-refund-" + body.id());
-        route.remove(BAKERY_TRIP);
+        if (body.count(WHEAT) == 0) clearWheatTrip(route);
+        else route.putBoolean(BAKERY_RETURN, true);
         if (moved > 0) {
             TownManager.markDirty(level);
             body.activity("小麦送入烘焙坊");
             Civitas.LOGGER.info("BAKERY wheat deliver hauler={} count={} input={}", body.id(), moved, pos);
         }
-        return true;
     }
 
     private static List<Container> farmBoxes(ServerLevel level, BuildingInstance farm) {

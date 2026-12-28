@@ -252,6 +252,7 @@ def client(folder, deadline, case, record):
         result_name, world_prefix = {
             'survival-loop': ('SURVIVAL', 'SurvivalLoop-'),
             'shop-meal': ('NATURAL-MEAL', 'ShopBuild-'),
+            'shop-return': ('WHEAT-RETURN', 'ShopBuild-'),
             'shop-market': ('SHOP-BUILD', 'ShopBuild-'),
             'shop-bakery': ('SHOP-BUILD', 'ShopBuild-'),
             'citizen-gathering': ('CITIZEN-GATHERING', 'CitizenGatheringAi-'),
@@ -270,7 +271,7 @@ def client(folder, deadline, case, record):
     shutil.copytree(launcher / 'mods', game / 'mods')
     world = copy_farm(case, game, record) if farm else None
     survival = case['scenario'] == 'survival-loop' and not farm
-    shop = case['scenario'] in ('shop-market', 'shop-bakery', 'shop-meal')
+    shop = case['scenario'] in ('shop-market', 'shop-bakery', 'shop-meal', 'shop-return')
     (game / 'options.txt').write_text(
         'version:3955\nlang:zh_cn\nrenderDistance:6\nsimulationDistance:8\nonboardAccessibility:false\nguiScale:2\nsoundCategory_master:0.0\n'
         + ('maxFps:10\nenableVsync:false\ngraphicsMode:0\n' if survival or shop else ''),
