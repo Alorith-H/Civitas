@@ -38,3 +38,7 @@
 完成清单中余下 41 类，合计 57 类主设计、7 个样式或等级覆盖、256 个等级布局。新建隔离平坦世界，对 64 份文件分别以四个朝向先施工，再连续升级到 IV 级。使用游戏施工队列，逐步核对用料、方块状态、床头与门、锚点、工作台定位、入口、面板和升级后残留。结果为 `PASS roadmap-queue kinds=64 cases=1024 replies=992 overviews=32 errors=0`。游戏版本 Minecraft 1.21.1、NeoForge 21.1.236。无蓝图校验硬错误，部分屋顶触发可能有楼面未连接的启发式警告，屋架内未配置居住房间或工位。私有存档和自然生存施工未用于这组验收。
 
 在仓库根目录执行 `python3 -B tools/medieval/rebuild.py --check` 可验证可重现性。运行 `python3 -B tools/check_blueprints.py`、`python3 -B tools/audit_era_assets.py` 及 `python3 -B tools/audit_roadmap_assets.py --client-jar <Minecraft 客户端资源 jar>` 复核。本次原版资源核验通过 41 个路线工位、164 个布局和 656 个方向组合。其余布局另由客户端真实注册表和施工队列核对。
+
+## 对照图集
+
+[八页图集](atlas/README.md) 逐行列出 R230 的 IV 级与新版四级，共 320 个视图。绘制器直接解析各版本资源，按方块坐标等比例投影，用示意色区分材料。安装 Pillow 和 DejaVu Sans 后运行 `python3 -B tools/medieval/atlas.py` 可重绘。图集不是游戏截图。
