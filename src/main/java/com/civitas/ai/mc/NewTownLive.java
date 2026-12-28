@@ -634,6 +634,13 @@ public final class NewTownLive {
             boolean crewHandled = false;
             boolean multiBoardActive = logisticsBoard(level, town.id, false) != null
                     || (mineProduction && mineSitesNeedCobble(sites));
+            // Entity iteration order can change on reload. Keep the worker who
+            // picked up this batch on the job, including the trip out of the hall.
+            if (!multiBoardActive && sites.size() == 1 && sites.getFirst() instanceof LiveSite shop
+                    && shopConstruction(shop.building) && !shop.building.hasSiteChest && !shop.needsLeveling()
+                    && NewTownAccessSavedData.get(level.getServer()).find(shop.building.id) == null) {
+                sitePeople = preferEquippedBuilder(sitePeople, shop.itemId());
+            }
             if (sites.isEmpty()) {
                 removeLogisticsBoard(level, town.id);
                 removeGatherNoticeBoards(level);
@@ -825,6 +832,22 @@ public final class NewTownLive {
                 need++;
         }
         return need;
+    }
+
+    static List<NewTownBrain.Body> preferEquippedBuilder(List<NewTownBrain.Body> people, String item) {
+        int first = -1;
+        for (int i = 0; i < people.size(); i++) {
+            var worker = people.get(i);
+            if (worker.job() == null || !worker.job().contains("builder")) continue;
+            if (first < 0) first = i;
+            if (worker.count(item) <= 0) continue;
+            if (first == i) return people;
+            var crew = new ArrayList<>(people);
+            crew.set(i, crew.get(first));
+            crew.set(first, worker);
+            return crew;
+        }
+        return people;
     }
 
     private static boolean shopConstruction(BuildingInstance site) {

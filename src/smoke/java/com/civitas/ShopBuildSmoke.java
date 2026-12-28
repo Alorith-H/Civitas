@@ -233,6 +233,8 @@ public final class ShopBuildSmoke {
             }
             if (installed < 5 || installed + held + stock != supplied)
                 throw new AssertionError("boards installed=" + installed + " held=" + held + " stock=" + stock + " supplied=" + supplied);
+            if (resume != null && installed != supplied)
+                throw new AssertionError("unfinished board batch on restart " + installed + "/" + supplied);
             if (stone != foundation + carriedStone + cobble || kind.equals("bakery") && foundation == 0)
                 throw new AssertionError("cobble supplied=" + stone + " vs " + foundation + "+" + carriedStone + "+" + cobble);
             if (resume == null) {

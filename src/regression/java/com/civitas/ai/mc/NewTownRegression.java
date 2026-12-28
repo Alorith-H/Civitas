@@ -39,6 +39,7 @@ public final class NewTownRegression {
         unassignedResidentsRemainAvailable();
         clearingUsesLiveReach();
         rawBatchReachesBuilder();
+        builderKeepsShopBatchOnReload();
         spruceNurseryConsumesBothSpecies();
         splitSpruceStock();
         suppliedBoardsPreserveBuildingLogs();
@@ -1289,6 +1290,34 @@ public final class NewTownRegression {
             }
             return true;
         }
+    }
+
+    private static void builderKeepsShopBatchOnReload() {
+        Fixture world = Fixture.founded();
+        var lead = world.builder("lin");
+        var returning = world.builder("su");
+        var hauler = world.builder("zhou");
+        String boards = world.site.itemId();
+        List<NewTownBrain.Body> loaded = List.of(hauler, lead, returning);
+        hauler.give(boards, 2);
+        assert NewTownLive.preferEquippedBuilder(loaded, boards) == loaded;
+        returning.give(boards, 2);
+        assert NewTownLive.preferEquippedBuilder(loaded, NewTownBrain.COBBLE) == loaded;
+        var crew = NewTownLive.preferEquippedBuilder(loaded, boards);
+        assert crew.equals(List.of(hauler, returning, lead));
+        assert loaded.equals(List.of(hauler, lead, returning));
+        assert NewTownLive.preferEquippedBuilder(crew, boards) == crew;
+        lead.give(boards, 1);
+        assert NewTownLive.preferEquippedBuilder(loaded, boards) == loaded;
+        assert lead.count(boards) == 1 && returning.count(boards) == 2 && hauler.count(boards) == 2;
+        assert lead.take(boards, 1) && hauler.take(boards, 2);
+        world.grove.standing = false; // The approved shop has no other lumber source.
+        for (int i = 0; !world.site.placed && i < 5; i++) {
+            NewTownBrain.tick(true, NewTownLive.preferEquippedBuilder(loaded, boards), List.of(world.site),
+                    world.grove, world.owners, world.ledger, world.session, "dev");
+        }
+        assert world.site.placements == 1 && returning.count(boards) == 1;
+        assert lead.count(boards) == 0 && hauler.count(boards) == 0;
     }
 
     private static final class Fixture {
