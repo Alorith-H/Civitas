@@ -59,6 +59,7 @@ public final class ShopBuildSmoke {
     private final String world = "ShopBuild-" + (resume == null ? run : resume);
     private final String scenario = System.getProperty("civitas.smokeScenario", "");
     private final String kind = scenario.replace("shop-", "");
+    private final NaturalMealSmoke meal = "shop-meal".equals(scenario) ? new NaturalMealSmoke() : null;
     // The integrated server may catch up on work accumulated during login.
     // Observe the entire restart, but time 600 ticks after the warm-up.
     private static final int WARMUP = 200, RESTART_END = WARMUP + 600;
@@ -78,7 +79,7 @@ public final class ShopBuildSmoke {
     private UUID siteId;
 
     public ShopBuildSmoke() {
-        if (run == null || !List.of("shop-market", "shop-bakery").contains(scenario)) return;
+        if (run == null || meal == null && !List.of("shop-market", "shop-bakery").contains(scenario)) return;
         NeoForge.EVENT_BUS.addListener(this::client);
         NeoForge.EVENT_BUS.addListener(this::chat);
         NeoForge.EVENT_BUS.addListener(this::server);
@@ -175,11 +176,20 @@ public final class ShopBuildSmoke {
             if (tick == 20) {
                 if (server.tickRateManager().tickrate() != 20) throw new AssertionError("unexpected start rate");
                 if (resume == null) setup(level, town);
-                else restore(town);
+                else if (meal == null) restore(town);
+                if (meal != null) meal.begin(level, town, resume);
                 start = System.nanoTime();
                 server.tickRateManager().setTickRate(rate);
             }
             if (resume != null && tick == WARMUP) start = System.nanoTime();
+            if (meal != null) {
+                if (server.tickRateManager().tickrate() != rate || Files.exists(Path.of("stop-shop.txt")))
+                    throw new AssertionError("meal clock or stop");
+                if (tick % 1000 == 0) trace(level, town);
+                String result = meal.tick(level, town, tick, run, resume);
+                if (result != null) finish(level, result);
+                return;
+            }
             if (server.tickRateManager().tickrate() != rate || town.foundingGrant != 500000
                     || CitizenMigration.moneyLedger(town) != opening + town.foundingGrant
                     || town.treasuryYuan + town.wageExpense != town.foundingGrant)
@@ -254,7 +264,12 @@ public final class ShopBuildSmoke {
         TownManager.onBuildingCompleted(level, town, hall, null);
         fixture(level, town, "warehouse", 28, -8);
         fixture(level, town, "builder_hut", -49, -9);
-        for (int x : new int[]{-42, -18, 6}) fixture(level, town, "house_family", x, -47);
+        if (meal != null) {
+            fixture(level, town, "bakery", 22, -31);
+            fixture(level, town, "market", -6, -38);
+        } else {
+            for (int x : new int[]{-42, -18, 6}) fixture(level, town, "house_family", x, -47);
+        }
         var farm = fixture(level, town, "farm", 27, 20);
         new FarmFieldSmoke().setup(level, town, farm);
         if (TownManager.foodCount(level, town) != 0 || TownStorage.countWarehouse(level, town, WOOD) != 0)

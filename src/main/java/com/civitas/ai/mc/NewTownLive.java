@@ -504,7 +504,8 @@ public final class NewTownLive {
             List<NewTownBrain.Body> people = new ArrayList<>();
             for (CitizenEntity citizen : citizens) {
                 if (com.civitas.town.BreadMeal.locked(town, citizen.getUUID())) continue;
-                if (town.id.equals(citizen.townId())) {
+                if (town.id.equals(citizen.townId()) && citizen.isAlive()) {
+                    if (citizen.tickNewHunger()) syncFoodRecord(town, citizen);
                     LiveBody body = bodies.get(citizen.getUUID());
                     if (body == null || body.citizen != citizen || !townKey.equals(body.townKey)) {
                         body = new LiveBody(level, runtime, citizen, townKey);
@@ -513,10 +514,9 @@ public final class NewTownLive {
                     if (!body.leaveFenceEdge(town, now) && !homeRest(level, town, body, now, session)) people.add(body);
                 }
             }
-            // A hungry citizen spends this tick on a real meal (or waiting for
-            // a real food source). Keep that navigation/activity out of the
-            // work lists so a builder, hauler or producer cannot overwrite it
-            // in the same tick.
+            // Only a meal or an actual trip to buy food occupies the worker.
+            // When the market is missing or empty, workers must still be able
+            // to build it, grow wheat and deliver the first loaf.
             Set<String> foodBusy = new HashSet<>();
             for (NewTownBrain.Body raw : people) {
                 if (raw instanceof LiveBody body && tickCitizenFood(level, town, body, now)) {
@@ -2500,22 +2500,30 @@ public final class NewTownLive {
      * food; otherwise they walk to a real reachable market container, buy one
      * edible market good at the live price through the atomic market service,
      * and consume it from their backpack. No food, money or loose change is
-     * ever dropped or minted here. A citizen that is eating or waiting for a
-     * real source is excluded from work for this tick so navigation/activity
-     * cannot be overwritten.
+     * ever dropped or minted here. An active trip to a stocked market
+     * takes priority over work. An unavailable meal is retried in the background.
      */
     private static boolean tickCitizenFood(ServerLevel level, Town town, LiveBody body, long now) {
         if (level == null || town == null || body == null || body.citizen == null) {
             return false;
         }
         CitizenEntity citizen = body.citizen;
-        if (citizen.hunger() >= HUNGER_EAT_THRESHOLD) {
+        // A delivery loaf is cargo even if the hauler becomes hungry en route.
+        if (citizen.hunger() >= HUNGER_EAT_THRESHOLD
+                || "civitas:hauler".equals(body.job()) && body.count(BakeryProduction.BREAD) > 0) {
+            body.foodWait = null;
+            body.seekingMeal = false;
             return false;
         }
-        if (now < body.nextFoodTick) {
+        if (now < body.nextFoodTick) return body.seekingMeal;
+        // Reach probes require firm footing. Do not cache a jump over a step
+        // as an unreachable market and send the hungry worker back to work.
+        if (body.seekingMeal && !citizen.onGround() && !citizen.isInWater() && !citizen.isInLava()) {
             return true;
         }
         body.nextFoodTick = now + FOOD_RETRY_TICKS;
+        body.seekingMeal = false;
+        body.foodWait = null;
         // 1. Existing real food in the citizen's own backpack is eaten first.
         for (int i = 0; i < citizen.inventory().getContainerSize(); i++) {
             ItemStack stack = citizen.inventory().getItem(i);
@@ -2540,15 +2548,11 @@ public final class NewTownLive {
         BuildingInstance market = town.market();
         if (market == null || !market.isOperational() || market.status != BuildingStatus.COMPLETE
                 || !town.dimension.equals(level.dimension())) {
-            citizen.setActivity("饥饿：等待运营市场");
-            syncFoodRecord(town, citizen);
-            return true;
+            return body.waitForFood(town, "饥饿：等待运营市场");
         }
         List<Container> marketContainers = TownStorage.marketContainers(level, town);
         if (marketContainers.isEmpty()) {
-            citizen.setActivity("饥饿：等待市场食物");
-            syncFoodRecord(town, citizen);
-            return true;
+            return body.waitForFood(town, "饥饿：等待市场食物");
         }
         String chosen = null;
         int chosenPrice = 0;
@@ -2572,11 +2576,9 @@ public final class NewTownLive {
             }
         }
         if (chosen == null) {
-            citizen.setActivity(cheapestStockedPrice == Integer.MAX_VALUE
+            return body.waitForFood(town, cheapestStockedPrice == Integer.MAX_VALUE
                     ? "饥饿：等待市场食物"
                     : "饥饿：缺钱买食物（需 " + cheapestStockedPrice + " 元，只有 " + funds + " 元）");
-            syncFoodRecord(town, citizen);
-            return true;
         }
         // 3. Choose a real market container that actually holds the chosen
         // food and has a reachable exposed standing position.
@@ -2600,13 +2602,18 @@ public final class NewTownLive {
             }
         }
         if (sourceContainer == null) {
-            citizen.setActivity("饥饿：等待可达的市场容器");
-            syncFoodRecord(town, citizen);
-            return true;
+            return body.waitForFood(town, "饥饿：等待可达的市场容器");
         }
         if (!CitizenBlocks.inReach(citizen, sourcePos)) {
-            body.approachWarehouse(sourcePos, now);
-            citizen.setActivity("去市场买食物");
+            body.seekingMeal = true;
+            var hall = town.townHall();
+            if (hall != null && hall.isOperational() && !hall.contains(sourcePos)
+                    && (body.routeThroughGate(hall, false) || body.roundHallCorner(hall, sourcePos))) {
+                citizen.setActivity("经市政厅院门去市场买食物");
+            } else {
+                body.approachWarehouse(sourcePos, now);
+                citizen.setActivity("去市场买食物");
+            }
             syncFoodRecord(town, citizen);
             return true;
         }
@@ -2615,9 +2622,7 @@ public final class NewTownLive {
             body.nextFoodTick = now + 20L;
             return true;
         }
-        citizen.setActivity("饥饿：市场交易失败，等待重试");
-        syncFoodRecord(town, citizen);
-        return true;
+        return body.waitForFood(town, "饥饿：市场交易失败，等待重试");
     }
 
     private static void syncFoodRecord(Town town, CitizenEntity citizen) {
@@ -4878,6 +4883,8 @@ public final class NewTownLive {
         private long timberUntil;
         private long nextFarmTick;
         private long nextFoodTick;
+        private boolean seekingMeal;
+        private String foodWait;
         private boolean farmTrip;
         private BlockPos pickupBox;
         private BlockPos pickupStand;
@@ -5491,6 +5498,29 @@ public final class NewTownLive {
             return routeThroughGate(camp, camp.contains(work));
         }
 
+        // The market may be behind the hall. A path straight from the gate
+        // can turn back into the courtyard, so clear the front edge first.
+        private boolean roundHallCorner(BuildingInstance hall, BlockPos market) {
+            var front = SitePlots.outsideEntrance(hall);
+            var outward = TownStructures.doorFacing(hall.facing);
+            boolean acrossX = outward.getStepZ() != 0;
+            int along = (x() - front.getX()) * outward.getStepX() + (z() - front.getZ()) * outward.getStepZ();
+            if (along < 0 || along > 2 || (market.getX() - front.getX()) * outward.getStepX()
+                    + (market.getZ() - front.getZ()) * outward.getStepZ() >= 0) return false;
+            int lower = acrossX ? hall.originX : hall.originZ;
+            int upper = lower + hall.footprint()[acrossX ? 0 : 1] - 1;
+            int lateral = acrossX ? x() : z();
+            if (lateral < lower - 1 || lateral > upper + 1) return false;
+            int preferred = acrossX ? market.getX() : market.getZ();
+            int side = preferred - lower <= upper - preferred ? lower - 3 : upper + 3;
+            var point = acrossX ? new BlockPos(side, y(), front.getZ()) : new BlockPos(front.getX(), y(), side);
+            if (!level.hasChunkAt(point)) return false;
+            var corner = point.atY(TownStructures.surfaceY(level, point.getX(), point.getZ()));
+            if (!canReachStand(corner)) return false;
+            moveToStand(corner);
+            return true;
+        }
+
         private boolean routeThroughGate(BuildingInstance camp, boolean entering) {
             if (entering == camp.contains(feet()) && !SitePlots.isEntrance(camp, x(), z())) {
                 return false;
@@ -5818,9 +5848,16 @@ public final class NewTownLive {
             citizen.getNavigation().moveTo(side.getX() + 0.5D, side.getY(), side.getZ() + 0.5D, 0.85D);
         }
 
+        private boolean waitForFood(Town town, String message) {
+            foodWait = message;
+            citizen.setActivity(message);
+            syncFoodRecord(town, citizen);
+            return false;
+        }
+
         @Override
         public void activity(String text) {
-            citizen.setActivity(text);
+            citizen.setActivity(foodWait != null && "待命".equals(text) ? foodWait : text);
         }
     }
 

@@ -44,6 +44,8 @@ public final class CitizenEntity extends PathfinderMob {
     }
     private UUID homeId;
     private int hunger = 80;
+    private int hungerTicks;
+    private static final int HUNGER_INTERVAL = 200;
     private int energy = 80;
     private int satisfaction = 60;
     /** Personal bank balance in yuan. Wages and market income go here, not into the backpack. */
@@ -311,6 +313,7 @@ public final class CitizenEntity extends PathfinderMob {
             tag.putUUID("homeId", homeId);
         }
         tag.putInt("hunger", hunger);
+        tag.putInt("hungerTicks", hungerTicks);
         tag.putInt("energy", energy);
         tag.putInt("satisfaction", satisfaction);
         tag.putInt("savings", Math.max(0, savings));
@@ -332,6 +335,7 @@ public final class CitizenEntity extends PathfinderMob {
         entityData.set(JOB, tag.getString("jobId"));
         homeId = tag.contains("homeId") ? tag.getUUID("homeId") : null;
         hunger = tag.getInt("hunger");
+        hungerTicks = Math.clamp(tag.getInt("hungerTicks"), 0, HUNGER_INTERVAL - 1);
         energy = tag.getInt("energy");
         satisfaction = tag.getInt("satisfaction");
         savings = tag.getInt("savings");
@@ -433,6 +437,15 @@ public final class CitizenEntity extends PathfinderMob {
 
     public int hunger() {
         return hunger;
+    }
+
+    /** Count active NEW simulation ticks. Sleeping through a night or reloading does not advance this clock. */
+    public boolean tickNewHunger() {
+        if (++hungerTicks < HUNGER_INTERVAL) return false;
+        hungerTicks = 0;
+        if (hunger <= 0) return false;
+        setHunger(hunger - 1);
+        return true;
     }
 
     public int energy() {
