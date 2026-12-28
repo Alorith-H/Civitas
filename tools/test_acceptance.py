@@ -362,6 +362,9 @@ class AcceptanceTests(unittest.TestCase):
     def test_hall_ground_requires_matching_world_and_normal_restart(self):
         self.check_shop_restart('hall-ground', 'HALL-SUPPLY')
 
+    def test_hall_fitout_requires_matching_world_and_normal_restart(self):
+        self.check_shop_restart('hall-fitout', 'HALL-SUPPLY')
+
     def check_shop_restart(self, product, receipt):
         scenario = product if product.startswith('hall-') else 'shop-' + product
         for mismatch in (None, 'world', 'kind', 'rate', 'slow'):

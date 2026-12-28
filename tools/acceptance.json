@@ -1,5 +1,6 @@
 {
   "logic": {"tags":["fast"], "timeout":120},
+  "hall-fitout": {"tags":["game","hall"], "timeout":1100, "scenario":"hall-fitout", "rate":120, "condition":"one builder from settlement through the lectern desk, first storey fittings and normal restart"},
   "hall-ground": {"tags":["game","hall"], "timeout":900, "scenario":"hall-ground", "rate":120, "condition":"one builder, full medieval hall foundation, real requests, existing soil, in-flight stone and normal restart"},
   "hall-solo": {"tags":["game","hall"], "timeout":700, "scenario":"hall-solo", "rate":120, "condition":"controlled single founder spawn, complete opening plank run from actual requests, dashboard bill and normal-speed restart"},
   "hall-supply": {"tags":["game","hall"], "timeout":700, "scenario":"hall-supply", "rate":120, "condition":"new treeless medieval hall, real requests to a builder and the site chest, real construction and normal restart"},

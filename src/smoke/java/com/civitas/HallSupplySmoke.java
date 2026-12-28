@@ -41,7 +41,11 @@ final class HallSupplySmoke {
 
     HallSupplySmoke(String scenario) {
         this.scenario = scenario;
-        ground = "hall-ground".equals(scenario) ? new HallGroundSmoke() : null;
+        ground = switch (scenario) {
+            case "hall-ground" -> new HallGroundSmoke(0);
+            case "hall-fitout" -> new HallGroundSmoke(1);
+            default -> null;
+        };
         solo = ground != null || "hall-solo".equals(scenario);
     }
 
@@ -88,7 +92,7 @@ final class HallSupplySmoke {
         check(town.citizenCount() == (solo ? 1 : 3) && town.buildingList().size() == 1 && town.treasuryYuan == 0
                 && town.foundingGrant == -1 && ledger == CitizenMigration.moneyLedger(town)
                 && hall.history.stream().noneMatch(h -> h.event.equals("completed")), "premature settlement");
-        check(hall.placedSteps >= prior && tick <= (ground != null ? 18000 : solo ? 10000 : 6000), "stalled or rolled back at " + hall.placedSteps);
+        check(hall.placedSteps >= prior && tick <= (ground != null ? 32000 : solo ? 10000 : 6000), "stalled or rolled back at " + hall.placedSteps);
         if (resume == null) {
             for (String message; (message = requests.poll()) != null;) offer(level, town, player, tick, message);
         }
@@ -107,8 +111,10 @@ final class HallSupplySmoke {
             check(TownStructures.equivalent(level.getBlockState(target.pos()), target.state()), "missing " + target.pos());
             installed++;
         }
-        check(supplied == fixtures + held + stock + installed, "wood " + supplied + " vs "
-                + fixtures + "+" + held + "+" + stock + "+" + installed);
+        if (ground != null) ground.checkAccess(level, hall, maker);
+        int borrowed = ground == null ? 0 : ground.borrowed(WOOD);
+        check(supplied == fixtures + held + stock + installed + borrowed, "wood " + supplied + " vs "
+                + fixtures + "+" + held + "+" + stock + "+" + installed + "+" + borrowed);
         if (ground != null) {
             if (installed < plankRun || !ground.ready(level, hall, (CitizenEntity) level.getEntity(maker), resume != null, tick))
                 return null;
@@ -165,7 +171,7 @@ final class HallSupplySmoke {
         if (!text.startsWith(prefix)) return;
         String detail = text.substring(prefix.length());
         if (ground != null && hall.placedSteps >= plankRun) {
-            ground.offer(level, hall, detail, tick);
+            supplied += ground.offer(level, hall, (CitizenEntity) level.getEntity(maker), detail, tick);
             return;
         }
         int amount;

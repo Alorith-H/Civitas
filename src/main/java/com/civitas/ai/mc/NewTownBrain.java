@@ -149,6 +149,11 @@ public final class NewTownBrain {
             return true;
         }
 
+        /** Logs still needed as posts on the current layer, before sawing surplus. */
+        default int reservedLogs(String log) { return 0; }
+
+        default boolean requestsFinishedItems() { return false; }
+
         default boolean waitingOnPlayer() {
             return false;
         }
@@ -358,9 +363,23 @@ public final class NewTownBrain {
                 && !site.alreadyBuilt() && !site.obstructed()
                 && (depot == null || depot.count(site.itemId()) == 0)
                 && people.stream().noneMatch(body -> body.count(site.itemId()) > 0)) {
-            for (Body body : people) {
-                craftPlanks(session, body, site.itemId());
-            }
+            if (people.size() == 1 && depot != null && site.requestsFinishedItems()) {
+                String log = logFor(site.itemId());
+                int surplus = builder.count(log) + depot.count(log) - site.reservedLogs(log);
+                // Reserved posts still count toward the gatherer's carry limit.
+                // Bank a full batch before seeking more logs for boards.
+                if (surplus <= 0 && builder.count(log) >= GATHER_BATCH && grove != null
+                        && grove.timber(builder, log) != null && depositToDepot(session, builder, depot, log)) {
+                    working(ledger, people);
+                    return;
+                }
+                if (surplus > 0 && builder.count(log) == 0 && builder.roomFor(log) > 0) {
+                    fetchExactFromDepot(session, builder, depot, log, Math.min(surplus, CRAFT_BATCH));
+                    working(ledger, people);
+                    return;
+                }
+                if (surplus > 0) craftPlanks(session, builder, site.itemId(), surplus);
+            } else for (Body body : people) craftPlanks(session, body, site.itemId());
         }
         if (depot != null) {
             haulThroughDepot(session, people, builder, site, grove, depot);
@@ -611,6 +630,9 @@ public final class NewTownBrain {
             else if (COBBLE.equals(item) && (grove == null || !grove.hasMiningTool(builder)))
                 builder.activity("等待圆石，或将可用的镐交给我");
             else gather(session, builder, grove, item);
+            return;
+        } else if (people.size() == 1 && site.requestsFinishedItems() && depot.count(item) == 0) {
+            builder.activity("等待工地箱补入 " + item.substring(item.indexOf(':') + 1));
             return;
         }
         boolean builderJustFinishedBatch = builderBefore > 0 && builder.count(item) == 0;
@@ -1190,11 +1212,15 @@ public final class NewTownBrain {
     }
 
     private static int craftPlanks(McSettleSession session, Body body, String planks) {
+        return craftPlanks(session, body, planks, CRAFT_BATCH);
+    }
+
+    private static int craftPlanks(McSettleSession session, Body body, String planks, int available) {
         if (planks == null || !planks.endsWith("_planks")) {
             return 0;
         }
         String log = logFor(planks);
-        int batches = Math.min(body.count(log), CRAFT_BATCH);
+        int batches = Math.min(body.count(log), Math.min(available, CRAFT_BATCH));
         batches = Math.min(batches, body.roomFor(planks) / 4);
         if (batches <= 0) {
             return 0;

@@ -1152,14 +1152,21 @@ public final class NewTownLive {
                 && BuildingType.isKind(building.typeId, "town_hall") && TownStorage.foundationDepot(level, building)
                 && building.buildTasks.isEmpty() && !live.needsLeveling() && !live.alreadyBuilt()
                 && !live.obstructed() && !live.cellLocked();
+        // A sole builder has no second worker to craft fittings while at the
+        // depot. Ask for the actual current bill item, including the lectern
+        // for the town desk. Never issue an order for the station block.
+        boolean soloHall = people.size() == 1 && live.requestsFinishedItems() && !live.needsLeveling()
+                && !live.alreadyBuilt() && !live.obstructed() && !live.cellLocked()
+                && target.pos().equals(live.target.pos()) && itemId.startsWith("minecraft:");
+        boolean fitting = soloHall && !hallStone && !oak && !itemId.endsWith("_log");
         boolean special = BuildingType.isKind(building.typeId, "house_double") && building.hasSiteChest
                 && NewTownBrain.needsExternalSupply(itemId);
-        boolean lantern = NewTownBrain.LANTERN.equals(itemId) && building.hasSiteChest;
+        boolean lantern = NewTownBrain.LANTERN.equals(itemId) && building.hasSiteChest && !fitting;
         boolean anvil = NewTownBrain.ANVIL.equals(itemId) && building.hasSiteChest;
         boolean bed = NewTownBrain.RED_BED.equals(itemId);
         boolean lectern = "minecraft:lectern".equals(itemId);
         boolean spruce = "minecraft:spruce_slab".equals(itemId) || "minecraft:spruce_planks".equals(itemId);
-        if (!shopStone && !hallStone && !special && !lantern && !anvil && !bed && !cutter && !oak && !lectern && !spruce && !itemId.endsWith("_log") && !itemId.endsWith("_stem")) {
+        if (!shopStone && !hallStone && !fitting && !special && !lantern && !anvil && !bed && !cutter && !oak && !lectern && !spruce && !itemId.endsWith("_log") && !itemId.endsWith("_stem")) {
             clearGatherWait(level, building.id);
             return;
         }
@@ -1167,6 +1174,7 @@ public final class NewTownLive {
         NewTownLogistics.Board existingBoard = gatherNoticeBoard(level, building.id, false);
         if ((special || lantern || anvil || bed || oak || cutter || spruce) && level.getGameTime() % 20 != 0) return;
         var stock = TownStorage.siteAndWarehouse(level, town, building);
+        var access = soloHall ? NewTownAccessSavedData.get(level.getServer()).find(building.id) : null;
         int missing = 1;
         if (lantern && (TownStorage.count(stock, "minecraft:iron_ingot") > 0
                 || people.stream().anyMatch(w -> w.count("minecraft:iron_ingot") > 0)
@@ -1189,11 +1197,14 @@ public final class NewTownLive {
                     && wool + w.count(NewTownBrain.RED_WOOL) >= 3
                     && (planks + w.count("minecraft:oak_planks") >= 3 || logs + w.count("minecraft:oak_log") > 0));
         }
-        boolean stocked = missing <= 0 || bedInputs || cutter && (TownStorage.count(stock, "minecraft:raw_iron") > 0
+        boolean stocked = missing <= 0 || bedInputs
+                || access != null && itemId.equals(access.itemId()) && !access.owned().isEmpty()
+                || cutter && (TownStorage.count(stock, "minecraft:raw_iron") > 0
                 || TownStorage.count(stock, "minecraft:stonecutter") > 0
                 || people.stream().anyMatch(w -> w.count("minecraft:raw_iron") + w.count("minecraft:stonecutter") > 0))
-                || oak && (TownStorage.count(stock, "minecraft:oak_log") > 0
-                || people.stream().anyMatch(w -> w.count("minecraft:oak_log") > 0));
+                || oak && TownStorage.count(stock, "minecraft:oak_log")
+                + people.stream().mapToInt(w -> w.count("minecraft:oak_log")).sum()
+                > (soloHall ? live.reservedLogs("minecraft:oak_log") : 0);
         if (!stocked) {
             for (NewTownBrain.Body raw : people) {
                 if (raw != null && raw.count(itemId) > 0) {
@@ -1215,7 +1226,7 @@ public final class NewTownLive {
                 : shopStone ? town.firstCompletedKind("mine") != null
                 || people.stream().filter(w -> w.job().contains("builder")).findFirst()
                     .map(w -> grove.resource(w, COBBLE_ITEM, true) != null).orElse(false)
-                : !special && !lantern && !anvil && !bed && !cutter && !lectern && !spruce && !grove.chopFailedThisTick()
+                : !fitting && !special && !lantern && !anvil && !bed && !cutter && !lectern && !spruce && !grove.chopFailedThisTick()
                 && hasReachableLog(level, people, grove, oak ? "minecraft:oak_log" : itemId);
         if (reachable) {
             clearGatherWait(level, building.id);
@@ -1244,14 +1255,14 @@ public final class NewTownLive {
         }
         boolean hallTimber = BuildingType.isKind(building.typeId, "town_hall") && building.hasSiteChest
                 && (oak || itemId.endsWith("_log")) && !live.needsLeveling() && !live.obstructed();
-        if (hallTimber || hallStone || shopStone || BuildingType.isKind(building.typeId, "farm") && itemId.endsWith("_log")
+        if (hallTimber || hallStone || fitting || shopStone || BuildingType.isKind(building.typeId, "farm") && itemId.endsWith("_log")
                 || shopConstruction(building) && !building.hasSiteChest && !live.needsLeveling()
                 && (oak || itemId.endsWith("_log"))) {
             // Keep the opening request small. Once the builder has started
             // laying a plank run, ask for at most one trip, stopping at the
             // next material, existing work, unloaded or protected cell.
-            boolean floor = hallTimber && oak && building.buildTasks.isEmpty();
-            int limit = hallStone || hallTimber && building.placedSteps > 0 ? NewTownBrain.HANDOFF_BATCH : 8;
+            boolean floor = hallTimber && oak && building.buildTasks.isEmpty() && target.pos().getY() == building.originY;
+            int limit = hallStone || fitting || hallTimber && building.placedSteps > 0 ? NewTownBrain.HANDOFF_BATCH : 8;
             missing = remainingBatch(level, building, itemId, limit, floor);
             if (missing == 0) return;
         }
@@ -1297,12 +1308,12 @@ public final class NewTownLive {
                         if (mayor != null) mayor.sendSystemMessage(net.minecraft.network.chat.Component.literal(
                                 "§e[Civitas] 可补一张红床，或提供 3 块红色羊毛和 3 块橡木板。工地工作台可用 4 棵橡树苗和 1 朵虞美人编织 2 块红色羊毛。"));
                     }
-                    if (lectern && TownStorage.foundationDepot(level, building)) {
+                    if (lectern && !fitting && TownStorage.foundationDepot(level, building)) {
                         var mayor = level.getServer().getPlayerList().getPlayer(town.founder);
                         if (mayor != null) mayor.sendSystemMessage(net.minecraft.network.chat.Component.literal(
                                 "§e[Civitas] 工地箱可放 1 个书架、3 本书，或 3 张皮革和 9 张纸（每 3 张纸可换 3 根甘蔗）。缺料时工人会尝试采木，4 橡木原木加 1 白桦原木制 1 皮革，2 白桦原木制 3 纸。"));
                     }
-                    if (spruce && TownStorage.foundationDepot(level, building)) {
+                    if (spruce && !fitting && TownStorage.foundationDepot(level, building)) {
                         var mayor = level.getServer().getPlayerList().getPlayer(town.founder);
                         if (mayor != null) mayor.sendSystemMessage(net.minecraft.network.chat.Component.literal(
                                 "§e[Civitas] 工地箱可补云杉原木、木板或木炭。工作台用 8 块橡木板围住 1 块木炭，可炭染为 8 块云杉木板。"));
@@ -7692,6 +7703,17 @@ public final class NewTownLive {
         @Override
         public boolean allowsPlankCrafting() {
             return building.status != BuildingStatus.UPGRADING;
+        }
+
+        @Override
+        public boolean requestsFinishedItems() {
+            return BuildingType.isKind(building.typeId, "town_hall") && allowsPlankCrafting()
+                    && building.buildTasks.isEmpty() && TownStorage.foundationDepot(level, building);
+        }
+
+        @Override
+        public int reservedLogs(String log) {
+            return remainingBatch(level, building, log, Integer.MAX_VALUE);
         }
 
         @Override

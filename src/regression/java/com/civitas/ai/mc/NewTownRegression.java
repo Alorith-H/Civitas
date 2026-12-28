@@ -217,6 +217,7 @@ public final class NewTownRegression {
         stockedPlanksPreserveLogs();
         depotPerformsFetchAndHaul();
         soleBuilderSourcesFoundation();
+        soleBuilderReservesPosts();
         playerLockExpires();
         McBuildLedger orders = new McBuildLedger();
         assert orders.noteSite("hall", "minecraft:oak_planks");
@@ -346,6 +347,47 @@ public final class NewTownRegression {
             assert grove.collected == (stone ? 0 : 1) && depot.withdrawn == (stone ? 1 : 0);
             assert builder.count("minecraft:oak_log") == 2;
         }
+    }
+
+    private static void soleBuilderReservesPosts() {
+        String log = "minecraft:oak_log";
+        for (int carried : List.of(0, 2, 3)) {
+            var site = new SiteStub() {
+                @Override public boolean requestsFinishedItems() { return true; }
+                @Override public int reservedLogs(String item) { return log.equals(item) ? 2 : 0; }
+            };
+            Fixture world = Fixture.oneBuilder(site);
+            world.grove.standing = false;
+            FakeDepot depot = new FakeDepot(2, 64, 0);
+            var builder = world.builder("lin");
+            if (carried == 0) depot.stock.put(log, 3);
+            else builder.give(log, carried);
+            for (int tick = 0; tick < 12 && !site.placed; tick++) {
+                if (tick == 4 && carried == 2) {
+                    assert builder.count(log) == 2 && builder.count(site.itemId()) == 0;
+                    depot.stock.put(site.itemId(), 1);
+                }
+                NewTownBrain.tick(true, world.people, List.of(site), world.grove,
+                        world.owners, world.ledger, world.session, "dev", depot);
+            }
+            assert site.placements == 1 && builder.count(log) + depot.count(log) == 2;
+            assert builder.count(site.itemId()) == (carried == 2 ? 0 : 3);
+            assert depot.withdrawn == (carried == 3 ? 0 : 1);
+        }
+        var site = new SiteStub() {
+            @Override public boolean requestsFinishedItems() { return true; }
+            @Override public int reservedLogs(String item) { return NewTownBrain.GATHER_BATCH; }
+        };
+        var world = Fixture.oneBuilder(site);
+        var builder = world.builder("lin");
+        builder.give(log, NewTownBrain.GATHER_BATCH);
+        var depot = new FakeDepot(2, 64, 0);
+        var grove = new BatchGrove(2, 64, 1);
+        for (int tick = 0; tick < 15 && !site.placed; tick++)
+            NewTownBrain.tick(true, world.people, List.of(site), grove,
+                    world.owners, world.ledger, world.session, "dev", depot);
+        assert site.placements == 1 && depot.count(log) == NewTownBrain.GATHER_BATCH;
+        assert grove.chopped == 3 && builder.count(site.itemId()) == 11 && builder.count(log) == 0;
     }
 
     private static void depotPerformsFetchAndHaul() {
