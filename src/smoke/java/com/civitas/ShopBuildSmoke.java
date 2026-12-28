@@ -3,6 +3,8 @@ package com.civitas;
 import com.civitas.ai.core.ControlMode;
 import com.civitas.ai.mc.CivitasAiSavedData;
 import com.civitas.city.DistrictManager;
+import com.civitas.city.Era;
+import com.civitas.city.EraManager;
 import com.civitas.data.CivitasData;
 import com.civitas.client.TownScreen;
 import com.civitas.data.BuildingType;
@@ -221,7 +223,11 @@ public final class ShopBuildSmoke {
             }
             if (siteId == null) return;
             BuildingInstance site = town.findBuilding(siteId);
-            if (site == null || !BuildingType.isKind(site.typeId, kind) || town.citizenCount() < 8 || site.placedSteps < prior)
+            if (site == null || !BuildingType.isKind(site.typeId, kind) || town.citizenCount() < 8 || site.placedSteps < prior
+                    || EraManager.getEra(town) != Era.TRADITIONAL || site.level != 1 || site.blueprintVersion != 27
+                    || site.totalSteps != site.type().buildSteps(1).size()
+                    || site.totalSteps != (kind.equals("bakery") ? 421 : 1125)
+                    || site.history.stream().anyMatch(h -> h.event.equals("completed")))
                 throw new AssertionError("wrong site, population or progress");
             var warehouse = TownStorage.siteAndWarehouse(level, town, site);
             int stock = TownStorage.count(warehouse, WOOD);
@@ -331,12 +337,14 @@ public final class ShopBuildSmoke {
             }
             return;
         }
-        if (pending != null || gui != 0 || town.citizenCount() < 8 || jumps != 4) return;
+        if (pending != null || gui != 0 || town.citizenCount() < 8 || jumps != 4
+                || EraManager.getEra(town) != Era.TRADITIONAL) return;
         for (var p : town.proposalList()) if (BuildingType.isKind(p.typeId, kind)) {
             int[] size = p.type().rotateSize(p.facing);
             var district = DistrictManager.findDistrict(town, p.originX + size[0] / 2, p.originZ + size[1] / 2);
             if (district == null || !DistrictManager.policyAllows(town, p.type(), district))
                 throw new AssertionError("illegal district");
+            verifyRejection(level, town, p, district);
             chosen = p;
             reject = false;
             pending = p.id;
@@ -349,6 +357,33 @@ public final class ShopBuildSmoke {
                 break;
             }
         }
+    }
+
+    // A negative test on the actual pending proposal. Restore the policy in
+    // this same server tick before approving through the ordinary client UI.
+    private void verifyRejection(ServerLevel level, Town town, Proposal p, com.civitas.city.District district) {
+        var original = List.copyOf(district.allowedCategories);
+        var preview = p.previewPositions().stream().map(level::getBlockState).toList();
+        var record = p.save();
+        var buildings = List.copyOf(town.buildings.keySet());
+        int balance = town.treasuryYuan;
+        var mayor = level.getServer().getPlayerList().getPlayer(town.founder);
+        try {
+            district.allowedCategories.clear();
+            district.allowedCategories.add("housing");
+            if (mayor == null || DistrictManager.policyAllows(town, p.type(), district)
+                    || TownManager.approveProposal(town, p.id, mayor, false, level)
+                    || TownManager.approveProposal(town, p.id, null, true, level)
+                    || town.proposals.get(p.id) != p || !record.equals(p.save())
+                    || !preview.equals(p.previewPositions().stream().map(level::getBlockState).toList())
+                    || !buildings.equals(List.copyOf(town.buildings.keySet())) || town.treasuryYuan != balance
+                    || CitizenMigration.moneyLedger(town) != opening + town.foundingGrant)
+                throw new AssertionError("policy change mutated pending proposal or ledger");
+        } finally {
+            district.allowedCategories.clear();
+            district.allowedCategories.addAll(original);
+        }
+        Civitas.LOGGER.info("SHOP policy rejected manual+automatic {} unchanged, restored {}", p.id, original);
     }
 
     private void trace(ServerLevel level, Town town) {

@@ -1247,11 +1247,7 @@ public final class TownManager {
             Civitas.LOGGER.warn("Planner failed to find a site for {} in town {}", target.id(), town.name);
             return;
         }
-        int[] footprint = target.rotateSize(proposal.facing);
-        com.civitas.city.District siteDistrict = com.civitas.city.DistrictManager.findDistrict(town,
-                proposal.originX + footprint[0] / 2, proposal.originZ + footprint[1] / 2);
-        if (siteDistrict != null
-                && !com.civitas.city.DistrictManager.policyAllows(town, target, siteDistrict)) {
+        if (!proposalAllowed(town, proposal, target)) {
             town.plannerStatus = "城区政策不允许在此建造 " + target.name();
             return;
         }
@@ -1523,6 +1519,13 @@ public final class TownManager {
     // Approval / construction
     // ------------------------------------------------------------------
 
+    private static boolean proposalAllowed(Town town, Proposal proposal, BuildingType type) {
+        int[] size = type.rotateSize(proposal.facing);
+        var district = com.civitas.city.DistrictManager.findDistrict(town,
+                proposal.originX + size[0] / 2, proposal.originZ + size[1] / 2);
+        return com.civitas.city.DistrictManager.policyAllows(town, type, district);
+    }
+
     public static boolean approveProposal(Town town, UUID proposalId, ServerPlayer actor, boolean automated,
                                           ServerLevel level) {
         Proposal proposal = town.proposals.get(proposalId);
@@ -1545,6 +1548,13 @@ public final class TownManager {
             }
             return false;
         }
+        // A pending preview is not permission to build. Policy can change
+        // between planning and the player's click (or the automatic approval).
+        if (!proposalAllowed(town, proposal, type)) {
+            if (actor != null) msg(actor, "§e城镇等级或城区政策不允许在此建造 " + type.name()
+                    + "。原提案保留，未扣款。");
+            return false;
+        }
         int[] pad = type.rotateSize(proposal.facing);
         for (int x = proposal.originX >> 4; x <= (proposal.originX + pad[0] - 1) >> 4; x++) {
             for (int z = proposal.originZ >> 4; z <= (proposal.originZ + pad[1] - 1) >> 4; z++) {
@@ -1565,6 +1575,7 @@ public final class TownManager {
                 town.proposals.remove(proposal.id);
                 try {
                     next = Planner.propose(level, town, type, proposal.reason);
+                    if (next != null && !proposalAllowed(town, next, type)) next = null;
                 } finally {
                     if (next == null) town.proposals.put(proposal.id, proposal);
                 }
