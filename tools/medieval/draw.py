@@ -30,6 +30,7 @@ def decode(d, i=0):
 class Plot:
     def __init__(self, data, path, tier):
         self.k = data["kind"]
+        self.description = data["description"]
         self.path, self.t = path, tier
         self.w, _, self.d = data["size"]
         self.ax, self.az = (data["anchor"][k] for k in "xz")

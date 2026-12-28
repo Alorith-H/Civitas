@@ -174,7 +174,7 @@ def inspect(row, specs, vanilla, geometries, models, errors, totals):
     kind = row["kind"]
     data = read(DATA / "buildings" / (kind + ".json"))
     assert data["name"] == row["name"] and data["kind"] == kind
-    assert data["open_plot"] and data["blueprint_version"] == 26
+    assert data["open_plot"] and data["blueprint_version"] == 27
     assert data["category"] in {"logistics", "food", "production", "civic", "commercial", "transport"}
     assert data["storage"] == (kind == "warehouse_branch")
     assert data["housing"] == 0 and not data["jobs"] and not data["job_bonus_per_level"]

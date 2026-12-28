@@ -67,6 +67,10 @@ public final class RoadmapAssetsSmoke {
     private final ConcurrentHashMap<String,Integer> messages = new ConcurrentHashMap<>();
     private boolean started;
     private volatile boolean finished;
+    private int overviews;
+    private volatile int expectedTab = -1;
+    private volatile int screenTicks;
+    private volatile String screenFailure;
     private int ticks, index, errors, waiting, verified;
     private List<BuildingType> designs;
 
@@ -77,14 +81,16 @@ public final class RoadmapAssetsSmoke {
         NeoForge.EVENT_BUS.addListener(this::chat);
     }
 
-    // Include the companion v25 assets only if the matching open-frontage patch is installed.
     static List<BuildingType> designs() {
-        var result = CivitasData.canonicalBuildings().stream()
-                .filter(t -> t.blueprintVersion() == 26 || (t.blueprintVersion() == 25 && t.openPlot()))
-                .sorted(Comparator.comparing(BuildingType::kind)).toList();
-        check(result.stream().filter(t -> t.blueprintVersion() == 26).count() == 41, "roadmap set incomplete");
-        check(result.size() == 41 || result.size() == 45, "partial companion set");
+        var result = CivitasData.allBuildings().stream()
+                .filter(t -> t.blueprintVersion() == 27)
+                .sorted(Comparator.comparing(BuildingType::id)).toList();
+        check(result.size() == 64, "incomplete " + result.size());
         return result;
+    }
+
+    private static boolean overview(BuildingType t) {
+        return Set.of("market", "town_hall").contains(t.kind());
     }
 
     private void chat(ClientChatReceivedEvent event) {
@@ -96,6 +102,15 @@ public final class RoadmapAssetsSmoke {
     private void client(ClientTickEvent.Post event) {
         Minecraft mc = Minecraft.getInstance();
         if (finished) { mc.stop(); return; }
+        if (expectedTab >= 0 && mc.screen instanceof com.civitas.client.TownScreen panel) {
+            try {
+                var tab = panel.getClass().getDeclaredField("tab");
+                tab.setAccessible(true);
+                check(tab.getInt(panel) == expectedTab, "station opened incorrect tab");
+            } catch (Throwable e) { screenFailure = e.toString(); }
+            mc.setScreen(null);
+            expectedTab = -1;
+        }
         if (!started && mc.screen instanceof TitleScreen title) {
             started = true;
             mc.options.pauseOnLostFocus = false;
@@ -114,6 +129,11 @@ public final class RoadmapAssetsSmoke {
         ServerLevel level = server.overworld();
         ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
         try {
+            if (screenFailure != null) throw new AssertionError(screenFailure);
+            if (expectedTab >= 0) {
+                check(++screenTicks < 300, "missing screen " + expectedTab);
+                return;
+            }
             if (designs == null) {
                 level.getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
                 level.getGameRules().getRule(GameRules.RULE_DOBLOCKDROPS).set(false, server);
@@ -121,19 +141,21 @@ public final class RoadmapAssetsSmoke {
             }
             if (index == designs.size() * 4) {
                 // Client chat can trail the integrated server by several frames during chunk uploads.
-                if (++waiting < 500 && messages.values().stream().mapToInt(Integer::intValue).sum() < verified) return;
+                if (++waiting < 500 && messages.values().stream().mapToInt(Integer::intValue).sum() + overviews < verified) return;
                 for (BuildingType type : designs) {
+                    if (overview(type)) continue;
                     for (int lv = 1; lv <= 4; lv++) {
                         String header = type.name() + "  Lv." + lv + "/4";
-                        if (messages.getOrDefault(header, 0) != 4) {
-                            log.append("FAIL station responses ").append(messages.getOrDefault(header, 0)).append(" / 4 ").append(header).append('\n');
+                        long expected = 4 * designs.stream().filter(d -> d.name().equals(type.name())).count();
+                        if (messages.getOrDefault(header, 0) != expected) {
+                            log.append("FAIL station responses ").append(messages.getOrDefault(header, 0)).append(" / ").append(expected).append(" ").append(header).append('\n');
                             errors++;
                         }
                     }
                 }
                 finish((errors == 0 ? "PASS" : "FAIL") + " " + scenario + " kinds=" + designs.size()
                         + " cases=" + verified + " replies=" + messages.values().stream().mapToInt(Integer::intValue).sum()
-                        + " errors=" + errors);
+                        + " overviews=" + overviews + " errors=" + errors);
                 return;
             }
             BuildingType t = designs.get(index / 4);
@@ -148,8 +170,8 @@ public final class RoadmapAssetsSmoke {
             var b = new BuildingInstance(UUID.randomUUID(), t.id(), -t.widthForFacing(face)/2,
                     -61, -t.depthForFacing(face)/2, face, BuildingStatus.COMPLETE);
             try {
-                if (face == 0) {
-                    checkSelection(town, t);
+                if (face == 0) checkSelection(town, t);
+                if (face == 0 && t.id().getPath().equals(t.kind())) {
                     server.getCommands().performPrefixedCommand(player.createCommandSourceStack().withPermission(2),
                             "civitas propose " + t.kind());
                     check(town.proposals.size() == 1, "proposal");
@@ -177,7 +199,7 @@ public final class RoadmapAssetsSmoke {
                     level.setBlock(edge, Blocks.GRASS_BLOCK.defaultBlockState(), 2);
                 }
             } catch (Throwable e) {
-                log.append("FAIL ").append(t.kind()).append(" f=").append(face).append(" L").append(b.level)
+                log.append("FAIL ").append(t.id()).append(" f=").append(face).append(" L").append(b.level)
                         .append(" ").append(e).append('\n');
                 Civitas.LOGGER.error("Asset check {} facing {} level {}", t.kind(), face, b.level, e);
                 errors++;
@@ -294,9 +316,9 @@ public final class RoadmapAssetsSmoke {
         var state = level.getBlockState(desk);
         check(stations == 1 && lights > 0, "lights=" + lights + " stations=" + stations);
         var stationId = BuiltInRegistries.BLOCK.getKey(state.getBlock());
-        check(stationId.toString().equals("civitas:" + type.kind() + "_station")
+        check(stationId.toString().equals("civitas:" + (type.kind().equals("police_station") ? type.kind() : type.kind() + "_station"))
                 && stationId.equals(BuiltInRegistries.ITEM.getKey(state.getBlock().asItem()))
-                && state.getBlock() instanceof StationBlock station && station.kind().equals(type.kind())
+                && state.getBlock() instanceof StationBlock station && station.kind().equals(type.kind().equals("police_station") ? "police" : type.kind())
                 && state.getValue(StationBlock.FACING) == out.getOpposite(), "station identity/facing");
         // Instant placement adds exactly one decorative porch flower on natural ground.
         var door = TownStructures.firstDoor(b);
@@ -338,7 +360,16 @@ public final class RoadmapAssetsSmoke {
         var hit = new BlockHitResult(Vec3.atCenterOf(desk), out.getOpposite(), desk, false);
         var result = player.gameMode.useItemOn(player, level, ItemStack.EMPTY, InteractionHand.MAIN_HAND, hit);
         check(result.consumesAction(), "click " + result);
-        log.append(type.kind()).append(" f=").append(b.facing).append(" L").append(b.level)
+        if (overview(type)) {
+            var town = TownSavedData.get(level.getServer()).findTownAt(level.dimension(), desk, 3.0D);
+            check(town != null && b.isOperational() && town.guiTab == -1, "snapshot not sent");
+            if (b.level == 4) {
+                screenTicks = 0;
+                expectedTab = type.kind().equals("market") ? 4 : 0;
+            }
+            overviews++;
+        }
+        log.append(type.id()).append(" f=").append(b.facing).append(" L").append(b.level)
                 .append(" steps=").append(steps.size()).append(" lights=").append(lights)
                 .append(" reachable=").append(reached.size()).append(" click=").append(result).append('\n');
     }
