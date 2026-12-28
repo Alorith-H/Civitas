@@ -1,5 +1,6 @@
 {
   "logic": {"tags":["fast"], "timeout":120},
+  "hall-supply": {"tags":["game","hall"], "timeout":700, "scenario":"hall-supply", "rate":120, "condition":"new treeless medieval hall, real requests to a builder and the site chest, real construction and normal restart"},
   "assets": {"tags":["fast"], "timeout":120},
   "medieval-queue": {"tags":["game","medieval"], "timeout":480, "scenario":"roadmap-queue", "condition":"fresh flat world, all 64 files, four orientations, material quotes, construction queue, 3 successive upgrades and station interactions"},
   "medieval-place": {"tags":["game","medieval"], "timeout":480, "scenario":"roadmap-assets", "condition":"fresh flat world, all authored levels placed instantly, four orientations, station interactions"},

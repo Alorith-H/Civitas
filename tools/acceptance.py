@@ -253,6 +253,7 @@ def client(folder, deadline, case, record):
             'roadmap-queue': ('roadmap-queue', 'RoadmapAssets-'),
             'roadmap-assets': ('roadmap-assets', 'RoadmapAssets-'),
             'survival-loop': ('SURVIVAL', 'SurvivalLoop-'),
+            'hall-supply': ('HALL-SUPPLY', 'ShopBuild-'),
             'shop-meal': ('NATURAL-MEAL', 'ShopBuild-'),
             'shop-return': ('WHEAT-RETURN', 'ShopBuild-'),
             'shop-market': ('SHOP-BUILD', 'ShopBuild-'),
@@ -273,7 +274,7 @@ def client(folder, deadline, case, record):
     shutil.copytree(launcher / 'mods', game / 'mods')
     world = copy_farm(case, game, record) if farm else None
     survival = case['scenario'] == 'survival-loop' and not farm
-    shop = case['scenario'] in ('shop-market', 'shop-bakery', 'shop-meal', 'shop-return')
+    shop = case['scenario'] in ('shop-market', 'shop-bakery', 'shop-meal', 'shop-return', 'hall-supply')
     (game / 'options.txt').write_text(
         'version:3955\nlang:zh_cn\nrenderDistance:6\nsimulationDistance:8\nonboardAccessibility:false\nguiScale:2\nsoundCategory_master:0.0\n'
         + ('maxFps:10\nenableVsync:false\ngraphicsMode:0\n' if survival or shop else ''),

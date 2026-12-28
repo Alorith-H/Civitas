@@ -2916,6 +2916,26 @@ public final class TownManager {
         return missing;
     }
 
+    /** Before a site chest exists the builder's ordinary backpack is the usable destination. */
+    public static void requestFoundationPlanks(ServerLevel level, Town town, BuildingInstance site,
+                                                CitizenEntity maker, String plank, int missing, boolean chest) {
+        if (site.hasSiteChest || !site.status.underWorks() || !BuildingType.isKind(site.typeId, "town_hall")
+                || !maker.isAlive() || !town.id.equals(maker.townId()) || town.founder == null
+                || missing <= 0 || missing > (chest ? 8 : 4)) return;
+        Member founder = town.members.get(town.founder);
+        if (founder == null || founder.role != Member.Role.FOUNDER) return;
+        ServerPlayer mayor = level.getServer().getPlayerList().getPlayer(town.founder);
+        if (mayor == null || mayor.serverLevel() != level) return;
+        String key = chest ? "foundation-chest" : "foundation-table";
+        long now = level.getGameTime();
+        if (now < site.shortageReminderAt.getOrDefault(key, 0L)) return;
+        site.shortageReminderAt.put(key, now + 1200L);
+        msg(mayor, "§e[Civitas] 镇长补给请求：" + site.typeName()
+                + " §7(" + site.originX + ", " + site.originY + ", " + site.originZ + ") §e制作"
+                + (chest ? "工地箱" : "工作台") + "缺 §f" + formatMaterials(Map.of(plank, missing))
+                + "§e；右键建筑工「" + maker.citizenName() + "」，将木板放入其背包。");
+    }
+
     /**
      * Sends one missing-material request only to the elected mayor (the town founder).
      * Never broadcasts the request to every member: if the founder is offline or the

@@ -61,6 +61,7 @@ public final class ShopBuildSmoke {
     private final String kind = scenario.replace("shop-", "");
     private final NaturalMealSmoke meal = "shop-meal".equals(scenario) ? new NaturalMealSmoke() : null;
     private final WheatReturnSmoke refund = "shop-return".equals(scenario) ? new WheatReturnSmoke() : null;
+    private final HallSupplySmoke hall = "hall-supply".equals(scenario) ? new HallSupplySmoke() : null;
     // The integrated server may catch up on work accumulated during login.
     // Observe the entire restart, but time 600 ticks after the warm-up.
     private static final int WARMUP = 200, RESTART_END = WARMUP + 600;
@@ -80,7 +81,8 @@ public final class ShopBuildSmoke {
     private UUID siteId;
 
     public ShopBuildSmoke() {
-        if (run == null || meal == null && refund == null && !List.of("shop-market", "shop-bakery").contains(scenario)) return;
+        if (run == null || hall == null && meal == null && refund == null
+                && !List.of("shop-market", "shop-bakery").contains(scenario)) return;
         NeoForge.EVENT_BUS.addListener(this::client);
         NeoForge.EVENT_BUS.addListener(this::chat);
         NeoForge.EVENT_BUS.addListener(this::server);
@@ -176,7 +178,8 @@ public final class ShopBuildSmoke {
                 throw new AssertionError("town identity");
             if (tick == 20) {
                 if (server.tickRateManager().tickrate() != 20) throw new AssertionError("unexpected start rate");
-                if (resume == null) setup(level, town);
+                if (hall != null) hall.begin(level, town, resume);
+                else if (resume == null) setup(level, town);
                 else if (meal == null && refund == null) restore(town);
                 if (meal != null) meal.begin(level, town, resume);
                 if (refund != null) refund.begin(level, town, resume);
@@ -184,6 +187,14 @@ public final class ShopBuildSmoke {
                 server.tickRateManager().setTickRate(rate);
             }
             if (resume != null && tick == WARMUP) start = System.nanoTime();
+            if (hall != null) {
+                if (server.tickRateManager().tickrate() != rate || Files.exists(Path.of("stop-shop.txt")))
+                    throw new AssertionError("hall clock or stop");
+                if (tick % 500 == 0) trace(level, town);
+                String result = hall.tick(level, town, player, tick, run, resume, requests);
+                if (result != null) finish(level, result);
+                return;
+            }
             if (meal != null || refund != null) {
                 if (server.tickRateManager().tickrate() != rate || Files.exists(Path.of("stop-shop.txt")))
                     throw new AssertionError("meal clock or stop");

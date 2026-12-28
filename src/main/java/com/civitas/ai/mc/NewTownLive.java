@@ -898,7 +898,7 @@ public final class NewTownLive {
                                           CivitasAiRuntime runtime, McNeedLedger ledger) {
         LiveBody maker = people.stream().filter(b -> b.job().contains("builder"))
                 .map(b -> (LiveBody)b).min(Comparator.comparingInt((LiveBody b) ->
-                        BuildingType.isKind(site.typeId, "house_double")
+                        BuildingType.isKind(site.typeId, "house_double") || BuildingType.isKind(site.typeId, "town_hall")
                                 ? -Math.min(12, b.count("minecraft:oak_planks") + 4 * b.count("minecraft:oak_log")) : 0)
                         .thenComparing(LiveBody::id)).orElse(null);
         if (maker == null) return;
@@ -956,6 +956,18 @@ public final class NewTownLive {
                 return;
             }
             var tree = grove.timber(maker, log);
+            // A new hall has neither a depot nor a warehouse. Ask for this
+            // recipe only after a full, unsuccessful timber search.
+            if (tree == null && BuildingType.isKind(site.typeId, "town_hall") && boxes.isEmpty()
+                    && maker.timberMemory != null && maker.timberMemory.scans() >= NewTownScan.RINGS.length) {
+                long now = level.getGameTime();
+                if (maker.lastFoundationSearch < now - 20) maker.foundationWait = now;
+                maker.lastFoundationSearch = now;
+                int missing = cost - maker.count(plank);
+                if (now - maker.foundationWait >= 200 && maker.roomFor(plank) >= missing) {
+                    TownManager.requestFoundationPlanks(level, town, site, maker.citizen, plank, missing, box);
+                }
+            }
             if (tree == null && "minecraft:oak_log".equals(log)) {
                 grove.obtainOak(maker, site, session, new LiveDepot(level, site));
                 return;
@@ -1102,6 +1114,8 @@ public final class NewTownLive {
     private static void notifyFallbackLogShortage(ServerLevel level, Town town, LiveSite live,
                                                   List<NewTownBrain.Body> people, LiveGrove grove) {
         BuildingInstance building = live.building;
+        if (!building.hasSiteChest && BuildingType.isKind(building.typeId, "town_hall")
+                && TownStorage.warehouseContainers(level, town).isEmpty()) return;
         TownStructures.BuildTarget target = TownStructures.currentBuildTarget(building);
         if ((building.status != BuildingStatus.CONSTRUCTION && building.status != BuildingStatus.AWAITING_MATERIALS) || target == null
                 || target.itemId() == null || target.itemId().isBlank()) {
@@ -1201,7 +1215,9 @@ public final class NewTownLive {
                 TownManager.notifyMayorMaterialShortage(level, town, building, pine, logs);
             return;
         }
-        if (shopStone || BuildingType.isKind(building.typeId, "farm") && itemId.endsWith("_log")
+        boolean hallTimber = BuildingType.isKind(building.typeId, "town_hall") && building.hasSiteChest
+                && (oak || itemId.endsWith("_log")) && !live.needsLeveling() && !live.obstructed();
+        if (hallTimber || shopStone || BuildingType.isKind(building.typeId, "farm") && itemId.endsWith("_log")
                 || shopConstruction(building) && !building.hasSiteChest && !live.needsLeveling()
                 && (oak || itemId.endsWith("_log"))) {
             missing = remainingBatch(level, building, itemId, 8);
@@ -4962,6 +4978,7 @@ public final class NewTownLive {
         private long lastDig;
         private long bindingShortageSince = -1;
         private long oakWaitSince = -1, lastOakSearch = -1;
+        private long foundationWait, lastFoundationSearch = -21;
         private boolean toolPreparationActive;
         private boolean toolPreparationUnavailable;
         private BlockPos toolWorkbench;
@@ -8658,6 +8675,10 @@ public final class NewTownLive {
         }
 
         private void gatherFibre(LiveBody body, boolean compost) {
+            gatherFibre(body, compost, "附近缺橡树苗，请补入工地箱");
+        }
+
+        private void gatherFibre(LiveBody body, boolean compost, String noSaplings) {
             if (body.roomFor(NewTownBrain.SAPLING) == 0) {
                 body.activity("采苗缺背包空间");
                 return;
@@ -8672,7 +8693,7 @@ public final class NewTownLive {
                     && body.roomFor("minecraft:spruce_sapling") > 0 && body.roomFor("minecraft:birch_sapling") > 0;
             if (alternate) node = resource(body, "compost-leaves", false);
             if (node == null || body.citizen.getMainHandItem().is(Items.SHEARS)) {
-                body.activity("附近缺橡树苗，请补入工地箱");
+                body.activity(noSaplings);
                 return;
             }
             if (!approachTimber(body, node)) return;
@@ -9989,6 +10010,8 @@ public final class NewTownLive {
                         if (fetchFurnitureSupply(body, session, boxes, NewTownBrain.SAPLING,
                                 2 - body.count(NewTownBrain.SAPLING))) return;
                         gatherFibre(body);
+                    } else if (!site.hasSiteChest && BuildingType.isKind(site.typeId, "town_hall")) {
+                        gatherFibre(body, false, "寻找开工木料，可将橡木板放入我的背包");
                     } else gatherFibre(body);
                 } else if (tree == null) body.activity("等待橡树生长");
                 else if (approachTimber(body, tree)) harvestLog(body, tree, log);

@@ -1,0 +1,142 @@
+package com.civitas;
+
+import com.civitas.entity.CitizenEntity;
+import com.civitas.entity.CitizenMenu;
+import com.civitas.town.BuildingInstance;
+import com.civitas.town.CitizenMigration;
+import com.civitas.town.SitePlots;
+import com.civitas.town.Town;
+import com.civitas.town.TownStorage;
+import com.civitas.town.TownStructures;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.List;
+import java.util.Queue;
+import java.util.UUID;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Blocks;
+
+/** Start with only the real founders. Supply the named builder, then the chest they make. */
+final class HallSupplySmoke {
+    private static final String WOOD = "minecraft:oak_planks";
+    private static final Path PROOF = Path.of("hall-proof.txt");
+    private BuildingInstance hall;
+    private BlockPos bench, box;
+    private int ledger, supplied, prior;
+    private UUID maker;
+    private boolean carried;
+
+    void begin(ServerLevel level, Town town, String resume) throws IOException {
+        hall = town.buildingList().getFirst();
+        check(hall.blueprintVersion == 27 && hall.level == 1 && hall.totalSteps == 1153
+                && hall.totalSteps == hall.type().buildSteps(1).size(), "not the complete medieval hall I");
+        ledger = CitizenMigration.moneyLedger(town);
+        var left = TownStructures.doorFacing(hall.facing).getCounterClockWise();
+        box = SitePlots.outsideEntrance(hall).relative(left).atY(hall.originY + 1);
+        bench = box.relative(left);
+        if (resume == null) {
+            check(hall.placedSteps == 0 && !hall.hasSiteChest && level.isEmptyBlock(bench)
+                    && level.isEmptyBlock(box) && TownStorage.warehouseContainers(level, town).isEmpty(), "prebuilt");
+            for (var c : town.aliveCitizens()) check(((CitizenEntity) level.getEntity(c.entityId)).inventory().isEmpty(), "inventory");
+        } else {
+            var lines = Files.readAllLines(PROOF);
+            check(lines.size() == 4 && lines.getFirst().equals(identity(town, resume)), "wrong hall");
+            maker = UUID.fromString(lines.get(1));
+            supplied = Integer.parseInt(lines.get(2));
+            prior = Integer.parseInt(lines.get(3));
+            check(supplied > 12 && prior > 0, "missing supplies");
+        }
+    }
+
+    private String identity(Town town, String world) {
+        return world + " " + town.id + " " + hall.id + " " + ledger + " " + hall.totalSteps;
+    }
+
+    String tick(ServerLevel level, Town town, ServerPlayer player, int tick, String run, String resume,
+                Queue<String> requests) throws IOException {
+        check(town.citizenCount() == 3 && town.buildingList().size() == 1 && town.treasuryYuan == 0
+                && town.foundingGrant == -1 && ledger == CitizenMigration.moneyLedger(town)
+                && hall.history.stream().noneMatch(h -> h.event.equals("completed")), "premature settlement");
+        check(hall.placedSteps >= prior && tick <= 6000, "stalled or rolled back at " + hall.placedSteps);
+        if (resume == null) {
+            for (String message; (message = requests.poll()) != null;) offer(level, town, player, tick, message);
+        }
+        int fixtures = (level.getBlockState(bench).is(Blocks.CRAFTING_TABLE) ? 4 : 0)
+                + (level.getBlockState(box).is(Blocks.CHEST) ? 8 : 0);
+        int held = 0;
+        for (var c : town.aliveCitizens()) held += ((CitizenEntity) level.getEntity(c.entityId)).countItem(WOOD);
+        var container = TownStorage.siteContainer(level, hall);
+        int stock = container == null ? 0 : TownStorage.count(List.of(container), WOOD);
+        if (supplied > 12 && held > 0) carried = true;
+        int installed = 0;
+        var steps = hall.type().buildSteps(1);
+        for (int i = 0; i < hall.placedSteps; i++) {
+            var target = TownStructures.targetFor(hall, steps.get(i));
+            if (!WOOD.equals(target.itemId())) continue;
+            check(TownStructures.equivalent(level.getBlockState(target.pos()), target.state()), "missing " + target.pos());
+            installed++;
+        }
+        check(supplied == fixtures + held + stock + installed, "wood " + supplied + " vs "
+                + fixtures + "+" + held + "+" + stock + "+" + installed);
+        if (resume == null && (!carried || installed < 1) || resume != null && tick < 800) return null;
+        check(fixtures == 12 && TownStorage.foundationDepot(level, hall) && container != null
+                && level.getEntity(maker) instanceof CitizenEntity, "missing facilities or builder");
+        if (resume == null) {
+            Files.write(PROOF, List.of(identity(town, run), maker.toString(), "" + supplied, "" + hall.placedSteps));
+        } else check(hall.placedSteps > prior && installed == supplied - fixtures, "incomplete batch after restart");
+        return "PASS HALL-SUPPLY " + (resume == null ? "STOP restart fixture ready " + run : "RESTART " + resume)
+                + " hall-supply steps=" + hall.placedSteps + "/" + hall.totalSteps + " boards=" + supplied + "="
+                + fixtures + "+" + installed + "+" + held + "+" + stock + " ledger=" + ledger;
+    }
+
+    private void offer(ServerLevel level, Town town, ServerPlayer player, int tick, String text) throws IOException {
+        String prefix = "[Civitas] 镇长补给请求：" + hall.typeName() + " (" + hall.originX + ", "
+                + hall.originY + ", " + hall.originZ + ") ";
+        if (!text.startsWith(prefix)) return;
+        String detail = text.substring(prefix.length());
+        int amount;
+        if (supplied == 0 || supplied == 4) {
+            boolean chest = supplied == 4;
+            amount = chest ? 8 : 4;
+            String wanted = "制作" + (chest ? "工地箱" : "工作台") + "缺 oak_planks×" + amount + "；右键建筑工「";
+            if (!detail.startsWith(wanted)) return;
+            var record = town.aliveCitizens().stream().filter(c -> detail.equals(wanted + c.name + "」，将木板放入其背包。"))
+                    .findFirst().orElseThrow();
+            var worker = (CitizenEntity) level.getEntity(record.entityId);
+            check(worker != null && (maker == null || maker.equals(record.entityId)) && worker.countItem(WOOD) == 0
+                    && !hall.hasSiteChest && level.getBlockState(bench).is(Blocks.CRAFTING_TABLE) == chest, "wrong request");
+            maker = record.entityId;
+            // Only the test player changes position. The builder must walk and craft unaided.
+            if (player.distanceToSqr(worker) > 16) player.teleportTo(worker.getX() + 1, worker.getY(), worker.getZ());
+            check(player.getInventory().getItem(0).isEmpty(), "occupied player slot");
+            player.getInventory().setItem(0, new ItemStack(Items.OAK_PLANKS, amount));
+            worker.mobInteract(player, InteractionHand.MAIN_HAND);
+            var menu = (CitizenMenu) player.containerMenu;
+            check(menu.stillValid(player) && menu.citizen() == worker, "backpack");
+            menu.quickMoveStack(player, menu.slots.size() - 9);
+            player.closeContainer();
+            check(worker.countItem(WOOD) == amount && player.getInventory().getItem(0).isEmpty(), "handoff");
+        } else {
+            if (supplied != 12 || !detail.matches("缺 oak_planks×[1-8]；请补入其工地箱或共享仓库，补入后会自动续工。")) return;
+            amount = Integer.parseInt(detail.substring(detail.indexOf('×') + 1, detail.indexOf('；')));
+            var depot = TownStorage.siteContainer(level, hall);
+            check(TownStorage.foundationDepot(level, hall) && depot != null && depot.isEmpty(), "no empty site chest");
+            check(TownStorage.insertUnreserved(List.of(depot), new ItemStack(Items.OAK_PLANKS, amount)) == 0, "depot");
+        }
+        supplied += amount;
+        Files.writeString(Path.of("hall-supply.txt"), tick + " " + amount + " " + text + "\n",
+                StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+        Civitas.LOGGER.info("HALL supplied {} {} total={}", tick, text, supplied);
+    }
+
+    private static void check(boolean ok, String message) {
+        if (!ok) throw new AssertionError(message);
+    }
+}
