@@ -36,11 +36,13 @@ final class HallSupplySmoke {
     private boolean carried;
     private final String scenario;
     private final boolean solo;
+    private final HallGroundSmoke ground;
     private int joined;
 
     HallSupplySmoke(String scenario) {
         this.scenario = scenario;
-        solo = "hall-solo".equals(scenario);
+        ground = "hall-ground".equals(scenario) ? new HallGroundSmoke() : null;
+        solo = ground != null || "hall-solo".equals(scenario);
     }
 
     /** Simulate only one successful founder spawn. Never remove a live resident or alter a job. */
@@ -56,6 +58,7 @@ final class HallSupplySmoke {
         check(plankRun == 155 && "minecraft:gravel".equals(plan.get(plankRun).requiredItem()), "wrong first run");
         check(hall.blueprintVersion == 27 && hall.level == 1 && hall.totalSteps == 1153
                 && hall.totalSteps == hall.type().buildSteps(1).size(), "not the complete medieval hall I");
+        if (ground != null) ground.begin(hall, resume);
         ledger = CitizenMigration.moneyLedger(town);
         var left = TownStructures.doorFacing(hall.facing).getCounterClockWise();
         box = SitePlots.outsideEntrance(hall).relative(left).atY(hall.originY + 1);
@@ -85,7 +88,7 @@ final class HallSupplySmoke {
         check(town.citizenCount() == (solo ? 1 : 3) && town.buildingList().size() == 1 && town.treasuryYuan == 0
                 && town.foundingGrant == -1 && ledger == CitizenMigration.moneyLedger(town)
                 && hall.history.stream().noneMatch(h -> h.event.equals("completed")), "premature settlement");
-        check(hall.placedSteps >= prior && tick <= (solo ? 10000 : 6000), "stalled or rolled back at " + hall.placedSteps);
+        check(hall.placedSteps >= prior && tick <= (ground != null ? 18000 : solo ? 10000 : 6000), "stalled or rolled back at " + hall.placedSteps);
         if (resume == null) {
             for (String message; (message = requests.poll()) != null;) offer(level, town, player, tick, message);
         }
@@ -106,7 +109,10 @@ final class HallSupplySmoke {
         }
         check(supplied == fixtures + held + stock + installed, "wood " + supplied + " vs "
                 + fixtures + "+" + held + "+" + stock + "+" + installed);
-        if (resume == null && (!carried || installed < 1 || solo && (supplied < plankRun + 12 || held == 0 || stock > 0))
+        if (ground != null) {
+            if (installed < plankRun || !ground.ready(level, hall, (CitizenEntity) level.getEntity(maker), resume != null, tick))
+                return null;
+        } else if (resume == null && (!carried || installed < 1 || solo && (supplied < plankRun + 12 || held == 0 || stock > 0))
                 || resume != null && tick < 800) return null;
         checkPanel(town, player, installed, stock);
         check(fixtures == 12 && TownStorage.foundationDepot(level, hall) && container != null
@@ -115,7 +121,7 @@ final class HallSupplySmoke {
             Files.write(PROOF, List.of(identity(town, run), maker.toString(), "" + supplied, "" + hall.placedSteps));
         } else {
             check(hall.placedSteps > prior && installed == supplied - fixtures, "incomplete batch after restart");
-            if (solo) check(installed == plankRun && hall.placedSteps == plankRun
+            if (solo && ground == null) check(installed == plankRun && hall.placedSteps == plankRun
                     && "minecraft:gravel".equals(TownStructures.currentBuildTarget(hall).itemId()), "wrong material boundary");
         }
         return "PASS HALL-SUPPLY " + (resume == null ? "STOP restart fixture ready " + run : "RESTART " + resume)
@@ -158,6 +164,10 @@ final class HallSupplySmoke {
                 + hall.originY + ", " + hall.originZ + ") ";
         if (!text.startsWith(prefix)) return;
         String detail = text.substring(prefix.length());
+        if (ground != null && hall.placedSteps >= plankRun) {
+            ground.offer(level, hall, detail, tick);
+            return;
+        }
         int amount;
         if (supplied == 0 || supplied == 4) {
             boolean chest = supplied == 4;

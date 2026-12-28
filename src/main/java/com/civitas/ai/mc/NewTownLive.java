@@ -842,8 +842,10 @@ public final class NewTownLive {
     private static int remainingBatch(ServerLevel level, BuildingInstance site, String item, int limit,
                                       boolean contiguous) {
         var steps = site.type().buildSteps(site.level);
+        boolean layerOnly = BuildingType.isKind(site.typeId, "town_hall") && !contiguous;
         int need = 0;
         for (int i = site.placedSteps; i < steps.size() && need < limit; i++) {
+            if (layerOnly && steps.get(i).y() != steps.get(site.placedSteps).y()) break;
             var target = TownStructures.targetFor(site, steps.get(i));
             if (target != null && item.equals(target.itemId()) && level.isLoaded(target.pos())
                     && !TownStructures.equivalent(level.getBlockState(target.pos()), target.state())
@@ -1146,6 +1148,10 @@ public final class NewTownLive {
         boolean oak = "minecraft:oak_planks".equals(itemId);
         boolean shopStone = COBBLE_ITEM.equals(itemId) && shopConstruction(building) && !building.hasSiteChest
                 && !live.needsLeveling() && !live.alreadyBuilt() && !live.obstructed();
+        boolean hallStone = (COBBLE_ITEM.equals(itemId) || "minecraft:gravel".equals(itemId))
+                && BuildingType.isKind(building.typeId, "town_hall") && TownStorage.foundationDepot(level, building)
+                && building.buildTasks.isEmpty() && !live.needsLeveling() && !live.alreadyBuilt()
+                && !live.obstructed() && !live.cellLocked();
         boolean special = BuildingType.isKind(building.typeId, "house_double") && building.hasSiteChest
                 && NewTownBrain.needsExternalSupply(itemId);
         boolean lantern = NewTownBrain.LANTERN.equals(itemId) && building.hasSiteChest;
@@ -1153,7 +1159,7 @@ public final class NewTownLive {
         boolean bed = NewTownBrain.RED_BED.equals(itemId);
         boolean lectern = "minecraft:lectern".equals(itemId);
         boolean spruce = "minecraft:spruce_slab".equals(itemId) || "minecraft:spruce_planks".equals(itemId);
-        if (!shopStone && !special && !lantern && !anvil && !bed && !cutter && !oak && !lectern && !spruce && !itemId.endsWith("_log") && !itemId.endsWith("_stem")) {
+        if (!shopStone && !hallStone && !special && !lantern && !anvil && !bed && !cutter && !oak && !lectern && !spruce && !itemId.endsWith("_log") && !itemId.endsWith("_stem")) {
             clearGatherWait(level, building.id);
             return;
         }
@@ -1203,7 +1209,10 @@ public final class NewTownLive {
             }
             return;
         }
-        boolean reachable = shopStone ? town.firstCompletedKind("mine") != null
+        boolean reachable = hallStone ? people.stream()
+                .filter(w -> !COBBLE_ITEM.equals(itemId) || people.size() > 1 || grove.hasMiningTool(w))
+                .anyMatch(w -> grove.resource(w, itemId, true) != null)
+                : shopStone ? town.firstCompletedKind("mine") != null
                 || people.stream().filter(w -> w.job().contains("builder")).findFirst()
                     .map(w -> grove.resource(w, COBBLE_ITEM, true) != null).orElse(false)
                 : !special && !lantern && !anvil && !bed && !cutter && !lectern && !spruce && !grove.chopFailedThisTick()
@@ -1235,14 +1244,14 @@ public final class NewTownLive {
         }
         boolean hallTimber = BuildingType.isKind(building.typeId, "town_hall") && building.hasSiteChest
                 && (oak || itemId.endsWith("_log")) && !live.needsLeveling() && !live.obstructed();
-        if (hallTimber || shopStone || BuildingType.isKind(building.typeId, "farm") && itemId.endsWith("_log")
+        if (hallTimber || hallStone || shopStone || BuildingType.isKind(building.typeId, "farm") && itemId.endsWith("_log")
                 || shopConstruction(building) && !building.hasSiteChest && !live.needsLeveling()
                 && (oak || itemId.endsWith("_log"))) {
             // Keep the opening request small. Once the builder has started
             // laying a plank run, ask for at most one trip, stopping at the
             // next material, existing work, unloaded or protected cell.
             boolean floor = hallTimber && oak && building.buildTasks.isEmpty();
-            int limit = floor && building.placedSteps > 0 ? NewTownBrain.HANDOFF_BATCH : 8;
+            int limit = hallStone || hallTimber && building.placedSteps > 0 ? NewTownBrain.HANDOFF_BATCH : 8;
             missing = remainingBatch(level, building, itemId, limit, floor);
             if (missing == 0) return;
         }
@@ -9159,6 +9168,11 @@ public final class NewTownLive {
         @Override
         public NewTownBrain.Pos nearestRock(int x, int y, int z) {
             return adapt(memory.nearestRock(now, origin.getX(), origin.getY(), origin.getZ(), probe()));
+        }
+
+        @Override
+        public boolean hasMiningTool(NewTownBrain.Body worker) {
+            return worker instanceof LiveBody body && hasAnyUsableMinerPickaxe(body.citizen);
         }
 
         @Override

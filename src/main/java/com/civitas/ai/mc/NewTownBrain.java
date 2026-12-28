@@ -268,6 +268,8 @@ public final class NewTownBrain {
         default void gatherRock(Body worker, McSettleSession session, String item) {
             worker.activity("等待采石工具");
         }
+
+        default boolean hasMiningTool(Body worker) { return false; }
     }
 
     private NewTownBrain() {
@@ -600,6 +602,16 @@ public final class NewTownBrain {
         }
         if (site.alreadyBuilt() || site.obstructed() || builderBefore > 0) {
             workSite(builder, site, session);
+        } else if (people.size() == 1 && site.allowsPlankCrafting() && depot.count(item) == 0
+                && (GRAVEL.equals(item) || COBBLE.equals(item) || "minecraft:oak_planks".equals(item)
+                || item.endsWith("_log"))) {
+            // Without a helper the only builder must also source the next
+            // material. Don't turn logs for the foundation into a new pick.
+            if (builder.roomFor(item) < 1) builder.activity("背包已满");
+            else if (COBBLE.equals(item) && (grove == null || !grove.hasMiningTool(builder)))
+                builder.activity("等待圆石，或将可用的镐交给我");
+            else gather(session, builder, grove, item);
+            return;
         }
         boolean builderJustFinishedBatch = builderBefore > 0 && builder.count(item) == 0;
         Depot surplus = builderBefore == 0 && depot.count(item) == 0 && !site.alreadyBuilt() && !site.obstructed()

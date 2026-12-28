@@ -216,6 +216,7 @@ public final class NewTownRegression {
         multiSiteLogisticsBoardIsFairAndRecoverable();
         stockedPlanksPreserveLogs();
         depotPerformsFetchAndHaul();
+        soleBuilderSourcesFoundation();
         playerLockExpires();
         McBuildLedger orders = new McBuildLedger();
         assert orders.noteSite("hall", "minecraft:oak_planks");
@@ -310,6 +311,41 @@ public final class NewTownRegression {
                     world.owners, world.ledger, world.session, "dev", depot);
         assert world.site.placed && depot.withdrawn > 0;
         assert builder.count("minecraft:oak_log") == 2;
+    }
+
+    private static void soleBuilderSourcesFoundation() {
+        for (String material : List.of("minecraft:gravel", NewTownBrain.COBBLE)) {
+            var site = new SiteStub() {
+                @Override public String itemId() { return material; }
+            };
+            Fixture world = Fixture.oneBuilder(site);
+            FakeDepot depot = new FakeDepot(2, 64, 0);
+            var grove = new FakeGrove() {
+                int collected;
+                @Override public void gatherLoose(NewTownBrain.Body worker, String item) {
+                    assert "minecraft:gravel".equals(item);
+                    collected++;
+                    worker.give(item, 1);
+                }
+                @Override public void gatherRock(NewTownBrain.Body worker, McSettleSession session, String item) {
+                    throw new AssertionError("mining without a usable pick");
+                }
+            };
+            var builder = world.builder("lin");
+            builder.give("minecraft:oak_log", 2);
+            boolean stone = NewTownBrain.COBBLE.equals(material);
+            for (int tick = 0; tick < 30 && !site.placed; tick++) {
+                if (stone && tick == 5) {
+                    assert builder.activity.contains("等待圆石") : builder.activity;
+                    depot.stock.put(material, 1);
+                }
+                NewTownBrain.tick(true, world.people, List.of(site), grove,
+                        world.owners, world.ledger, world.session, "dev", depot);
+            }
+            assert site.placements == 1 && builder.count(material) == 0 && depot.count(material) == 0;
+            assert grove.collected == (stone ? 0 : 1) && depot.withdrawn == (stone ? 1 : 0);
+            assert builder.count("minecraft:oak_log") == 2;
+        }
     }
 
     private static void depotPerformsFetchAndHaul() {
