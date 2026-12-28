@@ -120,6 +120,17 @@ final class HallSupplySmoke {
         var row = sites.getCompound(0);
         check(sites.size() == 1 && hall.id.toString().equals(row.getString("siteId"))
                 && row.getInt("placed") == hall.placedSteps && row.getInt("total") == hall.totalSteps, "site row");
+        var workers = row.getList("workers", 10);
+        check(!workers.isEmpty() && (!solo || workers.size() == 1), "missing live worker");
+        var names = new java.util.HashSet<String>();
+        for (int i = 0; i < workers.size(); i++) {
+            var worker = workers.getCompound(i);
+            String name = worker.getString("name");
+            check(names.add(name) && town.aliveCitizens().stream().anyMatch(c -> name.equals(c.name)
+                    && player.serverLevel().getEntity(c.entityId) instanceof CitizenEntity entity
+                    && entity.activity().equals(worker.getString("activity"))), "stale or duplicate live worker");
+        }
+        Civitas.LOGGER.info("HALL active workers {}", workers);
         var materials = row.getList("materials", 10);
         int full = hall.type().buildMaterials().get(WOOD);
         for (int i = 0; i < materials.size(); i++) {

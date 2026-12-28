@@ -264,6 +264,17 @@ public final class NewTownLive {
     private NewTownLive() {
     }
 
+    /** Live work on a NEW site does not create a queued BuildTask. Never
+     * persist an observation or use it to acquire a worker or material. */
+    public static String siteActivity(ServerLevel level, UUID site, UUID worker) {
+        var bodies = BODIES.get(level);
+        var body = bodies == null ? null : bodies.get(worker);
+        if (body == null || !site.equals(body.observedSite) || !body.citizen.isAlive()
+                || level.getEntity(worker) != body.citizen) return null;
+        long age = level.getGameTime() - body.observedAt;
+        return age >= 0 && age <= 1 ? body.citizen.activity() : null;
+    }
+
     /** Read-only crew event snapshot for the real-client acceptance fixture. */
     public static List<NewTownCrew.Event> crewEvents(ServerLevel level, UUID buildingId) {
         if (level == null || buildingId == null) {
@@ -902,6 +913,7 @@ public final class NewTownLive {
                                 ? -Math.min(12, b.count("minecraft:oak_planks") + 4 * b.count("minecraft:oak_log")) : 0)
                         .thenComparing(LiveBody::id)).orElse(null);
         if (maker == null) return;
+        maker.noteSite(site);
         NewTownBrain.claim(runtime.owners(), maker.id(), town.id.toString());
         ledger.noteWorker(maker.id());
         for (var other : people) if (other != maker) NewTownBrain.standBySite(other, "等待工地设施");
@@ -4839,6 +4851,14 @@ public final class NewTownLive {
     }
 
     private static final class LiveBody implements NewTownBrain.Body {
+        private UUID observedSite;
+        private long observedAt;
+
+        private void noteSite(BuildingInstance site) {
+            observedSite = site.id;
+            observedAt = level.getGameTime();
+        }
+
         private final ServerLevel level;
         private final CivitasAiRuntime runtime;
         private final CitizenEntity citizen;
@@ -7537,6 +7557,7 @@ public final class NewTownLive {
         @Override
         public void observeWorker(NewTownBrain.Body body) {
             if (body instanceof LiveBody live) {
+                live.noteSite(building);
                 BlockPos feet = live.feet();
                 if (worker == null || !worker.equals(feet) || clearingWorker != live.citizen) {
                     clearingWorker = live.citizen;

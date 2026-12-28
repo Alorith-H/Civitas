@@ -3570,14 +3570,17 @@ public final class TownManager {
             site.putString("phase", com.civitas.city.ConstructionManager.statusLine(town, building, level.getGameTime()));
             ListTag workers = new ListTag();
             for (CitizenRecord record : town.aliveCitizens()) {
-                if (record.entityId == null || !ramp.assigned(record.entityId, level.getGameTime()) && building.buildTasks.stream().noneMatch(task ->
+                if (record.entityId == null) continue;
+                String liveActivity = building.status.underWorks()
+                        ? com.civitas.ai.mc.NewTownLive.siteActivity(level, building.id, record.entityId) : null;
+                if (liveActivity == null && !ramp.assigned(record.entityId, level.getGameTime()) && building.buildTasks.stream().noneMatch(task ->
                         !task.done && record.entityId.equals(task.claim) && task.claimUntil > level.getGameTime())) {
                     continue;
                 }
                 CompoundTag worker = new CompoundTag();
                 worker.putString("name", record.name == null ? "市民" : record.name);
                 worker.putString("job", town.jobDisplayName(record.jobId));
-                worker.putString("activity", record.activity == null ? "" : record.activity);
+                worker.putString("activity", liveActivity != null ? liveActivity : record.activity == null ? "" : record.activity);
                 workers.add(worker);
             }
             site.put("workers", workers);
