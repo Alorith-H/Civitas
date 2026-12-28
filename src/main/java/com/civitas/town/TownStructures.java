@@ -1583,12 +1583,19 @@ public final class TownStructures {
         if (type == null) {
             return null;
         }
-        for (BuildingType.BuildStep step : type.buildSteps()) {
-            if (step.door()) {
-                return worldPos(building, step.x(), step.y(), step.z());
-            }
+        return streetDoor(building, 1);
+    }
+
+    /** The +Z facade faces the road. A bedroom door can precede it in build order. */
+    static BlockPos streetDoor(BuildingInstance building, int level) {
+        BuildingType type = building.type();
+        BuildingType.BuildStep street = null;
+        for (BuildingType.BuildStep step : type.buildSteps(level)) {
+            if (!step.door()) continue;
+            if (street == null || step.z() > street.z()) street = step;
+            if (type.blueprintVersion() < 27) break; // Saved roads and delivery anchors.
         }
-        return null;
+        return street == null ? null : worldPos(building, street.x(), street.y(), street.z());
     }
 
     private static void placeStreetLamp(ServerLevel level, Town town, int x, int z, boolean eastWest) {

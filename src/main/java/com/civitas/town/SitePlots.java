@@ -173,14 +173,10 @@ public final class SitePlots {
                 doorX = front.getX();
                 doorZ = front.getZ();
             }
-            for (BuildingType.BuildStep step : type.buildSteps(Math.max(1, building.level))) {
-                if (!step.door()) {
-                    continue;
-                }
-                BlockPos world = TownStructures.worldPos(building, step.x(), step.y(), step.z());
-                doorX = world.getX();
-                doorZ = world.getZ();
-                break;
+            BlockPos door = TownStructures.streetDoor(building, Math.max(1, building.level));
+            if (door != null) {
+                doorX = door.getX();
+                doorZ = door.getZ();
             }
         }
         Direction out = TownStructures.doorFacing(building.facing);
