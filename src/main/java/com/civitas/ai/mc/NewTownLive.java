@@ -835,15 +835,21 @@ public final class NewTownLive {
         return true;
     }
 
-    private static int remainingBatch(ServerLevel level, BuildingInstance farm, String item, int limit) {
-        var steps = farm.type().buildSteps(farm.level);
+    private static int remainingBatch(ServerLevel level, BuildingInstance site, String item, int limit) {
+        return remainingBatch(level, site, item, limit, false);
+    }
+
+    private static int remainingBatch(ServerLevel level, BuildingInstance site, String item, int limit,
+                                      boolean contiguous) {
+        var steps = site.type().buildSteps(site.level);
         int need = 0;
-        for (int i = farm.placedSteps; i < steps.size() && need < limit; i++) {
-            var target = TownStructures.targetFor(farm, steps.get(i));
+        for (int i = site.placedSteps; i < steps.size() && need < limit; i++) {
+            var target = TownStructures.targetFor(site, steps.get(i));
             if (target != null && item.equals(target.itemId()) && level.isLoaded(target.pos())
                     && !TownStructures.equivalent(level.getBlockState(target.pos()), target.state())
                     && !McBuildModule.playerLocked(level, target.pos().getX(), target.pos().getY(), target.pos().getZ()))
                 need++;
+            else if (contiguous) break;
         }
         return need;
     }
@@ -1232,7 +1238,12 @@ public final class NewTownLive {
         if (hallTimber || shopStone || BuildingType.isKind(building.typeId, "farm") && itemId.endsWith("_log")
                 || shopConstruction(building) && !building.hasSiteChest && !live.needsLeveling()
                 && (oak || itemId.endsWith("_log"))) {
-            missing = remainingBatch(level, building, itemId, 8);
+            // Keep the opening request small. Once the builder has started
+            // laying a plank run, ask for at most one trip, stopping at the
+            // next material, existing work, unloaded or protected cell.
+            boolean floor = hallTimber && oak && building.buildTasks.isEmpty();
+            int limit = floor && building.placedSteps > 0 ? NewTownBrain.HANDOFF_BATCH : 8;
+            missing = remainingBatch(level, building, itemId, limit, floor);
             if (missing == 0) return;
         }
         if (BuildingType.isKind(building.typeId,"house_double") && (special || itemId.endsWith("_log"))) {

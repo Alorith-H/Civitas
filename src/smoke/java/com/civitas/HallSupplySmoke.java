@@ -31,7 +31,7 @@ final class HallSupplySmoke {
     private static final Path PROOF = Path.of("hall-proof.txt");
     private BuildingInstance hall;
     private BlockPos bench, box;
-    private int ledger, supplied, prior;
+    private int ledger, supplied, prior, plankRun;
     private UUID maker;
     private boolean carried;
     private final String scenario;
@@ -51,6 +51,9 @@ final class HallSupplySmoke {
 
     void begin(ServerLevel level, Town town, String resume) throws IOException {
         hall = town.buildingList().getFirst();
+        var plan = hall.type().buildSteps(1);
+        plankRun = (int) plan.stream().takeWhile(step -> WOOD.equals(step.requiredItem())).count();
+        check(plankRun == 155 && "minecraft:gravel".equals(plan.get(plankRun).requiredItem()), "wrong first run");
         check(hall.blueprintVersion == 27 && hall.level == 1 && hall.totalSteps == 1153
                 && hall.totalSteps == hall.type().buildSteps(1).size(), "not the complete medieval hall I");
         ledger = CitizenMigration.moneyLedger(town);
@@ -103,13 +106,18 @@ final class HallSupplySmoke {
         }
         check(supplied == fixtures + held + stock + installed, "wood " + supplied + " vs "
                 + fixtures + "+" + held + "+" + stock + "+" + installed);
-        if (resume == null && (!carried || installed < (solo ? 25 : 1)) || resume != null && tick < 800) return null;
+        if (resume == null && (!carried || installed < 1 || solo && (supplied < plankRun + 12 || held == 0 || stock > 0))
+                || resume != null && tick < 800) return null;
         checkPanel(town, player, installed, stock);
         check(fixtures == 12 && TownStorage.foundationDepot(level, hall) && container != null
                 && level.getEntity(maker) instanceof CitizenEntity, "missing facilities or builder");
         if (resume == null) {
             Files.write(PROOF, List.of(identity(town, run), maker.toString(), "" + supplied, "" + hall.placedSteps));
-        } else check(hall.placedSteps > prior && installed == supplied - fixtures, "incomplete batch after restart");
+        } else {
+            check(hall.placedSteps > prior && installed == supplied - fixtures, "incomplete batch after restart");
+            if (solo) check(installed == plankRun && hall.placedSteps == plankRun
+                    && "minecraft:gravel".equals(TownStructures.currentBuildTarget(hall).itemId()), "wrong material boundary");
+        }
         return "PASS HALL-SUPPLY " + (resume == null ? "STOP restart fixture ready " + run : "RESTART " + resume)
                 + " " + scenario + " steps=" + hall.placedSteps + "/" + hall.totalSteps + " boards=" + supplied + "="
                 + fixtures + "+" + installed + "+" + held + "+" + stock + " ledger=" + ledger;
@@ -173,8 +181,10 @@ final class HallSupplySmoke {
             player.closeContainer();
             check(worker.countItem(WOOD) == amount && player.getInventory().getItem(0).isEmpty(), "handoff");
         } else {
-            if (supplied >= (solo ? 44 : 20) || !detail.matches("缺 oak_planks×[1-8]；请补入其工地箱或共享仓库，补入后会自动续工。")) return;
+            if (supplied >= (solo ? plankRun + 12 : 20) || !detail.matches("缺 oak_planks×[1-9][0-9]?；请补入其工地箱或共享仓库，补入后会自动续工。")) return;
             amount = Integer.parseInt(detail.substring(detail.indexOf('×') + 1, detail.indexOf('；')));
+            check(hall.placedSteps == supplied - 12 && amount == Math.min(supplied == 12 ? 8 : 32,
+                    plankRun - hall.placedSteps), "incorrect request at " + hall.placedSteps + ": " + amount);
             var depot = TownStorage.siteContainer(level, hall);
             check(TownStorage.foundationDepot(level, hall) && depot != null && depot.isEmpty(), "no empty site chest");
             check(TownStorage.insertUnreserved(List.of(depot), new ItemStack(Items.OAK_PLANKS, amount)) == 0, "depot");
