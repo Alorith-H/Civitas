@@ -137,6 +137,7 @@ public final class SurvivalLoopSmoke {
     private boolean resumedWork;
     private void chat(net.neoforged.neoforge.client.event.ClientChatReceivedEvent event) {
         var text = event.getMessage().getString();
+        if (freshStart) SurvivalStartSmoke.chat(text);
         if (production != null) production.chat(text);
         if (doubleHome && text.contains("镇长补给请求") && text.contains("双人住宅")) {
             var match = java.util.regex.Pattern.compile("([a-z_]+)×([1-8])(?![0-9])").matcher(text.replaceAll("§.", ""));

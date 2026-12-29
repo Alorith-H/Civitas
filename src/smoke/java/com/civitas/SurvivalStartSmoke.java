@@ -17,6 +17,34 @@ import net.minecraft.world.level.GameRules;
 
 /** Read-only checks for an unassisted charter start on ordinary terrain. */
 final class SurvivalStartSmoke {
+    private static final java.util.List<String> flowerNotices = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    static void chat(String message) {
+        if (message.contains("镇长补给请求") && message.contains("也可只补骨粉")) {
+            flowerNotices.add(message.replaceAll("§.", ""));
+            Civitas.LOGGER.info("SURVIVAL flower notice {}", message);
+        }
+    }
+
+    private static void verifyFlowerNotices(ServerLevel level, Town town, BuildingInstance hall) {
+        var events = com.civitas.ai.mc.NewTownLive.gatherNoticeEvents(level, hall.id);
+        for (var request : events) {
+            if (!"shortage-notice".equals(request.action()) || level.getGameTime() - request.tick() < 100
+                    || !request.detail().contains("也可只补骨粉")) continue;
+            boolean red = "minecraft:poppy".equals(request.itemId());
+            String amount = (red ? "虞美人" : "蒲公英") + "×" + request.count();
+            String box = "(" + hall.siteChestX + ", " + hall.siteChestY + ", " + hall.siteChestZ + ")";
+            if (!red && !"minecraft:dandelion".equals(request.itemId())
+                    || request.count() < 1 || request.count() > (red ? 3 : 2)
+                    || !hall.id.toString().equals(request.siteId())
+                    || !request.detail().contains("recipient=" + town.founder)
+                    || flowerNotices.stream().noneMatch(text -> text.contains(hall.typeName()) && text.contains(amount)
+                    && text.contains("骨粉×1") && text.contains(box))) throw new AssertionError("flower notice " + request);
+            Civitas.LOGGER.info("SURVIVAL flower verified {} {} {} {} {}", amount, box,
+                    request.x(), request.y(), request.z());
+        }
+    }
+
     static void inspect(TownScreen screen) throws ReflectiveOperationException {
         var field = TownScreen.class.getDeclaredField("snapshot");
         field.setAccessible(true);
@@ -95,6 +123,7 @@ final class SurvivalStartSmoke {
         }
         Civitas.LOGGER.info("SURVIVAL physical v{} placed={} desks={}", hall.blueprintVersion,
                 hall.placedSteps, desks);
+        verifyFlowerNotices(level, town, hall);
         var identity = new StringBuilder(town.id + " " + hall.id);
         for (var resident : town.aliveCitizens()) {
             if (!(level.getEntity(resident.entityId) instanceof CitizenEntity citizen)

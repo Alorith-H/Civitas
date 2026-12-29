@@ -77,6 +77,7 @@ public final class NewTownRegression {
         assert !NewTownBrain.canPrune(false, 4, false, true);
         assert !NewTownBrain.canPrune(false, 4, true, false);
         wildPatchKeepsNeighbours();
+        flowerReminderRequiresAnIngredientShortage();
         glassPaneRequiresFullBatch();
         surplusNeedsPhysicalPickup();
         var turf = Fixture.founded();
@@ -577,6 +578,21 @@ public final class NewTownRegression {
         List<NewTownScan.Pos> onlyFar = new ArrayList<>();
         NewTownScan.collect(0, 64, 0, distant, onlyFar, new ArrayList<>());
         assert onlyFar.size() == 1 && onlyFar.get(0).x() == 80;
+
+        var plants = NewTownScan.Memory.forage();
+        var empty = new MapProbe();
+        var center = new NewTownScan.Pos(0, 64, 0);
+        for (int tick = 0; tick < 20 + NewTownScan.EMPTY_FORAGE_TICKS; tick++) {
+            assert plants.timber(tick, center, center, empty) == null;
+            assert plants.scans() == Math.min(3, tick / 10 + 1);
+        }
+        int retry = 20 + NewTownScan.EMPTY_FORAGE_TICKS;
+        empty.wood.add(pack(8, 64, 0));
+        assert plants.timber(retry, center, center, empty).x() == 8;
+        empty.wood.clear();
+        empty.wood.add(pack(36, 64, 0));
+        assert plants.timber(retry + 1, center, center, empty) == null;
+        assert plants.timber(retry + 11, center, center, empty).x() == 36;
     }
 
     private static void coarseDirtRequiresBothInputs() {
@@ -1177,6 +1193,30 @@ public final class NewTownRegression {
         assert !McNavPace.sprint(20, false, true, 80, 80);
         assert !McNavPace.sprint(20, false, false, McNavPace.MIN_HUNGER, 80);
         assert !McNavPace.sprint(20, false, false, 80, McNavPace.MIN_ENERGY);
+    }
+
+    private static void flowerReminderRequiresAnIngredientShortage() {
+        var grower = Fixture.founded().builder("su");
+        var red = NewTownBrain.POPPY;
+        String yellow = "minecraft:dandelion";
+        grower.give(NewTownBrain.SAPLING, 1);
+        assert !NewTownLive.needsFlowerHelp(yellow, 1200, grower, 0, 0, 0);
+        grower.compostShort = true;
+        assert NewTownLive.needsFlowerHelp(yellow, 1200, grower, 0, 0, 0);
+        assert !NewTownLive.needsFlowerHelp(red, 1200, grower, 0, 0, 0);
+        grower.give(NewTownBrain.SAPLING, 1);
+        assert !NewTownLive.needsFlowerHelp(red, 1199, grower, 0, 0, 0);
+        assert !NewTownLive.needsFlowerHelp(red, 1200, null, 0, 0, 0);
+        assert !NewTownLive.needsFlowerHelp("minecraft:oak_leaves", 1200, grower, 0, 0, 0);
+        assert NewTownLive.needsFlowerHelp(red, 1200, grower, 0, 0, 0);
+        assert !NewTownLive.needsFlowerHelp(red, 1200, grower, 1, 0, 0);
+        assert !NewTownLive.needsFlowerHelp(red, 1200, grower, 0, 1, 0);
+        assert !NewTownLive.needsFlowerHelp(red, 1200, grower, 0, 0, 1);
+        for (var item : List.of(red, "minecraft:bone", "minecraft:bone_meal")) {
+            grower.give(item, 1);
+            assert !NewTownLive.needsFlowerHelp(red, 1200, grower, 0, 0, 0);
+            assert grower.take(item, 1);
+        }
     }
 
     private static void wildPatchKeepsNeighbours() {

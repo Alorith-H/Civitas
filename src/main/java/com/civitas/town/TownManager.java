@@ -2954,15 +2954,21 @@ public final class TownManager {
      */
     public static String notifyMayorMaterialShortage(ServerLevel level, Town town, BuildingInstance site,
                                                      String itemId, int missing) {
-        return notifyMayorMaterialShortage(level, town, site, itemId, missing, 0);
+        return notifyMayorMaterialShortage(level, town, site, itemId, missing, 0, false);
+    }
+
+    public static String notifyMayorFlowerShortage(ServerLevel level, Town town, BuildingInstance site,
+                                                   String itemId, int missing) {
+        if (!"minecraft:poppy".equals(itemId) && !"minecraft:dandelion".equals(itemId)) return "";
+        return notifyMayorMaterialShortage(level, town, site, itemId, missing, 0, true);
     }
 
     public static void notifyMayorHoeShortage(ServerLevel level, Town town, BuildingInstance farm, int planks) {
-        notifyMayorMaterialShortage(level, town, farm, "minecraft:wooden_hoe", 1, planks);
+        notifyMayorMaterialShortage(level, town, farm, "minecraft:wooden_hoe", 1, planks, false);
     }
 
     private static String notifyMayorMaterialShortage(ServerLevel level, Town town, BuildingInstance site,
-                                                      String itemId, int missing, int alternativePlanks) {
+                                                      String itemId, int missing, int alternativePlanks, boolean growing) {
         if (level == null || town == null || town.founder == null || site == null || site.type() == null
                 || itemId == null || itemId.isBlank() || missing <= 0) {
             return "";
@@ -2991,6 +2997,12 @@ public final class TownManager {
             materials = "铁锭或粗铁 ×" + missing + "（制作切石机）";
         }
         String destination = site.hasSiteChest ? "其工地箱或共享仓库" : "共享仓库";
+        if (growing) {
+            boolean poppy = "minecraft:poppy".equals(itemId);
+            materials = (poppy ? "虞美人" : "蒲公英") + "×" + missing
+                    + "（也可只补骨粉×1，工人有树苗，可培育" + (poppy ? "3 朵" : "2 朵") + "）";
+            destination = "工地箱 (" + site.siteChestX + ", " + site.siteChestY + ", " + site.siteChestZ + ")";
+        }
         String text = "§e[Civitas] 镇长补给请求：" + site.typeName()
                 + " §7(" + site.originX + ", " + site.originY + ", " + site.originZ + ") §e缺 §f"
                 + materials + "§e；请补入" + destination + "，补入后会自动续工。";

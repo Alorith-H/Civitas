@@ -15,6 +15,7 @@ public final class NewTownScan {
     public static final int[] RINGS = {NEAR, MID, FAR};
     public static final int Y_SPAN = 8;
     public static final int CACHE_TICKS = 40;
+    static final int EMPTY_FORAGE_TICKS = 400;
     public static final int EMPTY_RETRY_TICKS = 10;
     public static final int CAP = 24;
 
@@ -30,6 +31,7 @@ public final class NewTownScan {
     }
 
     public static final class Memory {
+        private final int emptyWoodHold;
         private final List<Pos> wood = new ArrayList<>();
         private final List<Pos> rock = new ArrayList<>();
         private long scannedAt = Long.MIN_VALUE;
@@ -38,6 +40,20 @@ public final class NewTownScan {
         private int rockRing;
         private long woodHold = Long.MIN_VALUE;
         private long rockHold = Long.MIN_VALUE;
+
+        public Memory() {
+            this(CACHE_TICKS);
+        }
+
+        private Memory(int emptyWoodHold) {
+            this.emptyWoodHold = emptyWoodHold;
+        }
+
+        // Only an exhausted near/mid/far search backs off. Held items,
+        // depot stock and invalidated positive hits remain live every tick.
+        static Memory forage() {
+            return new Memory(EMPTY_FORAGE_TICKS);
+        }
 
         public int scans() {
             return scans;
@@ -77,7 +93,7 @@ public final class NewTownScan {
                 did = true;
                 if (wood.isEmpty()) {
                     woodRing = (woodRing + 1) % RINGS.length;
-                    woodHold = now + (woodRing == 0 ? CACHE_TICKS : EMPTY_RETRY_TICKS);
+                    woodHold = now + (woodRing == 0 ? emptyWoodHold : EMPTY_RETRY_TICKS);
                 } else {
                     woodRing = 0;
                     woodHold = now;

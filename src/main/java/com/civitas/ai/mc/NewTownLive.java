@@ -221,6 +221,7 @@ public final class NewTownLive {
     private static final String COBBLE_ITEM = "minecraft:cobblestone";
     private static final long TOOL_REACH_CACHE_TICKS = 80L;
     private static final long FALLBACK_GATHER_GRACE_TICKS = 25L;
+    private static final long FLOWER_WAIT_TICKS = 1200L;
     private static final long ROUTE_PROGRESS_STALL_TICKS = 80L;
     private static final long REACH_CACHE_TICKS = 40L;
     private static final int REACH_CACHE_ENTRIES = 64;
@@ -1196,6 +1197,16 @@ public final class NewTownLive {
         }
     }
 
+    static boolean needsFlowerHelp(String item, long waiting, NewTownBrain.Body grower,
+                                   int flowers, int bones, int meal) {
+        if (!NewTownBrain.wildflower(item) || grower == null || waiting < FLOWER_WAIT_TICKS
+                || flowers > 0 || bones > 0 || meal > 0 || !grower.shortOfCompost()) return false;
+        int seedlings = NewTownBrain.POPPY.equals(item) ? 2 : 1;
+        return grower.count(NewTownBrain.SAPLING) >= seedlings && grower.count(item) == 0
+                && grower.count("minecraft:bone_meal") == 0 && grower.count("minecraft:bone") == 0
+                && grower.roomFor("minecraft:bone_meal") > 0 && grower.roomFor(item) >= seedlings + 1;
+    }
+
     /**
      * A held-back shortage prompt for the existing NEW fallback gather path.
      * Reachable real logs keep the workers gathering; only a genuinely
@@ -1232,7 +1243,11 @@ public final class NewTownLive {
         boolean shopFitting = shopConstruction(building) && !building.hasSiteChest
                 && !live.needsLeveling() && !live.alreadyBuilt() && !live.obstructed() && !live.cellLocked()
                 && target.pos().equals(live.target.pos()) && NewTownBrain.furniture(itemId);
-        boolean fitting = shopFitting || soloHall && !hallStone && !oak && !itemId.endsWith("_log");
+        boolean flower = NewTownBrain.wildflower(itemId) && town.citizenCount() > 1
+                && town.foundingGrant < 0 && live.requestsFinishedItems() && !live.needsLeveling()
+                && target.pos().equals(live.target.pos()) && itemId.equals(target.itemId())
+                && !live.alreadyBuilt() && !live.obstructed() && !live.cellLocked();
+        boolean fitting = flower || shopFitting || soloHall && !hallStone && !oak && !itemId.endsWith("_log");
         boolean special = BuildingType.isKind(building.typeId, "house_double") && building.hasSiteChest
                 && NewTownBrain.needsExternalSupply(itemId);
         boolean lantern = NewTownBrain.LANTERN.equals(itemId) && building.hasSiteChest && !fitting;
@@ -1246,7 +1261,7 @@ public final class NewTownLive {
         }
         String siteId = building.id.toString();
         NewTownLogistics.Board existingBoard = gatherNoticeBoard(level, building.id, false);
-        if ((special || lantern || anvil || bed || oak || cutter || spruce) && level.getGameTime() % 20 != 0) return;
+        if ((flower || special || lantern || anvil || bed || oak || cutter || spruce) && level.getGameTime() % 20 != 0) return;
         var stock = TownStorage.siteAndWarehouse(level, town, building);
         var access = soloHall ? NewTownAccessSavedData.get(level.getServer()).find(building.id) : null;
         int missing = 1;
@@ -1271,7 +1286,10 @@ public final class NewTownLive {
                     && wool + w.count(NewTownBrain.RED_WOOL) >= 3
                     && (planks + w.count("minecraft:oak_planks") >= 3 || logs + w.count("minecraft:oak_log") > 0));
         }
-        boolean stocked = missing <= 0 || bedInputs
+        int flowers = flower ? TownStorage.count(stock, itemId) : 0;
+        int bones = flower ? TownStorage.count(stock, "minecraft:bone") : 0;
+        int meal = flower ? TownStorage.count(stock, "minecraft:bone_meal") : 0;
+        boolean stocked = missing <= 0 || bedInputs || bones > 0 || meal > 0
                 || access != null && itemId.equals(access.itemId()) && !access.owned().isEmpty()
                 || cutter && (TownStorage.count(stock, "minecraft:raw_iron") > 0
                 || TownStorage.count(stock, "minecraft:stonecutter") > 0
@@ -1287,7 +1305,7 @@ public final class NewTownLive {
                 }
             }
         }
-        if (stocked || TownStorage.count(stock, itemId) > 0) {
+        if (stocked || (flower ? flowers : TownStorage.count(stock, itemId)) > 0) {
             clearGatherWait(level, building.id);
             if (existingBoard != null) {
                 existingBoard.clearRequest(siteId, itemId);
@@ -1348,7 +1366,8 @@ public final class NewTownLive {
             }
             int limit = hallStone || fitting || repeat || hallTimber && building.placedSteps > 0
                     ? NewTownBrain.HANDOFF_BATCH : 8;
-            missing = remainingBatch(level, building, itemId, limit, floor);
+            missing = flower ? remainingBatch(level, building, itemId, NewTownBrain.POPPY.equals(itemId) ? 3 : 2, true)
+                    : remainingBatch(level, building, itemId, limit, floor);
             if (missing == 0) return;
         }
         if (BuildingType.isKind(building.typeId,"house_double") && (special || itemId.endsWith("_log"))) {
@@ -1374,19 +1393,26 @@ public final class NewTownLive {
         if (now - since < FALLBACK_GATHER_GRACE_TICKS) {
             return;
         }
+        // The helper may be temporarily absent from the construction crew
+        // while tending wheat. Never ask for a flower already on its way.
+        if (flower && (!needsFlowerHelp(itemId, now - since, grove.waitingForFlower, flowers, bones, meal)
+                || town.aliveCitizens().stream().anyMatch(c -> level.getEntity(c.entityId) instanceof CitizenEntity worker
+                && worker.countItem(itemId) > 0))) return;
         NewTownLogistics.Board board = gatherNoticeBoard(level, building.id, true);
         if (board == null) {
             return;
         }
         for (NewTownBrain.Body raw : people) {
-            if (raw instanceof LiveBody body) {
-                board.request(body.id(), siteId, itemId, 1, now,
+            if (raw instanceof LiveBody body && (!flower || body == grove.waitingForFlower)) {
+                int requested = flower ? missing : 1;
+                board.request(body.id(), siteId, itemId, requested, now,
                         live.target.pos().getX(), live.target.pos().getY(), live.target.pos().getZ(),
                         "gather-fallback");
                 if (!board.shortageNoticePending(siteId, itemId)) {
                     return;
                 }
-                String notice = TownManager.notifyMayorMaterialShortage(level, town, building, itemId, missing);
+                String notice = flower ? TownManager.notifyMayorFlowerShortage(level, town, building, itemId, missing)
+                        : TownManager.notifyMayorMaterialShortage(level, town, building, itemId, missing);
                 if (!notice.isBlank()) {
                     if (bed) {
                         var mayor = level.getServer().getPlayerList().getPlayer(town.founder);
@@ -1403,7 +1429,7 @@ public final class NewTownLive {
                         if (mayor != null) mayor.sendSystemMessage(net.minecraft.network.chat.Component.literal(
                                 "§e[Civitas] 工地箱可补云杉原木、木板或木炭。工作台用 8 块橡木板围住 1 块木炭，可炭染为 8 块云杉木板。"));
                     }
-                    board.recordShortageNotice(siteId, body.id(), itemId, 1, now,
+                    board.recordShortageNotice(siteId, body.id(), itemId, requested, now,
                             live.target.pos().getX(), live.target.pos().getY(), live.target.pos().getZ(),
                             "recipient=" + town.founder + " " + notice);
                 } else {
@@ -5024,12 +5050,12 @@ public final class NewTownLive {
         private long quarrySince, quarryAttempt;
         private final Map<BlockPos, Long> timberRetry = new HashMap<>();
         private NewTownScan.Memory timberMemory;
-        private final NewTownScan.Memory caneMemory = new NewTownScan.Memory();
+        private final NewTownScan.Memory caneMemory = NewTownScan.Memory.forage();
         // Flower searches must not restart the timber search for a hoe or
         // composter. Each species also has its own candidates and cooldown.
         private final Map<String, NewTownScan.Memory> flowerSearches = new HashMap<>();
         private NewTownScan.Memory flowerMemory(String item) {
-            return flowerSearches.computeIfAbsent(item, ignored -> new NewTownScan.Memory());
+            return flowerSearches.computeIfAbsent(item, ignored -> NewTownScan.Memory.forage());
         }
         private final NewTownScan.Memory leafMemory = new NewTownScan.Memory();
         private int clayColumn;
@@ -5040,8 +5066,7 @@ public final class NewTownLive {
         private long forageAfter;
         private long plotRetry;
         private long gardenRetry;
-        private long lilacRetry;
-        private final NewTownScan.Memory grassMemory = new NewTownScan.Memory();
+        private final NewTownScan.Memory grassMemory = NewTownScan.Memory.forage();
         private final NewTownScan.Memory compostLeaves = new NewTownScan.Memory();
         private long pruneAfter;
         private int pruned;
@@ -8875,6 +8900,7 @@ public final class NewTownLive {
         private final BlockPos origin;
         private final long now;
         private boolean chopFailed;
+        private LiveBody waitingForFlower;
         private static final String LILAC = "minecraft:lilac";
 
         private final List<NewTownBrain.Site> sites;
@@ -8915,10 +8941,17 @@ public final class NewTownLive {
             var memory = compost ? body.compostLeaves : SEEDS.equals(log) ? body.grassMemory
                     : reeds ? body.caneMemory : flower ? body.flowerMemory(log)
                     : leaves ? body.leafMemory : body.timberMemory;
+            boolean local = flower || reeds || leaves || SEEDS.equals(log);
             return adapt(memory.timber(now,
                     new NewTownScan.Pos(origin.getX(), origin.getY(), origin.getZ()),
                     new NewTownScan.Pos(worker.x(), worker.y(), worker.z()), new NewTownScan.Probe() {
-                public boolean loaded(int x, int y, int z) { return source.loaded(x, y, z); }
+                public boolean loaded(int x, int y, int z) {
+                    if (local) {
+                        long dx = x - origin.getX(), dz = z - origin.getZ();
+                        if (dx * dx + dz * dz > (long) town.radius * town.radius) return false;
+                    }
+                    return source.loaded(x, y, z);
+                }
                 public boolean rock(int x, int y, int z) { return false; }
                 public boolean wood(int x, int y, int z) {
                     var p = new BlockPos(x, y, z);
@@ -10038,12 +10071,9 @@ public final class NewTownLive {
         }
 
         private boolean collectLilac(LiveBody body, BuildingInstance site) {
-            if (now < body.lilacRetry || body.roomFor(LILAC) < 1 || body.count(LILAC) > 0) return false;
+            if (body.roomFor(LILAC) < 1 || body.count(LILAC) > 0) return false;
             var node = resource(body, LILAC, true);
-            if (node == null) {
-                if (body.flowerMemory(LILAC).scans() >= NewTownScan.RINGS.length) body.lilacRetry = now + 1200;
-                return false;
-            }
+            if (node == null) return false;
             if (!approach(body, node, true)) {
                 body.activity("去采野丁香堆肥");
                 return true;
@@ -10148,6 +10178,7 @@ public final class NewTownLive {
                 if (pot && !hut && town.foundingGrant < 0 && body.count(seed) >= 2
                         && body.grassMemory.scans() >= NewTownScan.RINGS.length
                         && body.leafMemory.scans() >= NewTownScan.RINGS.length && collectLilac(body, site)) return;
+                if (pot && !hut) waitingForFlower = body;
                 if (residentialSite(site) || pot) {
                     // Existing trunks do not imply that there are leaves left to prune.
                     if (body.count(seed) > (pot ? 3 : 4) && town.lumberCamp() == null
