@@ -218,6 +218,7 @@ public final class NewTownRegression {
         depotPerformsFetchAndHaul();
         soleBuilderSourcesFoundation();
         soleBuilderReservesPosts();
+        builderCanRoundTheHallDoor();
         playerLockExpires();
         McBuildLedger orders = new McBuildLedger();
         assert orders.noteSite("hall", "minecraft:oak_planks");
@@ -227,6 +228,11 @@ public final class NewTownRegression {
     }
 
     private static void scaffoldColumnAvoidsBlueprintHeadConflict() {
+        assert !NewTownLive.ScaffoldAccess.reuseRoofColumn(5, true);
+        assert NewTownLive.ScaffoldAccess.reuseRoofColumn(6, true)
+                : "the solo hall must keep a safe approach across the roof at step 1030";
+        assert !NewTownLive.ScaffoldAccess.reuseRoofColumn(6, false);
+        assert NewTownLive.ScaffoldAccess.reuseRoofColumn(7, false);
         Set<BlockPos> pending = new HashSet<>();
         pending.add(new BlockPos(0, -54, -17));
         pending.add(new BlockPos(1, -54, -17));
@@ -388,6 +394,27 @@ public final class NewTownRegression {
                     world.owners, world.ledger, world.session, "dev", depot);
         assert site.placements == 1 && depot.count(log) == NewTownBrain.GATHER_BATCH;
         assert grove.chopped == 3 && builder.count(site.itemId()) == 11 && builder.count(log) == 0;
+    }
+
+    private static void builderCanRoundTheHallDoor() {
+        // First eave in the flat-world failure. Reaching its exposed face
+        // requires going out the door on the other side of the hall.
+        var wait = new NewTownLive.ApproachWait(new BlockPos(2, -56, 3), 730);
+        var inside = new BlockPos(5, -60, 6);
+        var outside = new BlockPos(2, -61, 3);
+        wait.startBeamTrip(outside, inside, 100);
+        wait.noteBeamProgress(inside.above(), 160);
+        assert wait.standUntil == 220;
+        wait.noteBeamProgress(inside.south(6), 208);
+        assert wait.standUntil == 328 && wait.triedBeamStands.contains(outside);
+        wait.noteBeamProgress(inside.south(6), 300);
+        assert wait.standUntil == 328;
+        wait.noteBeamProgress(inside, 329);
+        assert wait.standUntil == 328 : "an expired trip cannot resume";
+        wait.startBeamTrip(outside.west(), inside, 400);
+        for (int i = 1; i <= 10; i++)
+            wait.noteBeamProgress(i % 2 == 1 ? inside.south(6) : inside, 400 + 55L * i);
+        assert wait.standUntil == 1000 : "circling should time out";
     }
 
     private static void depotPerformsFetchAndHaul() {
@@ -763,6 +790,10 @@ public final class NewTownRegression {
     private static void accessMaterialPreservesTargetBlock() {
         String cobble = "minecraft:cobblestone";
         String dirt = "minecraft:dirt";
+        assert NewTownLive.scaffoldShortage(5, 0, 0) == 5;
+        assert NewTownLive.scaffoldShortage(6, 2, 3) == 1;
+        assert NewTownLive.scaffoldShortage(4, 2, 2) == 0;
+        assert NewTownLive.scaffoldShortage(3, 5, 0) == 0;
         assert NewTownLive.selectAccessMaterial(cobble, 1, 0, 0, 0, 1) == null;
         assert NewTownLive.selectAccessMaterial(cobble, 0, 5, 0, 0, 5) == null;
         assert cobble.equals(NewTownLive.selectAccessMaterial(cobble, 1, 5, 0, 0, 5));

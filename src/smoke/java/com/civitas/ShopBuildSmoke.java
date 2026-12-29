@@ -63,7 +63,7 @@ public final class ShopBuildSmoke {
     private final String kind = scenario.replace("shop-", "");
     private final NaturalMealSmoke meal = "shop-meal".equals(scenario) ? new NaturalMealSmoke() : null;
     private final WheatReturnSmoke refund = "shop-return".equals(scenario) ? new WheatReturnSmoke() : null;
-    private final HallSupplySmoke hall = List.of("hall-supply", "hall-solo", "hall-ground", "hall-fitout", "hall-frame").contains(scenario)
+    private final HallSupplySmoke hall = List.of("hall-supply", "hall-solo", "hall-ground", "hall-fitout", "hall-complete", "hall-frame").contains(scenario)
             ? new HallSupplySmoke(scenario) : null;
     // The integrated server may catch up on work accumulated during login.
     // Observe the entire restart, but time 600 ticks after the warm-up.

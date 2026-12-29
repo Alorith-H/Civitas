@@ -231,7 +231,7 @@ public final class NewTownLive {
     private record ReachCache(long until, boolean reachable) {
     }
 
-    private static final class ApproachWait {
+    static final class ApproachWait {
         BlockPos target;
         int placed;
         int nearTicks;
@@ -241,10 +241,29 @@ public final class NewTownLive {
         long lastProgress;
         BlockPos roofStand;
         long standUntil;
+        final Set<BlockPos> triedBeamStands = new HashSet<>();
+        private BlockPos beamProgress;
+        private long beamDeadline;
 
         ApproachWait(BlockPos target, int placed) {
             this.target = target;
             this.placed = placed;
+        }
+
+        void startBeamTrip(BlockPos stand, BlockPos from, long now) {
+            roofStand = stand.immutable();
+            triedBeamStands.add(roofStand);
+            beamProgress = from.immutable();
+            standUntil = now + 120;
+            beamDeadline = now + 600;
+        }
+
+        // The route to an outside eave may first lead away from it, through
+        // the front door. Extend only on movement, and bound circling paths.
+        void noteBeamProgress(BlockPos from, long now) {
+            if (beamProgress == null || now >= standUntil || from.distSqr(beamProgress) <= 4) return;
+            beamProgress = from.immutable();
+            standUntil = Math.min(beamDeadline, now + 120);
         }
     }
 
@@ -6195,6 +6214,10 @@ public final class NewTownLive {
         }
     }
 
+    static int scaffoldShortage(int cells, int carried, int stock) {
+        return Math.max(0, cells - Math.max(0, carried) - Math.max(0, stock));
+    }
+
     static boolean returnLeg(BlockPos feet, BlockPos work, BlockPos end) {
         return feet.distSqr(work) > 32 * 32 && Math.sqrt(end.distSqr(work)) + 4 <= Math.sqrt(feet.distSqr(work));
     }
@@ -6922,7 +6945,8 @@ public final class NewTownLive {
         private boolean finished;
 
         private ScaffoldAccess(BlockPos target, BlockPos column, BlockPos baseStand, int baseY, int topY,
-                               int startPlaced, BuildingInstance building, UUID builderId, ServerLevel level) {
+                               int startPlaced, BuildingInstance building, UUID builderId, ServerLevel level,
+                               boolean persistent) {
             this.level = level;
             this.target = target.immutable();
             this.column = column.immutable();
@@ -6939,7 +6963,7 @@ public final class NewTownLive {
             this.lastPlaced = startPlaced;
             this.building = building;
             this.builderId = builderId;
-            this.persistent = target.getY() >= building.originY + 7;
+            this.persistent = persistent;
         }
 
         static boolean scaffoldColumnCollides(Set<BlockPos> pending, int cx, int cz, int baseY, int topY,
@@ -6952,8 +6976,16 @@ public final class NewTownLive {
                     || pending.contains(baseStand) || pending.contains(baseStand.above());
         }
 
-        static ScaffoldAccess plan(ServerLevel level, LiveBody live, BuildingInstance building, BlockPos target) {
-            boolean persistentCandidate = target.getY() >= building.originY + 7;
+        static boolean reuseRoofColumn(int height, boolean soloHall) {
+            // The hall's first continuous roof is at +5. From +6 onward
+            // several work cells can only be reached by walking on that roof.
+            return height >= (soloHall ? 6 : 7);
+        }
+
+        static ScaffoldAccess plan(ServerLevel level, LiveBody live, BuildingInstance building, BlockPos target,
+                                   boolean soloHall) {
+            if (!(live.citizen.onGround() || live.citizen.isInWater() || live.citizen.isInLava())) return null;
+            boolean persistentCandidate = reuseRoofColumn(target.getY() - building.originY, soloHall);
             Set<BlockPos> pending = new HashSet<>();
             if (persistentCandidate && building.type() != null) {
                 int view = building.status == BuildingStatus.UPGRADING && building.upgradeTarget > 0
@@ -6966,7 +6998,6 @@ public final class NewTownLive {
                     }
                 }
             }
-            if (!(live.citizen.onGround() || live.citizen.isInWater() || live.citizen.isInLava())) return null;
             List<int[]> offsets = new ArrayList<>();
             for (int dx = -3; dx <= 3; dx++) {
                 for (int dz = -3; dz <= 3; dz++) {
@@ -7029,16 +7060,14 @@ public final class NewTownLive {
                             || !level.getBlockState(standFloor).isCollisionShapeFullBlock(level, standFloor)) {
                         continue;
                     }
+                    if (persistentCandidate && scaffoldColumnCollides(
+                            pending, cx, cz, baseY, topY, candidate, topStand)) continue;
                     base = candidate;
                     break;
                 }
                 if (base != null) {
-                    if (persistentCandidate && scaffoldColumnCollides(
-                            pending, cx, cz, baseY, topY, base, topStand)) {
-                        continue;
-                    }
                     return new ScaffoldAccess(target, column, base, baseY, topY, TownStructures.placedSteps(building),
-                            building, live.citizen.getUUID(), level);
+                            building, live.citizen.getUUID(), level, persistentCandidate);
                 }
             }
             if (live.citizen.tickCount % 40 == 0) {
@@ -7777,6 +7806,7 @@ public final class NewTownLive {
             // A navigation endpoint can be offset from the centre used by clearSight.
             // Move to a visible stand, then let the usual eye-ray check authorize placement.
             if (wait.roofStand != null) {
+                wait.noteBeamProgress(live.feet(), now);
                 if (now >= wait.standUntil || CitizenBlocks.inReach(live.citizen, target.pos())
                         || live.count(target.itemId()) == 0 || !McNavPassage.canStand(level, wait.roofStand)) {
                     wait.roofStand = null;
@@ -7788,6 +7818,37 @@ public final class NewTownLive {
                     } else live.moveToStand(stand);
                     live.activity("调整屋脊施工站位");
                     return true;
+                }
+            }
+            // The nearest path endpoint can be on a half slab behind an
+            // installed beam. Pick a different stand underneath, and keep
+            // moving to it until the real eye ray reaches the work cell.
+            if (target.pos().getY() >= building.originY + 4 && requestsFinishedItems()
+                    && live.count(target.itemId()) > 0 && !CitizenBlocks.inReach(live.citizen, target.pos())) {
+                var from = live.feet();
+                if (wait.lastApproach == null || from.distSqr(wait.lastApproach) > 4) {
+                    wait.lastApproach = from.immutable();
+                    wait.lastProgress = now;
+                } else if (now - wait.lastProgress >= 80 && live.citizen.onGround()) {
+                    wait.lastProgress = now;
+                    var goal = target.pos();
+                    List<BlockPos> options = new ArrayList<>();
+                    for (var pos : BlockPos.betweenClosed(goal.offset(-3,-5,-3), goal.offset(3,-2,3))) {
+                        if (pos.equals(from) || wait.triedBeamStands.contains(pos) || !level.isLoaded(pos)
+                                || !McNavPassage.canStand(level, pos) || !CitizenBlocks.couldReach(pos, goal, 0.6D)
+                                || !CitizenBlocks.clearSight(level, pos, goal, live.citizen)) continue;
+                        options.add(pos.immutable());
+                    }
+                    options.sort(Comparator.comparingDouble((BlockPos p) -> p.atY(goal.getY()).distSqr(goal))
+                            .thenComparingDouble(p -> p.distSqr(from)));
+                    for (var stand : options) {
+                        if (!live.canReachStand(stand)) continue;
+                        wait.startBeamTrip(stand, from, now);
+                        live.moveToStand(stand);
+                        live.activity("绕到横梁下方");
+                        Civitas.LOGGER.info("Hall beam approach {} via {} from {}", goal, stand, from);
+                        return true;
+                    }
                 }
             }
             // A porch can look walkable to navigation even when its lintel blocks
@@ -7901,15 +7962,19 @@ public final class NewTownLive {
             SiteAccess planned = null;
             if (!approach && wait.nearTicks < 120 && target.pos().getY() >= building.originY + 3) {
                 BlockPos lower = live.reachableApproach(target.pos(), null, -5, -3);
-                if (lower != null) {
+                if (lower != null && !wait.triedBeamStands.contains(lower)) {
+                    if (target.pos().getY() >= building.originY + 4 && requestsFinishedItems())
+                        wait.startBeamTrip(lower, feet, now);
                     live.moveToStand(lower);
                     live.activity("从下方接近屋顶");
                     return true;
                 }
             }
-            if ((depot != null && depot.count(ScaffoldAccess.SCAFFOLD) > 0)
-                    || live.citizen.countItem(ScaffoldAccess.SCAFFOLD) > 0) {
-                planned = ScaffoldAccess.plan(level, live, building, target.pos());
+            boolean soloHall = town.citizenCount() == 1 && requestsFinishedItems();
+            boolean stocked = (depot != null && depot.count(ScaffoldAccess.SCAFFOLD) > 0)
+                    || live.citizen.countItem(ScaffoldAccess.SCAFFOLD) > 0;
+            if (stocked) {
+                planned = ScaffoldAccess.plan(level, live, building, target.pos(), soloHall);
                 if (planned != null) {
                     com.civitas.Civitas.LOGGER.info("SCAFFOLD start target={} column={} base={} top={} cells={}",
                             target.pos(), ((ScaffoldAccess) planned).column,
@@ -7922,6 +7987,28 @@ public final class NewTownLive {
                 if (planned == null && fieldRoof && depot == null) {
                     depot = new WarehouseDepot(level, town);
                     planned = StepAccess.plan(level, live, building, target.pos(), depot);
+                }
+            }
+            // An isolated founder cannot fetch an unstocked tower. Request
+            // only the part of a viable column that isn't already available.
+            if ((!stocked || planned instanceof ScaffoldAccess) && target.pos().getY() >= building.originY + 5
+                    && !(planned instanceof StepAccess) && depot != null && soloHall
+                    && !cellLocked() && !obstructed() && !alreadyBuilt()) {
+                ScaffoldAccess column = planned instanceof ScaffoldAccess scaffold ? scaffold
+                        : ScaffoldAccess.plan(level, live, building, target.pos(), true);
+                if (column != null) {
+                    int lack = scaffoldShortage(column.cells.size(), live.count(ScaffoldAccess.SCAFFOLD),
+                            depot.count(ScaffoldAccess.SCAFFOLD));
+                    if (lack > 0) {
+                        String notice = TownManager.notifyMayorMaterialShortage(level, town, building,
+                                ScaffoldAccess.SCAFFOLD, lack);
+                        if (!notice.isBlank()) Civitas.LOGGER.info("Hall scaffold request target={} column={} need={} missing={}",
+                                target.pos(), column.column, column.cells.size(), lack);
+                        live.activity("等工地箱补入脚手架 ×" + lack);
+                        wait.retryUntil = now + 20L;
+                        return true;
+                    }
+                    planned = column;
                 }
             }
             if (planned == null) {
