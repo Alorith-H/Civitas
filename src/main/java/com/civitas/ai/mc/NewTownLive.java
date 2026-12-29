@@ -5040,6 +5040,7 @@ public final class NewTownLive {
         private long forageAfter;
         private long plotRetry;
         private long gardenRetry;
+        private long lilacRetry;
         private final NewTownScan.Memory grassMemory = new NewTownScan.Memory();
         private final NewTownScan.Memory compostLeaves = new NewTownScan.Memory();
         private long pruneAfter;
@@ -8857,6 +8858,16 @@ public final class NewTownLive {
         return id == null ? null : id.toString();
     }
 
+    // Removing one stem must leave three intact, unprotected neighbours.
+    static boolean mayThinPatch(BlockPos root, java.util.function.Predicate<BlockPos> intact) {
+        if (!intact.test(root)) return false;
+        int others = 0;
+        for (var p : BlockPos.betweenClosed(root.offset(-4, -2, -4), root.offset(4, 2, 4))) {
+            if (!root.equals(p) && intact.test(p) && ++others >= 3) return true;
+        }
+        return false;
+    }
+
     private static final class LiveGrove implements NewTownBrain.Grove {
         private final ServerLevel level;
         private final Town town;
@@ -8864,6 +8875,7 @@ public final class NewTownLive {
         private final BlockPos origin;
         private final long now;
         private boolean chopFailed;
+        private static final String LILAC = "minecraft:lilac";
 
         private final List<NewTownBrain.Site> sites;
 
@@ -8890,7 +8902,7 @@ public final class NewTownLive {
         private NewTownBrain.Pos resource(NewTownBrain.Body worker, String log, boolean loose) {
             if (!(worker instanceof LiveBody body)) return null;
             boolean reeds = "minecraft:sugar_cane".equals(log);
-            boolean flower = NewTownBrain.wildflower(log);
+            boolean flower = NewTownBrain.wildflower(log) || LILAC.equals(log);
             boolean compost = "compost-leaves".equals(log);
             boolean leaves = compost || "minecraft:oak_leaves".equals(log);
             if (!reeds && !flower && !leaves && !SEEDS.equals(log) && !log.equals(body.timberItem)) {
@@ -8911,6 +8923,7 @@ public final class NewTownLive {
                 public boolean wood(int x, int y, int z) {
                     var p = new BlockPos(x, y, z);
                     if (leaves) return !body.timberRetry.containsKey(p) && prunable(p, compost);
+                    if (LILAC.equals(log)) return !body.timberRetry.containsKey(p) && mayThinPatch(p, LiveGrove.this::wildLilac);
                     if (loose) return !body.timberRetry.containsKey(p) && surface(p, log);
                     return source.wood(x, y, z) && !body.timberRetry.containsKey(p)
                             && log.equals(dropId(level.getBlockState(p)))
@@ -10010,6 +10023,42 @@ public final class NewTownLive {
                     nearPlot(p,b.originX,b.originZ,b.type().rotateSize(b.facing)));
         }
 
+        // Only thin a dense patch. Both halves, the soil, and nearby plans
+        // must still be safe when the worker reaches the flower.
+        private boolean wildLilac(BlockPos p) {
+            if (!level.isLoaded(p) || !level.getBlockState(p).is(Blocks.LILAC)
+                    || level.getBlockState(p).getValue(net.minecraft.world.level.block.DoublePlantBlock.HALF) != DoubleBlockHalf.LOWER
+                    || !level.getBlockState(p.above()).is(Blocks.LILAC)
+                    || level.getBlockState(p.above()).getValue(net.minecraft.world.level.block.DoublePlantBlock.HALF) != DoubleBlockHalf.UPPER
+                    || !level.getBlockState(p.below()).is(Blocks.GRASS_BLOCK)
+                    || origin.distSqr(p) > (long) town.radius * town.radius
+                    || !plotSafe(p) || McBuildModule.playerLocked(level, p.getX(), p.getY() - 1, p.getZ())) return false;
+            return town.buildings.values().stream().noneMatch(b -> b.hasSiteChest
+                    && Math.abs(p.getX() - b.siteChestX) <= 3 && Math.abs(p.getZ() - b.siteChestZ) <= 3);
+        }
+
+        private boolean collectLilac(LiveBody body, BuildingInstance site) {
+            if (now < body.lilacRetry || body.roomFor(LILAC) < 1 || body.count(LILAC) > 0) return false;
+            var node = resource(body, LILAC, true);
+            if (node == null) {
+                if (body.flowerMemory(LILAC).scans() >= NewTownScan.RINGS.length) body.lilacRetry = now + 1200;
+                return false;
+            }
+            if (!approach(body, node, true)) {
+                body.activity("去采野丁香堆肥");
+                return true;
+            }
+            var p = new BlockPos(node.x(), node.y(), node.z());
+            if (!mayThinPatch(p, this::wildLilac) || !CitizenBlocks.destroy(level, body.citizen, p) || body.count(LILAC) != 1) {
+                body.timberRetry.put(p, now + 400);
+                return false;
+            }
+            plotData(body).putBoolean("civitas_compost_lilac_" + site.id, true);
+            body.activity("采了一株野丁香");
+            Civitas.LOGGER.info("Compost gathered lilac worker={} pos={} held={}", body.id(), p, body.count(LILAC));
+            return true;
+        }
+
         private void compost(LiveBody body, McSettleSession session, BuildingInstance site, BlockPos table, LiveDepot depot) {
             body.needsComposterSlabs = false;
             body.shortOfCompost = false;
@@ -10063,7 +10112,10 @@ public final class NewTownLive {
             }
             if (hut && stage < 7 && body.count(seed) >= 2 && body.count(seed) <= 4
                     && body.count(SEEDS) <= body.forageReserve && seedPlot(body, session, site, table)) return;
-            Item spare = !pot ? null : body.count("minecraft:spruce_sapling") > 1 ? Items.SPRUCE_SAPLING
+            String picked = "civitas_compost_lilac_" + site.id;
+            if (pot && !hut && body.count(LILAC) == 0) plotData(body).remove(picked);
+            Item spare = !pot ? null : !hut && plotData(body).getBoolean(picked) ? Items.LILAC
+                    : body.count("minecraft:spruce_sapling") > 1 ? Items.SPRUCE_SAPLING
                     : body.count("minecraft:birch_sapling") > 1 ? Items.BIRCH_SAPLING : null;
             int surplus = pot ? body.count(SEEDS) - body.forageReserve : 0;
             if (stage < 7 && pot && !hut && surplus <= 0 && body.count(seed) <= 4
@@ -10093,6 +10145,9 @@ public final class NewTownLive {
                     return;
                 }
                 body.shortOfCompost = true;
+                if (pot && !hut && town.foundingGrant < 0 && body.count(seed) >= 2
+                        && body.grassMemory.scans() >= NewTownScan.RINGS.length
+                        && body.leafMemory.scans() >= NewTownScan.RINGS.length && collectLilac(body, site)) return;
                 if (residentialSite(site) || pot) {
                     // Existing trunks do not imply that there are leaves left to prune.
                     if (body.count(seed) > (pot ? 3 : 4) && town.lumberCamp() == null
@@ -10130,6 +10185,10 @@ public final class NewTownLive {
                 body.compostRetry = now + 10;
                 bin.setItem(0, input);
                 bin.setChanged();
+                if (material == Items.LILAC) {
+                    plotData(body).remove(picked);
+                    Civitas.LOGGER.info("Compost fed lilac worker={} stage={} held={}", body.id(), stage, body.count(LILAC));
+                }
                 Civitas.LOGGER.debug("Compost fed {} stage={} input={} seedlings={}", pos, stage, material, body.count(seed));
                 return true;
             });

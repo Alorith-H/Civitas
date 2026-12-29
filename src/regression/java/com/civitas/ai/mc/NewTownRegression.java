@@ -76,6 +76,7 @@ public final class NewTownRegression {
         assert !NewTownBrain.canPrune(false, 2, true, true);
         assert !NewTownBrain.canPrune(false, 4, false, true);
         assert !NewTownBrain.canPrune(false, 4, true, false);
+        wildPatchKeepsNeighbours();
         glassPaneRequiresFullBatch();
         surplusNeedsPhysicalPickup();
         var turf = Fixture.founded();
@@ -1176,6 +1177,19 @@ public final class NewTownRegression {
         assert !McNavPace.sprint(20, false, true, 80, 80);
         assert !McNavPace.sprint(20, false, false, McNavPace.MIN_HUNGER, 80);
         assert !McNavPace.sprint(20, false, false, 80, McNavPace.MIN_ENERGY);
+    }
+
+    private static void wildPatchKeepsNeighbours() {
+        var root = new BlockPos(31, 64, -16);
+        var intact = new HashSet<>(List.of(root, root.east(), root.north(), root.west(5), root.south().above(3)));
+        assert !NewTownLive.mayThinPatch(root, intact::contains);
+        intact.add(root.west(4).below(2));
+        assert NewTownLive.mayThinPatch(root, intact::contains);
+        intact.remove(root.north());
+        assert !NewTownLive.mayThinPatch(root, intact::contains);
+        intact.add(root.south());
+        intact.remove(root);
+        assert !NewTownLive.mayThinPatch(root, intact::contains);
     }
 
     private static void foundingBreadCostsWholeWheat() {
