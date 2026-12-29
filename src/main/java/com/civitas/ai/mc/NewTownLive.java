@@ -643,6 +643,22 @@ public final class NewTownLive {
             List<NewTownBrain.Body> sitePeople = withoutDedicatedProducers(workPeople, lumberProduction, mineProduction);
             assignFarmWork(level, town, sitePeople, session, sites.isEmpty());
             LiveGrove grove = new LiveGrove(level, town, memory, origin, level.getGameTime(), sites);
+            // The first flowers come well before an operational farm. Start
+            // the seed plot while there is still daylight for natural growth.
+            if (sitePeople.size() >= 3 && sites.size() == 1 && sites.getFirst() instanceof LiveSite site
+                    && depot instanceof LiveDepot && BuildingType.isKind(site.building.typeId, "town_hall")
+                    && site.building.status != BuildingStatus.UPGRADING && town.townHall() == null
+                    && town.foundingGrant < 0 && site.building.buildTasks.isEmpty() && !site.needsLeveling()
+                    && NewTownAccessSavedData.get(level.getServer()).find(site.building.id) == null) {
+                var gardener = grove.tendFoundingPlot(sitePeople, site, session);
+                if (gardener != null) {
+                    NewTownBrain.claim(runtime.owners(), gardener.id(), townKey);
+                    ledger.noteWorker(gardener.id());
+                    sitePeople = new ArrayList<>(sitePeople);
+                    sitePeople.remove(gardener);
+                    workPeople.remove(gardener);
+                }
+            }
             // Finish harvesting the marked seed nursery even after the flower order advances.
             if (sitePeople.size() > 1) {
                 for (var hut : town.buildings.values()) {
@@ -5000,7 +5016,12 @@ public final class NewTownLive {
         private final Map<BlockPos, Long> timberRetry = new HashMap<>();
         private NewTownScan.Memory timberMemory;
         private final NewTownScan.Memory caneMemory = new NewTownScan.Memory();
-        private final NewTownScan.Memory poppyMemory = new NewTownScan.Memory();
+        // Flower searches must not restart the timber search for a hoe or
+        // composter. Each species also has its own candidates and cooldown.
+        private final Map<String, NewTownScan.Memory> flowerSearches = new HashMap<>();
+        private NewTownScan.Memory flowerMemory(String item) {
+            return flowerSearches.computeIfAbsent(item, ignored -> new NewTownScan.Memory());
+        }
         private final NewTownScan.Memory leafMemory = new NewTownScan.Memory();
         private int clayColumn;
         private long clayRetry;
@@ -5009,6 +5030,7 @@ public final class NewTownLive {
         private int forageReserve = -1;
         private long forageAfter;
         private long plotRetry;
+        private long gardenRetry;
         private final NewTownScan.Memory grassMemory = new NewTownScan.Memory();
         private final NewTownScan.Memory compostLeaves = new NewTownScan.Memory();
         private long pruneAfter;
@@ -8846,17 +8868,19 @@ public final class NewTownLive {
         private NewTownBrain.Pos resource(NewTownBrain.Body worker, String log, boolean loose) {
             if (!(worker instanceof LiveBody body)) return null;
             boolean reeds = "minecraft:sugar_cane".equals(log);
-            boolean poppy = NewTownBrain.POPPY.equals(log);
+            boolean flower = NewTownBrain.wildflower(log);
             boolean compost = "compost-leaves".equals(log);
             boolean leaves = compost || "minecraft:oak_leaves".equals(log);
-            if (!reeds && !poppy && !leaves && !SEEDS.equals(log) && !log.equals(body.timberItem)) {
+            if (!reeds && !flower && !leaves && !SEEDS.equals(log) && !log.equals(body.timberItem)) {
                 body.timberMemory = new NewTownScan.Memory();
                 body.timberItem = log;
                 body.timberGoal = null;
             }
             body.timberRetry.values().removeIf(t -> now >= t);
             var source = probe();
-            var memory = compost ? body.compostLeaves : SEEDS.equals(log) ? body.grassMemory : reeds ? body.caneMemory : poppy ? body.poppyMemory : leaves ? body.leafMemory : body.timberMemory;
+            var memory = compost ? body.compostLeaves : SEEDS.equals(log) ? body.grassMemory
+                    : reeds ? body.caneMemory : flower ? body.flowerMemory(log)
+                    : leaves ? body.leafMemory : body.timberMemory;
             return adapt(memory.timber(now,
                     new NewTownScan.Pos(origin.getX(), origin.getY(), origin.getZ()),
                     new NewTownScan.Pos(worker.x(), worker.y(), worker.z()), new NewTownScan.Probe() {
@@ -9148,8 +9172,7 @@ public final class NewTownLive {
                 gatherLoose(body, item);
                 return;
             }
-            if (!leaves && !wool && (NewTownBrain.POPPY.equals(item) ? body.poppyMemory : body.timberMemory)
-                    .scans() < NewTownScan.RINGS.length) {
+            if (NewTownBrain.wildflower(item) && body.flowerMemory(item).scans() < NewTownScan.RINGS.length) {
                 body.activity("寻找野花");
                 return;
             }
@@ -9177,9 +9200,9 @@ public final class NewTownLive {
                 int n = missing.equals(seed) ? seeds - body.count(seed) : 1;
                 if (depot.count(missing) >= n && body.roomFor(missing) >= n) {
                     takeStock(body, site, session, depot, missing, n);
-                } else if (seed.equals(missing) && NewTownBrain.POPPY.equals(demand)) {
+                } else if (seed.equals(missing) && NewTownBrain.wildflower(demand)) {
                     gatherFibre(body);
-                } else if (bone.equals(missing) && (NewTownBrain.POPPY.equals(demand) || NewTownBrain.RED_BED.equals(demand)
+                } else if (bone.equals(missing) && (NewTownBrain.wildflower(demand) || NewTownBrain.RED_BED.equals(demand)
                         || NewTownBrain.RED_WOOL.equals(demand) && BuildingType.isKind(site.typeId, "warehouse"))) {
                     compost(body, session, site, table, depot);
                 } else body.activity(NewTownBrain.RED_WOOL.equals(demand) && red ? "红毡缺花，工地箱可补虞美人或育花用橡树苗和骨粉" :
@@ -9811,9 +9834,52 @@ public final class NewTownLive {
                 body.give("minecraft:oak_slab", 6);
         }
 
+        // Pick a stable helper, not a different resident on every chunk reload.
+        // Keep the first builder and the hauler available for construction.
+        private LiveBody tendFoundingPlot(List<NewTownBrain.Body> crew, LiveSite site, McSettleSession session) {
+            var id = town.aliveCitizens().stream().filter(c -> "civitas:builder".equals(c.jobId))
+                    .skip(1).map(c -> c.entityId).findFirst().orElse(null);
+            if (id == null) return null;
+            var gardener = crew.stream().filter(b -> b instanceof LiveBody worker && id.equals(worker.citizen.getUUID()))
+                    .map(b -> (LiveBody) b).findFirst().orElse(null);
+            if (gardener == null || now < gardener.gardenRetry || gardener.count(site.itemId()) > 0
+                    || crew.stream().noneMatch(b -> b != gardener && "civitas:builder".equals(b.job()))) return null;
+            var hall = site.building;
+            var plots = plotData(gardener).getLongArray("civitas_seed_plot_" + hall.id);
+            if (plots.length == 0 && gardener.count(SEEDS) < 4) {
+                if (gardener.roomFor(SEEDS) == 0) return null;
+                var grass = resource(gardener, SEEDS, true);
+                if (grass != null) {
+                    gatherSeed(gardener, grass);
+                    return gardener;
+                }
+                if (gardener.grassMemory.scans() >= NewTownScan.RINGS.length) gardener.gardenRetry = now + 600;
+                return null;
+            }
+            var table = SitePlots.findWorkBlock(level, hall, Blocks.CRAFTING_TABLE, 6);
+            if (table != null && seedPlot(gardener, session, hall, table)) return gardener;
+            // A growing crop does not occupy a worker.
+            gardener.gardenRetry = now + 100;
+            return null;
+        }
+
+        private static net.minecraft.nbt.CompoundTag plotData(LiveBody worker) {
+            return ((net.neoforged.neoforge.common.extensions.IEntityExtension)
+                    (net.minecraft.world.entity.Entity) worker.citizen).getPersistentData();
+        }
+
+        private void gatherSeed(LiveBody worker, NewTownBrain.Pos grass) {
+            worker.activity("采野草留种");
+            if (now < worker.forageAfter || !approach(worker, grass, true)) return;
+            var patch = new BlockPos(grass.x(), grass.y(), grass.z());
+            if (!surface(patch, SEEDS) || !CitizenBlocks.destroy(level, worker.citizen, patch))
+                worker.timberRetry.put(patch, now + 200);
+            worker.forageAfter = now + 10;
+        }
+
         // Keep the small seed plot separate from commercial farms. Only harvest marked cells.
         private boolean seedPlot(LiveBody body, McSettleSession session, BuildingInstance site, BlockPos table) {
-            var data = ((net.neoforged.neoforge.common.extensions.IEntityExtension) (net.minecraft.world.entity.Entity) body.citizen).getPersistentData();
+            var data = plotData(body);
             String key = "civitas_seed_plot_" + site.id;
             var cells = data.getLongArray(key);
             if (cells.length == 0) {
@@ -9836,7 +9902,8 @@ public final class NewTownLive {
                 if (plots.isEmpty()) return false;
                 cells = plots.stream().mapToLong(BlockPos::asLong).toArray();
                 data.putLongArray(key, cells);
-                body.forageReserve = Math.max(1, body.forageReserve - cells.length);
+                if (!BuildingType.isKind(site.typeId, "town_hall"))
+                    body.forageReserve = Math.max(1, body.forageReserve - cells.length);
                 Civitas.LOGGER.info("Seed plots {} {}", body.id(), plots);
             }
             for (long packed : cells) {
@@ -9935,12 +10002,19 @@ public final class NewTownLive {
             boolean fruit = body.count(cane) == 0
                     && NewTownBrain.surplusApples(body.count("minecraft:apple"), body.citizen.hunger());
             boolean hut = BuildingType.isKind(site.typeId, "builder_hut");
-            // A founding hall also has potted flowers, long before any farm
-            // can supply compost. Only the builder hut owns a seed plot.
+            // A marked site is not a planted crop. Do not compost its seeds
+            // while still making the hoe, walking there or retrying a sow.
             boolean pot = hut || BuildingType.isKind(site.typeId, "town_hall");
-            if (pot && body.forageReserve < 0) {
-                var data = ((net.neoforged.neoforge.common.extensions.IEntityExtension) (net.minecraft.world.entity.Entity) body.citizen).getPersistentData();
-                int plots = data.getLongArray("civitas_seed_plot_" + site.id).length;
+            if (pot && !hut) {
+                int planted = 0;
+                for (long packed : plotData(body).getLongArray("civitas_seed_plot_" + site.id)) {
+                    var soil = BlockPos.of(packed);
+                    if (level.isLoaded(soil) && level.getBlockState(soil).is(Blocks.FARMLAND)
+                            && level.getBlockState(soil.above()).is(Blocks.WHEAT)) planted++;
+                }
+                body.forageReserve = NewTownBrain.seedReserve(planted);
+            } else if (hut && body.forageReserve < 0) {
+                int plots = plotData(body).getLongArray("civitas_seed_plot_" + site.id).length;
                 body.forageReserve = plots == 0 ? Math.max(4, body.count(SEEDS)) : Math.max(1, 4 - plots);
             }
             if (hut && stage < 7 && body.count(seed) >= 2 && body.count(seed) <= 4
@@ -9953,12 +10027,7 @@ public final class NewTownLive {
                     && (surplus <= 0 || !CitizenBlocks.inReach(body.citizen, pos))) {
                 var grass = resource(body, SEEDS, true);
                 if (grass != null) {
-                    body.activity("采野草留种堆肥");
-                    if (now < body.forageAfter || !approach(body, grass, true)) return;
-                    var patch = new BlockPos(grass.x(), grass.y(), grass.z());
-                    if (!surface(patch, SEEDS) || !CitizenBlocks.destroy(level, body.citizen, patch))
-                        body.timberRetry.put(patch, now + 200);
-                    body.forageAfter = now + 10;
+                    gatherSeed(body, grass);
                     return;
                 }
             }

@@ -134,7 +134,13 @@ public final class NewTownRegression {
         accessSavedDataRoundTrip();
         depotReachSkipsLongWalk();
         woolTransferOnlyOnDemand();
-        poppyCompostUsesRealSurplus();
+        flowerCompostUsesRealSurplus(NewTownBrain.POPPY);
+        flowerCompostUsesRealSurplus("minecraft:dandelion");
+        assert NewTownBrain.seedReserve(0) == 4;
+        assert NewTownBrain.seedReserve(1) == 3;
+        assert NewTownBrain.seedReserve(2) == 2;
+        assert NewTownBrain.seedReserve(3) == 1;
+        assert NewTownBrain.seedReserve(4) == 1;
         whiteFeltRequiresStick();
         assert !NewTownBrain.surplusApples(6, 100);
         assert !NewTownBrain.surplusApples(10, 59);
@@ -151,6 +157,16 @@ public final class NewTownRegression {
         assert grower.count("minecraft:oak_sapling") == 0 && grower.count("minecraft:bone_meal") == 0;
         assert !NewTownBrain.craftBatch(kit.session, grower, bill, "minecraft:poppy", 3);
         assert grower.count("minecraft:poppy") == 3;
+        String yellow = "minecraft:dandelion";
+        var yellowBill = Map.of(NewTownBrain.SAPLING, 1, "minecraft:bone_meal", 1);
+        grower.give(NewTownBrain.SAPLING, 1);
+        assert !NewTownBrain.craftBatch(kit.session, grower, yellowBill, yellow, 2);
+        assert grower.count(NewTownBrain.SAPLING) == 1 && grower.count(yellow) == 0;
+        grower.give("minecraft:bone_meal", 1);
+        assert NewTownBrain.flowerScore(grower, yellow) == 6;
+        assert NewTownBrain.craftBatch(kit.session, grower, yellowBill, yellow, 2);
+        assert grower.count(NewTownBrain.SAPLING) == 0 && grower.count("minecraft:bone_meal") == 0;
+        assert !NewTownBrain.craftBatch(kit.session, grower, yellowBill, yellow, 2) && grower.count(yellow) == 2;
         var maker = kit.builder("lin");
         String plank = "minecraft:birch_planks";
         maker.give(plank, 7);
@@ -904,7 +920,7 @@ public final class NewTownRegression {
         assert maker.count(NewTownBrain.POPPY) == 1 && maker.count(white) == 2 && maker.count(stick) == 0;
     }
 
-    private static void poppyCompostUsesRealSurplus() {
+    private static void flowerCompostUsesRealSurplus(String flower) {
         var world = Fixture.founded();
         var depot = new FakeDepot(1, 64, 0);
         var donor = world.builder("lin");
@@ -913,7 +929,7 @@ public final class NewTownRegression {
         donor.give(sapling, 17);
         grower.give(sapling, 4);
         var pot = new SiteStub() {
-            @Override public String itemId() { return NewTownBrain.POPPY; }
+            @Override public String itemId() { return flower; }
         };
         Runnable tick = () -> NewTownBrain.tick(true, world.people, List.of(pot), world.grove,
                 world.owners, world.ledger, world.session, "dev", depot);

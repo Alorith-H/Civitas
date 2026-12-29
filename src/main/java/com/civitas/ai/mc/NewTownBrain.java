@@ -659,9 +659,9 @@ public final class NewTownBrain {
                 .findFirst().orElse(null) : null;
         boolean assigned = singleSupplier && people.stream().anyMatch(b -> b != builder && b.count(item) > 0);
         Body gardener = nursery(item) ? gardener(people, builder, item) : null;
-        // A potted poppy needs a real bone meal, just like the dye for red wool.
+        // Both flower recipes need bone meal when no wild plant is reachable.
         // Move spare saplings through the site chest only on the grower's request.
-        if (POPPY.equals(item) && gardener != null && gardener.shortOfCompost() && !assigned
+        if (wildflower(item) && gardener != null && gardener.shortOfCompost() && !assigned
                 && builderBefore == 0 && depot.count(item) == 0 && !site.alreadyBuilt() && !site.obstructed()
                 && depot.count(SAPLING) == 0 && gardener.count(SAPLING) <= 7 && gardener.roomFor(SAPLING) > 0
                 && gardener.count("minecraft:bone_meal") + gardener.count("minecraft:bone")
@@ -1395,6 +1395,10 @@ public final class NewTownBrain {
 
     static boolean surplusApples(int count, int hunger) {
         return count > 6 && hunger >= 60;
+    }
+
+    static int seedReserve(int planted) {
+        return 4 - Math.clamp(planted, 0, 3);
     }
 
     private static Body gardener(List<Body> people, Body builder, String item) {
