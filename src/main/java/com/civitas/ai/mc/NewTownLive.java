@@ -3235,7 +3235,7 @@ public final class NewTownLive {
                 if (yard != null && findWarehouseReturnTarget(body, boxes, WHEAT, now) == null) {
                     body.activity("经农场大门送粮");
                     body.routeThroughGate(yard, false);
-                } else storeCrop(level, body, session, boxes, WHEAT, now);
+                } else storeFarmItem(level, body, session, boxes, WHEAT, now);
             } else {
                 boolean assigned = body.farmTrip;
                 body.farmTrip = false;
@@ -3288,7 +3288,7 @@ public final class NewTownLive {
             body.nextFarmTick = now + 10;
             body.farmTrip = false;
             if (route.getBoolean(BAKERY_RETURN)) {
-                storeCrop(level, body, session, TownStorage.warehouseContainers(level, town), WHEAT, now);
+                storeFarmItem(level, body, session, TownStorage.warehouseContainers(level, town), WHEAT, now);
                 if (body.count(WHEAT) == 0) {
                     clearWheatTrip(route);
                     body.activity("烘焙余麦已退回仓库");
@@ -3416,21 +3416,25 @@ public final class NewTownLive {
         }
     }
 
-    private static void storeCrop(ServerLevel level, LiveBody body, McSettleSession session,
+    private static void storeFarmItem(ServerLevel level, LiveBody body, McSettleSession session,
                                   List<Container> boxes, String item, long now) {
+        boolean returning = !WHEAT.equals(item) && !SEEDS.equals(item);
         var target = findWarehouseReturnTarget(body, boxes, item, now);
         if (target == null) {
-            body.activity("等待可达的粮箱空位");
+            body.activity(returning ? "等待仓库空位归还木料" : "等待可达的粮箱空位");
             return;
         }
-        if (!approachFarm(body, target.pos(), "交存收成")) return;
-        int amount = WHEAT.equals(item) ? body.count(item) : body.count(item) - 16;
+        if (!approachFarm(body, target.pos(), returning ? "归还制锄余料" : "交存收成")) return;
+        int amount = SEEDS.equals(item) ? body.count(item) - 16 : body.count(item);
         if (!NewTownBrain.settleTake(session, body, item, amount, "crop-" + body.id())) return;
         ItemStack stack = body.citizen.removeItem(item, amount);
-        int left = TownStorage.insert(List.of(target.container()), stack);
+        int left = returning ? TownStorage.insertUnreserved(List.of(target.container()), stack)
+                : TownStorage.insert(List.of(target.container()), stack);
         if (left > 0) body.citizen.addItem(stack.copyWithCount(left));
         int refund = amount - stack.getCount() + left;
         if (refund > 0) NewTownBrain.settleGive(session, body, item, refund, "crop-refund-" + body.id());
+        if (amount > refund && returning)
+            Civitas.LOGGER.info("Farm returned unused hoe material {} count={} box={}", item, amount - refund, target.pos());
         if (amount > refund && WHEAT.equals(item))
             Civitas.LOGGER.debug("Wheat deposit worker={} job={} count={} box={}", body.id(), body.job(), amount - refund, target.pos());
     }
@@ -3439,11 +3443,11 @@ public final class NewTownLive {
                                   McSettleSession session, long now) {
         // Keep a bounded harvest batch, leaving room for the next crop's seed drops.
         if (body.count(WHEAT) >= 16 || (body.count(WHEAT) > 0 && body.count(SEEDS) > 32)) {
-            storeCrop(level, body, session, farmBoxes(level, farm), WHEAT, now);
+            storeFarmItem(level, body, session, farmBoxes(level, farm), WHEAT, now);
             return;
         }
         if (body.count(SEEDS) > 32) {
-            storeCrop(level, body, session, farmBoxes(level, farm), SEEDS, now);
+            storeFarmItem(level, body, session, farmBoxes(level, farm), SEEDS, now);
             return;
         }
         BlockPos ripe = null, bare = null;
@@ -3474,10 +3478,21 @@ public final class NewTownLive {
             return;
         }
         if (body.count(WHEAT) > 0) {
-            storeCrop(level, body, session, farmBoxes(level, farm), WHEAT, now);
+            storeFarmItem(level, body, session, farmBoxes(level, farm), WHEAT, now);
             return;
         }
         if (bare == null) {
+            // Another farmer may have finished tilling while this worker
+            // carried a hoe recipe. Return unused planks through a real chest,
+            // including on reload, or they suppress the next shop request.
+            for (var entry : farmPlanks(List.of(body.citizen.inventory())).entrySet()) {
+                String item = entry.getKey();
+                if (body.count(item) != entry.getValue()) continue;
+                var boxes = TownStorage.warehouseContainers(level, town);
+                if (boxes.isEmpty()) break;
+                storeFarmItem(level, body, session, boxes, item, now);
+                return;
+            }
             body.activity("等待小麦成熟");
             return;
         }
