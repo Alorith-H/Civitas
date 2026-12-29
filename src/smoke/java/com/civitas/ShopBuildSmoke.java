@@ -78,6 +78,7 @@ public final class ShopBuildSmoke {
     private volatile int gui;
     private volatile boolean reject;
     private boolean started, carried;
+    private int deliveredHoes, craftedHoes, stickBatches, savedSteps;
     private int tick, stopTicks, opening, jumps, supplied, stone, prior;
     private long start;
     private Proposal chosen;
@@ -235,14 +236,31 @@ public final class ShopBuildSmoke {
             int stock = TownStorage.count(warehouse, WOOD);
             int cobble = TownStorage.count(warehouse, STONE);
             int held = 0, carriedStone = 0;
+            int sticks = TownStorage.count(warehouse, "minecraft:stick");
+            int hoes = TownStorage.count(warehouse, "minecraft:wooden_hoe");
             for (var c : town.aliveCitizens()) {
                 if (!(level.getEntity(c.entityId) instanceof CitizenEntity citizen)) throw new AssertionError("lost citizen");
                 held += citizen.countItem(WOOD);
+                sticks += citizen.countItem("minecraft:stick");
+                hoes += citizen.countItem("minecraft:wooden_hoe");
                 carriedStone += citizen.countItem(STONE);
             }
+            // Shared, initially empty warehouse. Track both vanilla recipes by
+            // physical outputs each tick, independently of the board balance.
+            int made = hoes - deliveredHoes;
+            int producedSticks = sticks + 2 * made;
+            if (made < craftedHoes || producedSticks < 4 * stickBatches || producedSticks % 4 != 0)
+                throw new AssertionError("farm tool balance hoes=" + hoes + " delivered=" + deliveredHoes
+                        + " crafted=" + craftedHoes + " sticks=" + sticks + " batches=" + stickBatches);
+            if (made != craftedHoes || producedSticks != stickBatches * 4)
+                Civitas.LOGGER.info("SHOP tools tick={} suppliedHoes={} crafted={} sticks={} batches={}",
+                        tick, deliveredHoes, made, sticks, producedSticks / 4);
+            craftedHoes = made;
+            stickBatches = producedSticks / 4;
+            int farmBoards = 2 * (stickBatches + craftedHoes);
             if (held > 0 && supplied > stock) carried = true;
             prior = site.placedSteps;
-            if (resume != null && tick < RESTART_END || resume == null && (!carried || supplied - held - stock < 5)) return;
+            if (resume != null && tick < RESTART_END || resume == null && (!carried || supplied - held - stock - farmBoards < 5)) return;
             int installed = 0, foundation = 0;
             var steps = site.type().buildSteps(site.level);
             for (int i = 0; i < site.placedSteps; i++) {
@@ -253,18 +271,20 @@ public final class ShopBuildSmoke {
                 if (WOOD.equals(target.itemId())) installed++;
                 else foundation++;
             }
-            if (installed < 5 || installed + held + stock != supplied)
-                throw new AssertionError("boards installed=" + installed + " held=" + held + " stock=" + stock + " supplied=" + supplied);
-            if (resume != null && installed != supplied)
+            if (installed < 5 || installed + held + stock + farmBoards != supplied)
+                throw new AssertionError("boards installed=" + installed + " held=" + held + " stock=" + stock + " farm=" + farmBoards + " supplied=" + supplied);
+            if (resume != null && (installed + farmBoards != supplied || prior <= savedSteps))
                 throw new AssertionError("unfinished board batch on restart " + installed + "/" + supplied);
             if (stone != foundation + carriedStone + cobble || kind.equals("bakery") && foundation == 0)
                 throw new AssertionError("cobble supplied=" + stone + " vs " + foundation + "+" + carriedStone + "+" + cobble);
             if (resume == null) {
-                Files.writeString(receipt, run + " " + town.id + " " + site.id + " " + opening + " " + supplied + " " + prior + " " + kind + " " + stone);
+                Files.writeString(receipt, run + " " + town.id + " " + site.id + " " + opening + " " + supplied + " " + prior + " " + kind + " " + stone
+                        + " " + deliveredHoes + " " + craftedHoes + " " + stickBatches);
             }
             finish(level, "PASS SHOP-BUILD " + (resume == null ? "STOP restart fixture ready " + run : "RESTART " + resume)
                     + " " + kind + " pop=" + town.citizenCount() + " steps=" + prior + "/" + site.totalSteps
                     + " boards=" + supplied + "=" + installed + "+" + held + "+" + stock
+                    + "+" + farmBoards + " farmSticks=" + stickBatches + "x2 farmHoes=" + craftedHoes + "x2"
                     + " cobble=" + stone + "=" + foundation + "+" + carriedStone + "+" + cobble
                     + " treasury=" + town.treasuryYuan + " wages=" + town.wageExpense + " tick=" + tick);
         } catch (Throwable ex) {
@@ -322,6 +342,10 @@ public final class ShopBuildSmoke {
         supplied = Integer.parseInt(parts[4]);
         prior = Integer.parseInt(parts[5]);
         stone = Integer.parseInt(parts[7]);
+        savedSteps = prior;
+        deliveredHoes = Integer.parseInt(parts[8]);
+        craftedHoes = Integer.parseInt(parts[9]);
+        stickBatches = Integer.parseInt(parts[10]);
         if (prior < 5) throw new AssertionError("missing construction baseline");
     }
 
@@ -432,6 +456,7 @@ public final class ShopBuildSmoke {
                         + " " + before + "->" + (before + give) + " request=" + raw;
                 Files.writeString(Path.of("shop-supply.txt"), line + "\n", StandardOpenOption.CREATE, StandardOpenOption.APPEND);
                 Civitas.LOGGER.info("SHOP supply {}", line);
+                if (item == Items.WOODEN_HOE) deliveredHoes += give;
                 if (id.equals(WOOD)) supplied += give;
                 if (id.equals(STONE)) stone += give;
                 return;
