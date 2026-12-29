@@ -891,6 +891,27 @@ public final class NewTownLive {
         return people;
     }
 
+    // Vanilla can cut diagonally back through the yard when the destination
+    // is beside or behind the hall. Include the outer courtyard row (-2)
+    // and perimeter (-1) until the worker clears the nearer corner.
+    static BlockPos hallFrontTurn(BlockPos front, net.minecraft.core.Direction outward,
+                                  int originX, int originZ, int[] size, BlockPos feet, BlockPos destination) {
+        boolean acrossX = outward.getStepZ() != 0;
+        int along = (feet.getX() - front.getX()) * outward.getStepX()
+                + (feet.getZ() - front.getZ()) * outward.getStepZ();
+        int goal = (destination.getX() - front.getX()) * outward.getStepX()
+                + (destination.getZ() - front.getZ()) * outward.getStepZ();
+        if (along < -2 || along > 2 || goal >= 0) return null;
+        int lower = acrossX ? originX : originZ;
+        int upper = lower + size[acrossX ? 0 : 1] - 1;
+        int lateral = acrossX ? feet.getX() : feet.getZ();
+        if (lateral < lower - 1 || lateral > upper + 1) return null;
+        int preferred = acrossX ? destination.getX() : destination.getZ();
+        int side = preferred - lower <= upper - preferred ? lower - 3 : upper + 3;
+        return acrossX ? new BlockPos(side, feet.getY(), front.getZ())
+                : new BlockPos(front.getX(), feet.getY(), side);
+    }
+
     private static boolean shopConstruction(BuildingInstance site) {
         return (site.status == BuildingStatus.CONSTRUCTION || site.status == BuildingStatus.AWAITING_MATERIALS)
                 && site.buildTasks.isEmpty()
@@ -5664,24 +5685,14 @@ public final class NewTownLive {
             return routeThroughGate(camp, camp.contains(work));
         }
 
-        // The market may be behind the hall. A path straight from the gate
-        // can turn back into the courtyard, so clear the front edge first.
-        private boolean roundHallCorner(BuildingInstance hall, BlockPos market) {
-            var front = SitePlots.outsideEntrance(hall);
-            var outward = TownStructures.doorFacing(hall.facing);
-            boolean acrossX = outward.getStepZ() != 0;
-            int along = (x() - front.getX()) * outward.getStepX() + (z() - front.getZ()) * outward.getStepZ();
-            if (along < 0 || along > 2 || (market.getX() - front.getX()) * outward.getStepX()
-                    + (market.getZ() - front.getZ()) * outward.getStepZ() >= 0) return false;
-            int lower = acrossX ? hall.originX : hall.originZ;
-            int upper = lower + hall.footprint()[acrossX ? 0 : 1] - 1;
-            int lateral = acrossX ? x() : z();
-            if (lateral < lower - 1 || lateral > upper + 1) return false;
-            int preferred = acrossX ? market.getX() : market.getZ();
-            int side = preferred - lower <= upper - preferred ? lower - 3 : upper + 3;
-            var point = acrossX ? new BlockPos(side, y(), front.getZ()) : new BlockPos(front.getX(), y(), side);
+        private boolean roundHallCorner(BuildingInstance hall, BlockPos destination) {
+            var point = hallFrontTurn(SitePlots.outsideEntrance(hall), TownStructures.doorFacing(hall.facing),
+                    hall.originX, hall.originZ, hall.footprint(), feet(), destination);
+            if (point == null) return false;
             if (!level.hasChunkAt(point)) return false;
             var corner = point.atY(TownStructures.surfaceY(level, point.getX(), point.getZ()));
+            var navigation = citizen.getNavigation();
+            if (!navigation.isDone() && corner.equals(navigation.getTargetPos())) return true;
             if (!canReachStand(corner)) return false;
             moveToStand(corner);
             return true;
@@ -5749,7 +5760,8 @@ public final class NewTownLive {
             citizen.setSprinting(McNavPace.sprint(horizontal, climbing, liquid, citizen.hunger(), citizen.energy()));
             ensurePathRange(standPos);
             boolean sameGoal = goalX == x && goalY == y && goalZ == z;
-            if (sameGoal && !citizen.getNavigation().isDone()) {
+            if (sameGoal && !citizen.getNavigation().isDone()
+                    && standPos.equals(citizen.getNavigation().getTargetPos())) {
                 // Let PathNavigation steer around door edges and corners;
                 // resetting/nudging an active path every few ticks wedges the
                 // citizen in one-block openings. McNavModule owns active-path stall timing.
@@ -7868,8 +7880,8 @@ public final class NewTownLive {
             if (shopConstruction(building) && live.count(target.itemId()) > 0) {
                 var hall = town.townHall();
                 if (hall != null && !hall.contains(target.pos()) && !CitizenBlocks.inReach(live.citizen, target.pos())
-                        && live.routeThroughGate(hall, false)) {
-                    live.activity("携料走出市政厅院门");
+                        && (live.roundHallCorner(hall, target.pos()) || live.routeThroughGate(hall, false))) {
+                    live.activity("携料绕出市政厅院门");
                     return true;
                 }
             }

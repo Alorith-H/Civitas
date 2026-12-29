@@ -40,6 +40,7 @@ public final class NewTownRegression {
         clearingUsesLiveReach();
         rawBatchReachesBuilder();
         builderKeepsShopBatchOnReload();
+        shopBuilderClearsHallPerimeter();
         spruceNurseryConsumesBothSpecies();
         splitSpruceStock();
         suppliedBoardsPreserveBuildingLogs();
@@ -1415,6 +1416,30 @@ public final class NewTownRegression {
                 placements++;
             }
             return true;
+        }
+    }
+
+    private static void shopBuilderClearsHallPerimeter() {
+        // Actual stalled bakery: builder with eight cobblestone at (3,-60,15).
+        var turn = NewTownLive.hallFrontTurn(new BlockPos(-3, -61, 16), net.minecraft.core.Direction.SOUTH,
+                -15, -6, new int[]{25, 21}, new BlockPos(3, -60, 15), new BlockPos(51, -61, 1));
+        assert new BlockPos(12, -60, 16).equals(turn);
+        for (var out : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+            var side = out.getClockWise();
+            var front = BlockPos.ZERO.relative(out, 6);
+            var edge = front.relative(out.getOpposite()).relative(side, 2);
+            var goal = BlockPos.ZERO.relative(side, 16);
+            int[] size = {9, 9};
+            assert NewTownLive.hallFrontTurn(front, out, -4, -4, size, edge, goal)
+                    .equals(front.relative(side, 7));
+            var yardEdge = edge.relative(out.getOpposite());
+            assert NewTownLive.hallFrontTurn(front, out, -4, -4, size, yardEdge, goal)
+                    .equals(front.relative(side, 7));
+            assert NewTownLive.hallFrontTurn(front, out, -4, -4, size, yardEdge,
+                    BlockPos.ZERO.relative(side.getOpposite(), 16)).equals(front.relative(side.getOpposite(), 7));
+            assert NewTownLive.hallFrontTurn(front, out, -4, -4, size, edge, goal.relative(out, 8)) == null;
+            assert NewTownLive.hallFrontTurn(front, out, -4, -4, size, front.relative(side, 7), goal) == null;
+            assert NewTownLive.hallFrontTurn(front, out, -4, -4, size, BlockPos.ZERO, goal) == null;
         }
     }
 
