@@ -1,0 +1,534 @@
+diff --git a/src/main/java/com/civitas/ai/mc/NewTownLive.java b/src/main/java/com/civitas/ai/mc/NewTownLive.java
+index b91bb02..baa9e3d 100644
+--- a/src/main/java/com/civitas/ai/mc/NewTownLive.java
++++ b/src/main/java/com/civitas/ai/mc/NewTownLive.java
+@@ -1216,6 +1216,7 @@ public final class NewTownLive {
+     private static void notifyFallbackLogShortage(ServerLevel level, Town town, LiveSite live,
+                                                   List<NewTownBrain.Body> people, LiveGrove grove) {
+         BuildingInstance building = live.building;
++        TownManager.confirmFlowerProgress(level, town, building);
+         if (!building.hasSiteChest && BuildingType.isKind(building.typeId, "town_hall")
+                 && TownStorage.warehouseContainers(level, town).isEmpty()) return;
+         TownStructures.BuildTarget target = TownStructures.currentBuildTarget(building);
+@@ -10516,7 +10517,13 @@ public final class NewTownLive {
+             var box = new BlockPos(site.siteChestX, site.siteChestY, site.siteChestZ);
+             if (!CitizenBlocks.inReach(body.citizen, box)) {
+                 body.approachWarehouse(box, now);
+-                body.activity("去工地箱取木作材料");
++                body.activity(switch (item) {
++                    case "minecraft:bone_meal" -> "去工地箱取骨粉";
++                    case "minecraft:bone" -> "去工地箱取骨头磨粉";
++                    case "minecraft:oak_sapling" -> "去工地箱取橡树苗";
++                    case "minecraft:wheat_seeds" -> "去工地箱取小麦种子";
++                    default -> "去工地箱取木作材料";
++                });
+             } else NewTownBrain.fetchExactFromDepotAtReach(session, body, depot, item, n);
+         }
+
+diff --git a/src/main/java/com/civitas/town/BuildingInstance.java b/src/main/java/com/civitas/town/BuildingInstance.java
+index 913ae4b..a4d5842 100644
+--- a/src/main/java/com/civitas/town/BuildingInstance.java
++++ b/src/main/java/com/civitas/town/BuildingInstance.java
+@@ -37,6 +37,7 @@ public final class BuildingInstance {
+     public final Map<String, Integer> paidMaterials = new LinkedHashMap<>();
+     // Transient so reopening a world can remind the mayor about unresolved shortages.
+     final Map<String, Long> shortageReminderAt = new LinkedHashMap<>();
++    int flowerNoticeStep = -1;
+     /** True after land fee paid (or municipal starter). */
+     public boolean landPaid;
+     /** Primary owner citizen UUID when land was bought; null for municipal. */
+diff --git a/src/main/java/com/civitas/town/TownManager.java b/src/main/java/com/civitas/town/TownManager.java
+index 6066e78..f763024 100644
+--- a/src/main/java/com/civitas/town/TownManager.java
++++ b/src/main/java/com/civitas/town/TownManager.java
+@@ -2960,7 +2960,33 @@ public final class TownManager {
+     public static String notifyMayorFlowerShortage(ServerLevel level, Town town, BuildingInstance site,
+                                                    String itemId, int missing) {
+         if (!"minecraft:poppy".equals(itemId) && !"minecraft:dandelion".equals(itemId)) return "";
+-        return notifyMayorMaterialShortage(level, town, site, itemId, missing, 0, true);
++        String sent = notifyMayorMaterialShortage(level, town, site, itemId, missing, 0, true);
++        if (!sent.isBlank()) site.flowerNoticeStep = site.placedSteps;
++        return sent;
++    }
++
++    /** Resolve the on-screen request only once the specific cell exists in the world.
++     *  The grower may have found compost without the mayor's help. */
++    public static void confirmFlowerProgress(ServerLevel level, Town town, BuildingInstance site) {
++        int step = site.flowerNoticeStep;
++        if (step < 0 || site.placedSteps <= step) return;
++        site.flowerNoticeStep = -1;
++        if (site.type() == null || town.founder == null || !level.dimension().equals(town.dimension)) return;
++        var plan = site.type().buildSteps(site.level);
++        if (step >= plan.size()) return;
++        var target = TownStructures.targetFor(site, plan.get(step));
++        if (target == null || target.itemId() == null || !level.isLoaded(target.pos())
++                || !TownStructures.equivalent(level.getBlockState(target.pos()), target.state())) return;
++        String name = switch (target.itemId()) {
++            case "minecraft:poppy" -> "虞美人";
++            case "minecraft:dandelion" -> "蒲公英";
++            default -> null;
++        };
++        Member mayor = town.members.get(town.founder);
++        var player = level.getServer().getPlayerList().getPlayer(town.founder);
++        if (name != null && mayor != null && mayor.role == Member.Role.FOUNDER && player != null)
++            msg(player, "§a[Civitas] " + site.typeName() + "已种下" + name + "（" + target.pos().toShortString()
++                    + "），施工进度 " + site.placedSteps + "/" + site.totalSteps + "。");
+     }
+
+     public static void notifyMayorHoeShortage(ServerLevel level, Town town, BuildingInstance farm, int planks) {
+@@ -3000,7 +3026,7 @@ public final class TownManager {
+         if (growing) {
+             boolean poppy = "minecraft:poppy".equals(itemId);
+             materials = (poppy ? "虞美人" : "蒲公英") + "×" + missing
+-                    + "（也可只补骨粉×1，工人有树苗，可培育" + (poppy ? "3 朵" : "2 朵") + "）";
++                    + "（也可只补骨粉×1，工人有树苗，可培育 " + (poppy ? "3 朵" : "2 朵") + "）";
+             destination = "工地箱 (" + site.siteChestX + ", " + site.siteChestY + ", " + site.siteChestZ + ")";
+         }
+         String text = "§e[Civitas] 镇长补给请求：" + site.typeName()
+diff --git a/src/smoke/java/com/civitas/SurvivalLoopSmoke.java b/src/smoke/java/com/civitas/SurvivalLoopSmoke.java
+index 6afa89b..1a0cc0a 100644
+--- a/src/smoke/java/com/civitas/SurvivalLoopSmoke.java
++++ b/src/smoke/java/com/civitas/SurvivalLoopSmoke.java
+@@ -28,13 +28,14 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
+ import java.nio.file.Files;
+ import java.nio.file.Path;
+
+-/** No fixture items, town edits, teleports, clock changes or operator commands. */
++/** The default charter run is unassisted. Requested flower supplies use a separate receipt. */
+ @Mod(value = Civitas.MODID, dist = Dist.CLIENT)
+ public final class SurvivalLoopSmoke {
+     private final String run = System.getProperty("civitas.smoke");
+     private final String resume = System.getProperty("civitas.resume");
+     private final String world = "SurvivalLoop-" + (resume == null ? run : resume);
+     private final boolean freshStart = Boolean.getBoolean("civitas.survivalStart");
++    private final FoundingSupplySmoke flowerSupply = FoundingSupplySmoke.create(run, resume, freshStart);
+     private boolean started;
+     private volatile boolean finished;
+     private int ticks, age, wait, stage, stop;
+@@ -529,6 +530,12 @@ public final class SurvivalLoopSmoke {
+             }
+             var hall = town.buildingList().getFirst();
+             if (freshStart) {
++                if (flowerSupply != null && flowerSupply.tick(server.overworld(), player, town, hall, ticks,
++                        duration, minimum, testRate)) {
++                    SurvivalStartSmoke.verify(server.overworld(), town, hall, run, resume, testRate);
++                    finish(flowerSupply.result(town, hall));
++                    return;
++                }
+                 if (ticks % 1000 == 0 || ticks == 20 || ticks > (resume == null ? 2400 : duration))
+                     SurvivalStartSmoke.observe(server.overworld(), town, hall);
+                 if (ticks == 20 && resume != null || resume == null && ticks > 2400
+diff --git a/src/smoke/java/com/civitas/SurvivalStartSmoke.java b/src/smoke/java/com/civitas/SurvivalStartSmoke.java
+index c6d63d5..f3bc437 100644
+--- a/src/smoke/java/com/civitas/SurvivalStartSmoke.java
++++ b/src/smoke/java/com/civitas/SurvivalStartSmoke.java
+@@ -18,14 +18,28 @@ import net.minecraft.world.level.GameRules;
+ /** Read-only checks for an unassisted charter start on ordinary terrain. */
+ final class SurvivalStartSmoke {
+     private static final java.util.List<String> flowerNotices = new java.util.concurrent.CopyOnWriteArrayList<>();
++    private static final java.util.List<String> confirmations = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+     static void chat(String message) {
++        if (message.contains("[Civitas]") && message.contains("已种下") && message.contains("施工进度")) {
++            confirmations.add(message.replaceAll("§.", ""));
++            Civitas.LOGGER.info("SURVIVAL flower confirmed {}", message);
++        }
+         if (message.contains("镇长补给请求") && message.contains("也可只补骨粉")) {
+             flowerNotices.add(message.replaceAll("§.", ""));
+             Civitas.LOGGER.info("SURVIVAL flower notice {}", message);
+         }
+     }
+
++    static boolean received(String detail, Town town) {
++        String prefix = "recipient=" + town.founder + " ";
++        return detail.startsWith(prefix) && flowerNotices.contains(detail.substring(prefix.length()).replaceAll("§.", ""));
++    }
++
++    static long confirmations(String text) {
++        return confirmations.stream().filter(line -> line.contains(text)).count();
++    }
++
+     private static void verifyFlowerNotices(ServerLevel level, Town town, BuildingInstance hall) {
+         var events = com.civitas.ai.mc.NewTownLive.gatherNoticeEvents(level, hall.id);
+         for (var request : events) {
+diff --git a/tools/acceptance.py b/tools/acceptance.py
+index 5f33190..b5e9ab9 100644
+--- a/tools/acceptance.py
++++ b/tools/acceptance.py
+@@ -141,11 +141,13 @@ def copy_start(path, game, record):
+     proof = json.loads(prior.read_text(encoding='utf8'))
+     phases = proof['phases']
+     config = proof['config']
+-    if (proof['status'] != 'PASS' or proof['name'] != 'survival-start'
++    if (proof['status'] != 'PASS' or proof['name'] != 'survival-start' or config.get('flower_meal')
+             or config['scenario'] != 'survival-loop' or 'source' in config
+             or [p['stage'] for p in phases] != (['restart'] if 'start_copy' in config else ['stop', 'restart'])):
+         raise ValueError('expected an accepted charter world')
+     src = prior.parent / 'game'
++    if any(src.glob('flower-delivery-*.txt')):
++        raise ValueError('supplied charter is not an unassisted source')
+     world = str(uuid.UUID(proof.get('world_id', phases[0]['id'])))
+     token = str(uuid.UUID(phases[-1]['id']))
+     if (('start_copy' not in config and world != phases[0]['id']) or token == world
+@@ -377,7 +379,7 @@ def client(folder, deadline, case, record):
+         world = copy_shop(case['shop_copy'], case['scenario'].split('-')[1], game, record)
+     if 'start_copy' in case:
+         previous, world = copy_start(case['start_copy'], game, record)
+-        stages = ['restart']
++        stages = ['delivery', 'restart'] if case.get('flower_meal') else ['restart']
+     if case['scenario'] in ('farm-field', 'farm-growth', 'farm-water', 'farm-seeds', 'gather-work', 'roadmap-queue', 'roadmap-assets'):
+         stages = ['run']
+     if 'accepted' in case:
+@@ -422,7 +424,13 @@ def client(folder, deadline, case, record):
+         if survival:
+             jvm.append('-Dcivitas.survivalStart=true')
+             if 'start_copy' in case:
+-                jvm += [f"-Dcivitas.startTicks={case['ticks']}", f"-Dcivitas.startRate={case['rate']}",
++                ticks = case['ticks']
++                if case.get('flower_meal'):
++                    delivery = token if stage == 'delivery' else record['phases'][0]['id']
++                    jvm.append('-Dcivitas.flowerDelivery=' + delivery)
++                    if stage == 'restart':
++                        ticks = 1200
++                jvm += [f"-Dcivitas.startTicks={ticks}", f"-Dcivitas.startRate={case['rate']}",
+                         f"-Dcivitas.startSteps={record['previous_steps']}"]
+         if 'shop_copy' in case:
+             jvm.append('-Dcivitas.shopFloor=' + record['world_id'])
+@@ -455,6 +463,23 @@ def client(folder, deadline, case, record):
+             expected += previous + ' R237 copies=4 skipped=0'
+         if (survival or shop) and stage == 'restart':
+             expected += previous + ' '
++        if case.get('flower_meal'):
++            expected = f'PASS FLOWER {stage.upper()} {previous} {delivery} '
++            receipt = game / f'flower-delivery-{delivery}.txt'
++            if not receipt.is_file() or len(receipt.read_text(encoding='utf8').splitlines()) != 1:
++                raise ValueError('expected one real delivery')
++            line = receipt.read_text(encoding='utf8').strip()
++            parts = line.split()
++            if (len(parts) != 8 or parts[0] != previous or parts[3] != delivery
++                    or parts[4] not in ('minecraft:poppy', 'minecraft:dandelion')
++                    or not record['previous_steps'] <= int(parts[5]) < 1153
++                    or parts[6:] != ['minecraft:bone_meal', '1']):
++                raise ValueError('incorrect flower delivery')
++            expected += f'{parts[1]} {parts[2]} {parts[5]}->'
++            if stage == 'delivery':
++                record['delivery'] = line
++            elif record['delivery'] != line:
++                raise ValueError('delivery receipt changed on reload')
+         if shop:
+             if stage == 'stop':
+                 expected += 'restart fixture ready ' + token + ' '
+@@ -517,6 +542,9 @@ def game_config(name, args):
+         cfg.update(start_copy=str(args.continue_start.resolve()), rate=args.start_rate or 20,
+                    ticks=args.start_ticks or 24000, timeout=3000,
+                    condition='unassisted survival charter copy, natural day cycle, hall must progress')
++        if args.supply_flower_meal:
++            cfg.update(flower_meal=True, ticks=args.start_ticks or 3200,
++                       condition='controlled charter copy, one requested bone meal, no delivery on restart')
+     if name == 'farm-growth' and args.continue_growth:
+         cfg['stalled'] = str(args.continue_growth.resolve())
+         if args.supply_hoe_planks:
+@@ -549,6 +577,8 @@ def main():
+     parser.add_argument('--continue-start', type=Path, help='continue an accepted survival-start in a fresh copy')
+     parser.add_argument('--start-ticks', type=int, help='server ticks in the charter copy (default 24000)')
+     parser.add_argument('--start-rate', type=int, choices=[20, 120], help='charter copy TPS (default 20)')
++    parser.add_argument('--supply-flower-meal', action='store_true',
++                        help='in a charter copy deliver one bone meal on an actual flower request and reload')
+     growth = parser.add_mutually_exclusive_group()
+     growth.add_argument('--continue-growth', type=Path, help='diagnose a stalled farm-growth case in a new copy')
+     growth.add_argument('--continue-harvest', type=Path, help='resample all plots after a verified growth timeout')
+@@ -593,6 +623,7 @@ def main():
+                     args.shop_copies.setdefault(job['name'], Path(cfg['shop_copy']))
+                 if job['name'] == 'survival-start' and 'start_copy' in cfg and not args.continue_start:
+                     args.continue_start = Path(cfg['start_copy'])
++                    args.supply_flower_meal |= bool(cfg.get('flower_meal'))
+                     if args.start_ticks is None:
+                         args.start_ticks = int(cfg['ticks'])
+                     if args.start_rate is None:
+@@ -615,6 +646,8 @@ def main():
+             parser.error(str(exc))
+     if args.supply_hoe_planks and not args.continue_growth:
+         parser.error('--supply-hoe-planks requires --continue-growth')
++    if args.supply_flower_meal and (not args.continue_start or args.start_rate not in (None, 20)):
++        parser.error('--supply-flower-meal requires --continue-start at 20 TPS')
+     if (args.start_ticks is not None or args.start_rate is not None) and not args.continue_start:
+         parser.error('start settings require --continue-start')
+     if args.start_ticks is not None and not 100 <= args.start_ticks <= 48000:
+diff --git a/tools/test_acceptance.py b/tools/test_acceptance.py
+index 573fb73..66db511 100644
+--- a/tools/test_acceptance.py
++++ b/tools/test_acceptance.py
+@@ -307,6 +307,18 @@ class AcceptanceTests(unittest.TestCase):
+             marker.write_text(result)
+             (src / f'result-{world}.txt').write_text(stop)
+             record = {}
++            approved = proof['config']
++            proof['config'] = dict(approved, flower_meal=True)
++            report.write_text(json.dumps(proof))
++            with self.assertRaisesRegex(ValueError, 'accepted charter'):
++                suite.copy_start(report, dest, record)
++            proof['config'] = approved
++            report.write_text(json.dumps(proof))
++            receipt = src / f'flower-delivery-{token}.txt'
++            receipt.write_text('bone meal')
++            with self.assertRaisesRegex(ValueError, 'supplied charter'):
++                suite.copy_start(report, dest, record)
++            receipt.unlink()
+             self.assertEqual((world, save.name), suite.copy_start(report, dest, record))
+             self.assertEqual(155, record['previous_steps'])
+             self.assertFalse((dest / marker.name).exists())
+@@ -344,6 +356,7 @@ class AcceptanceTests(unittest.TestCase):
+                 first = record['phases'][0]['id']
+                 args = Path(cmd[1][1:]).read_text(encoding='ascii', errors='replace')
+                 self.assertIn('-Dcivitas.survivalStart=true', args)
++                self.assertNotIn('flowerDelivery', args)
+                 self.assertNotIn(suite.WORLD, args)
+                 if log.stem == 'stop':
+                     self.assertNotIn('--quickPlaySingleplayer', args)
+@@ -360,6 +373,54 @@ class AcceptanceTests(unittest.TestCase):
+             with patch.object(suite, 'run', fake_client), self.assertRaisesRegex(ValueError, 'wrong-world'):
+                 suite.client(root / 'survival-start', time.monotonic() + 30, case, record)
+
++    def test_flower_supply_requires_a_normal_speed_copy(self):
++        for flags in [[], ['--continue-start', 'prior.json', '--start-rate', '120']]:
++            with patch.object(sys, 'argv', ['runner', '--supply-flower-meal', *flags]), \
++                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
++                suite.main()
++
++    def test_flower_delivery_is_one_shot_and_reloads_same_world(self):
++        for fault in ('', 'missing', 'changed', 'foreign'):
++            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
++                root = Path(tmp)
++                (root / 'prepare/mods').mkdir(parents=True)
++                launch = dict(java='java', args=['--gameDir', 'unused'], jvm=[], cp='cp', main='main')
++                (root / 'prepare/launch.json').write_text(json.dumps(launch), encoding='utf8')
++                record = {}
++                case = dict(suite.CASES['survival-start'], start_copy='unassisted', heap_mb=1280,
++                            ticks=3200, flower_meal=True)
++                world = '368ba758-e7e0-408e-9456-53a80da5b3c2'
++
++                def fake_copy(path, game, stamp):
++                    save = game / 'saves' / ('SurvivalLoop-' + world)
++                    save.mkdir(parents=True)
++                    (save / 'level.dat').touch()
++                    stamp.update(previous_steps=444)
++                    return world, save.name
++
++                def fake_client(cmd, log, deadline, game):
++                    token = record['phases'][-1]['id']
++                    delivery = record['phases'][0]['id']
++                    args = Path(cmd[1][1:]).read_text(encoding='ascii', errors='replace')
++                    self.assertIn('-Dcivitas.resume=' + world, args)
++                    self.assertIn('-Dcivitas.flowerDelivery=' + delivery, args)
++                    duration = '3200' if log.stem == 'delivery' else '1200'
++                    self.assertIn('-Dcivitas.startTicks=' + duration, args)
++                    receipt = game / f'flower-delivery-{delivery}.txt'
++                    if log.stem == 'delivery' and fault != 'missing':
++                        receipt.write_text(f'{world} town hall {delivery} minecraft:dandelion 444 minecraft:bone_meal 1')
++                    if log.stem == 'restart' and fault == 'changed':
++                        receipt.write_text('repeated')
++                    run = 'other' if fault == 'foreign' else delivery
++                    result = f'PASS FLOWER {log.stem.upper()} {world} {run} town hall 444->445'
++                    log.write_text('TEST RATE target=20 actual=19.9 restored=20\n', encoding='utf8')
++                    (game / f'result-{token}.txt').write_text(result, encoding='utf8')
++
++                with patch.object(suite, 'run', fake_client), patch.object(suite, 'copy_start', fake_copy), \
++                        (self.assertRaises(ValueError) if fault else contextlib.nullcontext()):
++                    suite.client(root / 'survival-start', time.monotonic() + 30, case, record)
++                    self.assertEqual(['delivery', 'restart'], [p['stage'] for p in record['phases']])
++
+     def test_shop_wall_copy_matches_receipts_and_keeps_world_on_both_launches(self):
+         for kind, (end, total, wood, stone) in suite.SHOP_FLOORS.items():
+             with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp, patch.object(suite, 'BUILD', Path(tmp)):
+diff --git "a/tools/\351\252\214\346\224\266.md" "b/tools/\351\252\214\346\224\266.md"
+index 2a29982..ce38178 100644
+--- "a/tools/\351\252\214\346\224\266.md"
++++ "b/tools/\351\252\214\346\224\266.md"
+@@ -234,3 +234,15 @@ python -B tools/acceptance.py --case shop-return --workers 1
+ 独立建镇和商店设施与 shop-meal 一致。首次领麦时，要求仓库减少 3、搬运工实物增加 3，烘焙入料箱和成品库存均为 0。客户端必须收到本面包房发出的缺小麦 3 个请求，且入料箱坐标完全匹配。等搬运工走离取货点至少 10 格且还够不到入料箱，测试玩家仅按这条请求向指定箱子补小麦 3 个。game/return-proof.txt 记录世界、镇、商店、搬运工、账目、原库存和原始请求。退货途中仍持有 3 麦时保存退出。
+
+ 第二个客户端重开同一世界，不再补料。检查这 3 个实物确实回到仓库，且至少 1 个面包送到市场。每 tick 按 1 面包折合 3 麦，核对仓库、在途、入料、成品和市场的总量，账目不变。查看 stop.log 和 restart.log 的 RETURN 记录与实测 TPS。此案例是单搬运工、玩家补齐整批的受控测试。
++
++### 多人市政厅花材求助与工地箱交付
++
++从本机验收目录中已通过、仍在建造的普通 NEW 三人建镇报告创建独立副本。推荐选用已经缺少虞美人或蒲公英、工人留有橡树苗的报告。只用 `--continue-start` 时全程不补料，必须推进施工。下面的受控模式要求两个独立客户端均以 20 TPS 设置运行。
++
++```text
++python -B tools/acceptance.py --continue-start build/acceptance/<编号>/survival-start/report.json --supply-flower-meal --workers 1
++```
++
++第一次默认最多等 3200 刻，可用 `--start-ticks` 调整。仅在镇长收到匹配工地、位置、数量和工人的花材请求，且请求明确允许 1 份骨粉时，测试玩家临时移到工地箱上方，使用原版箱子菜单转入外部骨粉 1 份并返回原位置。无其他补给。工人自行寻路、取料、制作、交接和放置。逐刻核对实物，实际施工前不得确认，首次种下对应花后核对唯一的客户端回执。
++
++第二进程沿用同一世界与交料凭据，正常运行 1200 刻，检查真实已建部分、花材余量、三人身份及账款，无重复交付和重复回执。检查 `delivery.log`、`restart.log`、`game/flower-delivery-<编号>.txt` 与 `report.json`。受控档带显式配置及独立结果前缀，不能充当普通无补给验收输入。未收到真实请求或工人未落实该步时判失败。
+diff --git a/src/smoke/java/com/civitas/FoundingSupplySmoke.java b/src/smoke/java/com/civitas/FoundingSupplySmoke.java
+new file mode 100644
+index 0000000..e362596
+--- /dev/null
++++ b/src/smoke/java/com/civitas/FoundingSupplySmoke.java
+@@ -0,0 +1,166 @@
++package com.civitas;
++
++import com.civitas.ai.mc.NewTownLive;
++import com.civitas.entity.CitizenEntity;
++import com.civitas.town.BuildingInstance;
++import com.civitas.town.Town;
++import com.civitas.town.TownStorage;
++import com.civitas.town.TownStructures;
++import java.io.IOException;
++import java.nio.file.Files;
++import java.nio.file.Path;
++import java.nio.file.StandardOpenOption;
++import java.util.List;
++import java.util.UUID;
++import net.minecraft.core.BlockPos;
++import net.minecraft.server.level.ServerLevel;
++import net.minecraft.server.level.ServerPlayer;
++import net.minecraft.world.inventory.ChestMenu;
++import net.minecraft.world.inventory.ClickType;
++import net.minecraft.world.item.ItemStack;
++import net.minecraft.world.item.Items;
++
++/** A controlled branch of an accepted charter. Only the first process may deliver. */
++final class FoundingSupplySmoke {
++    private static final String MEAL = "minecraft:bone_meal";
++    private static final String RED = "minecraft:poppy", YELLOW = "minecraft:dandelion";
++    private final String world, delivery;
++    private final Path receipt;
++    private final boolean reload;
++    private String item;
++    private int before, sentAt, placed, held, boxed, firstPlaced;
++    private boolean carried;
++
++    static FoundingSupplySmoke create(String run, String resume, boolean charter) {
++        String delivery = System.getProperty("civitas.flowerDelivery");
++        if (delivery == null) return null;
++        check(charter && resume != null && run != null && !resume.equals(delivery), "charter copy required");
++        return new FoundingSupplySmoke(resume, UUID.fromString(delivery).toString(), !run.equals(delivery));
++    }
++
++    private FoundingSupplySmoke(String world, String delivery, boolean reload) {
++        this.world = world;
++        this.delivery = delivery;
++        this.reload = reload;
++        receipt = Path.of("flower-delivery-" + delivery + ".txt");
++    }
++
++    boolean tick(ServerLevel level, ServerPlayer mayor, Town town, BuildingInstance hall, int t,
++                 int duration, int minimum, int rate) throws IOException {
++        check(rate == 20 && minimum > 0 && hall.placedSteps >= minimum && town.founder.equals(mayor.getUUID())
++                && town.foundingGrant < 0 && TownStorage.foundationDepot(level, hall), "wrong founding site");
++        if (item == null && reload) {
++            String[] mark = Files.readString(receipt).trim().split(" ");
++            check(mark.length == 8 && mark[0].equals(world) && mark[1].equals(town.id.toString())
++                    && mark[2].equals(hall.id.toString()) && mark[3].equals(delivery)
++                    && mark[6].equals(MEAL) && mark[7].equals("1"), "foreign receipt");
++            item = mark[4];
++            before = Integer.parseInt(mark[5]);
++            check((RED.equals(item) || YELLOW.equals(item)) && before >= minimum && hall.placedSteps > before,
++                    "missing delivered work");
++        }
++        if (item == null) {
++            check(!Files.exists(receipt) && t <= duration, "missing fresh request or repeated delivery");
++            if (t % 5 == 0) offer(level, mayor, town, hall, t);
++            if (item == null) return false;
++        }
++        var stock = TownStorage.siteAndWarehouse(level, town, hall);
++        int powder = TownStorage.count(stock, MEAL);
++        int cargo = inventory(level, town, MEAL);
++        int batch = RED.equals(item) ? 3 : 2;
++        var plan = hall.type().buildSteps(hall.level);
++        placed = 0;
++        for (int i = before; i < hall.placedSteps; i++) if (item.equals(plan.get(i).requiredItem())) placed++;
++        boxed = TownStorage.count(stock, item);
++        held = inventory(level, town, item);
++        int flowers = placed + held + boxed;
++        check((powder + cargo) * batch + flowers == batch, "flower accounting at " + t
++                + " meal=" + powder + "+" + cargo + " flowers=" + placed + "+" + held + "+" + boxed);
++        if (!reload && !carried && cargo == 1) {
++            carried = true;
++            Civitas.LOGGER.info("FLOWER carried one meal at {} steps={}", t, hall.placedSteps);
++        }
++        var target = TownStructures.targetFor(hall, plan.get(before));
++        String confirmation = hall.typeName() + "已种下" + (RED.equals(item) ? "虞美人" : "蒲公英")
++                + "（" + target.pos().toShortString() + "），施工进度 ";
++        long replies = SurvivalStartSmoke.confirmations(confirmation);
++        check(item.equals(target.itemId()) && replies <= 1 && (placed > 0 || replies == 0), "premature or duplicate reply");
++        if (reload) {
++            check(replies == 0, "confirmation replayed");
++            check(placed > 0 && flowers == batch, "lost flowers after save");
++            return t > duration;
++        }
++        if (placed > 0 && firstPlaced == 0) firstPlaced = t;
++        if (carried && firstPlaced > 0 && t - firstPlaced >= 60 && t - sentAt >= 100 && replies == 1) return true;
++        check(t <= duration, "no pickup, craft or placement after request");
++        return false;
++    }
++
++    private void offer(ServerLevel level, ServerPlayer mayor, Town town, BuildingInstance hall, int t) throws IOException {
++        var target = TownStructures.currentBuildTarget(hall);
++        if (target == null || !(RED.equals(target.itemId()) || YELLOW.equals(target.itemId()))) return;
++        var box = new BlockPos(hall.siteChestX, hall.siteChestY, hall.siteChestZ);
++        for (var event : NewTownLive.gatherNoticeEvents(level, hall.id)) {
++            if (!"shortage-notice".equals(event.action()) || !target.itemId().equals(event.itemId())
++                    || !hall.id.toString().equals(event.siteId()) || !target.pos().equals(new BlockPos(event.x(), event.y(), event.z()))
++                    || !event.detail().contains("也可只补骨粉×1") || !SurvivalStartSmoke.received(event.detail(), town)
++                    || level.getGameTime() - event.tick() > 200) continue;
++            boolean red = RED.equals(event.itemId());
++            int batch = red ? 3 : 2;
++            check(event.count() > 0 && event.count() <= batch && event.detail().contains(box.toShortString())
++                    && event.detail().contains((red ? "虞美人" : "蒲公英") + "×" + event.count()), "different request");
++            var worker = (CitizenEntity) level.getEntity(UUID.fromString(event.actorId()));
++            var stock = TownStorage.siteAndWarehouse(level, town, hall);
++            if (worker == null || worker.countItem("minecraft:oak_sapling") < batch - 1) continue;
++            for (String id : List.of(event.itemId(), MEAL, "minecraft:bone"))
++                if (TownStorage.count(stock, id) + inventory(level, town, id) > 0) return;
++            sendOne(level, mayor, box);
++            check(TownStorage.count(List.of(TownStorage.siteContainer(level, hall)), MEAL) == 1, "wrong box");
++            item = event.itemId();
++            before = hall.placedSteps;
++            sentAt = t;
++            Files.writeString(receipt, String.join(" ", world, town.id.toString(), hall.id.toString(), delivery,
++                    item, Integer.toString(before), MEAL, "1"), StandardOpenOption.CREATE_NEW);
++            Civitas.LOGGER.info("FLOWER supplied one meal tick={} step={} grower={} {}", t, before, event.actorId(), event.detail());
++            return;
++        }
++    }
++
++    private static void sendOne(ServerLevel level, ServerPlayer mayor, BlockPos box) {
++        // Only move the test player. Use the vanilla chest menu, leaving workers and stock untouched.
++        var home = mayor.position();
++        check(level.isEmptyBlock(box.above()) && level.isEmptyBlock(box.above(2)), "blocked site chest");
++        mayor.teleportTo(box.getX() + .5, box.getY() + 1, box.getZ() + .5);
++        var provider = level.getBlockState(box).getMenuProvider(level, box);
++        check(provider != null && mayor.openMenu(provider).isPresent()
++                && mayor.containerMenu instanceof ChestMenu && mayor.containerMenu.stillValid(mayor), "site chest menu");
++        var bag = mayor.getInventory();
++        int slot = bag.getFreeSlot();
++        check(slot >= 0 && bag.countItem(Items.BONE_MEAL) == 0, "test player inventory");
++        bag.setItem(slot, new ItemStack(Items.BONE_MEAL, 1));
++        var source = mayor.containerMenu.slots.stream().filter(s -> s.container == bag && s.getItem().is(Items.BONE_MEAL))
++                .findFirst().orElseThrow();
++        mayor.containerMenu.clicked(source.index, 0, ClickType.QUICK_MOVE, mayor);
++        mayor.closeContainer();
++        mayor.teleportTo(home.x, home.y, home.z);
++        check(bag.getItem(slot).isEmpty() && bag.countItem(Items.BONE_MEAL) == 0, "meal not transferred");
++    }
++
++    private static int inventory(ServerLevel level, Town town, String id) {
++        int total = 0;
++        for (var member : town.aliveCitizens()) {
++            if (!(level.getEntity(member.entityId) instanceof CitizenEntity worker)) throw new AssertionError("missing citizen");
++            total += worker.countItem(id);
++        }
++        return total;
++    }
++
++    String result(Town town, BuildingInstance hall) {
++        return "PASS FLOWER " + (reload ? "RESTART " : "DELIVERY ") + world + " " + delivery + " " + town.id + " "
++                + hall.id + " " + before + "->" + hall.placedSteps + " meal=1 " + item + "=" + placed + "+" + held + "+" + boxed;
++    }
++
++    private static void check(boolean ok, String why) {
++        if (!ok) throw new AssertionError(why);
++    }
++}

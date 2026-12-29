@@ -1,0 +1,24 @@
+[r255-notice-a / 20261229-233624-a7e4d17a]
+--- restart ---
+[23:38:36] [Server thread/INFO] [Civitas/]: SURVIVAL physical v27 placed=440 desks=1
+[23:40:38] [Server thread/INFO] [Civitas/]: Nursery <id> minecraft:poppy x3 seeds=1 bone=0 meal=0
+[23:41:49] [Render thread/INFO] [Civitas/]: SURVIVAL flower notice [Civitas] 镇长补给请求：市政厅 (119, 70, 154) 缺 蒲公英×1（也可只补骨粉×1，工人有树苗，可培育2 朵）；请补入工地箱 (132, 69, 176)，补入后会自动续工。
+[23:41:49] [Render thread/INFO] [minecraft/ChatComponent]: [System] [CHAT] [Civitas] 镇长补给请求：市政厅 (119, 70, 154) 缺 蒲公英×1（也可只补骨粉×1，工人有树苗，可培育2 朵）；请补入工地箱 (132, 69, 176)，补入后会自动续工。
+[23:44:48] [Server thread/INFO] [Civitas/]: SURVIVAL physical v27 placed=444 desks=1
+[23:44:48] [Server thread/INFO] [Civitas/]: SURVIVAL flower verified 蒲公英×1 (132, 69, 176) 137 71 172
+[23:44:48] [Server thread/INFO] [Civitas/]: TEST RATE target=20 actual=19.28713368570583 restored=20.0
+survival-start PASS 487.98
+
+[r256-supply-a / 20261229-234730-80edb7e5]
+--- delivery ---
+[23:50:45] [Server thread/INFO] [Civitas/]: SURVIVAL physical v27 placed=444 desks=1
+[23:52:02] [Render thread/INFO] [Civitas/]: SURVIVAL flower notice [Civitas] 镇长补给请求：市政厅 (119, 70, 154) 缺 蒲公英×1（也可只补骨粉×1，工人有树苗，可培育 2 朵）；请补入工地箱 (132, 69, 176)，补入后会自动续工。
+[23:52:02] [Render thread/INFO] [minecraft/ChatComponent]: [System] [CHAT] [Civitas] 镇长补给请求：市政厅 (119, 70, 154) 缺 蒲公英×1（也可只补骨粉×1，工人有树苗，可培育 2 朵）；请补入工地箱 (132, 69, 176)，补入后会自动续工。
+[23:52:02] [Server thread/INFO] [Civitas/]: FLOWER supplied one meal tick=1165 step=444 grower=<id> recipient=<id> [Civitas] 镇长补给请求：市政厅 (119, 70, 154) 缺 蒲公英×1（也可只补骨粉×1，工人有树苗，可培育 2 朵）；请补入工地箱 (132, 69, 176)，补入后会自动续工。
+[23:52:09] [Server thread/INFO] [Civitas/]: FLOWER carried one meal at 1294 steps=444
+[23:52:09] [Server thread/INFO] [Civitas/]: Nursery <id> minecraft:dandelion x2 seeds=3 bone=0 meal=0
+[23:52:12] [Render thread/INFO] [Civitas/]: SURVIVAL flower confirmed [Civitas] 市政厅已种下蒲公英（137, 71, 172），施工进度 445/1153。
+[23:52:12] [Render thread/INFO] [minecraft/ChatComponent]: [System] [CHAT] [Civitas] 市政厅已种下蒲公英（137, 71, 172），施工进度 445/1153。
+[23:52:15] [Server thread/INFO] [Civitas/]: SURVIVAL physical v27 placed=445 desks=1
+[23:52:15] [Server thread/INFO] [Civitas/]: SURVIVAL flower verified 蒲公英×1 (132, 69, 176) 137 71 172
+[23:52:15] [Server thread/INFO] [Civitas/]: TEST RATE target=20 actual=15.551329121103747 restored=20.0

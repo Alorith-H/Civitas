@@ -1,0 +1,31 @@
+[r256a-package]
+> Task :compileJava
+src/main/java/com/civitas/town/TownManager.java:2974: error: cannot find symbol
+  symbol:   variable dimension
+  src/main/java/com/civitas/town/TownManager.java:2974: error: cannot find symbol
+    symbol:   variable dimension
+BUILD FAILED in 40s
+
+[r256b-package]
+> Task :compileJava
+> Task :compileSmokeJava
+> Task :smokeJar
+RESULT: 10 groups passed, 0 failed, 156 assertions
+> Task :logicCore
+RESULT: 10 groups passed, 0 failed, 433 assertions
+RESULT: 10 groups passed, 0 failed, 207 assertions
+> Task :needActivity
+RESULT: 10 groups passed, 0 failed, 135 assertions
+> Task :regression
+[23:47:28] [main/INFO]: [STDOUT]: new town tick regression passed
+[23:47:29] [main/INFO]: [STDOUT]: Civitas regression passed: travel, crafting, smelting, skins, construction, storage, ramps, cadence, ai bridge, nav, settle, supply, build, need, new town, economy balance, citizen happiness, citizen migration, town chronicle, citizen relations, citizen gathering, town decrees, town roles
+RESULT: 14 groups passed, 0 failed, 240 assertions
+RESULT: 4 groups passed, 0 failed, 3780113 assertions
+RESULT: 10 groups passed, 0 failed, 137 assertions
+> Task :verifyReleaseJar
+> Task :build
+BUILD SUCCESSFUL in 2m 2s
+
+[r256a-python]
+Ran 36 tests in 36.572s
+OK

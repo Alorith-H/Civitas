@@ -1,0 +1,108 @@
+diff --git a/src/main/java/com/civitas/ai/mc/NewTownBrain.java b/src/main/java/com/civitas/ai/mc/NewTownBrain.java
+index 76123cd..720e432 100644
+--- a/src/main/java/com/civitas/ai/mc/NewTownBrain.java
++++ b/src/main/java/com/civitas/ai/mc/NewTownBrain.java
+@@ -29,7 +29,7 @@ public final class NewTownBrain {
+     public interface Body {
+         default boolean needsComposterSlabs() { return false; }
+         default boolean shortOfCompost() { return false; }
+-        default int sparePlotSeeds(String site) { return 0; }
++        default int liveCrops(String site) { return 0; }
+         default boolean seekingSpruce() { return false; }
+         default boolean needsBirchFuel(String site) { return false; }
+         default int missingSticks(String site) { return 0; }
+@@ -675,7 +675,7 @@ public final class NewTownBrain {
+             if (depot.count(WHEAT_SEEDS) == 0 && gardener.roomFor(WHEAT_SEEDS) > 0) {
+                 for (Body donor : people) {
+                     if (donor == gardener) continue;
+-                    int spare = Math.min(donor.sparePlotSeeds(site.id()), gardener.roomFor(WHEAT_SEEDS));
++                    int spare = Math.min(sparePlotSeeds(site, gardener, donor), gardener.roomFor(WHEAT_SEEDS));
+                     if (spare > 0 && depositToDepot(session, donor, depot, WHEAT_SEEDS, false,
+                             Math.min(8, spare))) return;
+                 }
+@@ -1411,6 +1411,16 @@ public final class NewTownBrain {
+         return 4 - Math.clamp(planted, 0, 3);
+     }
+
++    static int sparePlotSeeds(Site site, Body gardener, Body donor) {
++        int crops = donor.liveCrops(site.id());
++        if (crops > 0) return Math.max(0, donor.count(WHEAT_SEEDS) - seedReserve(crops));
++        // A hauler does not need to reserve the same three planting slots
++        // again. Keep a spare seed in each backpack and recheck on arrival.
++        if (!site.requestsFinishedItems() || !donor.job().endsWith("hauler")
++                || gardener.liveCrops(site.id()) != 3 || gardener.count(WHEAT_SEEDS) != 1) return 0;
++        return Math.max(0, donor.count(WHEAT_SEEDS) - 1);
++    }
++
+     private static Body gardener(List<Body> people, Body builder, String item) {
+         if (RED_WOOL.equals(item)) {
+             return people.stream().filter(b -> b != builder)
+diff --git a/src/main/java/com/civitas/ai/mc/NewTownLive.java b/src/main/java/com/civitas/ai/mc/NewTownLive.java
+index baa9e3d..051c4cd 100644
+--- a/src/main/java/com/civitas/ai/mc/NewTownLive.java
++++ b/src/main/java/com/civitas/ai/mc/NewTownLive.java
+@@ -5074,7 +5074,7 @@ public final class NewTownLive {
+         private boolean needsComposterSlabs;
+         private boolean shortOfCompost;
+         @Override public boolean shortOfCompost() { return shortOfCompost; }
+-        private int liveCrops(String site) {
++        @Override public int liveCrops(String site) {
+             int planted = 0;
+             for (long packed : LiveGrove.plotData(this).getLongArray("civitas_seed_plot_" + site)) {
+                 var soil = BlockPos.of(packed);
+@@ -5083,10 +5083,6 @@ public final class NewTownLive {
+             }
+             return planted;
+         }
+-        @Override public int sparePlotSeeds(String site) {
+-            int crops = liveCrops(site);
+-            return crops == 0 ? 0 : Math.max(0, count(SEEDS) - NewTownBrain.seedReserve(crops));
+-        }
+
+         @Override public boolean needsComposterSlabs() { return needsComposterSlabs; }
+         private long tintUntil;
+@@ -6206,6 +6202,8 @@ public final class NewTownLive {
+             if (leftover > 0) {
+                 live.give(itemId, leftover);
+             }
++            if (SEEDS.equals(itemId) && taken > leftover && BuildingType.isKind(building.typeId, "town_hall"))
++                Civitas.LOGGER.info("Seed deposit worker={} count={} retained={}", body.id(), taken - leftover, body.count(SEEDS));
+             return taken - leftover;
+         }
+
+@@ -10152,8 +10150,11 @@ public final class NewTownLive {
+             if (stage < 7 && pot && !hut && surplus <= 0 && body.count(seed) <= 4
+                     && spare == null && !fruit && body.count(cane) == 0 && depot.count(SEEDS) > 0
+                     && body.roomFor(SEEDS) > 0) {
++                int held = body.count(SEEDS);
+                 takeStock(body, site, session, depot, SEEDS,
+                         Math.min(8, Math.min(depot.count(SEEDS), body.roomFor(SEEDS))));
++                if (body.count(SEEDS) > held)
++                    Civitas.LOGGER.info("Seed pickup worker={} count={} held={}", body.id(), body.count(SEEDS) - held, body.count(SEEDS));
+                 return;
+             }
+             if (stage < 7 && spare == null && body.count(seed) <= 4 && body.count(cane) == 0 && !fruit && surplus < 6
+@@ -10217,6 +10218,9 @@ public final class NewTownLive {
+                 body.compostRetry = now + 10;
+                 bin.setItem(0, input);
+                 bin.setChanged();
++                if (material == Items.WHEAT_SEEDS && !hut)
++                    Civitas.LOGGER.info("Compost fed seed worker={} stage={} held={} reserve={}", body.id(), stage,
++                            body.count(SEEDS), body.forageReserve);
+                 if (material == Items.LILAC) {
+                     plotData(body).remove(picked);
+                     Civitas.LOGGER.info("Compost fed lilac worker={} stage={} held={}", body.id(), stage, body.count(LILAC));
+diff --git a/src/regression/java/com/civitas/ai/mc/NewTownRegression.java b/src/regression/java/com/civitas/ai/mc/NewTownRegression.java
+index f781e46..fb5a583 100644
+--- a/src/regression/java/com/civitas/ai/mc/NewTownRegression.java
++++ b/src/regression/java/com/civitas/ai/mc/NewTownRegression.java
+@@ -1695,8 +1695,6 @@ public final class NewTownRegression {
+             boolean compostShort;
+             @Override public boolean shortOfCompost() { return compostShort; }
+             int planted;
+-            @Override public int sparePlotSeeds(String site) {
+-                return planted == 0 ? 0 : Math.max(0, count(NewTownBrain.WHEAT_SEEDS) - NewTownBrain.seedReserve(planted));
+-            }
++            @Override public int liveCrops(String site) { return planted; }
+             boolean seeking;
+             @Override public boolean seekingSpruce() { return seeking; }
