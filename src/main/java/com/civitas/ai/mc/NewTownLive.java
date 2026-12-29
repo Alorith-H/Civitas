@@ -9897,13 +9897,16 @@ public final class NewTownLive {
             String cane = "minecraft:sugar_cane";
             boolean fruit = body.count(cane) == 0
                     && NewTownBrain.surplusApples(body.count("minecraft:apple"), body.citizen.hunger());
-            boolean pot = BuildingType.isKind(site.typeId, "builder_hut");
+            boolean hut = BuildingType.isKind(site.typeId, "builder_hut");
+            // A founding hall also has potted flowers, long before any farm
+            // can supply compost. Only the builder hut owns a seed plot.
+            boolean pot = hut || BuildingType.isKind(site.typeId, "town_hall");
             if (pot && body.forageReserve < 0) {
                 var data = ((net.neoforged.neoforge.common.extensions.IEntityExtension) (net.minecraft.world.entity.Entity) body.citizen).getPersistentData();
                 int plots = data.getLongArray("civitas_seed_plot_" + site.id).length;
                 body.forageReserve = plots == 0 ? Math.max(4, body.count(SEEDS)) : Math.max(1, 4 - plots);
             }
-            if (pot && stage < 7 && body.count(seed) >= 2 && body.count(seed) <= 4
+            if (hut && stage < 7 && body.count(seed) >= 2 && body.count(seed) <= 4
                     && body.count(SEEDS) <= body.forageReserve && seedPlot(body, session, site, table)) return;
             Item spare = !pot ? null : body.count("minecraft:spruce_sapling") > 1 ? Items.SPRUCE_SAPLING
                     : body.count("minecraft:birch_sapling") > 1 ? Items.BIRCH_SAPLING : null;
@@ -9933,7 +9936,7 @@ public final class NewTownLive {
                     return;
                 }
                 body.shortOfCompost = true;
-                if (residentialSite(site) || BuildingType.isKind(site.typeId, "builder_hut")) {
+                if (residentialSite(site) || pot) {
                     // Existing trunks do not imply that there are leaves left to prune.
                     if (body.count(seed) > (pot ? 3 : 4) && town.lumberCamp() == null
                             && (body.planting != null || now >= body.plantRetry

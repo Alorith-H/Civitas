@@ -651,6 +651,19 @@ public final class NewTownBrain {
                 .findFirst().orElse(null) : null;
         boolean assigned = singleSupplier && people.stream().anyMatch(b -> b != builder && b.count(item) > 0);
         Body gardener = nursery(item) ? gardener(people, builder, item) : null;
+        // A potted poppy needs a real bone meal, just like the dye for red wool.
+        // Move spare saplings through the site chest only on the grower's request.
+        if (POPPY.equals(item) && gardener != null && gardener.shortOfCompost() && !assigned
+                && builderBefore == 0 && depot.count(item) == 0 && !site.alreadyBuilt() && !site.obstructed()
+                && depot.count(SAPLING) == 0 && gardener.count(SAPLING) <= 7 && gardener.roomFor(SAPLING) > 0
+                && gardener.count("minecraft:bone_meal") + gardener.count("minecraft:bone")
+                + depot.count("minecraft:bone_meal") + depot.count("minecraft:bone") == 0) {
+            for (Body donor : people) {
+                int spare = donor.count(SAPLING) - 7;
+                if (donor != gardener && spare > 0
+                        && depositToDepot(session, donor, depot, SAPLING, false, Math.min(8, spare))) return;
+            }
+        }
         // Other workers keep gathering/crafting and hauling into the chest while the
         // builder consumes its current batch. This is what lets the builder run dry,
         // fetch a real batch, and continue without blocking the whole supply chain.

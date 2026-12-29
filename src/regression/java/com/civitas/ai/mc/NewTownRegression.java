@@ -134,6 +134,7 @@ public final class NewTownRegression {
         accessSavedDataRoundTrip();
         depotReachSkipsLongWalk();
         woolTransferOnlyOnDemand();
+        poppyCompostUsesRealSurplus();
         whiteFeltRequiresStick();
         assert !NewTownBrain.surplusApples(6, 100);
         assert !NewTownBrain.surplusApples(10, 59);
@@ -878,6 +879,35 @@ public final class NewTownRegression {
         assert maker.count(NewTownBrain.POPPY) == 1 && maker.count(white) == 2 && maker.count(stick) == 0;
     }
 
+    private static void poppyCompostUsesRealSurplus() {
+        var world = Fixture.founded();
+        var depot = new FakeDepot(1, 64, 0);
+        var donor = world.builder("lin");
+        var grower = world.builder("su");
+        var sapling = NewTownBrain.SAPLING;
+        donor.give(sapling, 17);
+        grower.give(sapling, 4);
+        var pot = new SiteStub() {
+            @Override public String itemId() { return NewTownBrain.POPPY; }
+        };
+        Runnable tick = () -> NewTownBrain.tick(true, world.people, List.of(pot), world.grove,
+                world.owners, world.ledger, world.session, "dev", depot);
+        tick.run();
+        assert donor.count(sapling) == 17 && depot.deposited == 0;
+        grower.compostShort = true;
+        tick.run();
+        assert depot.count(sapling) == 8 && donor.count(sapling) == 9;
+        tick.run();
+        assert depot.deposited == 8;
+        assert NewTownBrain.fetchExactFromDepot(world.session, grower, depot, sapling, 8) == 8;
+        assert grower.take(sapling, 8);
+        tick.run();
+        assert donor.count(sapling) == 7 && depot.count(sapling) == 2 && depot.deposited == 10;
+        assert NewTownBrain.fetchExactFromDepot(world.session, grower, depot, sapling, 2) == 2;
+        tick.run();
+        assert depot.deposited == 10 && donor.count(sapling) == 7 && !pot.placed;
+    }
+
     private static void woolTransferOnlyOnDemand() {
         var world = Fixture.founded();
         var depot = new FakeDepot(1, 64, 0);
@@ -1531,6 +1561,8 @@ public final class NewTownRegression {
             String activity = "旧状态";
             final Map<String, Integer> bag = new LinkedHashMap<>();
             boolean depotReach;
+            boolean compostShort;
+            @Override public boolean shortOfCompost() { return compostShort; }
             boolean seeking;
             @Override public boolean seekingSpruce() { return seeking; }
 
