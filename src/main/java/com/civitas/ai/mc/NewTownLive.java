@@ -549,7 +549,7 @@ public final class NewTownLive {
             // to build it, grow wheat and deliver the first loaf.
             Set<String> foodBusy = new HashSet<>();
             for (NewTownBrain.Body raw : people) {
-                if (raw instanceof LiveBody body && tickCitizenFood(level, town, body, now)) {
+                if (raw instanceof LiveBody body && tickCitizenFood(level, town, body, now, session)) {
                     foodBusy.add(body.id());
                 }
             }
@@ -2662,7 +2662,7 @@ public final class NewTownLive {
     }
 
     private static final String WHEAT = "minecraft:wheat";
-    private static final String SEEDS = "minecraft:wheat_seeds";
+    private static final String SEEDS = NewTownBrain.WHEAT_SEEDS;
     private static final String HOE = "minecraft:wooden_hoe";
 
     /**
@@ -2673,7 +2673,8 @@ public final class NewTownLive {
      * ever dropped or minted here. An active trip to a stocked market
      * takes priority over work. An unavailable meal is retried in the background.
      */
-    private static boolean tickCitizenFood(ServerLevel level, Town town, LiveBody body, long now) {
+    private static boolean tickCitizenFood(ServerLevel level, Town town, LiveBody body, long now,
+                                           McSettleSession session) {
         if (level == null || town == null || body == null || body.citizen == null) {
             return false;
         }
@@ -2704,13 +2705,21 @@ public final class NewTownLive {
             if (id == null) {
                 continue;
             }
-            ItemStack eaten = citizen.removeItem(id.toString(), 1);
-            if (eaten.isEmpty()) {
-                continue;
+            int before = citizen.hunger();
+            ItemStack eaten;
+            if (town.foundingGrant < 0 && stack.is(Items.BREAD) && town.market() == null) {
+                eaten = stack.copyWithCount(1);
+                if (!NewTownBrain.consumeForSite(session, body, BakeryProduction.BREAD, 1, () -> true)) continue;
+            } else {
+                eaten = citizen.removeItem(id.toString(), 1);
+                if (eaten.isEmpty()) continue;
             }
             citizen.setHunger(Math.min(100, citizen.hunger() + FOOD_RESTORE));
             citizen.adjustSatisfaction(3);
             citizen.setActivity("吃自备食物：" + eaten.getHoverName().getString());
+            if (town.foundingGrant < 0)
+                Civitas.LOGGER.info("Founding meal worker={} item={} hunger={}->{} remaining={}",
+                        body.id(), id, before, citizen.hunger(), body.count(id.toString()));
             syncFoodRecord(town, citizen);
             return true;
         }
@@ -5038,6 +5047,19 @@ public final class NewTownLive {
         private boolean needsComposterSlabs;
         private boolean shortOfCompost;
         @Override public boolean shortOfCompost() { return shortOfCompost; }
+        private int liveCrops(String site) {
+            int planted = 0;
+            for (long packed : LiveGrove.plotData(this).getLongArray("civitas_seed_plot_" + site)) {
+                var soil = BlockPos.of(packed);
+                if (level.isLoaded(soil) && level.getBlockState(soil).is(Blocks.FARMLAND)
+                        && level.getBlockState(soil.above()).is(Blocks.WHEAT)) planted++;
+            }
+            return planted;
+        }
+        @Override public int sparePlotSeeds(String site) {
+            int crops = liveCrops(site);
+            return crops == 0 ? 0 : Math.max(0, count(SEEDS) - NewTownBrain.seedReserve(crops));
+        }
 
         @Override public boolean needsComposterSlabs() { return needsComposterSlabs; }
         private long tintUntil;
@@ -9857,10 +9879,38 @@ public final class NewTownLive {
                 return null;
             }
             var table = SitePlots.findWorkBlock(level, hall, Blocks.CRAFTING_TABLE, 6);
+            if (table != null && plots.length > 0 && town.market() == null
+                    && gardener.citizen.hunger() < HUNGER_EAT_THRESHOLD
+                    && gardener.count(WHEAT) >= BakeryProduction.WHEAT_PER_BREAD
+                    && gardener.count(BakeryProduction.BREAD) == 0
+                    && makeFoundingMeal(gardener, session, table)) return gardener;
             if (table != null && seedPlot(gardener, session, hall, table)) return gardener;
             // A growing crop does not occupy a worker.
             gardener.gardenRetry = now + 100;
             return null;
+        }
+
+        // This is the grower's own field ration before a market exists. No
+        // shop input, treasury, or hunger value is touched by the craft.
+        private boolean makeFoundingMeal(LiveBody worker, McSettleSession session, BlockPos table) {
+            if (worker.roomFor(BakeryProduction.BREAD) == 0 || !level.getBlockState(table).is(Blocks.CRAFTING_TABLE)
+                    || McBuildModule.playerLocked(level, table.getX(), table.getY(), table.getZ())) return false;
+            if (!approachFarm(worker, table, "去工地工作台做口粮")) return true;
+            var grid = CraftingInput.of(3, 1, List.of(new ItemStack(Items.WHEAT),
+                    new ItemStack(Items.WHEAT), new ItemStack(Items.WHEAT)));
+            var match = level.getRecipeManager().getRecipeFor(net.minecraft.world.item.crafting.RecipeType.CRAFTING,
+                    grid, level).orElse(null);
+            if (match == null || match.value().getRemainingItems(grid).stream().anyMatch(s -> !s.isEmpty()))
+                return false;
+            var result = match.value().assemble(grid, level.registryAccess());
+            if (!result.is(Items.BREAD) || result.getCount() != 1) return false;
+            int before = worker.count(WHEAT);
+            if (!NewTownBrain.craftBatch(session, worker, Map.of(WHEAT, BakeryProduction.WHEAT_PER_BREAD),
+                    BakeryProduction.BREAD, 1)) return false;
+            worker.activity("用收获的小麦做了面包");
+            Civitas.LOGGER.info("Founding bread worker={} table={} wheat={}->{} loaves={}",
+                    worker.id(), table, before, worker.count(WHEAT), worker.count(BakeryProduction.BREAD));
+            return true;
         }
 
         private static net.minecraft.nbt.CompoundTag plotData(LiveBody worker) {
@@ -10006,13 +10056,7 @@ public final class NewTownLive {
             // while still making the hoe, walking there or retrying a sow.
             boolean pot = hut || BuildingType.isKind(site.typeId, "town_hall");
             if (pot && !hut) {
-                int planted = 0;
-                for (long packed : plotData(body).getLongArray("civitas_seed_plot_" + site.id)) {
-                    var soil = BlockPos.of(packed);
-                    if (level.isLoaded(soil) && level.getBlockState(soil).is(Blocks.FARMLAND)
-                            && level.getBlockState(soil.above()).is(Blocks.WHEAT)) planted++;
-                }
-                body.forageReserve = NewTownBrain.seedReserve(planted);
+                body.forageReserve = NewTownBrain.seedReserve(body.liveCrops(site.id.toString()));
             } else if (hut && body.forageReserve < 0) {
                 int plots = plotData(body).getLongArray("civitas_seed_plot_" + site.id).length;
                 body.forageReserve = plots == 0 ? Math.max(4, body.count(SEEDS)) : Math.max(1, 4 - plots);
@@ -10022,6 +10066,13 @@ public final class NewTownLive {
             Item spare = !pot ? null : body.count("minecraft:spruce_sapling") > 1 ? Items.SPRUCE_SAPLING
                     : body.count("minecraft:birch_sapling") > 1 ? Items.BIRCH_SAPLING : null;
             int surplus = pot ? body.count(SEEDS) - body.forageReserve : 0;
+            if (stage < 7 && pot && !hut && surplus <= 0 && body.count(seed) <= 4
+                    && spare == null && !fruit && body.count(cane) == 0 && depot.count(SEEDS) > 0
+                    && body.roomFor(SEEDS) > 0) {
+                takeStock(body, site, session, depot, SEEDS,
+                        Math.min(8, Math.min(depot.count(SEEDS), body.roomFor(SEEDS))));
+                return;
+            }
             if (stage < 7 && spare == null && body.count(seed) <= 4 && body.count(cane) == 0 && !fruit && surplus < 6
                     && pot && body.count(seed) >= 2 && body.roomFor(SEEDS) > 0
                     && (surplus <= 0 || !CitizenBlocks.inReach(body.citizen, pos))) {

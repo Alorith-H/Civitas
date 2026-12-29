@@ -141,6 +141,7 @@ public final class NewTownRegression {
         assert NewTownBrain.seedReserve(2) == 2;
         assert NewTownBrain.seedReserve(3) == 1;
         assert NewTownBrain.seedReserve(4) == 1;
+        foundingBreadCostsWholeWheat();
         whiteFeltRequiresStick();
         assert !NewTownBrain.surplusApples(6, 100);
         assert !NewTownBrain.surplusApples(10, 59);
@@ -947,6 +948,22 @@ public final class NewTownRegression {
         assert NewTownBrain.fetchExactFromDepot(world.session, grower, depot, sapling, 2) == 2;
         tick.run();
         assert depot.deposited == 10 && donor.count(sapling) == 7 && !pot.placed;
+        String grain = NewTownBrain.WHEAT_SEEDS;
+        donor.give(grain, 5);
+        tick.run();
+        assert depot.count(grain) == 0 && donor.count(grain) == 5;
+        donor.planted = 3;
+        grower.compostShort = false;
+        tick.run();
+        assert depot.count(grain) == 0 && donor.count(grain) == 5;
+        grower.compostShort = true;
+        tick.run();
+        assert depot.count(grain) == 4 && donor.count(grain) == 1;
+        tick.run();
+        assert depot.count(grain) == 4 && depot.deposited == 14;
+        assert NewTownBrain.fetchExactFromDepot(world.session, grower, depot, grain, 4) == 4;
+        tick.run();
+        assert grower.count(grain) == 4 && depot.count(grain) == 0 && donor.count(grain) == 1;
     }
 
     private static void woolTransferOnlyOnDemand() {
@@ -1159,6 +1176,25 @@ public final class NewTownRegression {
         assert !McNavPace.sprint(20, false, true, 80, 80);
         assert !McNavPace.sprint(20, false, false, McNavPace.MIN_HUNGER, 80);
         assert !McNavPace.sprint(20, false, false, 80, McNavPace.MIN_ENERGY);
+    }
+
+    private static void foundingBreadCostsWholeWheat() {
+        Fixture kit = Fixture.founded();
+        var worker = kit.builder("su");
+        String wheat = com.civitas.town.BakeryProduction.WHEAT;
+        String bread = com.civitas.town.BakeryProduction.BREAD;
+        var bill = Map.of(wheat, com.civitas.town.BakeryProduction.WHEAT_PER_BREAD);
+        worker.give(wheat, 2);
+        assert !NewTownBrain.craftBatch(kit.session, worker, bill, bread, 1);
+        assert worker.count(wheat) == 2 && worker.count(bread) == 0;
+        worker.give(wheat, 1);
+        assert NewTownBrain.craftBatch(kit.session, worker, bill, bread, 1);
+        assert worker.count(wheat) == 0 && worker.count(bread) == 1;
+        assert !NewTownBrain.craftBatch(kit.session, worker, bill, bread, 1);
+        assert NewTownBrain.consumeForSite(kit.session, worker, bread, 1, () -> true);
+        assert !NewTownBrain.consumeForSite(kit.session, worker, bread, 1, () -> true);
+        assert worker.count(bread) == 0 && kit.session.service().backpack(worker.id()).quantity(bread) == 0;
+        assert kit.session.service().backpack(worker.id()).quantity(wheat) == 0;
     }
 
     private static void batchesCraftAndHandOff() {
@@ -1604,6 +1640,10 @@ public final class NewTownRegression {
             boolean depotReach;
             boolean compostShort;
             @Override public boolean shortOfCompost() { return compostShort; }
+            int planted;
+            @Override public int sparePlotSeeds(String site) {
+                return planted == 0 ? 0 : Math.max(0, count(NewTownBrain.WHEAT_SEEDS) - NewTownBrain.seedReserve(planted));
+            }
             boolean seeking;
             @Override public boolean seekingSpruce() { return seeking; }
 

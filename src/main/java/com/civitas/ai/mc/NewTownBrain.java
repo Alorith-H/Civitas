@@ -29,6 +29,7 @@ public final class NewTownBrain {
     public interface Body {
         default boolean needsComposterSlabs() { return false; }
         default boolean shortOfCompost() { return false; }
+        default int sparePlotSeeds(String site) { return 0; }
         default boolean seekingSpruce() { return false; }
         default boolean needsBirchFuel(String site) { return false; }
         default int missingSticks(String site) { return 0; }
@@ -670,6 +671,14 @@ public final class NewTownBrain {
                 int spare = donor.count(SAPLING) - 7;
                 if (donor != gardener && spare > 0
                         && depositToDepot(session, donor, depot, SAPLING, false, Math.min(8, spare))) return;
+            }
+            if (depot.count(WHEAT_SEEDS) == 0 && gardener.roomFor(WHEAT_SEEDS) > 0) {
+                for (Body donor : people) {
+                    if (donor == gardener) continue;
+                    int spare = Math.min(donor.sparePlotSeeds(site.id()), gardener.roomFor(WHEAT_SEEDS));
+                    if (spare > 0 && depositToDepot(session, donor, depot, WHEAT_SEEDS, false,
+                            Math.min(8, spare))) return;
+                }
             }
         }
         // Other workers keep gathering/crafting and hauling into the chest while the
@@ -1388,6 +1397,7 @@ public final class NewTownBrain {
     static final String WHITE_CARPET = "minecraft:white_carpet";
     static final String RED_BED = "minecraft:red_bed";
     static final String RED_WOOL = "minecraft:red_wool", POPPY = "minecraft:poppy", SAPLING = "minecraft:oak_sapling";
+    static final String WHEAT_SEEDS = "minecraft:wheat_seeds";
 
     static boolean canPrune(boolean persistent, int distance, boolean openBelow, boolean dry) {
         return !persistent && distance >= 3 && openBelow && dry;

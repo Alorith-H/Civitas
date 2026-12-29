@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.GameRules;
@@ -42,6 +43,23 @@ final class SurvivalStartSmoke {
                 level.getDayTime(), hall.placedSteps, hall.totalSteps, town.treasuryYuan,
                 town.aliveCitizens().stream().map(c -> c.hunger + "/" + c.satisfaction + "/" + c.savings + "/" + c.wageArrears).toList(),
                 town.proposals.values().stream().map(p -> p.typeId).toList());
+        var cells = new java.util.HashSet<BlockPos>();
+        for (var record : town.aliveCitizens()) {
+            var entity = level.getEntity(record.entityId);
+            if (!(entity instanceof CitizenEntity worker)) continue;
+            var tag = ((net.neoforged.neoforge.common.extensions.IEntityExtension) entity).getPersistentData();
+            long[] plot = tag.getLongArray("civitas_seed_plot_" + hall.id);
+            if (plot.length == 0) continue;
+            for (long packed : plot) {
+                var soil = BlockPos.of(packed);
+                if (!cells.add(soil) || cells.size() > 3) throw new AssertionError("duplicate or oversized plot " + soil);
+                if (level.isLoaded(soil)) Civitas.LOGGER.info("SURVIVAL plot {} {} {}",
+                        soil, level.getBlockState(soil), level.getBlockState(soil.above()));
+            }
+            Civitas.LOGGER.info("SURVIVAL grower={} seeds={} wheat={} bread={} hoe={} hunger={}", record.entityId,
+                    worker.countItem("minecraft:wheat_seeds"), worker.countItem("minecraft:wheat"),
+                    worker.countItem("minecraft:bread"), worker.countItem("minecraft:wooden_hoe"), worker.hunger());
+        }
     }
 
     static void verify(ServerLevel level, Town town, BuildingInstance hall, String run, String resume, int rate)
