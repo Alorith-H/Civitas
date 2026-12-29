@@ -267,8 +267,8 @@ class AcceptanceTests(unittest.TestCase):
             save = src / 'saves' / ('SurvivalLoop-' + world)
             save.mkdir(parents=True)
             (save / 'level.dat').write_bytes(b'original')
-            stop = f'PASS SURVIVAL STOP restart fixture ready {world} town hall 80/1116'
-            result = f'PASS SURVIVAL RESTART {world} town hall 155/1116'
+            stop = f'PASS SURVIVAL STOP restart fixture ready {world} town hall 80/1153'
+            result = f'PASS SURVIVAL RESTART {world} town hall 155/1153'
             tps = dict(target=20, restored=20)
             proof = dict(name='survival-start', status='PASS', config=suite.CASES['survival-start'],
                          phases=[dict(stage='stop', id=world, result=stop, tps=tps),
@@ -289,6 +289,22 @@ class AcceptanceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 suite.copy_start(report, dest, {})
             self.assertFalse(dest.exists())
+            for original, latest in ((stop.replace('/1153', '/1116'), result.replace('/1153', '/1116')),
+                                     (stop, result.replace('/1153', '/1116')),
+                                     (stop, result.replace('155/', '75/')),
+                                     (stop.replace('80/', '85/'), result)):
+                proof['phases'][0]['result'] = original
+                proof['phases'][1]['result'] = latest
+                report.write_text(json.dumps(proof))
+                (src / f'result-{world}.txt').write_text(original)
+                marker.write_text(latest)
+                with self.assertRaisesRegex(ValueError, 'v27'):
+                    suite.copy_start(report, dest, {})
+                self.assertFalse(dest.exists())
+            proof['phases'][0]['result'] = stop
+            proof['phases'][1]['result'] = result
+            report.write_text(json.dumps(proof))
+            marker.write_text(result)
             (src / f'result-{world}.txt').write_text(stop)
             record = {}
             self.assertEqual((world, save.name), suite.copy_start(report, dest, record))

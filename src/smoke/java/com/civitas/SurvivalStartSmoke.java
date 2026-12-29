@@ -1,5 +1,6 @@
 package com.civitas;
 
+import com.civitas.block.StationBlock;
 import com.civitas.client.TownScreen;
 import com.civitas.entity.CitizenEntity;
 import com.civitas.town.BuildingInstance;
@@ -55,10 +56,27 @@ final class SurvivalStartSmoke {
                 || complete && hall.placedSteps != hall.totalSteps
                 || town.foundingGrant != (complete ? 500_000 : -1)
                 || town.treasuryYuan + town.wageExpense != Math.max(0, town.foundingGrant)
-                || town.autoApprove || hall.placedSteps <= 0
-                || !TownStructures.equivalent(level.getBlockState(TownStructures.targetFor(hall,
-                hall.type().buildSteps(1).getFirst()).pos()), hall.type().buildSteps(1).getFirst().state()))
+                || town.autoApprove || hall.placedSteps <= 0 || hall.placedSteps > hall.totalSteps
+                || hall.blueprintVersion != 27 || hall.level != 1 || hall.totalSteps != 1153
+                || hall.type().buildSteps(1).size() != hall.totalSteps)
             throw new AssertionError("expected real hall construction at " + rate + " TPS, steps=" + hall.placedSteps);
+        // Never certify a resumed prefix from a cursor or just the first
+        // floor block. Check the actual rotated cells without placing anything.
+        var steps = hall.type().buildSteps(1);
+        int desks = 0;
+        for (int i = 0; i < hall.placedSteps; i++) {
+            var target = TownStructures.targetFor(hall, steps.get(i));
+            var actual = level.getBlockState(target.pos());
+            if (!TownStructures.equivalent(actual, target.state()))
+                throw new AssertionError("hall step " + (i + 1) + " at " + target.pos()
+                        + " expected " + target.state() + " found " + actual);
+            if (actual.getBlock() instanceof StationBlock) {
+                if (!"minecraft:lectern".equals(target.itemId()) || ++desks != 1)
+                    throw new AssertionError("unexpected hall station at " + target.pos());
+            }
+        }
+        Civitas.LOGGER.info("SURVIVAL physical v{} placed={} desks={}", hall.blueprintVersion,
+                hall.placedSteps, desks);
         var identity = new StringBuilder(town.id + " " + hall.id);
         for (var resident : town.aliveCitizens()) {
             if (!(level.getEntity(resident.entityId) instanceof CitizenEntity citizen)

@@ -161,8 +161,11 @@ def copy_start(path, game, record):
             or result != phases[-1]['result'] or not (save / 'level.dat').is_file()):
         raise ValueError('unverified charter checkpoint')
     steps, total = map(int, result[len(prefix):].split('/'))
-    if not 0 < steps < total:
-        raise ValueError('expected an unfinished town hall')
+    initial, original_total = map(int, stop.rsplit(' ', 1)[1].split('/'))
+    if (total != 1153 or original_total != total or not 0 < initial <= steps < total
+            or founding.splitlines()[-1] != str(initial)
+            or 'start_copy' not in config and phases[0]['result'] != stop):
+        raise ValueError('expected matching v27 founding and unfinished hall receipts')
     before = snapshot(save)
     shutil.copytree(save, game / 'saves' / save.name)
     for p in files:
