@@ -363,6 +363,10 @@ class AcceptanceTests(unittest.TestCase):
     def test_shop_requires_matching_world_building_and_normal_restart(self):
         self.check_shop_restart('bakery', 'SHOP-BUILD')
 
+    def test_shop_floors_require_matching_world_building_and_normal_restart(self):
+        for product in ('market-ground', 'bakery-ground'):
+            self.check_shop_restart(product, 'SHOP-BUILD')
+
     def test_meal_requires_matching_world_purchase_and_normal_restart(self):
         self.check_shop_restart('meal', 'NATURAL-MEAL')
 

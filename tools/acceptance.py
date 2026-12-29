@@ -286,6 +286,8 @@ def client(folder, deadline, case, record):
             'shop-meal': ('NATURAL-MEAL', 'ShopBuild-'),
             'shop-return': ('WHEAT-RETURN', 'ShopBuild-'),
             'shop-market': ('SHOP-BUILD', 'ShopBuild-'),
+            'shop-market-ground': ('SHOP-BUILD', 'ShopBuild-'),
+            'shop-bakery-ground': ('SHOP-BUILD', 'ShopBuild-'),
             'shop-bakery': ('SHOP-BUILD', 'ShopBuild-'),
             'citizen-gathering': ('CITIZEN-GATHERING', 'CitizenGatheringAi-'),
             'gather-work': ('GATHER-WORK', 'CitizenGatheringAi-'),
@@ -304,6 +306,7 @@ def client(folder, deadline, case, record):
     world = copy_farm(case, game, record) if farm else None
     survival = case['scenario'] == 'survival-loop' and not farm
     shop = case['scenario'] in ('shop-market', 'shop-bakery', 'shop-meal', 'shop-return',
+                                'shop-market-ground', 'shop-bakery-ground',
                                 'hall-supply', 'hall-solo', 'hall-ground', 'hall-fitout', 'hall-complete', 'hall-frame', 'hall-scaffold')
     (game / 'options.txt').write_text(
         'version:3955\nlang:zh_cn\nrenderDistance:6\nsimulationDistance:8\nonboardAccessibility:false\nguiScale:2\nsoundCategory_master:0.0\n'

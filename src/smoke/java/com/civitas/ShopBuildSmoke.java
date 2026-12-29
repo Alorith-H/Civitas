@@ -60,7 +60,12 @@ public final class ShopBuildSmoke {
     private final String resume = System.getProperty("civitas.resume");
     private final String world = "ShopBuild-" + (resume == null ? run : resume);
     private final String scenario = System.getProperty("civitas.smokeScenario", "");
-    private final String kind = scenario.replace("shop-", "");
+    private final boolean ground = "shop-market-ground".equals(scenario) || "shop-bakery-ground".equals(scenario);
+    private final String kind = scenario.replace("shop-", "").replace("-ground", "");
+    private final int floorEnd = "market".equals(kind) ? 399 : 99;
+    private final int floorBoards = "market".equals(kind) ? 218 : 39;
+    private final int floorStone = "market".equals(kind) ? 36 : 60;
+    private int lastWork;
     private final NaturalMealSmoke meal = "shop-meal".equals(scenario) ? new NaturalMealSmoke() : null;
     private final WheatReturnSmoke refund = "shop-return".equals(scenario) ? new WheatReturnSmoke() : null;
     private final HallSupplySmoke hall = List.of("hall-supply", "hall-solo", "hall-ground", "hall-fitout", "hall-complete", "hall-frame", "hall-scaffold").contains(scenario)
@@ -86,7 +91,7 @@ public final class ShopBuildSmoke {
 
     public ShopBuildSmoke() {
         if (run == null || hall == null && meal == null && refund == null
-                && !List.of("shop-market", "shop-bakery").contains(scenario)) return;
+                && !ground && !List.of("shop-market", "shop-bakery").contains(scenario)) return;
         NeoForge.EVENT_BUS.addListener(this::client);
         NeoForge.EVENT_BUS.addListener(this::chat);
         NeoForge.EVENT_BUS.addListener(this::server);
@@ -215,7 +220,7 @@ public final class ShopBuildSmoke {
                 throw new AssertionError("ledger " + opening + " + " + town.foundingGrant + " vs "
                         + CitizenMigration.moneyLedger(town) + " treasury=" + town.treasuryYuan + " wages=" + town.wageExpense);
             if (tick % 400 == 0) trace(level, town);
-            if (tick > 15000 || Files.exists(Path.of("stop-shop.txt"))) throw new AssertionError("shop timeout");
+            if (tick > (ground ? 84000 : 15000) || Files.exists(Path.of("stop-shop.txt"))) throw new AssertionError("shop timeout");
             if (resume == null) {
                 if (town.citizenCount() == 4 + jumps && jumps < 4) {
                     level.setDayTime(level.getDayTime() + 24000L);
@@ -259,17 +264,57 @@ public final class ShopBuildSmoke {
             stickBatches = producedSticks / 4;
             int farmBoards = 2 * (stickBatches + craftedHoes);
             if (held > 0 && supplied > stock) carried = true;
+            if (site.placedSteps > prior || lastWork == 0) lastWork = tick;
             prior = site.placedSteps;
-            if (resume != null && tick < RESTART_END || resume == null && (!carried || supplied - held - stock - farmBoards < 5)) return;
-            int installed = 0, foundation = 0;
+            if (ground) {
+                if (tick - lastWork > 4800)
+                    throw new AssertionError("floor stalled at " + prior + " next=" + TownStructures.currentBuildTarget(site));
+                if (prior > floorEnd || supplied - farmBoards > floorBoards || stone > floorStone)
+                    throw new AssertionError("floor overrun step=" + prior + " boards=" + (supplied - farmBoards)
+                            + " stone=" + stone);
+                if (resume == null) {
+                    if (prior == floorEnd) throw new AssertionError("missed final carried batch");
+                    if (prior < floorEnd - 6 || supplied - farmBoards != floorBoards || stone != floorStone
+                            || held + carriedStone == 0 || stock + cobble != 0) return;
+                } else if (tick < RESTART_END) return;
+            } else if (resume != null && tick < RESTART_END || resume == null
+                    && (!carried || supplied - held - stock - farmBoards < 5)) return;
+            int installed = 0, foundation = 0, soil = 0;
             var steps = site.type().buildSteps(site.level);
             for (int i = 0; i < site.placedSteps; i++) {
                 var target = TownStructures.targetFor(site, steps.get(i));
+                if (ground && (target == null || steps.get(i).y() != 0))
+                    throw new AssertionError("invalid floor step " + i);
+                if (ground && TownStructures.isSoil(target.state())) {
+                    if (!TownStructures.isSoil(level.getBlockState(target.pos())))
+                        throw new AssertionError("missing original soil at " + target.pos());
+                    soil++;
+                    continue;
+                }
                 if (target == null || !WOOD.equals(target.itemId()) && !STONE.equals(target.itemId())) continue;
                 if (!TownStructures.equivalent(level.getBlockState(target.pos()), target.state()))
                     throw new AssertionError("missing " + target.itemId() + " at " + target.pos());
                 if (WOOD.equals(target.itemId())) installed++;
                 else foundation++;
+            }
+            if (ground) {
+                var hut = town.firstCompletedKind("builder_hut");
+                if (hut == null) throw new AssertionError("missing builder hut");
+                for (int w = 0; w < 2; w++) {
+                    var pos = TownStructures.stoneYardColumn(hut.originX, hut.originY + 1, hut.originZ,
+                            hut.facing, hut.footprint(), w);
+                    if (!level.getBlockState(pos).is(net.minecraft.world.level.block.Blocks.COBBLESTONE))
+                        throw new AssertionError("missing yard cobblestone " + pos);
+                }
+                if (installed + foundation + soil != prior || steps.get(floorEnd).y() != 1
+                        || com.civitas.ai.mc.NewTownAccessSavedData.get(server).find(site.id) != null)
+                    throw new AssertionError("unverified ground or temporary access at " + prior);
+                if (resume != null && (prior != floorEnd || installed != floorBoards || foundation != floorStone
+                        || soil != floorEnd - floorBoards - floorStone || held + carriedStone + stock + cobble != 0))
+                    throw new AssertionError("incomplete floor " + prior + " wood=" + installed + " stone="
+                            + foundation + " soil=" + soil);
+                Civitas.LOGGER.info("FLOOR {} placed={} wood={} stone={} soil={} held={} stock={} farmBoards={}",
+                        kind, prior, installed, foundation, soil, held + carriedStone, stock + cobble, farmBoards);
             }
             if (installed < 5 || installed + held + stock + farmBoards != supplied)
                 throw new AssertionError("boards installed=" + installed + " held=" + held + " stock=" + stock + " farm=" + farmBoards + " supplied=" + supplied);
@@ -282,7 +327,7 @@ public final class ShopBuildSmoke {
                         + " " + deliveredHoes + " " + craftedHoes + " " + stickBatches);
             }
             finish(level, "PASS SHOP-BUILD " + (resume == null ? "STOP restart fixture ready " + run : "RESTART " + resume)
-                    + " " + kind + " pop=" + town.citizenCount() + " steps=" + prior + "/" + site.totalSteps
+                    + " " + scenario.substring("shop-".length()) + " pop=" + town.citizenCount() + " steps=" + prior + "/" + site.totalSteps
                     + " boards=" + supplied + "=" + installed + "+" + held + "+" + stock
                     + "+" + farmBoards + " farmSticks=" + stickBatches + "x2 farmHoes=" + craftedHoes + "x2"
                     + " cobble=" + stone + "=" + foundation + "+" + carriedStone + "+" + cobble
@@ -467,7 +512,7 @@ public final class ShopBuildSmoke {
     private void finish(ServerLevel level, String result) {
         var clock = level.getServer().tickRateManager();
         clock.setTickRate(20);
-        if (resume == null && result.startsWith("PASS") && "hall-scaffold".equals(scenario)) {
+        if (resume == null && result.startsWith("PASS") && (ground || "hall-scaffold".equals(scenario))) {
             // Hold the actual world at the measured boundary until the normal client save.
             clock.setFrozen(true);
         }
