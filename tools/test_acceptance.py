@@ -371,6 +371,47 @@ class AcceptanceTests(unittest.TestCase):
     def test_hall_complete_requires_matching_world_and_normal_restart(self):
         self.check_shop_restart('hall-complete', 'HALL-SUPPLY')
 
+    def test_hall_order_only_reopens_copy_with_new_launcher(self):
+        for failure in (None, 'original', 'token', 'skipped'):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                for name, build in [('prepare', 'current'), ('prepare/r237/build/history', 'r237')]:
+                    launcher = root / name
+                    (launcher / 'mods').mkdir(parents=True)
+                    (launcher / 'mods/test.jar').write_text(build)
+                    launch = dict(java=build, args=['--gameDir', 'unused'], jvm=[], cp='cp', main='main')
+                    (launcher / 'launch.json').write_text(json.dumps(launch), encoding='utf8')
+                record = {}
+                case = dict(suite.CASES['hall-order'], heap_mb=1280)
+
+                def fake_client(cmd, log, deadline, game):
+                    token = record['phases'][-1]['id']
+                    first = record['phases'][0]['id']
+                    world = Path('saves') / ('HallOrder-' + first)
+                    self.assertEqual((game / 'mods/test.jar').read_text(), cmd[0])
+                    if log.stem == 'stop':
+                        self.assertEqual(cmd[0], 'r237')
+                        (game / world).mkdir(parents=True)
+                        (game / world / 'level.dat').write_text('old hall')
+                        (game / world / 'session.lock').touch()
+                        result = f'PASS HALL-ORDER STOP restart fixture ready {first} R237 cuts=571,639,700,729'
+                    else:
+                        self.assertEqual(cmd[0], 'current')
+                        self.assertEqual('old hall', (game / world / 'level.dat').read_text())
+                        self.assertFalse((game / world / 'session.lock').exists())
+                        (game / world / 'level.dat').write_text('checked')
+                        if failure == 'original':
+                            (game.parent / 'r237-game' / world / 'level.dat').write_text('bad')
+                        ident = token if failure == 'token' else first
+                        missed = 10 if failure == 'skipped' else 0
+                        result = f'PASS HALL-ORDER RESTART {ident} R237 copies=4 skipped={missed}'
+                    (game / f'result-{token}.txt').write_text(result, encoding='utf8')
+
+                guard = self.assertRaises(ValueError) if failure else contextlib.nullcontext()
+                with patch.object(suite, 'run', fake_client), guard:
+                    suite.client(root / 'hall-order', time.monotonic() + 30, case, record)
+                self.assertEqual(['stop', 'restart'], [p['stage'] for p in record['phases']])
+
     def check_shop_restart(self, product, receipt):
         scenario = product if product.startswith('hall-') else 'shop-' + product
         for mismatch in (None, 'world', 'kind', 'rate', 'slow'):

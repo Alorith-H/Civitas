@@ -107,6 +107,25 @@ def prepare(folder, deadline, jobs):
         args += ['-PconstructionSmoke=true', '-PisolatedGameDir=' + folder.relative_to(ROOT).as_posix(),
                  'exportSmokeLaunch']
     run(args, folder / 'gradle.log', deadline)
+    if 'hall-order' in jobs:
+        # Pinned source, no caller-supplied archive, game or executable. The same
+        # opt-in driver is compiled against the old and current production classes.
+        from zipfile import ZipFile
+        source = folder / 'r237'
+        archive = folder / 'r237.zip'
+        revision = '4ae8df4ced23064d335963dde1c5e1168aac30b9'
+        run(['git', 'archive', '--format=zip', '-o', str(archive), revision,
+             'src/main', 'gradle', 'gradlew', 'gradlew.bat', 'settings.gradle', 'gradle.properties',
+             'build.gradle', 'libs.list'], folder / 'archive.log', deadline)
+        with ZipFile(archive) as files:
+            files.extractall(source)
+        driver = Path('src/smoke/java/com/civitas/HallOrderSmoke.java')
+        (source / driver).parent.mkdir(parents=True)
+        shutil.copy2(ROOT / driver, source / driver)
+        historic = [a for a in args if a not in ('regression', 'needActivity', 'logicCore')
+                    and not a.startswith('-PisolatedGameDir=')]
+        historic.append('-PisolatedGameDir=build/history')
+        run(historic, folder / 'r237.log', deadline, source)
 
 
 def snapshot(world):
@@ -257,6 +276,7 @@ def client(folder, deadline, case, record):
             'hall-solo': ('HALL-SUPPLY', 'ShopBuild-'),
             'hall-ground': ('HALL-SUPPLY', 'ShopBuild-'),
             'hall-fitout': ('HALL-SUPPLY', 'ShopBuild-'),
+            'hall-order': ('HALL-ORDER', 'HallOrder-'),
             'hall-complete': ('HALL-SUPPLY', 'ShopBuild-'),
             'hall-frame': ('HALL-SUPPLY', 'ShopBuild-'),
             'shop-meal': ('NATURAL-MEAL', 'ShopBuild-'),
@@ -300,6 +320,22 @@ def client(folder, deadline, case, record):
         previous, world = copy_growth(case['accepted'], game, record, completed=True)
         stages = ['stop', 'restart'] if case['scenario'] == 'farm-market' else ['restart']
     for stage in stages:
+        if case['scenario'] == 'hall-order':
+            if stage == 'stop':
+                source = launcher / 'r237' / 'build/history'
+                game = folder / 'r237-game'
+                temp = game / 'tmp'
+                temp.mkdir(parents=True)
+                shutil.copytree(source / 'mods', game / 'mods')
+                shutil.copy2(folder / 'game/options.txt', game / 'options.txt')
+                launch = json.loads((source / 'launch.json').read_text(encoding='utf8'))
+            else:
+                original = game / 'saves' / world
+                initial = snapshot(original)
+                game = folder / 'game'
+                temp = game / 'tmp'
+                shutil.copytree(original, game / 'saves' / world, ignore=shutil.ignore_patterns('session.lock'))
+                launch = json.loads((launcher / 'launch.json').read_text(encoding='utf8'))
         token = str(uuid.uuid4())
         args = launch['args'].copy()
         args[args.index('--gameDir') + 1] = str(game)
@@ -346,6 +382,10 @@ def client(folder, deadline, case, record):
         expected = 'PASS SURVIVAL RESTART ' + WORLD if farm else f'PASS {result_name} {stage.upper()} '
         if case['scenario'] in ('roadmap-queue', 'roadmap-assets'):
             expected = f'PASS {result_name} kinds=64 cases=1024 replies=992 overviews=32 errors=0'
+        if case['scenario'] == 'hall-order' and stage == 'restart':
+            if snapshot(original) != initial:
+                raise ValueError('R237 source world changed')
+            expected += previous + ' R237 copies=4 skipped=0'
         if (survival or shop) and stage == 'restart':
             expected += previous + ' '
         if shop:

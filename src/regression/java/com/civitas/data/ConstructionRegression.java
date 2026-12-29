@@ -267,6 +267,53 @@ public final class ConstructionRegression {
             }
             assert hanging == 4 && lights == 11 : "hall level " + level + " lanterns " + hanging + "/" + lights;
         }
+        var before = CivitasData.buildingMap();
+        try {
+            CivitasData.setBuildings(Map.of(id, hall));
+            for (int level = 1; level <= 4; level++) hallOrderRoundTrip(hall, id, level);
+        } finally {
+            CivitasData.setBuildings(before);
+        }
+    }
+
+    private static void hallOrderRoundTrip(BuildingType hall, ResourceLocation id, int level) {
+        var site = new BuildingInstance(java.util.UUID.randomUUID(), id, 0, 64, 0, 0, BuildingStatus.CONSTRUCTION);
+        site.level = level;
+        var plan = hall.buildSteps(level);
+        var old = new java.util.ArrayList<>(plan);
+        old.sort(java.util.Comparator.comparingInt(BuildingType.BuildStep::y)
+                .thenComparingInt(BuildingType.BuildStep::z).thenComparingInt(BuildingType.BuildStep::x));
+        site.totalSteps = plan.size();
+        // Independently compare the sets on both sides of every saved cut.
+        var installed = new java.util.HashSet<BuildingType.BuildStep>();
+        int cursor = 0;
+        for (int count = 0; count <= plan.size(); count++) {
+            site.placedSteps = count;
+            int expected = cursor == count ? -1 : cursor;
+            assert ConstructionManager.restoreHallOrder(site, plan) == expected : "level " + level + ", cut " + count;
+            if (count < plan.size()) installed.add(old.get(count));
+            while (cursor < plan.size() && installed.contains(plan.get(cursor))) cursor++;
+        }
+        site.placedSteps = 0;
+        ConstructionManager.ensureTasks(site);
+        var current = site.buildTasks.stream().map(t -> java.util.List.copyOf(t.steps)).toList();
+        var claim = java.util.UUID.randomUUID();
+        site.buildTasks.getFirst().claim = claim;
+        var recent = site.save();
+        assert recent.getInt("hallStepOrder") == 2;
+        recent.remove("hallStepOrder");
+        var aligned = BuildingInstance.load(recent);
+        assert aligned.buildTasks.stream().map(t -> t.steps).toList().equals(current);
+        for (var task : site.buildTasks) task.steps.replaceAll(i -> old.indexOf(plan.get(i)));
+        var historic = site.save();
+        historic.remove("hallStepOrder");
+        var restored = BuildingInstance.load(historic);
+        assert restored.buildTasks.getFirst().claim.equals(claim);
+        assert restored.buildTasks.stream().map(t -> t.steps).toList().equals(current);
+        assert BuildingInstance.load(restored.save()).buildTasks.stream().map(t -> t.steps).toList().equals(current);
+        historic.putString("status", "COMPLETE");
+        assert BuildingInstance.load(historic).buildTasks.stream().map(t -> t.steps).toList()
+                .equals(site.buildTasks.stream().map(t -> t.steps).toList());
     }
 
     private static void lumberCampReplantPlotsStayScoped() {

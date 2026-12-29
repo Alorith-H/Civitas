@@ -739,6 +739,12 @@ public final class TownStructures {
 
     private static boolean advanceBuiltPrefix(ServerLevel level, BuildingInstance building,
                                               List<BuildingType.BuildStep> steps) {
+        if (building.hallRecheckFrom >= 0) {
+            // Only the newly exposed tail can differ. Existing cells are
+            // credited by the normal idempotent scan, without a second bill.
+            building.placedSteps = Math.min(building.placedSteps, building.hallRecheckFrom);
+            building.hallRecheckFrom = -1;
+        }
         while (building.placedSteps >= 0 && building.placedSteps < steps.size()) {
             BuildTarget next = targetFor(building, steps.get(building.placedSteps));
             if (next == null || !equivalent(level.getBlockState(next.pos()), next.state())) {

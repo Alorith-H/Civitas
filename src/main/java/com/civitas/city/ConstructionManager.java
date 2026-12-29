@@ -745,6 +745,39 @@ public final class ConstructionManager {
         if (!decor.steps.isEmpty()) building.buildTasks.add(decor);
     }
 
+    /**
+     * R237 and R238 both use v27. R237 visited cells in layer/row/column order,
+     * R238 delays hanging lanterns. Return the first potentially unbuilt cell
+     * in a linear prefix. For sliced jobs, the persisted phase distinguishes
+     * the two orders: only translate a whole queue that proves the old order.
+     */
+    public static int restoreHallOrder(BuildingInstance site, List<BuildingType.BuildStep> plan) {
+        var oldToNew = java.util.stream.IntStream.range(0, plan.size()).boxed()
+                .sorted(Comparator.comparingInt((Integer i) -> plan.get(i).y())
+                        .thenComparingInt(i -> plan.get(i).z()).thenComparingInt(i -> plan.get(i).x()))
+                .toList();
+        if (site.buildTasks.isEmpty()) {
+            if (site.placedSteps <= 0 || site.placedSteps >= plan.size()) return -1;
+            int first = site.placedSteps;
+            for (int i = site.placedSteps; i < plan.size(); i++)
+                first = Math.min(first, oldToNew.get(i));
+            return first == site.placedSteps ? -1 : first;
+        }
+        boolean provenOld = false;
+        for (var task : site.buildTasks) {
+            for (int i : task.steps) {
+                if (i < 0 || i >= plan.size()) return -1;
+                int mapped = oldToNew.get(i);
+                if (mapped == i) continue;
+                if (!phaseOf(plan.get(mapped)).equals(task.phase)) return -1;
+                if (!phaseOf(plan.get(i)).equals(task.phase)) provenOld = true;
+            }
+        }
+        if (provenOld)
+            for (var task : site.buildTasks) task.steps.replaceAll(oldToNew::get);
+        return -1;
+    }
+
     private static String phaseOf(BuildingType.BuildStep step) {
         BlockState state = step.state();
         String name = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath();

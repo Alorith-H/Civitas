@@ -69,6 +69,13 @@ public final class BuildingInstance {
     public Era builtEra = Era.PRIMITIVE;
     /** Blueprint schema version for migration compatibility. */
     public int blueprintVersion = 1;
+    // Keep an unresolved save unmarked until its physical prefix is checked.
+    int hallRecheckFrom = -1;
+
+    private boolean usesHallOrder() {
+        return blueprintVersion == 27 && status == BuildingStatus.CONSTRUCTION
+                && BuildingType.isKind(typeId, "town_hall");
+    }
     /** Player-facing custom name; empty uses type name. */
     public String customName = "";
     /** Historical protection — cannot be auto-demolished. */
@@ -318,6 +325,7 @@ public final class BuildingInstance {
         }
         tag.putString("builtEra", builtEra == null ? Era.PRIMITIVE.saveId() : builtEra.saveId());
         tag.putInt("blueprintVersion", blueprintVersion);
+        if (usesHallOrder() && hallRecheckFrom < 0) tag.putInt("hallStepOrder", 2);
         tag.putString("customName", customName == null ? "" : customName);
         tag.putBoolean("historical", historical);
         if (relocateTypeId != null) {
@@ -415,6 +423,11 @@ public final class BuildingInstance {
         }
         for (var element : tag.getList("history", 10)) {
             building.history.add(BuildingHistoryEntry.load((CompoundTag) element));
+        }
+        if (building.usesHallOrder() && !tag.contains("hallStepOrder") && loadedType != null
+                && loadedType.blueprintVersion() == 27) {
+            building.hallRecheckFrom = com.civitas.city.ConstructionManager.restoreHallOrder(
+                    building, loadedType.buildSteps(building.level));
         }
         return building;
     }

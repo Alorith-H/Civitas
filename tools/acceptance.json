@@ -1,6 +1,7 @@
 {
   "logic": {"tags":["fast"], "timeout":120},
   "hall-frame": {"tags": ["game", "hall"], "timeout": 1800, "scenario": "hall-frame", "rate": 120, "condition": "single founder, timber frame and supported medieval lighting through the beams with normal reload"},
+  "hall-order": {"tags":["game","compatibility"], "timeout":480, "scenario":"hall-order", "condition":"R237 flat controlled prefix fixture, reopen a copy with the current build, verify four rotations and actual charges through step 730"},
   "hall-complete": {"tags": ["game", "hall"], "timeout": 3600, "scenario": "hall-complete", "rate": 120, "condition": "single founder, current hall I from charter to opening, physical access recovery, one settlement and normal-speed reload"},
   "hall-fitout": {"tags":["game","hall"], "timeout":1100, "scenario":"hall-fitout", "rate":120, "condition":"one builder from settlement through the lectern desk, first storey fittings and normal restart"},
   "hall-ground": {"tags":["game","hall"], "timeout":900, "scenario":"hall-ground", "rate":120, "condition":"one builder, full medieval hall foundation, real requests, existing soil, in-flight stone and normal restart"},
