@@ -330,9 +330,12 @@ public final class SurvivalLoopSmoke {
             boolean wood = log < 0;
             if (target == null) {
                 var base = p.blockPosition();
-                int r = wood ? 28 : 2;
+                // Normal spawning can vary within the spawn radius. Prefer the old
+                // local search, then walk to a more distant tree on higher ground.
+                boolean wider = freshStart && wood && age >= 70;
+                int r = wider ? 48 : wood ? 28 : 2;
                 double best = Double.MAX_VALUE;
-                for (var pos : BlockPos.betweenClosed(base.offset(-r, -14, -r), base.offset(r, 3, r))) {
+                for (var pos : BlockPos.betweenClosed(base.offset(-r, -14, -r), base.offset(r, wider ? 12 : 3, r))) {
                     var state = mc.level.getBlockState(pos);
                     if (wood ? !state.is(BlockTags.LOGS) : !(state.is(net.minecraft.world.level.block.Blocks.GRASS_BLOCK)
                             || state.is(net.minecraft.world.level.block.Blocks.DIRT))) continue;
@@ -341,6 +344,10 @@ public final class SurvivalLoopSmoke {
                         best = d;
                         target = pos.immutable();
                     }
+                }
+                if (target == null && freshStart && wood && age < 100) {
+                    wait = 4;
+                    return;
                 }
                 if (target == null) throw new AssertionError("no resource wood=" + wood + " at " + base);
             }
