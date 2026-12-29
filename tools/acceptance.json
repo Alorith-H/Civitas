@@ -15,6 +15,8 @@
   "regression": {"tags":["gradle"], "timeout":600},
   "shop-meal": {"tags":["game","meal"], "timeout":900, "scenario":"shop-meal", "rate":120, "condition":"fresh flat, ready shops and mature field, no food or hunger edits, NPC production, payment and normal restart"},
   "shop-return": {"tags":["game","return"], "timeout":900, "scenario":"shop-return", "rate":120, "condition":"fresh flat, fill a real request for three wheat during delivery, restart with cargo, require exact return and conservation"},
+  "shop-market-walls": {"tags":["shop-walls"], "timeout":1050, "scenario":"shop-market-walls", "rate":120, "condition":"verified floor copy, wall materials on request, normal restart, first wall course and dedicated station"},
+  "shop-bakery-walls": {"tags":["shop-walls"], "timeout":1050, "scenario":"shop-bakery-walls", "rate":120, "condition":"verified floor copy, wall materials on request, normal restart, first wall course and dedicated station"},
   "shop-market-ground": {"tags":["game","shop-ground"], "timeout":1400, "scenario":"shop-market-ground", "rate":120, "condition":"mayor approval, shared stock, claim the final batch, reload at 20 TPS and verify the complete 399-cell market floor"},
   "shop-bakery-ground": {"tags":["game","shop-ground"], "timeout":900, "scenario":"shop-bakery-ground", "rate":120, "condition":"mayor approval, shared stock, claim the final batch, reload at 20 TPS and verify the complete 99-cell bakery floor"},
   "shop-market": {"tags":["game","shops"], "timeout":900, "scenario":"shop-market", "rate":120, "condition":"fresh flat, mature field and ready prerequisites, migration, real market approval and requested supplies, restart at 20 TPS"},

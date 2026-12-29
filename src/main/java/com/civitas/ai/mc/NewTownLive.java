@@ -861,11 +861,9 @@ public final class NewTownLive {
     private static int remainingBatch(ServerLevel level, BuildingInstance site, String item, int limit,
                                       boolean contiguous) {
         var steps = site.type().buildSteps(site.level);
-        // A shop's last floor delivery must not also buy wall materials.
-        // Apply the same cap to mayor requests and physical warehouse pickups.
-        boolean layerOnly = !contiguous && (BuildingType.isKind(site.typeId, "town_hall")
-                || shopConstruction(site) && site.placedSteps >= 0 && site.placedSteps < steps.size()
-                && steps.get(site.placedSteps).y() == 0);
+        // Request and pick up only the current course. Future floors can have
+        // different materials or already installed cells after a restart.
+        boolean layerOnly = !contiguous && (BuildingType.isKind(site.typeId, "town_hall") || shopConstruction(site));
         int need = 0;
         for (int i = site.placedSteps; i < steps.size() && need < limit; i++) {
             if (layerOnly && steps.get(i).y() != steps.get(site.placedSteps).y()) break;
@@ -922,13 +920,20 @@ public final class NewTownLive {
                 && (BuildingType.isKind(site.typeId, "market") || BuildingType.isKind(site.typeId, "bakery"));
     }
 
+    static boolean fetchShopLog(int held, int stored, int posts) {
+        return held <= posts && held + stored > posts;
+    }
+
     private static boolean fetchWarehouseTimber(ServerLevel level, Town town, BuildingInstance site, String item, List<NewTownBrain.Body> people,
                                              McSettleSession session, CivitasAiRuntime runtime, McNeedLedger ledger, LiveGrove grove) {
         var builder = people.stream().filter(b -> b.job().contains("builder")).map(b -> (LiveBody)b).findFirst().orElse(null);
         String requested = item;
         String log = item.endsWith("_log") ? item : NewTownBrain.logFor(item);
-        if (builder == null || builder.roomFor(item) == 0 || builder.count(item) > 0 || builder.count(log) > 0)
-            return false;
+        // Posts already carried for a shop do not replace a requested board.
+        // Prefer the finished material even when this worker has raw logs.
+        boolean shop = shopConstruction(site);
+        if (builder == null || builder.roomFor(item) == 0 || builder.count(item) > 0
+                || !shop && builder.count(log) > 0) return false;
         var boxes = TownStorage.warehouseContainers(level, town);
         var source = findReachableWarehouseSource(builder, boxes, item, level.getGameTime());
         int batch = item.equals(log) ? 1 : 8;
@@ -941,6 +946,12 @@ public final class NewTownLive {
             return grove.fetchFurnitureSupply(builder, session, boxes, item, remainingBatch(level, site, item, 8));
         }
         if (source == null && !item.equals(log) && builder.roomFor(item) >= 4 && builder.roomFor(log) > 0) {
+            if (shop) {
+                int held = people.stream().mapToInt(b -> b.count(log)).sum();
+                int available = TownStorage.count(boxes, log);
+                if (available == 0 || !fetchShopLog(held, available, remainingBatch(level, site, log, held + available)))
+                    return false;
+            }
             item = log;
             batch = 1;
             source = findReachableWarehouseSource(builder, boxes, item, level.getGameTime());
@@ -1202,7 +1213,10 @@ public final class NewTownLive {
         boolean soloHall = people.size() == 1 && live.requestsFinishedItems() && !live.needsLeveling()
                 && !live.alreadyBuilt() && !live.obstructed() && !live.cellLocked()
                 && target.pos().equals(live.target.pos()) && itemId.startsWith("minecraft:");
-        boolean fitting = soloHall && !hallStone && !oak && !itemId.endsWith("_log");
+        boolean shopFitting = shopConstruction(building) && !building.hasSiteChest
+                && !live.needsLeveling() && !live.alreadyBuilt() && !live.obstructed() && !live.cellLocked()
+                && target.pos().equals(live.target.pos()) && NewTownBrain.furniture(itemId);
+        boolean fitting = shopFitting || soloHall && !hallStone && !oak && !itemId.endsWith("_log");
         boolean special = BuildingType.isKind(building.typeId, "house_double") && building.hasSiteChest
                 && NewTownBrain.needsExternalSupply(itemId);
         boolean lantern = NewTownBrain.LANTERN.equals(itemId) && building.hasSiteChest && !fitting;
@@ -1248,7 +1262,7 @@ public final class NewTownLive {
                 || people.stream().anyMatch(w -> w.count("minecraft:raw_iron") + w.count("minecraft:stonecutter") > 0))
                 || oak && TownStorage.count(stock, "minecraft:oak_log")
                 + people.stream().mapToInt(w -> w.count("minecraft:oak_log")).sum()
-                > (soloHall ? live.reservedLogs("minecraft:oak_log") : 0);
+                > (soloHall || shopConstruction(building) ? live.reservedLogs("minecraft:oak_log") : 0);
         if (!stocked) {
             for (NewTownBrain.Body raw : people) {
                 if (raw != null && raw.count(itemId) > 0) {
@@ -1306,19 +1320,17 @@ public final class NewTownLive {
             // laying a plank run, ask for at most one trip, stopping at the
             // next material, existing work, unloaded or protected cell.
             boolean floor = hallTimber && oak && building.buildTasks.isEmpty() && target.pos().getY() == building.originY;
-            boolean repeatFloor = false;
-            if (shopStone || oak && shopConstruction(building)) {
+            boolean repeat = false;
+            if (shopConstruction(building)) {
                 var plan = building.type().buildSteps(building.level);
-                if (building.placedSteps < plan.size() && plan.get(building.placedSteps).y() == 0) {
-                    for (int i = 0; i < building.placedSteps; i++) {
-                        if (itemId.equals(plan.get(i).requiredItem())) {
-                            repeatFloor = true;
-                            break;
-                        }
+                for (int i = building.placedSteps - 1; i >= 0 && plan.get(i).y() == plan.get(building.placedSteps).y(); i--) {
+                    if (itemId.equals(plan.get(i).requiredItem())) {
+                        repeat = true;
+                        break;
                     }
                 }
             }
-            int limit = hallStone || fitting || repeatFloor || hallTimber && building.placedSteps > 0
+            int limit = hallStone || fitting || repeat || hallTimber && building.placedSteps > 0
                     ? NewTownBrain.HANDOFF_BATCH : 8;
             missing = remainingBatch(level, building, itemId, limit, floor);
             if (missing == 0) return;
@@ -7864,6 +7876,7 @@ public final class NewTownLive {
 
         @Override
         public int reservedLogs(String log) {
+            if (!shopConstruction(building) && !requestsFinishedItems()) return 0;
             return remainingBatch(level, building, log, Integer.MAX_VALUE);
         }
 
@@ -9518,6 +9531,26 @@ public final class NewTownLive {
             }
         }
 
+        private boolean neededForCourse(LiveBody body, BuildingInstance site, String input) {
+            int held = body.count(input);
+            return held > 0 && remainingBatch(level, site, input, held) >= held;
+        }
+
+        // A mixed delivery can contain the posts and boards for later steps.
+        // Do not saw these posts or turn these boards into another batch of doors.
+        private boolean shopMaterialsCommitted(LiveBody body, BuildingInstance site, String item) {
+            if (site.hasSiteChest || !shopConstruction(site)) return false;
+            return switch (item) {
+                case "minecraft:furnace" -> neededForCourse(body, site, COBBLE_ITEM);
+                case "minecraft:spruce_slab" -> neededForCourse(body, site, "minecraft:spruce_log");
+                case "minecraft:chest", "minecraft:barrel", "minecraft:bookshelf", "minecraft:oak_door",
+                     "minecraft:crafting_table", "minecraft:lectern" ->
+                        neededForCourse(body, site, "minecraft:oak_planks")
+                        || neededForCourse(body, site, "minecraft:oak_log");
+                default -> false;
+            };
+        }
+
         @Override
         public void furnish(NewTownBrain.Body worker, McSettleSession session, String item) {
             if (!(worker instanceof LiveBody body)) return;
@@ -9525,6 +9558,10 @@ public final class NewTownLive {
             var site = sites.stream().filter(s -> s instanceof LiveSite && demand.equals(s.itemId()))
                     .map(s -> ((LiveSite)s).building).findFirst().orElse(null);
             if (site == null) return;
+            if (shopMaterialsCommitted(body, site, item)) {
+                body.activity("保留本层建材，等待商铺成品 " + item);
+                return;
+            }
             // Farm irrigation water is billed as water_bucket. With no site chest yet,
             // pull a real bucket from the warehouse instead of parking on 工地箱待补材料.
             if ("minecraft:water_bucket".equals(item)) {

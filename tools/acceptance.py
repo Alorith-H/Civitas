@@ -176,6 +176,59 @@ def copy_start(path, game, record):
     return world, save.name
 
 
+SHOP_FLOORS = {'market': (399, 1125, 218, 36), 'bakery': (99, 421, 39, 60)}
+
+
+def copy_shop(path, kind, game, record):
+    """Continue only a closed, approved v27 shop floor. Never import other game controls."""
+    prior = Path(path).resolve(strict=True)
+    base = (BUILD / 'acceptance').resolve()
+    name = f'shop-{kind}-ground'
+    if not prior.is_relative_to(base) or prior.parts[-2:] != (name, 'report.json'):
+        raise ValueError('expected a local shop floor report')
+    proof = json.loads(prior.read_text(encoding='utf8'))
+    if (proof['status'] != 'PASS' or proof['name'] != name or proof['config']['scenario'] != name
+            or [p['stage'] for p in proof['phases']] != ['stop', 'restart']):
+        raise ValueError('expected a completed shop floor restart')
+    stop, restart = proof['phases']
+    world, second = (str(uuid.UUID(p['id'])) for p in proof['phases'])
+    src = prior.parent / 'game'
+    save = src / 'saves' / ('ShopBuild-' + world)
+    receipt = src / 'shop-proof.txt'
+    if (world == second or world != stop['id'] or second != restart['id']
+            or stop['tps']['target'] != 120 or restart['tps']['target'] != 20
+            or not 19 <= restart['tps']['actual'] <= 21 or any(p['tps']['restored'] != 20 for p in proof['phases'])
+            or not (save / 'level.dat').is_file() or save.resolve() != save
+            or receipt.is_symlink() or any(p.is_symlink() for p in save.rglob('*'))):
+        raise ValueError('invalid shop world or timing')
+    parts = receipt.read_text(encoding='utf8').split()
+    end, total, wood, stone = SHOP_FLOORS[kind]
+    if (len(parts) != 11 or parts[0] != world or parts[6] != kind or not end - 6 <= int(parts[5]) < end
+            or any(str(uuid.UUID(parts[i])) != parts[i] for i in (1, 2))
+            or any(int(parts[i]) < 0 for i in (3, 8, 9, 10))
+            or int(parts[4]) != wood + 2 * (int(parts[9]) + int(parts[10])) or int(parts[7]) != stone):
+        raise ValueError('invalid carried shop batch')
+    for phase, uid, label, progress in ((stop, world, 'STOP restart fixture ready', parts[5]),
+                                        (restart, second, 'RESTART', end)):
+        evidence = src / f'result-{uid}.txt'
+        if evidence.is_symlink():
+            raise ValueError('shop receipt must be a local file')
+        result = evidence.read_text(encoding='utf8').strip()
+        if (phase['result'] != result or not result.startswith(f'PASS SHOP-BUILD {label} {world} {kind}-ground ')
+                or f' steps={progress}/{total} ' not in result):
+            raise ValueError('unverified shop receipt')
+    if (f' boards={parts[4]}={wood}+0+0+{int(parts[4])-wood} ' not in restart['result']
+            or f' cobble={stone}={stone}+0+0 ' not in restart['result']):
+        raise ValueError('unsettled shop floor')
+    before = snapshot(save)
+    shutil.copytree(save, game / 'saves' / save.name, ignore=shutil.ignore_patterns('session.lock'))
+    shutil.copyfile(receipt, game / receipt.name)
+    if snapshot(save) != before:
+        raise ValueError('reference in use')
+    record.update(source=str(save), world_id=world, previous_result=restart['result'], previous_steps=end)
+    return save.name
+
+
 def copy_farm(case, game, record):
     src = BUILD / case['source'] / 'r208-farm/game'
     if 'checkpoint' in case:
@@ -286,6 +339,8 @@ def client(folder, deadline, case, record):
             'shop-meal': ('NATURAL-MEAL', 'ShopBuild-'),
             'shop-return': ('WHEAT-RETURN', 'ShopBuild-'),
             'shop-market': ('SHOP-BUILD', 'ShopBuild-'),
+            'shop-market-walls': ('SHOP-WALLS', 'ShopBuild-'),
+            'shop-bakery-walls': ('SHOP-WALLS', 'ShopBuild-'),
             'shop-market-ground': ('SHOP-BUILD', 'ShopBuild-'),
             'shop-bakery-ground': ('SHOP-BUILD', 'ShopBuild-'),
             'shop-bakery': ('SHOP-BUILD', 'ShopBuild-'),
@@ -306,7 +361,7 @@ def client(folder, deadline, case, record):
     world = copy_farm(case, game, record) if farm else None
     survival = case['scenario'] == 'survival-loop' and not farm
     shop = case['scenario'] in ('shop-market', 'shop-bakery', 'shop-meal', 'shop-return',
-                                'shop-market-ground', 'shop-bakery-ground',
+                                'shop-market-ground', 'shop-bakery-ground', 'shop-market-walls', 'shop-bakery-walls',
                                 'hall-supply', 'hall-solo', 'hall-ground', 'hall-fitout', 'hall-complete', 'hall-frame', 'hall-scaffold')
     (game / 'options.txt').write_text(
         'version:3955\nlang:zh_cn\nrenderDistance:6\nsimulationDistance:8\nonboardAccessibility:false\nguiScale:2\nsoundCategory_master:0.0\n'
@@ -318,6 +373,8 @@ def client(folder, deadline, case, record):
     if 'harvest' in case:
         previous, world = copy_growth(case['harvest'], game, record, completed=False, harvest=True)
     stages = ['restart'] if farm else ['stop', 'restart']
+    if 'shop_copy' in case:
+        world = copy_shop(case['shop_copy'], case['scenario'].split('-')[1], game, record)
     if 'start_copy' in case:
         previous, world = copy_start(case['start_copy'], game, record)
         stages = ['restart']
@@ -367,8 +424,11 @@ def client(folder, deadline, case, record):
             if 'start_copy' in case:
                 jvm += [f"-Dcivitas.startTicks={case['ticks']}", f"-Dcivitas.startRate={case['rate']}",
                         f"-Dcivitas.startSteps={record['previous_steps']}"]
+        if 'shop_copy' in case:
+            jvm.append('-Dcivitas.shopFloor=' + record['world_id'])
         if previous:
             jvm.append('-Dcivitas.resume=' + previous)
+        if previous or 'shop_copy' in case:
             args += ['--quickPlaySingleplayer', world]
         command = jvm + ['-cp', launch['cp'], launch['main']] + args
         log = folder / (stage + '.log')
@@ -411,7 +471,9 @@ def client(folder, deadline, case, record):
         if stage == 'stop':
             if 'restart fixture ready ' + token not in phase['result']:
                 raise ValueError('missing restart marker')
-            if 'accepted' not in case:
+            if 'shop_copy' in case:
+                previous = token
+            elif 'accepted' not in case:
                 previous, world = token, world_prefix + token
         if not (game / 'saves' / world / 'level.dat').exists():
             raise ValueError('missing world')
@@ -449,6 +511,8 @@ def check(folder, deadline, record):
 
 def game_config(name, args):
     cfg = CASES[name].copy()
+    if name.endswith('-walls'):
+        cfg['shop_copy'] = str(args.shop_copies[name].resolve())
     if name == 'survival-start' and args.continue_start:
         cfg.update(start_copy=str(args.continue_start.resolve()), rate=args.start_rate or 20,
                    ticks=args.start_ticks or 24000, timeout=3000,
@@ -480,6 +544,8 @@ def main():
     parser.add_argument('--tag', action='append', default=[],
                         choices=sorted({t for c in CASES.values() for t in c['tags']}))
     parser.add_argument('--retry', type=Path)
+    parser.add_argument('--continue-shop', type=Path, action='append', default=[],
+                        help='continue a PASS shop-market-ground or shop-bakery-ground report on a copy')
     parser.add_argument('--continue-start', type=Path, help='continue an accepted survival-start in a fresh copy')
     parser.add_argument('--start-ticks', type=int, help='server ticks in the charter copy (default 24000)')
     parser.add_argument('--start-rate', type=int, choices=[20, 120], help='charter copy TPS (default 20)')
@@ -499,7 +565,16 @@ def main():
         return 0
     if args.timeout is not None and args.timeout < 1:
         parser.error('timeout must be positive')
-    jobs = set(args.case)
+    args.shop_copies = {}
+    for path in args.continue_shop:
+        name = path.parent.name
+        if name not in {f'shop-{k}-ground' for k in SHOP_FLOORS} or path.name != 'report.json':
+            parser.error('--continue-shop requires a shop floor report.json')
+        job = name.removesuffix('-ground') + '-walls'
+        if job in args.shop_copies:
+            parser.error('duplicate shop floor')
+        args.shop_copies[job] = path
+    jobs = set(args.case) | set(args.shop_copies)
     if args.continue_start:
         jobs.add('survival-start')
     if args.resume:
@@ -514,6 +589,8 @@ def main():
                     continue
                 jobs.add(job['name'])
                 cfg = job.get('config', {})
+                if job['name'].endswith('-walls') and 'shop_copy' in cfg:
+                    args.shop_copies.setdefault(job['name'], Path(cfg['shop_copy']))
                 if job['name'] == 'survival-start' and 'start_copy' in cfg and not args.continue_start:
                     args.continue_start = Path(cfg['start_copy'])
                     if args.start_ticks is None:
@@ -546,6 +623,8 @@ def main():
         parser.error('--start-rate must be 20 or 120')
     tags = set(args.tag or ([] if jobs else ['fast']))
     jobs.update(k for k, v in CASES.items() if tags.intersection(v['tags']))
+    if any(name.endswith('-walls') and name not in args.shop_copies for name in jobs):
+        parser.error('shop walls require --continue-shop for each floor')
     root = BUILD / 'acceptance' / (datetime.datetime.now().strftime('%Y%m%d-%H%M%S-') + uuid.uuid4().hex[:8])
     root.mkdir(parents=True)
     print(root, flush=True)

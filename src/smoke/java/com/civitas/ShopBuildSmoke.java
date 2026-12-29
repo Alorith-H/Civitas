@@ -58,13 +58,15 @@ public final class ShopBuildSmoke {
     private static final String WOOD = "minecraft:oak_planks";
     private final String run = System.getProperty("civitas.smoke");
     private final String resume = System.getProperty("civitas.resume");
-    private final String world = "ShopBuild-" + (resume == null ? run : resume);
+    private final String floorWorld = System.getProperty("civitas.shopFloor");
+    private final String world = "ShopBuild-" + (floorWorld != null ? floorWorld : resume == null ? run : resume);
     private final String scenario = System.getProperty("civitas.smokeScenario", "");
     private final boolean ground = "shop-market-ground".equals(scenario) || "shop-bakery-ground".equals(scenario);
-    private final String kind = scenario.replace("shop-", "").replace("-ground", "");
+    private final String kind = scenario.replace("shop-", "").replace("-ground", "").replace("-walls", "");
     private final int floorEnd = "market".equals(kind) ? 399 : 99;
     private final int floorBoards = "market".equals(kind) ? 218 : 39;
     private final int floorStone = "market".equals(kind) ? 36 : 60;
+    private final ShopWallSmoke walls = floorWorld == null ? null : new ShopWallSmoke(kind, floorEnd);
     private int lastWork;
     private final NaturalMealSmoke meal = "shop-meal".equals(scenario) ? new NaturalMealSmoke() : null;
     private final WheatReturnSmoke refund = "shop-return".equals(scenario) ? new WheatReturnSmoke() : null;
@@ -91,7 +93,7 @@ public final class ShopBuildSmoke {
 
     public ShopBuildSmoke() {
         if (run == null || hall == null && meal == null && refund == null
-                && !ground && !List.of("shop-market", "shop-bakery").contains(scenario)) return;
+                && walls == null && !ground && !List.of("shop-market", "shop-bakery").contains(scenario)) return;
         NeoForge.EVENT_BUS.addListener(this::client);
         NeoForge.EVENT_BUS.addListener(this::chat);
         NeoForge.EVENT_BUS.addListener(this::server);
@@ -119,7 +121,7 @@ public final class ShopBuildSmoke {
             if (++stopTicks >= 3) mc.stop();
             return;
         }
-        if (resume == null && !started && mc.screen instanceof TitleScreen title) {
+        if (resume == null && walls == null && !started && mc.screen instanceof TitleScreen title) {
             started = true;
             var settings = new LevelSettings(world, GameType.SURVIVAL, false, Difficulty.PEACEFUL,
                     false, new GameRules(), WorldDataConfiguration.DEFAULT);
@@ -180,7 +182,7 @@ public final class ShopBuildSmoke {
                     || level.getGameRules().getInt(GameRules.RULE_RANDOMTICKING) != 3
                     || !level.getGameRules().getBoolean(GameRules.RULE_DAYLIGHT)) throw new AssertionError("world " + failure);
             var data = TownSavedData.get(server);
-            if (tick == 20 && resume == null && !TownManager.foundTown(player, player.blockPosition(), "商街验收"))
+            if (tick == 20 && resume == null && walls == null && !TownManager.foundTown(player, player.blockPosition(), "商街验收"))
                 throw new AssertionError("founding");
             var town = data.findTownOfPlayer(player.getUUID());
             if (town == null || !town.founder.equals(player.getUUID()) || town.autoApprove || data.count() != 1
@@ -189,7 +191,10 @@ public final class ShopBuildSmoke {
             if (tick == 20) {
                 if (server.tickRateManager().tickrate() != 20) throw new AssertionError("unexpected start rate");
                 if (hall != null) hall.begin(level, town, resume);
-                else if (resume == null) setup(level, town);
+                else if (walls != null) {
+                    restore(town);
+                    prior = walls.begin(level, town, town.findBuilding(siteId), resume);
+                } else if (resume == null) setup(level, town);
                 else if (meal == null && refund == null) restore(town);
                 if (meal != null) meal.begin(level, town, resume);
                 if (refund != null) refund.begin(level, town, resume);
@@ -220,7 +225,7 @@ public final class ShopBuildSmoke {
                 throw new AssertionError("ledger " + opening + " + " + town.foundingGrant + " vs "
                         + CitizenMigration.moneyLedger(town) + " treasury=" + town.treasuryYuan + " wages=" + town.wageExpense);
             if (tick % 400 == 0) trace(level, town);
-            if (tick > (ground ? 84000 : 15000) || Files.exists(Path.of("stop-shop.txt"))) throw new AssertionError("shop timeout");
+            if (tick > (ground || walls != null ? 84000 : 15000) || Files.exists(Path.of("stop-shop.txt"))) throw new AssertionError("shop timeout");
             if (resume == null) {
                 if (town.citizenCount() == 4 + jumps && jumps < 4) {
                     level.setDayTime(level.getDayTime() + 24000L);
@@ -237,6 +242,13 @@ public final class ShopBuildSmoke {
                     || site.totalSteps != (kind.equals("bakery") ? 421 : 1125)
                     || site.history.stream().anyMatch(h -> h.event.equals("completed")))
                 throw new AssertionError("wrong site, population or progress");
+            if (walls != null) {
+                if (site.placedSteps > prior || lastWork == 0) lastWork = tick;
+                prior = site.placedSteps;
+                String result = walls.check(level, town, site, run, resume, tick, lastWork, RESTART_END);
+                if (result != null) finish(level, result);
+                return;
+            }
             var warehouse = TownStorage.siteAndWarehouse(level, town, site);
             int stock = TownStorage.count(warehouse, WOOD);
             int cobble = TownStorage.count(warehouse, STONE);
@@ -380,7 +392,7 @@ public final class ShopBuildSmoke {
 
     private void restore(Town town) throws IOException {
         var parts = Files.readString(receipt).split(" ");
-        if (!parts[0].equals(resume) || !town.id.toString().equals(parts[1]) || !kind.equals(parts[6]))
+        if (!parts[0].equals(walls == null ? resume : floorWorld) || !town.id.toString().equals(parts[1]) || !kind.equals(parts[6]))
             throw new AssertionError("receipt identity");
         siteId = UUID.fromString(parts[2]);
         opening = Integer.parseInt(parts[3]);
@@ -485,7 +497,8 @@ public final class ShopBuildSmoke {
             String id = "minecraft:" + m.group(4);
             var item = BuiltInRegistries.ITEM.get(ResourceLocation.parse(id));
             if (!(item == Items.WOODEN_HOE && BuildingType.isKind(site.typeId, "farm")
-                    || (id.equals(WOOD) || id.equals(STONE)) && site.id.equals(siteId) && site.status.underWorks())) return;
+                    || site.id.equals(siteId) && site.status.underWorks()
+                    && (walls != null ? walls.requested(site, id) : id.equals(WOOD) || id.equals(STONE)))) return;
             var stock = TownStorage.siteAndWarehouse(level, town, site);
             int requested = Integer.parseInt(m.group(5));
             int before = TownStorage.count(stock, id);
@@ -502,6 +515,7 @@ public final class ShopBuildSmoke {
                 Files.writeString(Path.of("shop-supply.txt"), line + "\n", StandardOpenOption.CREATE, StandardOpenOption.APPEND);
                 Civitas.LOGGER.info("SHOP supply {}", line);
                 if (item == Items.WOODEN_HOE) deliveredHoes += give;
+                if (walls != null && site.id.equals(siteId)) walls.delivered(id, give);
                 if (id.equals(WOOD)) supplied += give;
                 if (id.equals(STONE)) stone += give;
                 return;
@@ -512,7 +526,7 @@ public final class ShopBuildSmoke {
     private void finish(ServerLevel level, String result) {
         var clock = level.getServer().tickRateManager();
         clock.setTickRate(20);
-        if (resume == null && result.startsWith("PASS") && (ground || "hall-scaffold".equals(scenario))) {
+        if (resume == null && result.startsWith("PASS") && (ground || walls != null || "hall-scaffold".equals(scenario))) {
             // Hold the actual world at the measured boundary until the normal client save.
             clock.setFrozen(true);
         }

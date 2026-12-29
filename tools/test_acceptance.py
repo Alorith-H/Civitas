@@ -360,6 +360,73 @@ class AcceptanceTests(unittest.TestCase):
             with patch.object(suite, 'run', fake_client), self.assertRaisesRegex(ValueError, 'wrong-world'):
                 suite.client(root / 'survival-start', time.monotonic() + 30, case, record)
 
+    def test_shop_wall_copy_matches_receipts_and_keeps_world_on_both_launches(self):
+        for kind, (end, total, wood, stone) in suite.SHOP_FLOORS.items():
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp, patch.object(suite, 'BUILD', Path(tmp)):
+                root = Path(tmp) / 'acceptance'
+                name = f'shop-{kind}-ground'
+                scenario = f'shop-{kind}-walls'
+                src = root / 'base' / name
+                first, second = '221f8c31-cdcd-449f-b738-dd948a047396', '7dcbc25f-ae1e-46f5-ab18-9285fddd30eb'
+                world = 'ShopBuild-' + first
+                save = src / 'game/saves' / world
+                save.mkdir(parents=True)
+                (save / 'level.dat').write_bytes(b'floor')
+                (save / 'session.lock').touch()
+                (src / 'game/stop-shop.txt').touch()
+                ticket = src / 'game/shop-proof.txt'
+                ticket.write_text(f'{first} {second} {first} 123 {wood} {end-2} {kind} {stone} 0 0 0')
+                report = src / 'report.json'
+                stop = f'PASS SHOP-BUILD STOP restart fixture ready {first} {kind}-ground pop=8 steps={end-2}/{total} boards={wood}={wood-2}+2+0+0 cobble={stone}={stone}+0+0 treasury=10'
+                restart = f'PASS SHOP-BUILD RESTART {first} {kind}-ground pop=8 steps={end}/{total} boards={wood}={wood}+0+0+0 cobble={stone}={stone}+0+0 treasury=10'
+                a = dict(id=first, stage='stop', result=stop, tps=dict(target=120, actual=95, restored=20))
+                b = dict(id=second, stage='restart', result=restart, tps=dict(target=20, actual=20, restored=20))
+                proof = dict(name=name, config=dict(scenario=name), status='PASS', phases=[a, b])
+                for token, result in [(first, stop), (second, restart)]:
+                    (src / f'game/result-{token}.txt').write_text(result)
+                for change in [dict(status='FAIL'), dict(name='shop-market'),
+                               dict(phases=[a, dict(b, result=restart.replace(first, second))]),
+                               dict(phases=[a, dict(b, tps=dict(target=20, actual=16, restored=20))])]:
+                    report.write_text(json.dumps(dict(proof, **change)))
+                    with self.assertRaises(ValueError):
+                        suite.copy_shop(report, kind, root / 'rejected', {})
+                report.write_text(json.dumps(proof))
+                with self.assertRaises(ValueError):
+                    suite.copy_shop(report, 'bakery' if kind == 'market' else 'market', root / 'wrong', {})
+                (root / 'prepare/mods').mkdir(parents=True)
+                launch = dict(java='java', args=['--gameDir', 'unused'], jvm=[], cp='cp', main='main')
+                (root / 'prepare/launch.json').write_text(json.dumps(launch))
+                record = {}
+
+                def fake_client(cmd, log, deadline, game):
+                    token = record['phases'][-1]['id']
+                    args = Path(cmd[1][1:]).read_text(encoding='ascii', errors='replace')
+                    self.assertIn('-Dcivitas.shopFloor=' + first, args)
+                    self.assertIn('--quickPlaySingleplayer', args)
+                    self.assertIn(world, args)
+                    self.assertFalse((game / 'stop-shop.txt').exists())
+                    self.assertFalse((game / 'saves' / world / 'session.lock').exists())
+                    file = game / 'saves' / world / 'level.dat'
+                    wall = record['phases'][0]['id']
+                    if log.stem == 'stop':
+                        self.assertEqual(file.read_bytes(), b'floor')
+                        file.write_bytes(b'wall')
+                        result = f'PASS SHOP-WALLS STOP restart fixture ready {wall} {kind}-walls ok'
+                        rate = 120
+                    else:
+                        self.assertEqual(file.read_bytes(), b'wall')
+                        self.assertIn('-Dcivitas.resume=' + wall, args)
+                        result = f'PASS SHOP-WALLS RESTART {wall} {kind}-walls ok'
+                        rate = 20
+                    log.write_text(f'TEST RATE target={rate} actual={rate}.0 restored=20.0')
+                    (game / f'result-{token}.txt').write_text(result)
+
+                case = dict(suite.CASES[scenario], shop_copy=str(report), heap_mb=1280)
+                with patch.object(suite, 'run', fake_client):
+                    suite.client(root / scenario, time.monotonic() + 30, case, record)
+                self.assertEqual(record['previous_steps'], end)
+                self.assertEqual((save / 'level.dat').read_bytes(), b'floor')
+
     def test_shop_requires_matching_world_building_and_normal_restart(self):
         self.check_shop_restart('bakery', 'SHOP-BUILD')
 

@@ -379,7 +379,15 @@ public final class NewTownBrain {
                     return;
                 }
                 if (surplus > 0) craftPlanks(session, builder, site.itemId(), surplus);
-            } else for (Body body : people) craftPlanks(session, body, site.itemId());
+            } else {
+                String log = logFor(site.itemId());
+                int spare = people.stream().mapToInt(body -> body.count(log)).sum();
+                if (spare > 0) spare -= site.reservedLogs(log);
+                for (Body body : people) {
+                    if (spare <= 0) break;
+                    spare -= craftPlanks(session, body, site.itemId(), spare);
+                }
+            }
         }
         if (depot != null) {
             haulThroughDepot(session, people, builder, site, grove, depot);

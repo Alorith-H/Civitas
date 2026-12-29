@@ -222,6 +222,7 @@ public final class NewTownRegression {
         depotPerformsFetchAndHaul();
         soleBuilderSourcesFoundation();
         soleBuilderReservesPosts();
+        sharedCrewReservesPostsOnce();
         builderCanRoundTheHallDoor();
         playerLockExpires();
         McBuildLedger orders = new McBuildLedger();
@@ -356,6 +357,30 @@ public final class NewTownRegression {
             assert site.placements == 1 && builder.count(material) == 0 && depot.count(material) == 0;
             assert grove.collected == (stone ? 0 : 1) && depot.withdrawn == (stone ? 1 : 0);
             assert builder.count("minecraft:oak_log") == 2;
+        }
+    }
+
+    private static void sharedCrewReservesPostsOnce() {
+        assert !NewTownLive.fetchShopLog(6, 0, 6);
+        assert !NewTownLive.fetchShopLog(6, 2, 8);
+        assert NewTownLive.fetchShopLog(6, 3, 8);
+        assert !NewTownLive.fetchShopLog(9, 3, 8);
+        String log = "minecraft:oak_log";
+        for (int extra : List.of(0, 1, 3)) {
+            Fixture world = Fixture.founded();
+            world.grove.standing = false;
+            var depot = new FakeDepot(1, 64, 0);
+            var site = new SiteStub() {
+                @Override public int reservedLogs(String id) { return log.equals(id) ? 5 : 0; }
+            };
+            world.builder("lin").give(log, 2);
+            world.builder("su").give(log, 3 + extra);
+            NewTownBrain.tick(true, world.people, List.of(site), world.grove,
+                    world.owners, world.ledger, world.session, "dev", depot);
+            int kept = depot.count(log) + world.people.stream().mapToInt(b -> b.count(log)).sum();
+            int boards = depot.count(site.itemId()) + site.placements
+                    + world.people.stream().mapToInt(b -> b.count(site.itemId())).sum();
+            assert kept == 5 && boards == 4 * extra : "posts=" + kept + ", boards=" + boards;
         }
     }
 
