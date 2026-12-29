@@ -10,6 +10,7 @@ import com.civitas.ai.mc.need.McNeedLedger;
 import com.civitas.ai.mc.settle.McSettleSession;
 import com.civitas.ai.supply.OwnerRegistry;
 import com.civitas.entity.CitizenBlocks;
+import com.civitas.town.TownStructures;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -41,6 +42,7 @@ public final class NewTownRegression {
         rawBatchReachesBuilder();
         builderKeepsShopBatchOnReload();
         shopBuilderClearsHallPerimeter();
+        decorativeStoneYardRotatesWithTheHut();
         spruceNurseryConsumesBothSpecies();
         splitSpruceStock();
         suppliedBoardsPreserveBuildingLogs();
@@ -1416,6 +1418,19 @@ public final class NewTownRegression {
                 placements++;
             }
             return true;
+        }
+    }
+
+    private static void decorativeStoneYardRotatesWithTheHut() {
+        // The first pair was the only apparent loose stone in the failed flat-world market.
+        int[][] columns = {{-28, 4, -28, 5}, {-40, -6, -39, -6},
+                {-50, 4, -50, 3}, {-40, 16, -41, 16}};
+        for (int facing = 0; facing < 4; facing++) {
+            int[] footprint = facing % 2 == 0 ? new int[]{19, 16} : new int[]{16, 19};
+            for (int w = 0; w < 2; w++) {
+                var expected = new BlockPos(columns[facing][2 * w], -60, columns[facing][2 * w + 1]);
+                assert expected.equals(TownStructures.stoneYardColumn(-48, -60, -4, facing, footprint, w));
+            }
         }
     }
 

@@ -2390,6 +2390,23 @@ public final class TownStructures {
         }
     }
 
+    /** The two decorative stockpile columns lie beyond the normal one-block plot margin. */
+    public static BlockPos stoneYardColumn(int x, int y, int z, int facing, int[] size, int column) {
+        Direction front = doorFacing(facing);
+        Direction side = front.getCounterClockWise();
+        return new BlockPos(x + size[0] / 2 + side.getStepX() * (size[0] / 2 + 2), y,
+                z + size[1] / 2 + side.getStepZ() * (size[1] / 2 + 2)).relative(front, column);
+    }
+
+    public static boolean isStoneYardColumn(BuildingInstance b, int[] size, BlockPos pos) {
+        if (!b.isOperational() || !(BuildingType.isKind(b.typeId, "builder_hut")
+                || BuildingType.isKind(b.typeId, "mine"))) return false;
+        for (int w = 0; w < 2; w++) {
+            if (pos.equals(stoneYardColumn(b.originX, pos.getY(), b.originZ, b.facing, size, w))) return true;
+        }
+        return false;
+    }
+
     /** Cobble and plank scrap pile beside the builder hut. */
     public static void decorateBuilderYard(ServerLevel level, Town town, BuildingInstance hut) {
         BuildingType type = hut.type();
@@ -2397,9 +2414,6 @@ public final class TownStructures {
             return;
         }
         int[] size = type.rotateSize(hut.facing);
-        Direction side = doorFacing(hut.facing).getCounterClockWise();
-        int baseX = hut.originX + size[0] / 2 + side.getStepX() * (size[0] / 2 + 2);
-        int baseZ = hut.originZ + size[1] / 2 + side.getStepZ() * (size[1] / 2 + 2);
         BlockState[] stack = {
                 Blocks.COBBLESTONE.defaultBlockState(),
                 Blocks.OAK_PLANKS.defaultBlockState(),
@@ -2411,11 +2425,9 @@ public final class TownStructures {
         int i = 0;
         for (int w = 0; w < 2; w++) {
             for (int h = 0; h < 2 && i < stack.length; h++) {
-                int x = baseX + side.getClockWise().getStepX() * w;
-                int z = baseZ + side.getClockWise().getStepZ() * w;
-                if (!level.hasChunkAt(new BlockPos(x, hut.originY, z))) {
-                    continue;
-                }
+                var column = stoneYardColumn(hut.originX, hut.originY, hut.originZ, hut.facing, size, w);
+                if (!level.hasChunkAt(column)) continue;
+                int x = column.getX(), z = column.getZ();
                 int surface = standY(level, x, z);
                 BlockPos pos = new BlockPos(x, surface + h, z);
                 if (containsWorldPosAny(town, pos) || containsWorldPosAny(town, pos.below())) {
@@ -2550,9 +2562,6 @@ public final class TownStructures {
             return;
         }
         int[] size = type.rotateSize(mine.facing);
-        Direction side = doorFacing(mine.facing).getCounterClockWise();
-        int baseX = mine.originX + size[0] / 2 + side.getStepX() * (size[0] / 2 + 2);
-        int baseZ = mine.originZ + size[1] / 2 + side.getStepZ() * (size[1] / 2 + 2);
         BlockState[] stack = {
                 Blocks.COBBLESTONE.defaultBlockState(),
                 Blocks.COAL_ORE.defaultBlockState(),
@@ -2562,11 +2571,9 @@ public final class TownStructures {
         int i = 0;
         for (int w = 0; w < 2; w++) {
             for (int h = 0; h < 2; h++) {
-                int x = baseX + side.getClockWise().getStepX() * w;
-                int z = baseZ + side.getClockWise().getStepZ() * w;
-                if (!level.hasChunkAt(new BlockPos(x, mine.originY, z))) {
-                    continue;
-                }
+                var column = stoneYardColumn(mine.originX, mine.originY, mine.originZ, mine.facing, size, w);
+                if (!level.hasChunkAt(column)) continue;
+                int x = column.getX(), z = column.getZ();
                 int surface = standY(level, x, z);
                 BlockPos pos = new BlockPos(x, surface + h, z);
                 if (containsWorldPosAny(town, pos) || containsWorldPosAny(town, pos.below())) {
