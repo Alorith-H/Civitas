@@ -37,7 +37,16 @@ final class HallGroundSmoke {
     private int recycled;
     private int scaffolds, standing, peaks, completionTick = -1;
 
-    HallGroundSmoke(int layer) { this.layer = layer; }
+    private final boolean midColumn;
+    private static final Path COLUMN = Path.of("hall-column.txt");
+    private BlockPos playerPost;
+    private int loose;
+
+    HallGroundSmoke(int layer) { this(layer, false); }
+    HallGroundSmoke(int layer, boolean midColumn) {
+        this.layer = layer;
+        this.midColumn = midColumn;
+    }
 
     void begin(BuildingInstance hall, String resume) throws IOException {
         var plan = hall.type().buildSteps(1);
@@ -60,7 +69,10 @@ final class HallGroundSmoke {
             check(hall.id.toString().equals(parts[0]), "foreign supply log");
             record(parts[2], Integer.parseInt(parts[3]));
         }
-        check(sent.equals(totals), "incomplete receipt " + sent);
+        if (midColumn) {
+            check(scaffolds == 6 && sent.entrySet().stream().allMatch(e ->
+                    e.getValue() > 0 && e.getValue() <= totals.getOrDefault(e.getKey(), 0)), "invalid partial receipt");
+        } else check(sent.equals(totals), "incomplete receipt " + sent);
     }
 
     private void record(String item, int count) {
@@ -103,6 +115,12 @@ final class HallGroundSmoke {
 
     void checkAccess(ServerLevel level, BuildingInstance hall, UUID worker) {
         var entry = NewTownAccessSavedData.get(level.getServer()).find(hall.id);
+        if (entry != null && entry.column() != null) {
+            check(entry.builderId().equals(worker) && entry.itemId().equals(SCAFFOLD)
+                    && entry.planned().containsAll(entry.owned())
+                    && entry.dimension().equals(level.dimension().location().toString()), "invalid column " + entry);
+            entry = null; // Scaffolding is accounted separately from borrowed stair blocks.
+        }
         var cells = entry == null ? List.<BlockPos>of() : entry.owned();
         for (BlockPos old : temporary) {
             if (cells.contains(old)) continue;
@@ -126,18 +144,79 @@ final class HallGroundSmoke {
         return item.equals(temporaryItem) ? temporary.size() : 0;
     }
 
+    // An unrelated player scaffold within the counted plot margin must survive
+    // the worker's teardown. It is placed via the survival player's normal action.
+    void observe(ServerLevel level, BuildingInstance hall, net.minecraft.server.level.ServerPlayer player,
+                 CitizenEntity worker) {
+        if (scaffolds == 0) return;
+        var entry = NewTownAccessSavedData.get(level.getServer()).find(hall.id);
+        if (playerPost == null && entry != null && entry.column() != null && entry.owned().size() == scaffolds) {
+            playerPost = new BlockPos(hall.originX - 3, hall.originY + 1, hall.originZ - 3);
+            var support = playerPost.below();
+            check(level.isEmptyBlock(playerPost) && player.getMainHandItem().isEmpty(), "occupied sentinel site");
+            player.teleportTo(playerPost.getX() - 1.5, playerPost.getY(), playerPost.getZ() + .5);
+            var stack = new ItemStack(Blocks.SCAFFOLDING);
+            player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, stack);
+            var hit = new net.minecraft.world.phys.BlockHitResult(
+                    net.minecraft.world.phys.Vec3.atCenterOf(support).add(0, .5, 0),
+                    net.minecraft.core.Direction.UP, support, false);
+            check(player.gameMode.useItemOn(player, level, stack, net.minecraft.world.InteractionHand.MAIN_HAND,
+                    hit).consumesAction() && stack.isEmpty(), "player placement");
+        }
+        if (playerPost != null) check(level.getBlockState(playerPost).is(Blocks.SCAFFOLDING)
+                && (entry == null || !entry.owned().contains(playerPost)), "player column removed or claimed");
+    }
+
+    private String ledger(ServerLevel level, BuildingInstance hall, UUID maker) {
+        var worker = (CitizenEntity) level.getEntity(maker);
+        check(worker != null, "lost scaffold owner");
+        checkScaffolds(level, hall, worker, 0);
+        var entry = NewTownAccessSavedData.get(level.getServer()).find(hall.id);
+        check(entry != null && entry.column() != null && entry.builderId().equals(maker)
+                && entry.owned().size() == standing && standing == 6 && entry.owned().equals(entry.planned()),
+                "expected intact owned column " + entry);
+        check(playerPost != null && level.getBlockState(playerPost).is(Blocks.SCAFFOLDING)
+                && !entry.owned().contains(playerPost), "missing player block");
+        return hall.id + " " + maker + " " + entry.owned() + " held=" + worker.countItem(SCAFFOLD)
+                + " stored=" + TownStorage.count(TownStorage.containersFor(level, hall), SCAFFOLD)
+                + " loose=" + loose + " standing=" + standing + " player=" + playerPost;
+    }
+
+    void saveColumn(ServerLevel level, BuildingInstance hall, UUID maker) throws IOException {
+        var state = ledger(level, hall, maker);
+        Files.write(COLUMN, List.of(Long.toString(playerPost.asLong()), state));
+        Civitas.LOGGER.info("HALL standing save steps={} grant=0 {}", hall.placedSteps, state);
+    }
+
+    void verifyResume(ServerLevel level, BuildingInstance hall, UUID maker, int prior) throws IOException {
+        var lines = Files.readAllLines(COLUMN);
+        playerPost = BlockPos.of(Long.parseLong(lines.getFirst()));
+        var state = ledger(level, hall, maker);
+        check(prior >= 1092 && prior < 1153 && hall.placedSteps >= prior && lines.get(1).equals(state),
+                "reload ownership mismatch " + state);
+        Civitas.LOGGER.info("HALL standing reload steps={} grant=0 {}", hall.placedSteps, state);
+    }
+
     private void checkScaffolds(ServerLevel level, BuildingInstance hall, CitizenEntity worker, int tick) {
         if (scaffolds == 0) return;
         int held = worker.countItem(SCAFFOLD);
         int stored = TownStorage.count(TownStorage.containersFor(level, hall), SCAFFOLD);
         if (held + stored + standing == scaffolds && tick % 200 != 0 && !hall.isOperational()) return;
-        int count = 0;
+        var owned = new java.util.HashSet<BlockPos>();
         var size = hall.type().rotateSize(hall.facing);
         for (var pos : BlockPos.betweenClosed(hall.originX - 4, hall.originY - 5, hall.originZ - 4,
                 hall.originX + size[0] + 4, hall.originY + 10, hall.originZ + size[1] + 4)) {
-            if (level.getBlockState(pos).is(Blocks.SCAFFOLDING)) count++;
+            if (level.getBlockState(pos).is(Blocks.SCAFFOLDING) && !pos.equals(playerPost)) owned.add(pos.immutable());
         }
-        standing = count;
+        standing = owned.size();
+        var record = NewTownAccessSavedData.get(level.getServer()).find(hall.id);
+        check(record != null && record.column() != null ? record.owned().size() == standing
+                && owned.containsAll(record.owned()) : standing == 0, "untracked scaffolding " + owned);
+        loose = level.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
+                new net.minecraft.world.phys.AABB(hall.corePos()).inflate(48))
+                .stream().filter(e -> e.getItem().is(Blocks.SCAFFOLDING.asItem()))
+                .mapToInt(e -> e.getItem().getCount()).sum();
+        check(loose == 0, "loose scaffolding " + loose);
         peaks = Math.max(peaks, standing);
         check(scaffolds == held + stored + standing,
                 "scaffold balance " + scaffolds + " vs " + held + "+" + stored + "+" + standing);
@@ -176,6 +255,12 @@ final class HallGroundSmoke {
                     "imbalance " + item + " sent=" + sent + " installed=" + installed + " held=" + held
                             + " stock=" + stock + " borrowed=" + borrowed(item));
         }
+        if (midColumn && !restart) {
+            check(!hall.isOperational(), "no scaffold checkpoint before completion");
+            var column = NewTownAccessSavedData.get(level.getServer()).find(hall.id);
+            return hall.placedSteps >= 1092 && column != null && column.column() != null
+                    && column.column().phase().equals("WORKING") && column.owned().size() == 6;
+        }
         if (restart || layer == 8) {
             if (restart && tick < 800) return false;
             if (layer == 8) {
@@ -186,6 +271,10 @@ final class HallGroundSmoke {
                     return false;
                 }
                 check(restart || scaffolds == 0 || peaks > 0, "scaffolds never used");
+                if (midColumn) check(peaks == 6 && standing == 0 && loose == 0
+                        && NewTownAccessSavedData.get(level.getServer()).find(hall.id) == null
+                        && worker.countItem(SCAFFOLD) == 6 && level.getBlockState(playerPost).is(Blocks.SCAFFOLDING)
+                        && sent.equals(totals), "column cleanup or final receipts");
                 Civitas.LOGGER.info("HALL scaffold supplied={} peak={} standing={} held={} stored={}",
                         scaffolds, peaks, standing, worker.countItem(SCAFFOLD),
                         TownStorage.count(TownStorage.containersFor(level, hall), SCAFFOLD));

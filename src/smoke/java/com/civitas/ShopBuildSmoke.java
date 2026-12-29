@@ -63,7 +63,7 @@ public final class ShopBuildSmoke {
     private final String kind = scenario.replace("shop-", "");
     private final NaturalMealSmoke meal = "shop-meal".equals(scenario) ? new NaturalMealSmoke() : null;
     private final WheatReturnSmoke refund = "shop-return".equals(scenario) ? new WheatReturnSmoke() : null;
-    private final HallSupplySmoke hall = List.of("hall-supply", "hall-solo", "hall-ground", "hall-fitout", "hall-complete", "hall-frame").contains(scenario)
+    private final HallSupplySmoke hall = List.of("hall-supply", "hall-solo", "hall-ground", "hall-fitout", "hall-complete", "hall-frame", "hall-scaffold").contains(scenario)
             ? new HallSupplySmoke(scenario) : null;
     // The integrated server may catch up on work accumulated during login.
     // Observe the entire restart, but time 600 ticks after the warm-up.
@@ -94,7 +94,7 @@ public final class ShopBuildSmoke {
 
     private void chat(ClientChatReceivedEvent event) {
         String text = event.getMessage().getString().replaceAll("§.", "");
-        if (resume == null && text.startsWith("[Civitas] 镇长补给请求：")) requests.add(text);
+        if ((resume == null || "hall-scaffold".equals(scenario)) && text.startsWith("[Civitas] 镇长补给请求：")) requests.add(text);
     }
 
     private static boolean press(TownScreen screen, String label, int index) {
@@ -442,6 +442,10 @@ public final class ShopBuildSmoke {
     private void finish(ServerLevel level, String result) {
         var clock = level.getServer().tickRateManager();
         clock.setTickRate(20);
+        if (resume == null && result.startsWith("PASS") && "hall-scaffold".equals(scenario)) {
+            // Hold the actual world at the measured boundary until the normal client save.
+            clock.setFrozen(true);
+        }
         double actual = (tick - (resume != null && tick >= WARMUP ? WARMUP : 20)) * 1e9 / Math.max(1L, System.nanoTime() - start);
         Civitas.LOGGER.info("TEST RATE target={} actual={} restored={}", rate, actual, clock.tickrate());
         Civitas.LOGGER.info("SHOP {}", result);

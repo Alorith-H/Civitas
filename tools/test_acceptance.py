@@ -412,6 +412,9 @@ class AcceptanceTests(unittest.TestCase):
                     suite.client(root / 'hall-order', time.monotonic() + 30, case, record)
                 self.assertEqual(['stop', 'restart'], [p['stage'] for p in record['phases']])
 
+    def test_hall_scaffold_requires_matching_world_and_normal_restart(self):
+        self.check_shop_restart('hall-scaffold', 'HALL-SUPPLY')
+
     def check_shop_restart(self, product, receipt):
         scenario = product if product.startswith('hall-') else 'shop-' + product
         for mismatch in (None, 'world', 'kind', 'rate', 'slow'):

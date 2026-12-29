@@ -820,6 +820,23 @@ public final class NewTownRegression {
         assert original.find(building).equals(restored.find(building));
         restored.remove(building);
         assert restored.find(building) == null && restored.entries().isEmpty();
+        var bottom = base.south();
+        var plan = java.util.stream.IntStream.range(0, 6).mapToObj(bottom::above).toList();
+        var state = new NewTownAccessSavedData.Column("RETURN_TO_TOP", true, false, 77, 1092);
+        var scaffold = new NewTownAccessSavedData.Entry(building, builder, "minecraft:overworld",
+                target, base, "minecraft:scaffolding", plan, plan, state);
+        original.put(scaffold);
+        var saved = original.save(new net.minecraft.nbt.CompoundTag(), null);
+        assert scaffold.equals(NewTownAccessSavedData.load(saved, null).find(building));
+        assert NewTownLive.ScaffoldAccess.validColumn(plan, plan, base);
+        assert NewTownLive.ScaffoldAccess.validColumn(plan, plan.subList(0, 3), base);
+        assert !NewTownLive.ScaffoldAccess.validColumn(plan, List.of(), base);
+        assert !NewTownLive.ScaffoldAccess.validColumn(plan, List.of(base), base);
+        assert !NewTownLive.ScaffoldAccess.validColumn(plan, List.of(bottom, bottom), base);
+        assert !NewTownLive.ScaffoldAccess.validColumn(plan, plan, base.north());
+        assert !NewTownLive.ScaffoldAccess.validColumn(List.of(bottom, bottom.above(2)), List.of(bottom), base);
+        assert !NewTownLive.ScaffoldAccess.validColumn(
+                java.util.stream.IntStream.range(0, 7).mapToObj(bottom::above).toList(), plan, base);
     }
 
     private static void slabTransferOnlyOnDemand() {

@@ -750,7 +750,7 @@ public final class NewTownLive {
             if (mineProduction) {
                 tickDedicatedMiners(level, town, workPeople, sites, session, ledger, runtime.owners(), townKey);
             }
-            cleanupCompletedAccess(level, bodies);
+            cleanupCompletedAccess(level, town, bodies);
             if (!people.isEmpty()) {
                 McNeedModule.note(level);
             }
@@ -4390,8 +4390,17 @@ public final class NewTownLive {
         return false;
     }
 
-    private static void cleanupCompletedAccess(ServerLevel level, Map<UUID, LiveBody> bodies) {
-        Map<String, SiteAccess> towers = ACCESS.get(level);
+    private static void cleanupCompletedAccess(ServerLevel level, Town town, Map<UUID, LiveBody> bodies) {
+        // A save can land between the final build step and dismantling the column.
+        var records = NewTownAccessSavedData.get(level.getServer());
+        Map<String, SiteAccess> towers = ACCESS.computeIfAbsent(level, ignored -> new HashMap<>());
+        for (var entry : records.entries()) {
+            if (entry.column() == null || towers.containsKey(entry.buildingId().toString())) continue;
+            var owner = town.buildings.get(entry.buildingId());
+            if (owner == null || owner.status.underWorks() || !bodies.containsKey(entry.builderId())) continue;
+            var resumed = ScaffoldAccess.resume(level, owner, entry);
+            if (resumed != null) towers.put(owner.id.toString(), resumed);
+        }
         if (towers == null || towers.isEmpty()) return;
         Iterator<Map.Entry<String, SiteAccess>> iterator = towers.entrySet().iterator();
         while (iterator.hasNext()) {
@@ -4402,7 +4411,9 @@ public final class NewTownLive {
             }
             LiveBody builder = bodies.get(tower.actorId());
             if (builder == null) continue;
-            if (tower.cleanupTick(builder)) {
+            boolean done = tower.cleanupTick(builder);
+            if (tower instanceof ScaffoldAccess column) column.remember();
+            if (done) {
                 iterator.remove();
             }
         }
@@ -6188,6 +6199,9 @@ public final class NewTownLive {
         var towers = ACCESS.get(level);
         if (towers != null) {
             for (var tower : towers.values()) {
+                if (tower instanceof ScaffoldAccess column && column.ownedPlaced.remove(pos)) {
+                    column.remember();
+                }
                 if (tower instanceof StepAccess steps && steps.owned.remove(pos)) {
                     steps.remember();
                     steps.beginDescend();
@@ -6210,7 +6224,7 @@ public final class NewTownLive {
             var left = entry.owned().stream().filter(p -> !p.equals(pos)).toList();
             if (left.isEmpty()) data.remove(entry.buildingId());
             else data.put(new NewTownAccessSavedData.Entry(entry.buildingId(), entry.builderId(),
-                    entry.dimension(), entry.target(), entry.baseStand(), entry.itemId(), entry.planned(), left));
+                    entry.dimension(), entry.target(), entry.baseStand(), entry.itemId(), entry.planned(), left, entry.column()));
         }
     }
 
@@ -6456,7 +6470,7 @@ public final class NewTownLive {
         static StepAccess resume(ServerLevel level, LiveBody live, BuildingInstance building,
                                  NewTownAccessSavedData.Entry saved, BlockPos currentTarget,
                                  BlockState currentState) {
-            if (saved == null || building == null || !building.id.equals(saved.buildingId())
+            if (saved == null || saved.column() != null || building == null || !building.id.equals(saved.buildingId())
                     || !level.dimension().location().toString().equals(saved.dimension())
                     || blockFor(saved.itemId()) == null || saved.planned().isEmpty()
                     || !building.contains(saved.baseStand())) {
@@ -6966,6 +6980,67 @@ public final class NewTownLive {
             this.persistent = persistent;
         }
 
+        // Scaffolding and stairs share one site record. Restore only the listed
+        // cells of this vertical column, never other scaffolding in the vicinity.
+        private void remember() {
+            var records = NewTownAccessSavedData.get(level.getServer());
+            var prior = records.find(building.id);
+            if (prior != null && (prior.column() == null || !builderId.equals(prior.builderId()))) return;
+            if (ownedPlaced.isEmpty()) {
+                if (prior != null) records.remove(building.id);
+                return;
+            }
+            var state = new NewTownAccessSavedData.Column(phase.name(), persistent, descendForFetch,
+                    pendingRemoveY, lastPlaced);
+            var entry = new NewTownAccessSavedData.Entry(building.id, builderId,
+                    level.dimension().location().toString(), target, baseStand, SCAFFOLD, cells,
+                    cells.stream().filter(ownedPlaced::contains).toList(), state);
+            if (!entry.equals(prior)) records.put(entry);
+        }
+
+        static boolean validColumn(List<BlockPos> plan, List<BlockPos> owned, BlockPos base) {
+            if (plan.isEmpty() || plan.size() > 6 || owned.isEmpty() || !plan.containsAll(owned)
+                    || new HashSet<>(owned).size() != owned.size()) return false;
+            var first = plan.getFirst();
+            if (base.getY() != first.getY() || base.distManhattan(first) != 1) return false;
+            for (int i = 0; i < plan.size(); i++) if (!plan.get(i).equals(first.above(i))) return false;
+            return true;
+        }
+
+        static ScaffoldAccess resume(ServerLevel level, BuildingInstance building, NewTownAccessSavedData.Entry entry) {
+            var state = entry.column();
+            var plan = entry.planned();
+            if (state == null || !entry.buildingId().equals(building.id) || !SCAFFOLD.equals(entry.itemId())
+                    || !level.dimension().location().toString().equals(entry.dimension())
+                    || !validColumn(plan, entry.owned(), entry.baseStand())
+                    || !building.contains(entry.target()) || !level.hasChunkAt(plan.getFirst())) return null;
+            var first = plan.getFirst();
+            int top = plan.getLast().getY();
+            if (Math.abs(first.getX() - entry.target().getX()) > 3
+                    || Math.abs(first.getZ() - entry.target().getZ()) > 3
+                    || top != Math.min(first.getY() + 5, entry.target().getY())) return null;
+            var access = new ScaffoldAccess(entry.target(), first.atY(entry.target().getY()), entry.baseStand(),
+                    first.getY(), top, state.lastPlaced(), building, entry.builderId(), level, state.persistent());
+            try {
+                access.phase = Phase.valueOf(state.phase());
+            } catch (IllegalArgumentException invalid) {
+                return null;
+            }
+            access.pendingRemoveY = state.nextY();
+            access.descendForFetch = state.fetching();
+            for (var cell : entry.owned()) {
+                if (level.getBlockState(cell).is(Blocks.SCAFFOLDING)
+                        && !McBuildModule.playerLocked(level, cell.getX(), cell.getY(), cell.getZ())) {
+                    access.ownedPlaced.add(cell);
+                }
+            }
+            access.remember();
+            if (access.ownedPlaced.isEmpty()) return null;
+            Civitas.LOGGER.info("SCAFFOLD restored site={} builder={} phase={} owned={}",
+                    building.id, entry.builderId(), access.phase, access.ownedPlaced.size());
+            return access;
+        }
+
         static boolean scaffoldColumnCollides(Set<BlockPos> pending, int cx, int cz, int baseY, int topY,
                                                BlockPos baseStand, BlockPos topStand) {
             if (pending == null || pending.isEmpty()) return false;
@@ -7344,7 +7419,7 @@ public final class NewTownLive {
         }
         private void fetch(LiveBody live, NewTownBrain.Depot depot) {
             int have = live.citizen.countItem(SCAFFOLD);
-            int need = cells.size() - have;
+            int need = cells.size() - ownedPlaced.size() - have;
             if (need <= 0) {
                 phase = Phase.BUILD;
                 return;
@@ -7362,14 +7437,14 @@ public final class NewTownLive {
             }
             int got = depot.withdraw(live, SCAFFOLD, Math.min(need, 16));
             live.activity(got > 0 ? "拿到脚手架" : "工地箱脚手架取不出");
-            if (got > 0 && live.citizen.countItem(SCAFFOLD) >= cells.size()) {
+            if (got > 0 && live.citizen.countItem(SCAFFOLD) + ownedPlaced.size() >= cells.size()) {
                 phase = Phase.BUILD;
             }
             if (phaseTicks > 800) phase = Phase.FAILED;
         }
 
         private void build(LiveBody live) {
-            if (live.citizen.countItem(SCAFFOLD) < cells.size()) {
+            if (live.citizen.countItem(SCAFFOLD) + ownedPlaced.size() < cells.size()) {
                 phase = Phase.FETCH;
                 return;
             }
@@ -7478,9 +7553,12 @@ public final class NewTownLive {
                             if (phaseTicks > 800) phase = Phase.FAILED;
                             return;
                         }
-                        if (cellOccupiedByOther(cell)) {
+                        if (McBuildModule.playerLocked(level, cell.getX(), cell.getY(), cell.getZ())) {
                             ownedPlaced.remove(cell);
                             pendingRemoveY--;
+                            return;
+                        }
+                        if (cellOccupiedByOther(cell)) {
                             live.activity("脚手架被占用，保留");
                             return;
                         }
@@ -7757,7 +7835,12 @@ public final class NewTownLive {
             SiteAccess tower = towers.get(key);
             if (tower == null) {
                 var saved = NewTownAccessSavedData.get(level.getServer()).find(building.id);
-                StepAccess resumed = StepAccess.resume(level, live, building, saved, target.pos(), target.state());
+                boolean column = saved != null && saved.column() != null;
+                if (column && !saved.builderId().equals(live.citizen.getUUID())) return false;
+                SiteAccess resumed = column ? ScaffoldAccess.resume(level, building, saved)
+                        : StepAccess.resume(level, live, building, saved, target.pos(), target.state());
+                if (column && resumed == null && NewTownAccessSavedData.get(level.getServer()).find(building.id) != null)
+                    return true;
                 if (resumed != null) {
                     towers.put(key, resumed);
                     tower = resumed;
@@ -7766,7 +7849,9 @@ public final class NewTownLive {
             if (tower != null) {
                 if (tower instanceof StepAccess && depot == null && BuildingType.isKind(building.typeId, "farm"))
                     depot = new WarehouseDepot(level, town);
+                if (tower instanceof ScaffoldAccess && !tower.actorId().equals(live.citizen.getUUID())) return false;
                 boolean handled = tower.tick(live, depot, building, target.pos(), target.itemId());
+                if (tower instanceof ScaffoldAccess column) column.remember();
                 if (tower.isFinished()) {
                     towers.remove(key);
                     APPROACH_WAIT.computeIfAbsent(level, ignored -> new HashMap<>()).remove(key);

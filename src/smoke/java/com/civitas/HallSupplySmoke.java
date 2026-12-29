@@ -36,17 +36,18 @@ final class HallSupplySmoke {
     private boolean carried;
     private final String scenario;
     private final boolean solo;
-    private final boolean finishHall;
+    private final boolean finishHall, midColumn;
     private final HallGroundSmoke ground;
     private int joined;
 
     HallSupplySmoke(String scenario) {
         this.scenario = scenario;
-        finishHall = "hall-complete".equals(scenario);
+        midColumn = "hall-scaffold".equals(scenario);
+        finishHall = midColumn || "hall-complete".equals(scenario);
         ground = switch (scenario) {
             case "hall-ground" -> new HallGroundSmoke(0);
             case "hall-fitout" -> new HallGroundSmoke(1);
-            case "hall-complete" -> new HallGroundSmoke(8);
+            case "hall-complete", "hall-scaffold" -> new HallGroundSmoke(8, midColumn);
             case "hall-frame" -> new HallGroundSmoke(4);
             default -> null;
         };
@@ -68,7 +69,7 @@ final class HallSupplySmoke {
                 && hall.totalSteps == hall.type().buildSteps(1).size(), "not the complete medieval hall I");
         if (ground != null) ground.begin(hall, resume);
         ledger = CitizenMigration.moneyLedger(town);
-        if (finishHall && resume != null) ledger -= 500000;
+        if (finishHall && !midColumn && resume != null) ledger -= 500000;
         var left = TownStructures.doorFacing(hall.facing).getCounterClockWise();
         box = SitePlots.outsideEntrance(hall).relative(left).atY(hall.originY + 1);
         bench = box.relative(left);
@@ -85,6 +86,7 @@ final class HallSupplySmoke {
             supplied = Integer.parseInt(lines.get(2));
             prior = Integer.parseInt(lines.get(3));
             check(supplied > 12 && prior > 0, "missing supplies");
+            if (midColumn) ground.verifyResume(level, hall, maker, prior);
         }
     }
 
@@ -109,14 +111,14 @@ final class HallSupplySmoke {
                     "premature settlement");
         }
         int limit = switch (scenario) {
-            case "hall-complete" -> 192000;
+            case "hall-complete", "hall-scaffold" -> 192000;
             case "hall-frame" -> 56000;
             case "hall-fitout", "hall-ground" -> 32000;
             case "hall-solo" -> 10000;
             default -> 6000;
         };
         check(hall.placedSteps >= prior && tick <= limit, "stalled or rolled back at " + hall.placedSteps);
-        if (resume == null) {
+        if (resume == null || midColumn) {
             for (String message; (message = requests.poll()) != null;) offer(level, town, player, tick, message);
         }
         int fixtures = (level.getBlockState(bench).is(Blocks.CRAFTING_TABLE) ? 4 : 0)
@@ -139,11 +141,15 @@ final class HallSupplySmoke {
         check(supplied == fixtures + held + stock + installed + borrowed, "wood " + supplied + " vs "
                 + fixtures + "+" + held + "+" + stock + "+" + installed + "+" + borrowed);
         if (ground != null) {
+            if (midColumn) ground.observe(level, hall, player, (CitizenEntity) level.getEntity(maker));
             if (installed < plankRun || !ground.ready(level, hall, (CitizenEntity) level.getEntity(maker), resume != null, tick))
                 return null;
         } else if (resume == null && (!carried || installed < 1 || solo && (supplied < plankRun + 12 || held == 0 || stock > 0))
                 || resume != null && tick < 800) return null;
-        if (finishHall) {
+        if (midColumn && resume == null) {
+            check(!complete && hall.placedSteps < hall.totalSteps, "missed standing scaffold");
+            ground.saveColumn(level, hall, maker);
+        } else if (finishHall) {
             check(complete && installed == hall.type().buildMaterials().get(WOOD) && stock == 0 && held == 0,
                     "unfinished hall");
             Civitas.LOGGER.info("HALL settled completed=1 grant={} treasury={} wages={} ledger={} opening={}",
@@ -154,7 +160,7 @@ final class HallSupplySmoke {
         if (resume == null) {
             Files.write(PROOF, List.of(identity(town, run), maker.toString(), "" + supplied, "" + hall.placedSteps));
         } else {
-            check((finishHall ? prior == hall.totalSteps : hall.placedSteps > prior)
+            check((finishHall && !midColumn ? prior == hall.totalSteps : hall.placedSteps > prior)
                     && installed == supplied - fixtures, "incomplete batch after restart");
             if (solo && ground == null) check(installed == plankRun && hall.placedSteps == plankRun
                     && "minecraft:gravel".equals(TownStructures.currentBuildTarget(hall).itemId()), "wrong material boundary");

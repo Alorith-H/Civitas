@@ -29,8 +29,32 @@ public final class NewTownAccessSavedData extends SavedData {
             new SavedData.Factory<>(NewTownAccessSavedData::new,
                     NewTownAccessSavedData::load, DataFixTypes.SAVED_DATA_MAP_DATA);
 
+    /** Absent for older stair records. Only navigation state, never an inventory credit. */
+    public record Column(String phase, boolean persistent, boolean fetching, int nextY, int lastPlaced) {
+        private CompoundTag save() {
+            var tag = new CompoundTag();
+            tag.putString("phase", phase);
+            tag.putBoolean("persistent", persistent);
+            tag.putBoolean("fetching", fetching);
+            tag.putInt("nextY", nextY);
+            tag.putInt("lastPlaced", lastPlaced);
+            return tag;
+        }
+
+        private static Column read(CompoundTag tag) {
+            return new Column(tag.getString("phase"), tag.getBoolean("persistent"), tag.getBoolean("fetching"),
+                    tag.getInt("nextY"), tag.getInt("lastPlaced"));
+        }
+    }
+
     public record Entry(UUID buildingId, UUID builderId, String dimension, BlockPos target,
-                        BlockPos baseStand, String itemId, List<BlockPos> planned, List<BlockPos> owned) {
+                        BlockPos baseStand, String itemId, List<BlockPos> planned, List<BlockPos> owned,
+                        Column column) {
+        public Entry(UUID buildingId, UUID builderId, String dimension, BlockPos target,
+                     BlockPos baseStand, String itemId, List<BlockPos> planned, List<BlockPos> owned) {
+            this(buildingId, builderId, dimension, target, baseStand, itemId, planned, owned, null);
+        }
+
         public Entry {
             buildingId = buildingId == null ? new UUID(0L, 0L) : buildingId;
             builderId = builderId == null ? new UUID(0L, 0L) : builderId;
@@ -64,7 +88,8 @@ public final class NewTownAccessSavedData extends SavedData {
                 List<BlockPos> owned = readPositions(one.getList("owned", 10));
                 if (!planned.isEmpty()) {
                     data.entries.put(building,
-                            new Entry(building, builder, dimension, target, baseStand, itemId, planned, owned));
+                            new Entry(building, builder, dimension, target, baseStand, itemId, planned, owned,
+                                    one.contains("column", 10) ? Column.read(one.getCompound("column")) : null));
                 }
             } catch (RuntimeException failure) {
                 Civitas.LOGGER.warn("Ignoring unreadable NEW temporary access record", failure);
@@ -86,6 +111,7 @@ public final class NewTownAccessSavedData extends SavedData {
             one.putString("item", entry.itemId());
             one.put("planned", writePositions(entry.planned()));
             one.put("owned", writePositions(entry.owned()));
+            if (entry.column() != null) one.put("column", entry.column().save());
             list.add(one);
         }
         tag.put("entries", list);
