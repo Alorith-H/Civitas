@@ -1,0 +1,172 @@
+package com.civitas.ai.mc;
+
+import com.civitas.Civitas;
+import com.civitas.entity.CitizenBlocks;
+import com.civitas.entity.CitizenEntity;
+import java.util.Map;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Predicate;
+import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.levelgen.Heightmap;
+
+/** One worker's shallow-water search. Only the unspent harvest travels with a saved worker. */
+final class FoundingKelp {
+    static final String ITEM = "minecraft:kelp";
+    static final int DEPTH = 6;
+    static final int BATCH = 12;
+    private static final int COLUMNS = 256;
+    private static final String TAG = "civitas_compost_kelp_";
+    private int column;
+    private BlockPos tip;
+    private long retry, deadline, nextCut;
+
+    static int held(CompoundTag data, String site, int actual) {
+        return Math.max(0, Math.min(actual, Math.min(BATCH, data.getInt(TAG + site))));
+    }
+
+    static void mark(CompoundTag data, String site, int amount) {
+        if (amount > 0) data.putInt(TAG + site, Math.min(amount, BATCH));
+        else data.remove(TAG + site);
+    }
+
+    static int limit(int stage) {
+        return Math.clamp((7 - stage) * 3, 0, BATCH);
+    }
+
+    // Visit the centre first, then alternate to either side, with no repeated columns.
+    static int offset(int index) {
+        return index % 2 == 0 ? index / 2 : -1 - index / 2;
+    }
+
+    static boolean eligible(ServerLevel level, BlockPos origin, int radius, BlockPos p, int surface,
+                            Predicate<BlockPos> allowed) {
+        if (p.getY() >= surface || surface - p.getY() > DEPTH
+                || origin.distSqr(p) > (long) radius * radius || !level.isLoaded(p)
+                || !level.getBlockState(p).is(Blocks.KELP)
+                || !level.getBlockState(p.below()).is(Blocks.KELP_PLANT)
+                || !allowed.test(p) || !allowed.test(p.below())) return false;
+        // A continuous column of open water and room to breathe above it.
+        for (int y = p.getY() + 1; y < surface; y++) {
+            var state = level.getBlockState(p.atY(y));
+            if (!state.is(Blocks.WATER) || !state.getFluidState().isSource()) return false;
+        }
+        return level.isEmptyBlock(p.atY(surface)) && level.isEmptyBlock(p.atY(surface + 1));
+    }
+
+    private static int surface(ServerLevel level, BlockPos p) {
+        return level.getHeight(Heightmap.Types.WORLD_SURFACE, p.getX(), p.getZ());
+    }
+
+    private static BlockPos atColumn(ServerLevel level, BlockPos origin, int radius, long now,
+                                     Predicate<BlockPos> allowed, Map<BlockPos, Long> skipped, BlockPos probe) {
+        if (!level.isLoaded(probe)) return null;
+        int top = surface(level, probe);
+        for (int depth = 1; depth <= DEPTH; depth++) {
+            var p = probe.atY(top - depth);
+            var state = level.getBlockState(p);
+            if (state.is(Blocks.WATER)) continue;
+            if (state.is(Blocks.KELP) && skipped.getOrDefault(p, 0L) <= now
+                    && eligible(level, origin, radius, p, top, allowed)) return p;
+            break;
+        }
+        return null;
+    }
+
+    // The walk back can take a full minute. Prefer a new tip on this
+    // stem, then nearby plants, without restarting a town-wide search.
+    static BlockPos nearby(BlockPos cut, Function<BlockPos, BlockPos> lookup) {
+        var next = lookup.apply(cut);
+        if (next != null) return next;
+        double best = Double.POSITIVE_INFINITY;
+        for (int dx = -7; dx <= 7; dx++) {
+            for (int dz = -7; dz <= 7; dz++) {
+                int horizontal = dx * dx + dz * dz;
+                if (horizontal == 0 || horizontal > 49 || horizontal >= best) continue;
+                var p = lookup.apply(cut.offset(dx, 0, dz));
+                if (p != null && p.distSqr(cut) < best) {
+                    best = p.distSqr(cut);
+                    next = p;
+                }
+            }
+        }
+        return next;
+    }
+
+    private BlockPos find(ServerLevel level, BlockPos origin, int radius, long now,
+                          Predicate<BlockPos> allowed, Map<BlockPos, Long> skipped) {
+        int r = Math.min(radius, NewTownScan.FAR), width = 2 * r + 1;
+        for (int i = 0; i < COLUMNS; i++) {
+            if (column >= width * width) {
+                column = 0;
+                retry = now + 600;
+                break;
+            }
+            int dx = offset(column % width), dz = offset(column / width);
+            column++;
+            if (dx * dx + dz * dz > r * r) continue;
+            var found = atColumn(level, origin, radius, now, allowed, skipped, origin.offset(dx, 0, dz));
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    boolean gathering() {
+        return tip != null;
+    }
+
+    boolean gather(ServerLevel level, CitizenEntity worker, BlockPos origin, int radius, String site,
+                   int stage, long now, CompoundTag data, Map<BlockPos, Long> skipped,
+                   Predicate<BlockPos> allowed, Consumer<BlockPos> move, Consumer<String> activity) {
+        int actual = worker.countItem(ITEM);
+        int cargo = held(data, site, actual);
+        if (actual != cargo || cargo >= limit(stage) || worker.getAirSupply() < 200) {
+            tip = null;
+            return false;
+        }
+        if (tip == null) {
+            if (now < retry || cargo > 0 || worker.getAirSupply() < 275) return false;
+            tip = find(level, origin, radius, now, allowed, skipped);
+            if (tip == null) return false;
+            deadline = now + 1200;
+        }
+        if (!level.isLoaded(tip) || now >= deadline
+                || !eligible(level, origin, radius, tip, surface(level, tip), allowed)) {
+            skipped.put(tip, now + 600);
+            tip = null;
+            return false;
+        }
+        if (now < nextCut) return true;
+        if (!CitizenBlocks.inReach(worker, tip)) {
+            int top = surface(level, tip);
+            double dx = tip.getX() + .5 - worker.getX(), dz = tip.getZ() + .5 - worker.getZ();
+            if (!worker.isInWater() || dx * dx + dz * dz > 2.25) {
+                move.accept(tip.atY(top - 1));
+                activity.accept("去浅水采海带堆肥");
+            } else {
+                worker.getNavigation().stop();
+                worker.setDeltaMovement(dx * .12, -.18, dz * .12);
+                activity.accept("下潜采海带");
+            }
+            return true;
+        }
+        var cut = tip;
+        if (!CitizenBlocks.destroy(level, worker, cut) || worker.countItem(ITEM) != cargo + 1) {
+            skipped.put(cut, now + 600);
+            tip = null;
+            return false;
+        }
+        mark(data, site, cargo + 1);
+        activity.accept("留根采海带堆肥");
+        Civitas.LOGGER.info("Compost gathered kelp worker={} pos={} held={} water={} root={}", worker.getUUID(),
+                cut, cargo + 1, level.getBlockState(cut).is(Blocks.WATER), level.getBlockState(cut.below()).is(Blocks.KELP));
+        if (cargo == 0) deadline = now + 800;
+        nextCut = now + 10;
+        tip = cargo + 1 < limit(stage) && worker.getAirSupply() >= 240
+                ? nearby(cut, probe -> atColumn(level, origin, radius, now, allowed, skipped, probe)) : null;
+        return true;
+    }
+}

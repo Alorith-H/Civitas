@@ -30,7 +30,7 @@ public final class NewTownBrain {
         default boolean needsComposterSlabs() { return false; }
         default boolean shortOfCompost() { return false; }
         default int liveCrops(String site) { return 0; }
-        default boolean hasSiteLilac(String site) { return false; }
+        default boolean hasSiteCompost(String site) { return false; }
         default boolean seekingSpruce() { return false; }
         default boolean needsBirchFuel(String site) { return false; }
         default int missingSticks(String site) { return 0; }
@@ -60,6 +60,7 @@ public final class NewTownBrain {
         }
 
         void activity(String text);
+        default boolean inWater() { return false; }
 
         /** Real interaction-reach override for a live worker; fixtures keep the old distance rule. */
         default boolean atDepot(Depot depot) {
@@ -703,21 +704,21 @@ public final class NewTownBrain {
             // requested material, helpers must not keep chopping extra wood.
             // They resume gathering only when both sources are empty.
             if (builder.count(item) > 0 || depot.count(item) > 0) {
-                body.activity("等待工地箱材料");
+                waitForHandoff(body, depot, "等待工地箱材料");
                 continue;
             }
             // The builder may have placed the last block of this material on this
             // very tick. Pause helpers one tick so a supplied chest can restock for
             // the new target instead of racing off to salvage placed buildings.
             if (builderJustFinishedBatch) {
-                body.activity("等待下一批材料");
+                waitForHandoff(body, depot, "等待下一批材料");
                 continue;
             }
             if (surplus != null && (body.roomFor(transfer) <= 0 || body.roomFor(item) < (transfer.equals(item) ? 1 : 4))) continue;
             if (singleSupplier) {
                 if (assigned || cutter != null && body != cutter
                         || bookCarrier != null && body != bookCarrier || gardener != null && body != gardener) {
-                    body.activity("等待材料交接");
+                    waitForHandoff(body, depot, "等待材料交接");
                     continue;
                 }
                 assigned = true;
@@ -743,6 +744,15 @@ public final class NewTownBrain {
         if (builder.count(item) == 0 && depot.count(item) > 0) {
             fetchFromDepot(session, builder, depot, item);
         }
+    }
+
+    // A substitute can lose the gathering role while the usual grower
+    // finishes tending wheat. Give it a landward goal instead of idling offshore.
+    static void waitForHandoff(Body body, Depot depot, String reason) {
+        if (body.inWater() && depot != null && !body.atDepot(depot)) {
+            body.approachDepot(depot);
+            body.activity("回岸等待工地交接");
+        } else body.activity(reason);
     }
 
     static boolean supplySpruce(McSettleSession session, List<Body> people, Body builder, Depot depot) {
@@ -1437,7 +1447,7 @@ public final class NewTownBrain {
         if (donor == gardener || !("civitas:hauler".equals(donor.job()) || "hauler".equals(donor.job()))
                 || !site.requestsFinishedItems() || !wildflower(site.itemId()) || !gardener.shortOfCompost()
                 || donor.count(WHEAT_SEEDS) != 1 || gardener.count(WHEAT_SEEDS) != 1
-                || donor.hasSiteLilac(site.id()) || gardener.hasSiteLilac(site.id())
+                || donor.hasSiteCompost(site.id()) || gardener.hasSiteCompost(site.id())
                 || donor.count("minecraft:bone_meal") + donor.count("minecraft:bone") > 0
                 || donor.liveCrops(site.id()) != 0 || gardener.liveCrops(site.id()) != 3) return 0;
         int stock = gardener.count(SAPLING);
@@ -1458,10 +1468,10 @@ public final class NewTownBrain {
         }
         var order = java.util.Comparator.comparingInt((Body b) -> flowerScore(b, item));
         if (wildflower(item) && site.requestsFinishedItems()) {
-            // A worker returning with a marked lilac finishes that delivery.
+            // A worker returning with marked compost supplies finishes that delivery.
             // Otherwise, equally equipped workers should use the live plot
             // before sending the hauler out to forage again.
-            order = order.thenComparingInt(b -> b.hasSiteLilac(site.id()) ? 2
+            order = order.thenComparingInt(b -> b.hasSiteCompost(site.id()) ? 2
                     : b.count(WHEAT_SEEDS) > 0 && b.liveCrops(site.id()) == 3 ? 1 : 0);
         }
         return people.stream().filter(b -> b != builder).max(order).orElse(null);

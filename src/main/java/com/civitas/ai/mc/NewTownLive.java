@@ -5100,6 +5100,7 @@ public final class NewTownLive {
         private long clayRetry;
         private BlockPos clayTarget;
         private long clayDeadline;
+        private final FoundingKelp kelp = new FoundingKelp();
         private int forageReserve = -1;
         private long forageAfter;
         private long plotRetry;
@@ -5111,8 +5112,11 @@ public final class NewTownLive {
         private boolean needsComposterSlabs;
         private boolean shortOfCompost;
         @Override public boolean shortOfCompost() { return shortOfCompost; }
-        @Override public boolean hasSiteLilac(String site) {
-            return count(LiveGrove.LILAC) > 0 && LiveGrove.plotData(this).getBoolean("civitas_compost_lilac_" + site);
+        @Override public boolean inWater() { return citizen.isInWater(); }
+        @Override public boolean hasSiteCompost(String site) {
+            var data = LiveGrove.plotData(this);
+            return count(LiveGrove.LILAC) > 0 && data.getBoolean("civitas_compost_lilac_" + site)
+                    || FoundingKelp.held(data, site, count(FoundingKelp.ITEM)) > 0;
         }
         @Override public int liveCrops(String site) {
             int planted = 0;
@@ -10130,6 +10134,14 @@ public final class NewTownLive {
             return true;
         }
 
+        private boolean harvestKelp(LiveBody body, BuildingInstance site, int stage) {
+            var target = TownStructures.currentBuildTarget(site);
+            if (target == null || !NewTownBrain.wildflower(target.itemId()) || body.roomFor(FoundingKelp.ITEM) == 0
+                    || !TownStorage.foundationDepot(level, site)) return false;
+            return body.kelp.gather(level, body.citizen, origin, town.radius, site.id.toString(), stage, now,
+                    plotData(body), body.timberRetry, this::plotSafe, body::moveToStand, body::activity);
+        }
+
         private void compost(LiveBody body, McSettleSession session, BuildingInstance site, BlockPos table, LiveDepot depot) {
             body.needsComposterSlabs = false;
             body.shortOfCompost = false;
@@ -10185,7 +10197,12 @@ public final class NewTownLive {
                     && body.count(SEEDS) <= body.forageReserve && seedPlot(body, session, site, table)) return;
             String picked = "civitas_compost_lilac_" + site.id;
             if (pot && !hut && body.count(LILAC) == 0) plotData(body).remove(picked);
+            boolean founding = pot && !hut && town.foundingGrant < 0;
+            int kelp = founding ? FoundingKelp.held(plotData(body), site.id.toString(), body.count(FoundingKelp.ITEM)) : 0;
+            if (founding) FoundingKelp.mark(plotData(body), site.id.toString(), kelp);
+            if (founding && stage < 7 && kelp > 0 && body.kelp.gathering() && harvestKelp(body, site, stage)) return;
             Item spare = !pot ? null : !hut && plotData(body).getBoolean(picked) ? Items.LILAC
+                    : kelp > 0 ? Items.KELP
                     : body.count("minecraft:spruce_sapling") > 1 ? Items.SPRUCE_SAPLING
                     : body.count("minecraft:birch_sapling") > 1 ? Items.BIRCH_SAPLING : null;
             int surplus = pot ? body.count(SEEDS) - body.forageReserve : 0;
@@ -10222,9 +10239,14 @@ public final class NewTownLive {
                     return;
                 }
                 body.shortOfCompost = true;
-                if (pot && !hut && town.foundingGrant < 0 && body.count(seed) >= 2
-                        && body.grassMemory.scans() >= NewTownScan.RINGS.length
-                        && body.leafMemory.scans() >= NewTownScan.RINGS.length && collectLilac(body, site)) return;
+                if (founding && body.count(seed) >= 2 && body.grassMemory.scans() >= NewTownScan.RINGS.length
+                        && body.leafMemory.scans() >= NewTownScan.RINGS.length) {
+                    if (collectLilac(body, site)) return;
+                    if (body.flowerMemory(LILAC).scans() >= NewTownScan.RINGS.length && harvestKelp(body, site, stage)) {
+                        body.shortOfCompost = false;
+                        return;
+                    }
+                }
                 if (pot && !hut) waitingForFlower = body;
                 if (residentialSite(site) || pot) {
                     // Existing trunks do not imply that there are leaves left to prune.
@@ -10268,6 +10290,11 @@ public final class NewTownLive {
                 if (material == Items.WHEAT_SEEDS && !hut)
                     Civitas.LOGGER.info("Compost fed seed worker={} stage={} held={} reserve={}", body.id(), stage,
                             body.count(SEEDS), body.forageReserve);
+                if (material == Items.KELP) {
+                    FoundingKelp.mark(plotData(body), site.id.toString(), kelp - 1);
+                    Civitas.LOGGER.info("Compost fed kelp worker={} stage={} held={} remaining={}",
+                            body.id(), stage, body.count(FoundingKelp.ITEM), kelp - 1);
+                }
                 if (material == Items.LILAC) {
                     plotData(body).remove(picked);
                     Civitas.LOGGER.info("Compost fed lilac worker={} stage={} held={}", body.id(), stage, body.count(LILAC));

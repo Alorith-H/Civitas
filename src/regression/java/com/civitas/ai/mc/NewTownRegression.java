@@ -77,6 +77,7 @@ public final class NewTownRegression {
         assert !NewTownBrain.canPrune(false, 4, false, true);
         assert !NewTownBrain.canPrune(false, 4, true, false);
         wildPatchKeepsNeighbours();
+        kelpCompostTracksHarvestedItems();
         flowerReminderRequiresAnIngredientShortage();
         glassPaneRequiresFullBatch();
         surplusNeedsPhysicalPickup();
@@ -1013,9 +1014,9 @@ public final class NewTownRegression {
         List<NewTownBrain.Body> reversed = List.of(builder, hauler, grower);
         assert NewTownBrain.gardener(reversed, builder, flower, hall) == grower;
         assert NewTownBrain.gardener(reversed, builder, flower, new SiteStub()) == hauler;
-        hauler.siteLilac = true;
+        hauler.siteCompost = true;
         assert NewTownBrain.gardener(reversed, builder, flower, hall) == hauler;
-        hauler.siteLilac = false;
+        hauler.siteCompost = false;
         hauler.give("minecraft:bone_meal", 1);
         assert NewTownBrain.gardener(reversed, builder, flower, hall) == hauler;
         assert hauler.take("minecraft:bone_meal", 1);
@@ -1096,9 +1097,9 @@ public final class NewTownRegression {
         hauler.give(seeds, 1);
         assert NewTownBrain.nurserySaplings(new SiteStub(), grower, hauler) == 0;
         assert NewTownBrain.nurserySaplings(hall, grower, world.builder("lin")) == 0;
-        hauler.siteLilac = true;
+        hauler.siteCompost = true;
         assert NewTownBrain.nurserySaplings(hall, grower, hauler) == 0;
-        hauler.siteLilac = false;
+        hauler.siteCompost = false;
         hauler.give(seeds, 1);
         assert NewTownBrain.nurserySaplings(hall, grower, hauler) == 0;
         assert hauler.take(seeds, 1);
@@ -1369,6 +1370,49 @@ public final class NewTownRegression {
             assert !NewTownLive.needsFlowerHelp(red, 1200, grower, 0, 0, 0);
             assert grower.take(item, 1);
         }
+    }
+
+    private static void kelpCompostTracksHarvestedItems() {
+        var cells = new HashSet<Integer>();
+        for (int i = 0; i < 129; i++) assert cells.add(FoundingKelp.offset(i));
+        assert cells.size() == 129 && cells.contains(-64) && cells.contains(64);
+        assert FoundingKelp.limit(0) == 12 && FoundingKelp.limit(6) == 3;
+        assert FoundingKelp.limit(7) == 0 && FoundingKelp.limit(8) == 0;
+        var cut = new BlockPos(5, 61, -4);
+        var tips = new LinkedHashMap<BlockPos, BlockPos>();
+        tips.put(cut.north(8), cut.north(8));
+        assert FoundingKelp.nearby(cut, tips::get) == null;
+        tips.put(cut.east(7), cut.east(7));
+        assert FoundingKelp.nearby(cut, tips::get).equals(cut.east(7));
+        tips.put(cut.south(), cut.south().below(4));
+        tips.put(cut.west(3), cut.west(3));
+        assert FoundingKelp.nearby(cut, tips::get).equals(cut.west(3));
+        tips.put(cut, cut.below());
+        assert FoundingKelp.nearby(cut, tips::get).equals(cut.below());
+        var bag = new net.minecraft.nbt.CompoundTag();
+        assert FoundingKelp.held(bag, "hall", 8) == 0;
+        FoundingKelp.mark(bag, "hall", 3);
+        assert FoundingKelp.held(bag, "other", 8) == 0;
+        var copy = bag.copy();
+        assert FoundingKelp.held(copy, "hall", 5) == 3;
+        assert FoundingKelp.held(copy, "hall", 2) == 2;
+        FoundingKelp.mark(copy, "hall", 1);
+        assert FoundingKelp.held(copy, "hall", 0) == 0;
+        FoundingKelp.mark(copy, "hall", 0);
+        assert copy.isEmpty() && FoundingKelp.held(copy, "hall", 5) == 0;
+        var crew = Fixture.founded();
+        var spare = crew.builder("zhou");
+        var chest = new FakeDepot(1, 64, 0);
+        spare.give(FoundingKelp.ITEM, 2);
+        NewTownBrain.waitForHandoff(spare, chest, "wait");
+        assert spare.x() == 11 && spare.activity.equals("wait");
+        spare.inWater = true;
+        NewTownBrain.waitForHandoff(spare, chest, "wait");
+        assert spare.x() == chest.x() && spare.z() == chest.z() && crew.moves == 1;
+        assert spare.count(FoundingKelp.ITEM) == 2 && chest.deposited == 0;
+        spare.depotReach = true;
+        NewTownBrain.waitForHandoff(spare, chest, "wait");
+        assert spare.activity.equals("wait") && crew.moves == 1;
     }
 
     private static void wildPatchKeepsNeighbours() {
@@ -1844,8 +1888,10 @@ public final class NewTownRegression {
             String activity = "旧状态";
             final Map<String, Integer> bag = new LinkedHashMap<>();
             boolean depotReach;
-            boolean siteLilac;
-            @Override public boolean hasSiteLilac(String site) { return siteLilac; }
+            boolean inWater;
+            @Override public boolean inWater() { return inWater; }
+            boolean siteCompost;
+            @Override public boolean hasSiteCompost(String site) { return siteCompost; }
             boolean compostShort;
             @Override public boolean shortOfCompost() { return compostShort; }
             int planted;

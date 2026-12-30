@@ -10,6 +10,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
@@ -262,7 +263,11 @@ public final class CitizenBlocks {
         level.playSound(null, pos, state.getSoundType().getBreakSound(), SoundSource.BLOCKS, 1.0F, 1.0F);
         boolean removed = level.destroyBlock(pos, false, citizen);
         releaseBreak(pos);
-        if (!removed || !level.getBlockState(pos).isAir()) {
+        // A harvested kelp tip leaves its source water behind. Still require
+        // successful removal before handing over the actual vanilla drops.
+        BlockState after = level.getBlockState(pos);
+        if (!removed || !(after.isAir() || state.is(Blocks.KELP)
+                && after.is(Blocks.WATER) && after.getFluidState().isSource())) {
             return false;
         }
         citizen.swing(InteractionHand.MAIN_HAND);
