@@ -1216,6 +1216,7 @@ public final class NewTownLive {
     private static void notifyFallbackLogShortage(ServerLevel level, Town town, LiveSite live,
                                                   List<NewTownBrain.Body> people, LiveGrove grove) {
         BuildingInstance building = live.building;
+        TownManager.confirmFlowerProgress(level, town, building);
         if (!building.hasSiteChest && BuildingType.isKind(building.typeId, "town_hall")
                 && TownStorage.warehouseContainers(level, town).isEmpty()) return;
         TownStructures.BuildTarget target = TownStructures.currentBuildTarget(building);
@@ -10516,7 +10517,13 @@ public final class NewTownLive {
             var box = new BlockPos(site.siteChestX, site.siteChestY, site.siteChestZ);
             if (!CitizenBlocks.inReach(body.citizen, box)) {
                 body.approachWarehouse(box, now);
-                body.activity("去工地箱取木作材料");
+                body.activity(switch (item) {
+                    case "minecraft:bone_meal" -> "去工地箱取骨粉";
+                    case "minecraft:bone" -> "去工地箱取骨头磨粉";
+                    case "minecraft:oak_sapling" -> "去工地箱取橡树苗";
+                    case "minecraft:wheat_seeds" -> "去工地箱取小麦种子";
+                    default -> "去工地箱取木作材料";
+                });
             } else NewTownBrain.fetchExactFromDepotAtReach(session, body, depot, item, n);
         }
 

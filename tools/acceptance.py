@@ -141,11 +141,13 @@ def copy_start(path, game, record):
     proof = json.loads(prior.read_text(encoding='utf8'))
     phases = proof['phases']
     config = proof['config']
-    if (proof['status'] != 'PASS' or proof['name'] != 'survival-start'
+    if (proof['status'] != 'PASS' or proof['name'] != 'survival-start' or config.get('flower_meal')
             or config['scenario'] != 'survival-loop' or 'source' in config
             or [p['stage'] for p in phases] != (['restart'] if 'start_copy' in config else ['stop', 'restart'])):
         raise ValueError('expected an accepted charter world')
     src = prior.parent / 'game'
+    if any(src.glob('flower-delivery-*.txt')):
+        raise ValueError('supplied charter is not an unassisted source')
     world = str(uuid.UUID(proof.get('world_id', phases[0]['id'])))
     token = str(uuid.UUID(phases[-1]['id']))
     if (('start_copy' not in config and world != phases[0]['id']) or token == world
@@ -319,6 +321,38 @@ def copy_growth(path, game, record, *, completed, harvest=False):
     return previous, source.name
 
 
+def check_flower_receipt(game, record, phase, world, delivery):
+    """Validate the actual batch, including materials carried across the restart."""
+    receipt = game / f'flower-delivery-{delivery}.txt'
+    lines = receipt.read_text(encoding='utf8').splitlines() if receipt.is_file() else []
+    if len(lines) != 1:
+        raise ValueError('expected one real delivery')
+    parts = lines[0].split()
+    if (len(parts) != 8 or parts[0] != world or parts[3] != delivery
+            or parts[4] not in ('minecraft:poppy', 'minecraft:dandelion')
+            or not record['previous_steps'] <= int(parts[5]) < 1153
+            or parts[6:] != ['minecraft:bone_meal', '1']
+            or record['previous_result'].split()[3:6] != parts[:3]):
+        raise ValueError('incorrect flower delivery')
+    stage = phase['stage']
+    expected = f'PASS FLOWER {stage.upper()} {world} {delivery} {parts[1]} {parts[2]} {parts[5]}->'
+    pattern = re.escape(expected) + r'(\d+) meal=1 ' + re.escape(parts[4]) + r'=(\d+)\+(\d+)\+(\d+)'
+    match = re.fullmatch(pattern, phase.get('result', ''))
+    if not match:
+        raise ValueError('incomplete flower accounting')
+    steps, placed, held, stored = map(int, match.groups())
+    batch = 3 if parts[4] == 'minecraft:poppy' else 2
+    if not 0 < placed <= steps - int(parts[5]) or steps > 1153 or placed + held + stored != batch:
+        raise ValueError('incorrect flower stock or progress')
+    if stage == 'delivery':
+        record['delivery'] = lines[0]
+    elif (record['delivery'] != lines[0] or steps < record['phases'][0]['flower_steps']
+          or placed < record['phases'][0]['flower_placed']):
+        raise ValueError('delivery changed or progress rolled back on reload')
+    phase.update(flower_steps=steps, flower_placed=placed, flower_held=held, flower_stored=stored)
+    return expected
+
+
 def client(folder, deadline, case, record):
     launcher = folder.parent / 'prepare'
     launch = json.loads((launcher / 'launch.json').read_text(encoding='utf8'))
@@ -377,7 +411,7 @@ def client(folder, deadline, case, record):
         world = copy_shop(case['shop_copy'], case['scenario'].split('-')[1], game, record)
     if 'start_copy' in case:
         previous, world = copy_start(case['start_copy'], game, record)
-        stages = ['restart']
+        stages = ['delivery', 'restart'] if case.get('flower_meal') else ['restart']
     if case['scenario'] in ('farm-field', 'farm-growth', 'farm-water', 'farm-seeds', 'gather-work', 'roadmap-queue', 'roadmap-assets'):
         stages = ['run']
     if 'accepted' in case:
@@ -422,7 +456,13 @@ def client(folder, deadline, case, record):
         if survival:
             jvm.append('-Dcivitas.survivalStart=true')
             if 'start_copy' in case:
-                jvm += [f"-Dcivitas.startTicks={case['ticks']}", f"-Dcivitas.startRate={case['rate']}",
+                ticks = case['ticks']
+                if case.get('flower_meal'):
+                    delivery = token if stage == 'delivery' else record['phases'][0]['id']
+                    jvm.append('-Dcivitas.flowerDelivery=' + delivery)
+                    if stage == 'restart':
+                        ticks = 1200
+                jvm += [f"-Dcivitas.startTicks={ticks}", f"-Dcivitas.startRate={case['rate']}",
                         f"-Dcivitas.startSteps={record['previous_steps']}"]
         if 'shop_copy' in case:
             jvm.append('-Dcivitas.shopFloor=' + record['world_id'])
@@ -455,6 +495,8 @@ def client(folder, deadline, case, record):
             expected += previous + ' R237 copies=4 skipped=0'
         if (survival or shop) and stage == 'restart':
             expected += previous + ' '
+        if case.get('flower_meal'):
+            expected = check_flower_receipt(game, record, phase, previous, delivery)
         if shop:
             if stage == 'stop':
                 expected += 'restart fixture ready ' + token + ' '
@@ -517,6 +559,9 @@ def game_config(name, args):
         cfg.update(start_copy=str(args.continue_start.resolve()), rate=args.start_rate or 20,
                    ticks=args.start_ticks or 24000, timeout=3000,
                    condition='unassisted survival charter copy, natural day cycle, hall must progress')
+        if args.supply_flower_meal:
+            cfg.update(flower_meal=True, ticks=args.start_ticks or 3200,
+                       condition='controlled charter copy, one requested bone meal, no delivery on restart')
     if name == 'farm-growth' and args.continue_growth:
         cfg['stalled'] = str(args.continue_growth.resolve())
         if args.supply_hoe_planks:
@@ -549,6 +594,8 @@ def main():
     parser.add_argument('--continue-start', type=Path, help='continue an accepted survival-start in a fresh copy')
     parser.add_argument('--start-ticks', type=int, help='server ticks in the charter copy (default 24000)')
     parser.add_argument('--start-rate', type=int, choices=[20, 120], help='charter copy TPS (default 20)')
+    parser.add_argument('--supply-flower-meal', action='store_true',
+                        help='in a charter copy deliver one bone meal on an actual flower request and reload')
     growth = parser.add_mutually_exclusive_group()
     growth.add_argument('--continue-growth', type=Path, help='diagnose a stalled farm-growth case in a new copy')
     growth.add_argument('--continue-harvest', type=Path, help='resample all plots after a verified growth timeout')
@@ -593,6 +640,7 @@ def main():
                     args.shop_copies.setdefault(job['name'], Path(cfg['shop_copy']))
                 if job['name'] == 'survival-start' and 'start_copy' in cfg and not args.continue_start:
                     args.continue_start = Path(cfg['start_copy'])
+                    args.supply_flower_meal |= bool(cfg.get('flower_meal'))
                     if args.start_ticks is None:
                         args.start_ticks = int(cfg['ticks'])
                     if args.start_rate is None:
@@ -615,6 +663,8 @@ def main():
             parser.error(str(exc))
     if args.supply_hoe_planks and not args.continue_growth:
         parser.error('--supply-hoe-planks requires --continue-growth')
+    if args.supply_flower_meal and (not args.continue_start or args.start_rate not in (None, 20)):
+        parser.error('--supply-flower-meal requires --continue-start at 20 TPS')
     if (args.start_ticks is not None or args.start_rate is not None) and not args.continue_start:
         parser.error('start settings require --continue-start')
     if args.start_ticks is not None and not 100 <= args.start_ticks <= 48000:

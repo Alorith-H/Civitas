@@ -18,12 +18,26 @@ import net.minecraft.world.level.GameRules;
 /** Read-only checks for an unassisted charter start on ordinary terrain. */
 final class SurvivalStartSmoke {
     private static final java.util.List<String> flowerNotices = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private static final java.util.List<String> confirmations = new java.util.concurrent.CopyOnWriteArrayList<>();
 
     static void chat(String message) {
+        if (message.contains("[Civitas]") && message.contains("已种下") && message.contains("施工进度")) {
+            confirmations.add(message.replaceAll("§.", ""));
+            Civitas.LOGGER.info("SURVIVAL flower confirmed {}", message);
+        }
         if (message.contains("镇长补给请求") && message.contains("也可只补骨粉")) {
             flowerNotices.add(message.replaceAll("§.", ""));
             Civitas.LOGGER.info("SURVIVAL flower notice {}", message);
         }
+    }
+
+    static boolean received(String detail, Town town) {
+        String prefix = "recipient=" + town.founder + " ";
+        return detail.startsWith(prefix) && flowerNotices.contains(detail.substring(prefix.length()).replaceAll("§.", ""));
+    }
+
+    static long confirmations(String text) {
+        return confirmations.stream().filter(line -> line.contains(text)).count();
     }
 
     private static void verifyFlowerNotices(ServerLevel level, Town town, BuildingInstance hall) {

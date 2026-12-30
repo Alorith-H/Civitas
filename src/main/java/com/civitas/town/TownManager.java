@@ -2960,7 +2960,33 @@ public final class TownManager {
     public static String notifyMayorFlowerShortage(ServerLevel level, Town town, BuildingInstance site,
                                                    String itemId, int missing) {
         if (!"minecraft:poppy".equals(itemId) && !"minecraft:dandelion".equals(itemId)) return "";
-        return notifyMayorMaterialShortage(level, town, site, itemId, missing, 0, true);
+        String sent = notifyMayorMaterialShortage(level, town, site, itemId, missing, 0, true);
+        if (!sent.isBlank()) site.flowerNoticeStep = site.placedSteps;
+        return sent;
+    }
+
+    /** Resolve the on-screen request only once the specific cell exists in the world.
+     *  The grower may have found compost without the mayor's help. */
+    public static void confirmFlowerProgress(ServerLevel level, Town town, BuildingInstance site) {
+        int step = site.flowerNoticeStep;
+        if (step < 0 || site.placedSteps <= step) return;
+        site.flowerNoticeStep = -1;
+        if (site.type() == null || town.founder == null || !level.dimension().equals(town.dimension)) return;
+        var plan = site.type().buildSteps(site.level);
+        if (step >= plan.size()) return;
+        var target = TownStructures.targetFor(site, plan.get(step));
+        if (target == null || target.itemId() == null || !level.isLoaded(target.pos())
+                || !TownStructures.equivalent(level.getBlockState(target.pos()), target.state())) return;
+        String name = switch (target.itemId()) {
+            case "minecraft:poppy" -> "虞美人";
+            case "minecraft:dandelion" -> "蒲公英";
+            default -> null;
+        };
+        Member mayor = town.members.get(town.founder);
+        var player = level.getServer().getPlayerList().getPlayer(town.founder);
+        if (name != null && mayor != null && mayor.role == Member.Role.FOUNDER && player != null)
+            msg(player, "§a[Civitas] " + site.typeName() + "已种下" + name + "（" + target.pos().toShortString()
+                    + "），施工进度 " + site.placedSteps + "/" + site.totalSteps + "。");
     }
 
     public static void notifyMayorHoeShortage(ServerLevel level, Town town, BuildingInstance farm, int planks) {
@@ -3000,7 +3026,7 @@ public final class TownManager {
         if (growing) {
             boolean poppy = "minecraft:poppy".equals(itemId);
             materials = (poppy ? "虞美人" : "蒲公英") + "×" + missing
-                    + "（也可只补骨粉×1，工人有树苗，可培育" + (poppy ? "3 朵" : "2 朵") + "）";
+                    + "（也可只补骨粉×1，工人有树苗，可培育 " + (poppy ? "3 朵" : "2 朵") + "）";
             destination = "工地箱 (" + site.siteChestX + ", " + site.siteChestY + ", " + site.siteChestZ + ")";
         }
         String text = "§e[Civitas] 镇长补给请求：" + site.typeName()

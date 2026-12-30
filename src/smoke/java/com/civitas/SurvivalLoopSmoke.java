@@ -28,13 +28,14 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-/** No fixture items, town edits, teleports, clock changes or operator commands. */
+/** The default charter run is unassisted. Requested flower supplies use a separate receipt. */
 @Mod(value = Civitas.MODID, dist = Dist.CLIENT)
 public final class SurvivalLoopSmoke {
     private final String run = System.getProperty("civitas.smoke");
     private final String resume = System.getProperty("civitas.resume");
     private final String world = "SurvivalLoop-" + (resume == null ? run : resume);
     private final boolean freshStart = Boolean.getBoolean("civitas.survivalStart");
+    private final FoundingSupplySmoke flowerSupply = FoundingSupplySmoke.create(run, resume, freshStart);
     private boolean started;
     private volatile boolean finished;
     private int ticks, age, wait, stage, stop;
@@ -529,6 +530,12 @@ public final class SurvivalLoopSmoke {
             }
             var hall = town.buildingList().getFirst();
             if (freshStart) {
+                if (flowerSupply != null && flowerSupply.tick(server.overworld(), player, town, hall, ticks,
+                        duration, minimum, testRate)) {
+                    SurvivalStartSmoke.verify(server.overworld(), town, hall, run, resume, testRate);
+                    finish(flowerSupply.result(town, hall));
+                    return;
+                }
                 if (ticks % 1000 == 0 || ticks == 20 || ticks > (resume == null ? 2400 : duration))
                     SurvivalStartSmoke.observe(server.overworld(), town, hall);
                 if (ticks == 20 && resume != null || resume == null && ticks > 2400

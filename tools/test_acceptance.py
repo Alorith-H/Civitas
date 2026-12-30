@@ -307,6 +307,18 @@ class AcceptanceTests(unittest.TestCase):
             marker.write_text(result)
             (src / f'result-{world}.txt').write_text(stop)
             record = {}
+            approved = proof['config']
+            proof['config'] = dict(approved, flower_meal=True)
+            report.write_text(json.dumps(proof))
+            with self.assertRaisesRegex(ValueError, 'accepted charter'):
+                suite.copy_start(report, dest, record)
+            proof['config'] = approved
+            report.write_text(json.dumps(proof))
+            receipt = src / f'flower-delivery-{token}.txt'
+            receipt.write_text('bone meal')
+            with self.assertRaisesRegex(ValueError, 'supplied charter'):
+                suite.copy_start(report, dest, record)
+            receipt.unlink()
             self.assertEqual((world, save.name), suite.copy_start(report, dest, record))
             self.assertEqual(155, record['previous_steps'])
             self.assertFalse((dest / marker.name).exists())
@@ -344,6 +356,7 @@ class AcceptanceTests(unittest.TestCase):
                 first = record['phases'][0]['id']
                 args = Path(cmd[1][1:]).read_text(encoding='ascii', errors='replace')
                 self.assertIn('-Dcivitas.survivalStart=true', args)
+                self.assertNotIn('flowerDelivery', args)
                 self.assertNotIn(suite.WORLD, args)
                 if log.stem == 'stop':
                     self.assertNotIn('--quickPlaySingleplayer', args)
@@ -359,6 +372,62 @@ class AcceptanceTests(unittest.TestCase):
 
             with patch.object(suite, 'run', fake_client), self.assertRaisesRegex(ValueError, 'wrong-world'):
                 suite.client(root / 'survival-start', time.monotonic() + 30, case, record)
+
+    def test_flower_supply_requires_a_normal_speed_copy(self):
+        for flags in [[], ['--continue-start', 'prior.json', '--start-rate', '120']]:
+            with patch.object(sys, 'argv', ['runner', '--supply-flower-meal', *flags]), \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                suite.main()
+
+    def test_flower_delivery_is_one_shot_and_reloads_same_world(self):
+        for fault in ('', 'missing', 'changed', 'foreign', 'lost', 'extra', 'rollback', 'wrong-site', 'early', 'truncated'):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / 'prepare/mods').mkdir(parents=True)
+                launch = dict(java='java', args=['--gameDir', 'unused'], jvm=[], cp='cp', main='main')
+                (root / 'prepare/launch.json').write_text(json.dumps(launch), encoding='utf8')
+                record = {}
+                case = dict(suite.CASES['survival-start'], start_copy='unassisted', heap_mb=1280,
+                            ticks=3200, flower_meal=True)
+                world = '368ba758-e7e0-408e-9456-53a80da5b3c2'
+
+                def fake_copy(path, game, stamp):
+                    save = game / 'saves' / ('SurvivalLoop-' + world)
+                    save.mkdir(parents=True)
+                    (save / 'level.dat').touch()
+                    stamp.update(previous_steps=444,
+                                 previous_result=f'PASS SURVIVAL RESTART {world} town hall 444/1153')
+                    return world, save.name
+
+                def fake_client(cmd, log, deadline, game):
+                    token = record['phases'][-1]['id']
+                    delivery = record['phases'][0]['id']
+                    args = Path(cmd[1][1:]).read_text(encoding='ascii', errors='replace')
+                    self.assertIn('-Dcivitas.resume=' + world, args)
+                    self.assertIn('-Dcivitas.flowerDelivery=' + delivery, args)
+                    duration = '3200' if log.stem == 'delivery' else '1200'
+                    self.assertIn('-Dcivitas.startTicks=' + duration, args)
+                    receipt = game / f'flower-delivery-{delivery}.txt'
+                    if log.stem == 'delivery' and fault != 'missing':
+                        receipt.write_text(f'{world} town hall {delivery} minecraft:dandelion 444 minecraft:bone_meal 1')
+                    if log.stem == 'restart' and fault == 'changed':
+                        receipt.write_text('repeated')
+                    run = 'other' if fault == 'foreign' else delivery
+                    if fault == 'wrong-site':
+                        receipt.write_text(f'{world} town other {delivery} minecraft:dandelion 444 minecraft:bone_meal 1')
+                    site = 'other' if fault == 'wrong-site' else 'hall'
+                    end = 444 if fault == 'early' else 445 if fault == 'rollback' and log.stem == 'restart' else 446
+                    held = 0 if fault == 'lost' else 2 if fault == 'extra' else 1
+                    result = f'PASS FLOWER {log.stem.upper()} {world} {run} town {site} 444->{end}'
+                    if fault != 'truncated':
+                        result += f' meal=1 minecraft:dandelion=1+{held}+0'
+                    log.write_text('TEST RATE target=20 actual=19.9 restored=20\n', encoding='utf8')
+                    (game / f'result-{token}.txt').write_text(result, encoding='utf8')
+
+                with patch.object(suite, 'run', fake_client), patch.object(suite, 'copy_start', fake_copy), \
+                        (self.assertRaises(ValueError) if fault else contextlib.nullcontext()):
+                    suite.client(root / 'survival-start', time.monotonic() + 30, case, record)
+                    self.assertEqual(['delivery', 'restart'], [p['stage'] for p in record['phases']])
 
     def test_shop_wall_copy_matches_receipts_and_keeps_world_on_both_launches(self):
         for kind, (end, total, wood, stone) in suite.SHOP_FLOORS.items():
