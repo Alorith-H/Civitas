@@ -1420,6 +1420,22 @@ public final class NewTownRegression {
         assert cells.size() == 129 && cells.contains(-64) && cells.contains(64);
         assert FoundingKelp.limit(0) == 12 && FoundingKelp.limit(6) == 3;
         assert FoundingKelp.limit(7) == 0 && FoundingKelp.limit(8) == 0;
+        var bin = new BlockPos(134, 69, 176);
+        assert !FoundingKelp.distant(bin, bin.below(12).east(NewTownScan.NEAR));
+        assert FoundingKelp.distant(bin, bin.west(NewTownScan.NEAR).south());
+        assert FoundingKelp.distant(bin, new BlockPos(67, 58, 190));
+        var offshore = new net.minecraft.world.phys.Vec3(45.5, 62, 192.5);
+        var stroke = FoundingKelp.heading(offshore, bin);
+        assert stroke.x > 0 && stroke.z < 0 && stroke.y == 0 && Math.abs(stroke.length() - 1) < 1e-8;
+        assert FoundingKelp.heading(offshore, new BlockPos(39, 57, 195)).x < 0;
+        assert FoundingKelp.heading(offshore, new BlockPos(46, 57, 193)).lengthSqr() == 0;
+        assert FoundingKelp.heading(offshore, new BlockPos(45, 57, 192)).lengthSqr() == 0;
+        int[] distant = {12, 12, 12, 12, 12, 10, 6, 0, 0};
+        for (int stage = 0; stage < distant.length; stage++) {
+            assert FoundingKelp.tripLimit(stage, false) == FoundingKelp.limit(stage);
+            assert FoundingKelp.tripLimit(stage, true) == distant[stage];
+            assert FoundingKelp.tripLimit(stage, true) <= FoundingKelp.BATCH;
+        }
         var cut = new BlockPos(5, 61, -4);
         var tips = new LinkedHashMap<BlockPos, BlockPos>();
         tips.put(cut.north(8), cut.north(8));

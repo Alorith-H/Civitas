@@ -10138,11 +10138,11 @@ public final class NewTownLive {
             return true;
         }
 
-        private boolean harvestKelp(LiveBody body, BuildingInstance site, int stage) {
+        private boolean harvestKelp(LiveBody body, BuildingInstance site, BlockPos bin, int stage) {
             var target = TownStructures.currentBuildTarget(site);
             if (target == null || !NewTownBrain.wildflower(target.itemId()) || body.roomFor(FoundingKelp.ITEM) == 0
                     || !TownStorage.foundationDepot(level, site)) return false;
-            return body.kelp.gather(level, body.citizen, origin, town.radius, site.id.toString(), stage, now,
+            return body.kelp.gather(level, body.citizen, origin, town.radius, site.id.toString(), bin, stage, now,
                     plotData(body), body.timberRetry, this::plotSafe, body::moveToStand, body::activity);
         }
 
@@ -10206,7 +10206,7 @@ public final class NewTownLive {
             boolean founding = pot && !hut && town.foundingGrant < 0;
             int kelp = founding ? FoundingKelp.held(plotData(body), site.id.toString(), body.count(FoundingKelp.ITEM)) : 0;
             if (founding) FoundingKelp.mark(plotData(body), site.id.toString(), kelp);
-            if (founding && stage < 7 && kelp > 0 && body.kelp.gathering() && harvestKelp(body, site, stage)) return;
+            if (founding && stage < 7 && kelp > 0 && body.kelp.gathering() && harvestKelp(body, site, pos, stage)) return;
             Item spare = !pot ? null : !hut && plotData(body).getBoolean(picked) ? Items.LILAC
                     : kelp > 0 ? Items.KELP
                     : body.count("minecraft:spruce_sapling") > 1 ? Items.SPRUCE_SAPLING
@@ -10248,7 +10248,7 @@ public final class NewTownLive {
                 if (founding && body.count(seed) >= 2 && body.grassMemory.scans() >= NewTownScan.RINGS.length
                         && body.leafMemory.scans() >= NewTownScan.RINGS.length) {
                     if (collectLilac(body, site)) return;
-                    if (body.flowerMemory(LILAC).scans() >= NewTownScan.RINGS.length && harvestKelp(body, site, stage)) {
+                    if (body.flowerMemory(LILAC).scans() >= NewTownScan.RINGS.length && harvestKelp(body, site, pos, stage)) {
                         body.shortOfCompost = false;
                         return;
                     }
@@ -10267,7 +10267,7 @@ public final class NewTownLive {
                 return;
             }
             if (!CitizenBlocks.inReach(body.citizen, pos)) {
-                body.approachWarehouse(pos, now);
+                if (kelp == 0 || !FoundingKelp.swim(level, body.citizen, pos)) body.approachWarehouse(pos, now);
                 body.activity("去工地堆肥");
                 return;
             }

@@ -10,8 +10,10 @@ import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.phys.Vec3;
 
 /** One worker's shallow-water search. Only the unspent harvest travels with a saved worker. */
 final class FoundingKelp {
@@ -22,6 +24,7 @@ final class FoundingKelp {
     private static final String TAG = "civitas_compost_kelp_";
     private int column;
     private BlockPos tip;
+    private boolean distant;
     private long retry, deadline, nextCut;
 
     static int held(CompoundTag data, String site, int actual) {
@@ -35,6 +38,19 @@ final class FoundingKelp {
 
     static int limit(int stage) {
         return Math.clamp((7 - stage) * 3, 0, BATCH);
+    }
+
+    // Measure the return to the bin once, not each successive tip in the patch.
+    static boolean distant(BlockPos bin, BlockPos first) {
+        long dx = first.getX() - bin.getX(), dz = first.getZ() - bin.getZ();
+        return dx * dx + dz * dz > NewTownScan.NEAR * NewTownScan.NEAR;
+    }
+
+    static int tripLimit(int stage, boolean distant) {
+        if (!distant || stage >= 7) return limit(stage);
+        // At vanilla 30%, 10 attempts give >=85% for two levels and 6
+        // give >=85% for one. Never exceed the original 12-item batch.
+        return stage == 6 ? 6 : stage == 5 ? 10 : BATCH;
     }
 
     // Visit the centre first, then alternate to either side, with no repeated columns.
@@ -114,16 +130,40 @@ final class FoundingKelp {
         return null;
     }
 
+    static Vec3 heading(Vec3 from, BlockPos to) {
+        var delta = new Vec3(to.getX() + .5 - from.x, 0, to.getZ() + .5 - from.z);
+        return delta.horizontalDistanceSqr() > 2.25 ? delta.normalize() : Vec3.ZERO;
+    }
+
+    // Ground navigation cannot accept a partial route ending in open water.
+    // Use one physical stroke while the next cell is clear water, then give
+    // control back to normal pathfinding at shore or an obstacle.
+    static boolean swim(ServerLevel level, CitizenEntity worker, BlockPos to) {
+        if (!worker.isInWater() || worker.horizontalCollision) return false;
+        var direction = heading(worker.position(), to);
+        if (direction == Vec3.ZERO) return false;
+        var ahead = BlockPos.containing(worker.position().add(direction));
+        if (!level.isLoaded(ahead) || !level.getFluidState(ahead).is(FluidTags.WATER)
+                || !level.getBlockState(ahead).getCollisionShape(level, ahead).isEmpty()) return false;
+        var head = ahead.above();
+        if (!level.isEmptyBlock(head) && (!level.getFluidState(head).is(FluidTags.WATER)
+                || !level.getBlockState(head).getCollisionShape(level, head).isEmpty())) return false;
+        worker.getNavigation().stop();
+        double dy = worker.getDeltaMovement().y;
+        worker.setDeltaMovement(direction.x * .12, worker.isUnderWater() ? Math.max(dy, .08) : dy, direction.z * .12);
+        return true;
+    }
+
     boolean gathering() {
         return tip != null;
     }
 
     boolean gather(ServerLevel level, CitizenEntity worker, BlockPos origin, int radius, String site,
-                   int stage, long now, CompoundTag data, Map<BlockPos, Long> skipped,
+                   BlockPos bin, int stage, long now, CompoundTag data, Map<BlockPos, Long> skipped,
                    Predicate<BlockPos> allowed, Consumer<BlockPos> move, Consumer<String> activity) {
         int actual = worker.countItem(ITEM);
         int cargo = held(data, site, actual);
-        if (actual != cargo || cargo >= limit(stage) || worker.getAirSupply() < 200) {
+        if (actual != cargo || cargo >= tripLimit(stage, distant) || worker.getAirSupply() < 200) {
             tip = null;
             return false;
         }
@@ -131,6 +171,7 @@ final class FoundingKelp {
             if (now < retry || cargo > 0 || worker.getAirSupply() < 275) return false;
             tip = find(level, origin, radius, now, allowed, skipped);
             if (tip == null) return false;
+            distant = distant(bin, tip);
             deadline = now + 1200;
         }
         if (!level.isLoaded(tip) || now >= deadline
@@ -144,7 +185,7 @@ final class FoundingKelp {
             int top = surface(level, tip);
             double dx = tip.getX() + .5 - worker.getX(), dz = tip.getZ() + .5 - worker.getZ();
             if (!worker.isInWater() || dx * dx + dz * dz > 2.25) {
-                move.accept(tip.atY(top - 1));
+                if (!swim(level, worker, tip)) move.accept(tip.atY(top - 1));
                 activity.accept("去浅水采海带堆肥");
             } else {
                 worker.getNavigation().stop();
@@ -163,9 +204,13 @@ final class FoundingKelp {
         activity.accept("留根采海带堆肥");
         Civitas.LOGGER.info("Compost gathered kelp worker={} pos={} held={} water={} root={}", worker.getUUID(),
                 cut, cargo + 1, level.getBlockState(cut).is(Blocks.WATER), level.getBlockState(cut.below()).is(Blocks.KELP));
-        if (cargo == 0) deadline = now + 800;
+        if (cargo == 0) {
+            deadline = now + 800;
+            Civitas.LOGGER.info("Compost kelp trip worker={} stage={} distant={} limit={}",
+                    worker.getUUID(), stage, distant, tripLimit(stage, distant));
+        }
         nextCut = now + 10;
-        tip = cargo + 1 < limit(stage) && worker.getAirSupply() >= 240
+        tip = cargo + 1 < tripLimit(stage, distant) && worker.getAirSupply() >= 240
                 ? nearby(cut, probe -> atColumn(level, origin, radius, now, allowed, skipped, probe)) : null;
         return true;
     }
