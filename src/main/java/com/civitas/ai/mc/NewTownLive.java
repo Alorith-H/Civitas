@@ -2754,7 +2754,7 @@ public final class NewTownLive {
             syncFoodRecord(town, citizen);
             return true;
         }
-        if (opening != null) return eatAtFoundingSite(level, town, opening, body, now);
+        if (opening != null) return eatAtFoundingSite(level, town, opening, body, now, session);
         // 2. Otherwise find an operational market with real edible stock.
         BuildingInstance market = town.market();
         if (market == null || !market.isOperational() || market.status != BuildingStatus.COMPLETE
@@ -2837,12 +2837,18 @@ public final class NewTownLive {
     }
 
     private static boolean eatAtFoundingSite(ServerLevel level, Town town, BuildingInstance hall,
-                                              LiveBody body, long now) {
+                                              LiveBody body, long now, McSettleSession session) {
         var box = new BlockPos(hall.siteChestX, hall.siteChestY, hall.siteChestZ);
         if (!TownStorage.foundationDepot(level, hall)
                 || McBuildModule.playerLocked(level, box.getX(), box.getY(), box.getZ())) return false;
         var stock = List.of(TownStorage.siteContainer(level, hall));
         if (TownStorage.count(stock, BakeryProduction.BREAD) == 0) {
+            int need = FoundingRations.portions(town.citizens.get(body.citizen.getUUID()), body.citizen.hunger());
+            if (body.campfire.tend(level, hall, body.citizen, body, session, LiveGrove.plotData(body),
+                    need, now, body::moveToStand)) {
+                body.seekingMeal = true;
+                return true;
+            }
             FoundingRations.request(level, town, hall);
             return body.waitForFood(town, "等待市政厅工地箱口粮");
         }
@@ -5224,6 +5230,7 @@ public final class NewTownLive {
         private long timberUntil;
         private long nextFarmTick;
         private long nextFoodTick;
+        private final FoundingCampfire campfire = new FoundingCampfire();
         private boolean seekingMeal;
         private String foodWait;
         private boolean farmTrip;

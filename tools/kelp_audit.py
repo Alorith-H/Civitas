@@ -11,6 +11,7 @@ KELP = 'minecraft:kelp'
 STEMS = {KELP, 'minecraft:kelp_plant'}
 CUT = re.compile(r'worker=([\w-]+) pos=BlockPos\{x=(-?\d+), y=(-?\d+), z=(-?\d+)\} held=(\d+) water=true root=true')
 FEED = re.compile(r'worker=([\w-]+) stage=[0-6] held=(\d+) remaining=(\d+)')
+FIRE = re.compile(r'worker=([\w-]+) pos=BlockPos\{x=-?\d+, y=-?\d+, z=-?\d+\} held=(\d+) remaining=(\d+) duration=[1-9]\d*')
 
 
 def reconcile(lines, before, after):
@@ -21,6 +22,7 @@ def reconcile(lines, before, after):
     for line in lines:
         cut = 'Compost gathered kelp '
         fed = 'Compost fed kelp '
+        fire = 'Founding campfire '
         if cut in line:
             match = CUT.fullmatch(line.split(cut, 1)[1])
             if not match or match[1] not in stock:
@@ -32,20 +34,24 @@ def reconcile(lines, before, after):
             stock[worker] = (held, held)
             cuts[x, z] = min(y, cuts.get((x, z), y))
             total['gathered'] += 1
-        elif fed in line:
-            match = FEED.fullmatch(line.split(fed, 1)[1])
+        elif fed in line or fire in line:
+            cooking = fire in line
+            match = (FIRE if cooking else FEED).fullmatch(line.split(fire if cooking else fed, 1)[1])
             if not match or match[1] not in stock:
                 raise ValueError('invalid kelp feed, worker or stage')
             worker = match[1]
             held, remaining = map(int, match.groups()[1:])
-            if stock[worker] != (held + 1, remaining + 1):
+            if stock[worker] != (held + 1, remaining + 1) or cooking and held != remaining:
                 raise ValueError('unexpected kelp debit')
             stock[worker] = (held, remaining)
-            total['fed'] += 1
+            total['campfire' if cooking else 'fed'] += 1
     if not total or stock != after:
         raise ValueError('no kelp activity or saved inventory mismatch')
-    return cuts, dict(initial=sum(n for _, n in before.values()), gathered=total['gathered'],
-                      fed=total['fed'], remaining=sum(n for _, n in after.values()), columns=len(cuts))
+    counts = dict(initial=sum(n for _, n in before.values()), gathered=total['gathered'],
+                  fed=total['fed'], remaining=sum(n for _, n in after.values()), columns=len(cuts))
+    if total['campfire']:
+        counts['campfire'] = total['campfire']
+    return cuts, counts
 
 
 def chunk(stream, index):

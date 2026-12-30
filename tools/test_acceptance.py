@@ -66,6 +66,21 @@ class KelpTests(unittest.TestCase):
         self.assertEqual((2, 1), before['a'])
         self.assertEqual({}, kelp.reconcile([self.feed], {'a': (2, 1)}, {'a': (1, 0)})[0])
 
+    def test_campfire_inputs_are_not_compost(self):
+        fire = 'Founding campfire worker=b pos=BlockPos{x=125, y=71, z=168} held=0 remaining=0 duration=600'
+        before, after = {'a': (2, 1), 'b': (0, 0)}, {'a': (1, 0), 'b': (0, 0)}
+        cuts, counts = kelp.reconcile([self.cut, self.feed, fire], before, after)
+        self.assertEqual({(-1, 33): 61}, cuts)
+        self.assertEqual(dict(initial=1, gathered=1, fed=1, campfire=1, remaining=0, columns=1), counts)
+        for changed in (fire.replace('600', '0'), fire.replace('worker=b', 'worker=a'),
+                        fire.replace('remaining=0', 'remaining=1'), fire.replace('held=0', 'held=1')):
+            with self.assertRaises(ValueError):
+                kelp.reconcile([self.cut, self.feed, changed], before, after)
+        with self.assertRaises(ValueError):
+            kelp.reconcile([self.cut, self.feed, fire, fire], before, after)
+        with self.assertRaises(ValueError):
+            kelp.reconcile([fire.replace('held=0', 'held=1')], {'b': (2, 1)}, {'b': (1, 0)})
+
     def test_invalid_kelp_traces(self):
         before = {'a': (2, 1), 'b': (0, 0)}
         after = {'a': (1, 0), 'b': (1, 1)}

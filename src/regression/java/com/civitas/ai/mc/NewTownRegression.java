@@ -149,6 +149,14 @@ public final class NewTownRegression {
         assert NewTownBrain.seedReserve(3) == 1;
         assert NewTownBrain.seedReserve(4) == 1;
         foundingBreadCostsWholeWheat();
+        assert FoundingCampfire.portions(2, 6, 6, 64) == 2;
+        assert FoundingCampfire.portions(1, 6, 6, 64) == 1;
+        assert FoundingCampfire.portions(2, 1, 1, 64) == 1;
+        assert FoundingCampfire.portions(2, 3, 3, 1) == 1;
+        assert FoundingCampfire.portions(2, 3, 3, 0) == 0;
+        assert FoundingCampfire.portions(0, 3, 3, 3) == 0;
+        assert FoundingCampfire.portions(2, 3, 1, 3) == 0;
+        assert FoundingCampfire.portions(2, 1, 0, 3) == 0;
         whiteFeltRequiresStick();
         assert !NewTownBrain.surplusApples(6, 100);
         assert !NewTownBrain.surplusApples(10, 59);

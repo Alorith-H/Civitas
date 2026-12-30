@@ -1,0 +1,142 @@
+package com.civitas.ai.mc;
+
+import com.civitas.Civitas;
+import com.civitas.ai.mc.build.McBuildModule;
+import com.civitas.ai.mc.nav.McNavPassage;
+import com.civitas.ai.mc.settle.McSettleSession;
+import com.civitas.entity.CitizenBlocks;
+import com.civitas.entity.CitizenEntity;
+import com.civitas.town.BuildingInstance;
+import com.civitas.town.TownStructures;
+import java.util.LinkedHashSet;
+import java.util.UUID;
+import java.util.function.Consumer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.crafting.SingleRecipeInput;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CampfireBlock;
+import net.minecraft.world.level.block.entity.CampfireBlockEntity;
+
+/** Cook a worker's surplus harvest on the built hall hearth. Vanilla owns
+ * the cooking timer, the ejected item and its pickup, even across a reload. */
+final class FoundingCampfire {
+    private static final String WAIT = "civitas_campfire_until_";
+    private UUID hall;
+    private BlockPos fire, stand;
+    private int readyStep;
+    private long approachUntil, retry;
+
+    static int portions(int need, int held, int marked, int room) {
+        if (held != marked || held <= 0 || need <= 0 || room <= 0) return 0;
+        return Math.min(2, Math.min(need, Math.min(held, room)));
+    }
+
+    private void locate(BuildingInstance site) {
+        if (site.id.equals(hall)) return;
+        hall = site.id;
+        fire = stand = null;
+        readyStep = 0;
+        retry = approachUntil = 0;
+        var plan = site.type().buildSteps(site.level);
+        for (int i = 0; i < plan.size(); i++) {
+            var step = plan.get(i);
+            if (NewTownBrain.wildflower(step.requiredItem())) readyStep = i + 1;
+            if (fire == null && "minecraft:campfire".equals(step.requiredItem())) {
+                var target = TownStructures.targetFor(site, step);
+                if (target != null) {
+                    fire = target.pos();
+                    readyStep = i + 1;
+                }
+            }
+        }
+    }
+
+    private boolean safeStand(ServerLevel level, CitizenEntity citizen, BlockPos p) {
+        return McNavPassage.canStand(level, p) && CitizenBlocks.clearSight(level, p, fire, citizen);
+    }
+
+    private BlockPos approach(ServerLevel level, CitizenEntity citizen) {
+        if (stand != null && safeStand(level, citizen, stand)) return stand;
+        var spots = new LinkedHashSet<BlockPos>();
+        for (var dir : Direction.Plane.HORIZONTAL) {
+            var p = fire.relative(dir);
+            if (safeStand(level, citizen, p)) spots.add(p);
+        }
+        if (spots.contains(citizen.blockPosition())) return citizen.blockPosition();
+        if (spots.isEmpty()) return null;
+        var path = citizen.getNavigation().createPath(spots, 0);
+        if (path == null || path.getEndNode() == null) return null;
+        var end = path.getEndNode().asBlockPos();
+        return spots.contains(end) ? end : null;
+    }
+
+    private boolean pause(long now) {
+        stand = null;
+        retry = now + 200;
+        return false;
+    }
+
+    boolean tend(ServerLevel level, BuildingInstance site, CitizenEntity citizen, NewTownBrain.Body worker,
+                 McSettleSession session, CompoundTag data, int need, long now, Consumer<BlockPos> move) {
+        String key = WAIT + site.id;
+        long until = data.getLong(key);
+        if (until != 0 && now >= until) {
+            data.remove(key);
+            return pause(now);
+        }
+        if (now < retry || site.type() == null || need <= 0) return false;
+        int held = worker.count(FoundingKelp.ITEM);
+        int marked = FoundingKelp.held(data, site.id.toString(), held);
+        int meals = portions(need, held, marked, worker.roomFor("minecraft:dried_kelp"));
+        if (until == 0 && meals == 0) return false;
+        locate(site);
+        if (fire == null || site.placedSteps < readyStep || !level.isLoaded(fire)) return false;
+        var state = level.getBlockState(fire);
+        if (!state.is(Blocks.CAMPFIRE) || !state.getValue(CampfireBlock.LIT)
+                || McBuildModule.playerLocked(level, fire.getX(), fire.getY(), fire.getZ())
+                || !(level.getBlockEntity(fire) instanceof CampfireBlockEntity hearth)) return false;
+        if (until == 0 && hearth.getItems().stream().anyMatch(s -> !s.isEmpty())) return false;
+        if (stand == null) approachUntil = now + 800;
+        stand = approach(level, citizen);
+        if (stand == null) return pause(now);
+        if (!stand.equals(citizen.blockPosition()) || !CitizenBlocks.inReach(citizen, fire)) {
+            if (now >= approachUntil) return pause(now);
+            move.accept(stand);
+            worker.activity("去市政厅营火烤海带");
+            return true;
+        }
+        citizen.getNavigation().stop();
+        if (until > now) {
+            worker.activity("在营火旁等海带烤熟");
+            return true;
+        }
+        int placed = 0;
+        for (int i = 0; i < meals; i++) {
+            if (!NewTownBrain.settleTake(session, worker, FoundingKelp.ITEM, 1, "campfire-kelp")) break;
+            ItemStack input = citizen.removeItem(FoundingKelp.ITEM, 1);
+            var recipe = input.isEmpty() ? null : hearth.getCookableRecipe(input).orElse(null);
+            var result = recipe == null ? ItemStack.EMPTY
+                    : recipe.value().assemble(new SingleRecipeInput(input), level.registryAccess());
+            int duration = recipe == null ? 0 : recipe.value().getCookingTime();
+            if (!result.is(Items.DRIED_KELP) || result.getCount() != 1 || duration <= 0
+                    || !hearth.placeFood(citizen, input, duration)) {
+                if (!input.isEmpty()) citizen.addItem(input);
+                NewTownBrain.settleGive(session, worker, FoundingKelp.ITEM, 1, "campfire-refund");
+                break;
+            }
+            placed++;
+            FoundingKelp.mark(data, site.id.toString(), marked - placed);
+            data.putLong(key, now + duration + 80);
+            Civitas.LOGGER.info("Founding campfire worker={} pos={} held={} remaining={} duration={}",
+                    worker.id(), fire, worker.count(FoundingKelp.ITEM), marked - placed, duration);
+        }
+        if (placed == 0) return pause(now);
+        worker.activity("在市政厅营火上烤海带");
+        return true;
+    }
+}
