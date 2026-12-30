@@ -495,6 +495,7 @@ tasks.register('exportSmokeLaunch') {
         new File(gameDir, 'launch.json').setText(groovy.json.JsonOutput.toJson([
             java: client.javaLauncher.get().executablePath.asFile.absolutePath,
             jvm: client.allJvmArgs, cp: client.classpath.asPath,
+            auditCp: files(compileJars).asPath,
             main: client.mainClass.get(), args: client.args
         ]), 'UTF-8')
     }

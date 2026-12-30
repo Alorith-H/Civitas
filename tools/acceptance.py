@@ -169,6 +169,11 @@ def copy_start(path, game, record):
             or founding.splitlines()[-1] != str(initial)
             or 'start_copy' not in config and phases[0]['result'] != stop):
         raise ValueError('expected matching v27 founding and unfinished hall receipts')
+    if 'closed' in phases[-1]:
+        saved = phases[-1]['closed']['steps']
+        if not steps <= saved < total:
+            raise ValueError('expected an unfinished closed charter without rollback')
+        steps = saved
     before = snapshot(save)
     shutil.copytree(save, game / 'saves' / save.name)
     for p in files:
@@ -389,6 +394,32 @@ def check_flower_receipt(game, record, phase, world, delivery):
     return expected
 
 
+def check_closed_charter(launch, launcher, game, folder, deadline, stage, world, minimum):
+    """Require a separate read of the final on-disk town after the client has exited."""
+    cp = str((launcher / 'mods/civitas.jar').resolve()) + os.pathsep + launch['auditCp']
+    args = ['-Xmx256m', '-cp', cp, 'com.civitas.FoundingSaveAudit', world, str(minimum)]
+    log = folder / (stage + '-audit.log')
+    command = argfile(folder / (stage + '-audit.args'), args, 'mbcs' if os.name == 'nt' else 'utf8')
+    try:
+        run([launch['java'], command], log, deadline, game)
+    except RuntimeError as exc:
+        error = re.search(r'java\.lang\.AssertionError: ([^\r\n]+)', log.read_text(errors='replace'))
+        if error:
+            raise ValueError('closed charter: ' + error[1]) from exc
+        raise
+    lines = [line for line in log.read_text(errors='replace').splitlines() if line.startswith('CHARTER SAVED ')]
+    match = re.fullmatch(r'CHARTER SAVED ' + re.escape(world)
+                         + r' steps=(\d+) residents=(3) treasury=(\d+) wages=(\d+) grant=(-1|500000)',
+                         lines[0]) if len(lines) == 1 else None
+    if not match:
+        raise ValueError('missing or ambiguous closed charter audit')
+    steps, residents, treasury, wages, grant = map(int, match.groups())
+    if (not minimum <= steps <= 1153 or grant != (500000 if steps == 1153 else -1)
+            or treasury + wages != max(0, grant)):
+        raise ValueError('inconsistent closed charter audit')
+    return dict(steps=steps, residents=residents, treasury=treasury, wages=wages, grant=grant)
+
+
 def client(folder, deadline, case, record):
     launcher = folder.parent / 'prepare'
     launch = json.loads((launcher / 'launch.json').read_text(encoding='utf8'))
@@ -559,6 +590,19 @@ def client(folder, deadline, case, record):
                 previous, world = token, world_prefix + token
         if not (game / 'saves' / world / 'level.dat').exists():
             raise ValueError('missing world')
+        if survival:
+            minimum = record.get('previous_steps', 0)
+            if len(record['phases']) > 1:
+                minimum = max(minimum, record['phases'][-2]['closed']['steps'])
+            if case.get('flower_meal'):
+                minimum = max(minimum, phase['flower_steps'])
+            elif not case.get('seed_handoff'):
+                progress = re.search(r' (\d+)/1153$', phase['result'])
+                if not progress or int(progress[1]) < minimum:
+                    raise ValueError('missing or rolled-back charter progress')
+                minimum = int(progress[1])
+            phase['closed'] = check_closed_charter(launch, launcher, game, folder, deadline, stage,
+                                                    world.removeprefix('SurvivalLoop-'), minimum)
 
 
 def execute(root, name, config, action):

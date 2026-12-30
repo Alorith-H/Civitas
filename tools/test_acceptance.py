@@ -335,6 +335,44 @@ class AcceptanceTests(unittest.TestCase):
             (dest / 'saves' / save.name / 'level.dat').write_bytes(b'new')
             self.assertEqual(b'original', (save / 'level.dat').read_bytes())
 
+            for count in (154, 1153):
+                proof['phases'][1]['closed'] = dict(steps=count)
+                report.write_text(json.dumps(proof))
+                with self.assertRaisesRegex(ValueError, 'unfinished closed charter'):
+                    suite.copy_start(report, root / 'next', {})
+            proof['phases'][1]['closed'] = dict(steps=159)
+            report.write_text(json.dumps(proof))
+            suite.copy_start(report, root / 'next', record)
+            self.assertEqual(159, record['previous_steps'])
+
+    def test_closed_charter_requires_unique_matching_ledger_after_exit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            world = str(suite.uuid.uuid4())
+            ok = f'CHARTER SAVED {world} steps=155 residents=3 treasury=0 wages=0 grant=-1'
+            launch = dict(java='java', auditCp='libs')
+
+            def audit(output, failure=False):
+                def fake_run(cmd, log, deadline, game):
+                    self.assertIn('com.civitas.FoundingSaveAudit', Path(cmd[1][1:]).read_text())
+                    log.write_text(output)
+                    if failure:
+                        raise RuntimeError('exit 1')
+
+                with patch.object(suite, 'run', fake_run):
+                    return suite.check_closed_charter(launch, root, root, root, 30, 'restart', world, 151)
+
+            self.assertEqual(155, audit(ok)['steps'])
+            self.assertEqual(500000, audit(ok.replace('steps=155', 'steps=1153').replace('treasury=0', 'treasury=498800')
+                                           .replace('wages=0', 'wages=1200').replace('grant=-1', 'grant=500000'))['grant'])
+            for line in ('', ok + '\n' + ok, ok.replace(world, 'foreign'), ok.replace('steps=155', 'steps=150'),
+                         ok.replace('residents=3', 'residents=2'), ok.replace('wages=0', 'wages=1200'),
+                         ok.replace('grant=-1', 'grant=500000'), ok.replace('steps=155', 'steps=1153')):
+                with self.subTest(line=line), self.assertRaises(ValueError):
+                    audit(line)
+            with self.assertRaisesRegex(ValueError, 'crew changed'):
+                audit('java.lang.AssertionError: crew changed before save', True)
+
     def test_charter_retry_keeps_ticks_rate_and_copy(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(suite, 'BUILD', Path(tmp)):
             root = Path(tmp)
@@ -372,14 +410,15 @@ class AcceptanceTests(unittest.TestCase):
                     save = game / 'saves' / ('SurvivalLoop-' + first)
                     save.mkdir(parents=True)
                     (save / 'level.dat').touch()
-                    result = 'PASS SURVIVAL STOP restart fixture ready ' + token
+                    result = 'PASS SURVIVAL STOP restart fixture ready ' + token + ' town hall 80/1153'
                 else:
                     self.assertIn('SurvivalLoop-' + first, args)
                     result = 'PASS SURVIVAL RESTART wrong-world identity'
                 log.write_text('TEST RATE target=20 actual=19.9 restored=20\n', encoding='utf8')
                 (game / f'result-{token}.txt').write_text(result, encoding='utf8')
 
-            with patch.object(suite, 'run', fake_client), self.assertRaisesRegex(ValueError, 'wrong-world'):
+            with patch.object(suite, 'run', fake_client), patch.object(suite, 'check_closed_charter',
+                    return_value={'steps': 80}), self.assertRaisesRegex(ValueError, 'wrong-world'):
                 suite.client(root / 'survival-start', time.monotonic() + 30, case, record)
 
     def test_seed_trial_requires_an_independent_copy(self):
@@ -475,6 +514,7 @@ class AcceptanceTests(unittest.TestCase):
                     (game / f'result-{token}.txt').write_text(result, encoding='utf8')
 
                 with patch.object(suite, 'run', fake_client), patch.object(suite, 'copy_start', fake_copy), \
+                        patch.object(suite, 'check_closed_charter', return_value={'steps': 446}), \
                         (self.assertRaises(ValueError) if fault else contextlib.nullcontext()):
                     suite.client(root / 'survival-start', time.monotonic() + 30, case, record)
                     self.assertEqual(['delivery', 'restart'], [p['stage'] for p in record['phases']])
