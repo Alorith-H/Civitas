@@ -10,6 +10,7 @@ import com.civitas.town.BuildingInstance;
 import com.civitas.town.TownStructures;
 import java.util.LinkedHashSet;
 import java.util.UUID;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -34,6 +35,10 @@ final class FoundingCampfire {
     static int portions(int need, int held, int marked, int room) {
         if (held != marked || held <= 0 || need <= 0 || room <= 0) return 0;
         return Math.min(2, Math.min(need, Math.min(held, room)));
+    }
+
+    static boolean canServeFirst(long since, long first, int required, int placed, int room, boolean hasFood) {
+        return since >= 0 && since < first && required > 0 && required <= placed && room >= required && !hasFood;
     }
 
     private void locate(BuildingInstance site) {
@@ -82,7 +87,8 @@ final class FoundingCampfire {
     }
 
     boolean tend(ServerLevel level, BuildingInstance site, CitizenEntity citizen, NewTownBrain.Body worker,
-                 McSettleSession session, CompoundTag data, int need, long now, Consumer<BlockPos> move) {
+                 McSettleSession session, CompoundTag data, int need, long now, Consumer<BlockPos> move,
+                 BiFunction<BlockPos, Integer, CompoundTag> diner) {
         String key = WAIT + site.id;
         long until = data.getLong(key);
         if (until != 0 && now >= until) {
@@ -116,6 +122,7 @@ final class FoundingCampfire {
             return true;
         }
         int placed = 0;
+        long pickupUntil = 0;
         for (int i = 0; i < meals; i++) {
             if (!NewTownBrain.settleTake(session, worker, FoundingKelp.ITEM, 1, "campfire-kelp")) break;
             ItemStack input = citizen.removeItem(FoundingKelp.ITEM, 1);
@@ -131,11 +138,19 @@ final class FoundingCampfire {
             }
             placed++;
             FoundingKelp.mark(data, site.id.toString(), marked - placed);
-            data.putLong(key, now + duration + 80);
+            pickupUntil = Math.max(pickupUntil, now + duration + 80);
             Civitas.LOGGER.info("Founding campfire worker={} pos={} held={} remaining={} duration={}",
                     worker.id(), fire, worker.count(FoundingKelp.ITEM), marked - placed, duration);
         }
         if (placed == 0) return pause(now);
+        // Only a destination and deadline travel to the diner. The food
+        // stays on the fire and can still be taken or lost in the world.
+        CompoundTag waiting = diner.apply(fire, placed);
+        waiting.putLong(key, pickupUntil);
+        if (waiting != data) {
+            retry = pickupUntil;
+            stand = null;
+        }
         worker.activity("在市政厅营火上烤海带");
         return true;
     }

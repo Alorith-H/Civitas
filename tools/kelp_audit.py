@@ -8,10 +8,32 @@ import zlib
 
 
 KELP = 'minecraft:kelp'
+DRIED = 'minecraft:dried_kelp'
 STEMS = {KELP, 'minecraft:kelp_plant'}
 CUT = re.compile(r'worker=([\w-]+) pos=BlockPos\{x=(-?\d+), y=(-?\d+), z=(-?\d+)\} held=(\d+) water=true root=true')
 FEED = re.compile(r'worker=([\w-]+) stage=[0-6] held=(\d+) remaining=(\d+)')
 FIRE = re.compile(r'worker=([\w-]+) pos=BlockPos\{x=-?\d+, y=-?\d+, z=-?\d+\} held=(\d+) remaining=(\d+) duration=[1-9]\d*')
+MEAL = re.compile(r'worker=([\w-]+) item=minecraft:dried_kelp hunger=(\d+)->(\d+) remaining=\d+')
+
+
+def meals(lines, crew, initial, cooked, remaining):
+    """The cook and the diner can differ. Invitations do not count as food."""
+    eaten = collections.Counter()
+    for line in lines:
+        if 'Founding meal worker=' not in line or 'item=' + DRIED not in line:
+            continue
+        match = MEAL.fullmatch(line.split('Founding meal ', 1)[1])
+        if not match or match[1] not in crew:
+            raise ValueError('invalid dried kelp meal or diner')
+        before, after = map(int, match.groups()[1:])
+        if before >= 100 or after != min(100, before + 45):
+            raise ValueError('unexpected dried kelp hunger change')
+        eaten[match[1]] += 1
+    if initial + cooked != remaining + sum(eaten.values()):
+        raise ValueError('unaccounted dried kelp or duplicate meal')
+    if initial or cooked:
+        return dict(dried_initial=initial, eaten=sum(eaten.values()), diners=len(eaten), dried_remaining=remaining)
+    return {}
 
 
 def reconcile(lines, before, after):
@@ -76,15 +98,23 @@ def chunk(stream, index):
 
 def inventory(world, hall, parse):
     crew = {}
+    dried = 0
     for layer, key in [('entities', 'Entities'), ('region', 'block_entities')]:
         for path in (world / layer).glob('*.mca'):
             with path.open('rb') as stream:
                 for i in range(1024):
                     raw = chunk(stream, i)
-                    if b'civitas:citizen' not in raw and b'minecraft:kelp' not in raw:
+                    if b'civitas:citizen' not in raw and b'minecraft:kelp' not in raw and b'minecraft:dried_kelp' not in raw:
                         continue
                     for entry in parse(raw).get(key, []):
                         kind = entry['id']
+                        if kind == 'minecraft:item':
+                            items = [entry['Item']]
+                        elif kind == 'civitas:citizen':
+                            items = entry.get('inventory', [])
+                        else:
+                            items = entry.get('Items', [])
+                        dried += sum(int(v.get('count', 1)) for v in items if v.get('id') == DRIED)
                         if kind == 'civitas:citizen':
                             packed = b''.join(int(v).to_bytes(4, 'big', signed=True) for v in entry['UUID'])
                             worker = str(uuid.UUID(bytes=packed))
@@ -99,7 +129,7 @@ def inventory(world, hall, parse):
                             raise ValueError('stored kelp needs manual accounting')
     if len(crew) != 3:
         raise ValueError('expected three saved citizen inventories')
-    return crew
+    return crew, dried
 
 
 def check_roots(source, dest, cuts, parse):
@@ -140,9 +170,11 @@ def audit(source, dest, hall, crew, log):
     def parse(data):
         return nbtlib.File.parse(io.BytesIO(data))
 
-    before, after = (inventory(world, hall, parse) for world in (source, dest))
+    (before, initial), (after, remaining) = (inventory(world, hall, parse) for world in (source, dest))
     if before.keys() != crew or after.keys() != crew:
         raise ValueError('unrelated citizen inventories')
-    cuts, result = reconcile(log.read_text(encoding='utf8', errors='replace').splitlines(), before, after)
+    lines = log.read_text(encoding='utf8', errors='replace').splitlines()
+    cuts, result = reconcile(lines, before, after)
+    result.update(meals(lines, crew, initial, result.get('campfire', 0), remaining))
     check_roots(source, dest, cuts, parse)
     return result

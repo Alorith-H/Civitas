@@ -2836,6 +2836,49 @@ public final class NewTownLive {
         return body.waitForFood(town, "饥饿：市场交易失败，等待重试");
     }
 
+    private static net.minecraft.nbt.CompoundTag campfireDiner(ServerLevel level, Town town, LiveBody cook,
+                                                                BlockPos fire, int placed, long now) {
+        var diner = cook;
+        long first = town.citizens.get(cook.citizen.getUUID()).lowSatisfactionSince;
+        for (var record : town.aliveCitizens()) {
+            if (record.lowSatisfactionSince < 0 || record.lowSatisfactionSince >= first) continue;
+            var other = BODIES.getOrDefault(level, Map.of()).get(record.entityId);
+            if (other == null || !other.citizen.isAlive() || level.getEntity(record.entityId) != other.citizen
+                    || !town.id.equals(other.citizen.townId()) || com.civitas.town.BreadMeal.locked(town, record.entityId)
+                    || other.citizen.blockPosition().distSqr(fire) > (long) town.radius * town.radius || other.inWater()
+                    || other.seekingMeal || other.count(FoundingKelp.ITEM) > 0) continue;
+            var bag = other.citizen.inventory();
+            boolean food = false;
+            for (int i = 0; i < bag.getContainerSize(); i++) {
+                ItemStack stack = bag.getItem(i);
+                if (CitizenBlocks.edible(stack) && !CitizenEntity.isReserved(stack)) {
+                    food = true;
+                    break;
+                }
+            }
+            int need = FoundingRations.portions(record, other.citizen.hunger());
+            if (!FoundingCampfire.canServeFirst(record.lowSatisfactionSince, first, need,
+                    placed, other.roomFor("minecraft:dried_kelp"), food)
+                    || !other.canReachWorkCached(fire, now, REACH_CACHE_TICKS)) continue;
+            first = record.lowSatisfactionSince;
+            diner = other;
+        }
+        if (diner != cook) {
+            Civitas.LOGGER.info("Founding meal invitation cook={} diner={} since={} placed={}",
+                    cook.id(), diner.id(), first, placed);
+            // Workers who stayed beside the previous batch should step away
+            // from the drop, not collect the next person's food by proximity.
+            for (var record : town.aliveCitizens()) {
+                var other = BODIES.getOrDefault(level, Map.of()).get(record.entityId);
+                if (other == null || other == diner || !town.id.equals(other.citizen.townId())
+                        || other.citizen.blockPosition().distSqr(fire) > 9) continue;
+                other.leaveHearth = fire;
+                other.leaveHearthUntil = now + 100;
+            }
+        }
+        return LiveGrove.plotData(diner);
+    }
+
     private static boolean eatAtFoundingSite(ServerLevel level, Town town, BuildingInstance hall,
                                               LiveBody body, long now, McSettleSession session) {
         var box = new BlockPos(hall.siteChestX, hall.siteChestY, hall.siteChestZ);
@@ -2843,9 +2886,19 @@ public final class NewTownLive {
                 || McBuildModule.playerLocked(level, box.getX(), box.getY(), box.getZ())) return false;
         var stock = List.of(TownStorage.siteContainer(level, hall));
         if (TownStorage.count(stock, BakeryProduction.BREAD) == 0) {
+            if (body.leaveHearth != null && now < body.leaveHearthUntil
+                    && body.citizen.blockPosition().distSqr(body.leaveHearth) <= 9) {
+                var away = body.reachableApproach(box);
+                if (away != null && away.distSqr(body.leaveHearth) > 9) {
+                    body.moveToStand(away);
+                    body.activity("让出营火旁的取餐位置");
+                    body.seekingMeal = true;
+                    return true;
+                }
+            }
             int need = FoundingRations.portions(town.citizens.get(body.citizen.getUUID()), body.citizen.hunger());
             if (body.campfire.tend(level, hall, body.citizen, body, session, LiveGrove.plotData(body),
-                    need, now, body::moveToStand)) {
+                    need, now, body::moveToStand, (fire, placed) -> campfireDiner(level, town, body, fire, placed, now))) {
                 body.seekingMeal = true;
                 return true;
             }
@@ -5231,6 +5284,8 @@ public final class NewTownLive {
         private long nextFarmTick;
         private long nextFoodTick;
         private final FoundingCampfire campfire = new FoundingCampfire();
+        private BlockPos leaveHearth;
+        private long leaveHearthUntil;
         private boolean seekingMeal;
         private String foodWait;
         private boolean farmTrip;

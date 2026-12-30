@@ -157,6 +157,12 @@ public final class NewTownRegression {
         assert FoundingCampfire.portions(0, 3, 3, 3) == 0;
         assert FoundingCampfire.portions(2, 3, 1, 3) == 0;
         assert FoundingCampfire.portions(2, 1, 0, 3) == 0;
+        assert FoundingCampfire.canServeFirst(10620, 51824, 2, 2, 2, false);
+        assert !FoundingCampfire.canServeFirst(-1, 51824, 2, 2, 2, false);
+        assert !FoundingCampfire.canServeFirst(51824, 10620, 2, 2, 2, false);
+        assert !FoundingCampfire.canServeFirst(10620, 51824, 2, 1, 2, false);
+        assert !FoundingCampfire.canServeFirst(10620, 51824, 2, 2, 1, false);
+        assert !FoundingCampfire.canServeFirst(10620, 51824, 2, 2, 2, true);
         whiteFeltRequiresStick();
         assert !NewTownBrain.surplusApples(6, 100);
         assert !NewTownBrain.surplusApples(10, 59);

@@ -81,6 +81,21 @@ class KelpTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             kelp.reconcile([fire.replace('held=0', 'held=1')], {'b': (2, 1)}, {'b': (1, 0)})
 
+    def test_shared_campfire_needs_real_meals(self):
+        invite = 'Founding meal invitation cook=a diner=b since=100 placed=2'
+        first = 'Founding meal worker=b item=minecraft:dried_kelp hunger=0->45 remaining=1'
+        second = first.replace('0->45 remaining=1', '45->90 remaining=0')
+        crew = {'a', 'b', 'c'}
+        self.assertEqual(dict(dried_initial=0, eaten=2, diners=1, dried_remaining=0),
+                         kelp.meals([invite, first, second], crew, 0, 2, 0))
+        self.assertEqual(0, kelp.meals([invite], crew, 0, 2, 2)['eaten'])
+        self.assertEqual(1, kelp.meals([first], crew, 1, 1, 1)['eaten'])
+        self.assertEqual({}, kelp.meals([], crew, 0, 0, 0))
+        for events in ([invite], [first], [first, second, second], [first, second.replace('90', '91')],
+                       [first, second.replace('worker=b', 'worker=d')]):
+            with self.assertRaises(ValueError):
+                kelp.meals(events, crew, 0, 2, 0)
+
     def test_invalid_kelp_traces(self):
         before = {'a': (2, 1), 'b': (0, 0)}
         after = {'a': (1, 0), 'b': (1, 1)}
