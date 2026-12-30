@@ -6242,6 +6242,8 @@ public final class NewTownLive {
             if (leftover > 0) {
                 live.give(itemId, leftover);
             }
+            if (NewTownBrain.SAPLING.equals(itemId) && taken > leftover && BuildingType.isKind(building.typeId, "town_hall"))
+                Civitas.LOGGER.info("Sapling deposit worker={} count={} retained={}", body.id(), taken - leftover, body.count(itemId));
             if (SEEDS.equals(itemId) && taken > leftover && BuildingType.isKind(building.typeId, "town_hall"))
                 Civitas.LOGGER.info("Seed deposit worker={} count={} retained={}", body.id(), taken - leftover, body.count(SEEDS));
             return taken - leftover;
@@ -10208,7 +10210,10 @@ public final class NewTownLive {
             }
             if (stage < 7 && spare == null && body.count(seed) <= (pot ? 4 : 7) && body.count(cane) == 0 && !fruit && surplus <= 0) {
                 if (depot.count(seed) > 0) {
+                    int before = body.count(seed);
                     takeStock(body, site, session, depot, seed, Math.min(8, depot.count(seed)));
+                    if (!hut && pot && body.count(seed) > before)
+                        Civitas.LOGGER.info("Sapling pickup worker={} count={} held={}", body.id(), body.count(seed) - before, body.count(seed));
                     return;
                 }
                 var tip = resource(body, cane, true);
@@ -10258,6 +10263,8 @@ public final class NewTownLive {
                 body.compostRetry = now + 10;
                 bin.setItem(0, input);
                 bin.setChanged();
+                if (material == Items.OAK_SAPLING && pot && !hut)
+                    Civitas.LOGGER.info("Compost fed sapling worker={} stage={} held={}", body.id(), stage, body.count(seed));
                 if (material == Items.WHEAT_SEEDS && !hut)
                     Civitas.LOGGER.info("Compost fed seed worker={} stage={} held={} reserve={}", body.id(), stage,
                             body.count(SEEDS), body.forageReserve);

@@ -681,6 +681,12 @@ public final class NewTownBrain {
                             Math.min(8, spare))) return;
                 }
             }
+            if (depot.count(WHEAT_SEEDS) == 0) {
+                for (Body donor : people) {
+                    int batch = nurserySaplings(site, gardener, donor);
+                    if (batch > 0 && depositToDepot(session, donor, depot, SAPLING, false, batch)) return;
+                }
+            }
         }
         // Other workers keep gathering/crafting and hauling into the chest while the
         // builder consumes its current batch. This is what lets the builder run dry,
@@ -1421,6 +1427,23 @@ public final class NewTownBrain {
         if (!site.requestsFinishedItems() || !("civitas:hauler".equals(donor.job()) || "hauler".equals(donor.job()))
                 || gardener.liveCrops(site.id()) != 3 || gardener.count(WHEAT_SEEDS) != 1) return 0;
         return Math.max(0, donor.count(WHEAT_SEEDS) - 1);
+    }
+
+    // When the plot has a full stand and all spare grain is exhausted, a
+    // dedicated hauler can pool a small batch with the grower's four saplings.
+    // Keep two on the hauler (a full poppy recipe) and only send a batch that
+    // will leave at least one compostable item above the grower's reserve.
+    static int nurserySaplings(Site site, Body gardener, Body donor) {
+        if (donor == gardener || !("civitas:hauler".equals(donor.job()) || "hauler".equals(donor.job()))
+                || !site.requestsFinishedItems() || !wildflower(site.itemId()) || !gardener.shortOfCompost()
+                || donor.count(WHEAT_SEEDS) != 1 || gardener.count(WHEAT_SEEDS) != 1
+                || donor.hasSiteLilac(site.id()) || gardener.hasSiteLilac(site.id())
+                || donor.count("minecraft:bone_meal") + donor.count("minecraft:bone") > 0
+                || donor.liveCrops(site.id()) != 0 || gardener.liveCrops(site.id()) != 3) return 0;
+        int stock = gardener.count(SAPLING);
+        if (stock < 2 || stock > 4) return 0;
+        int batch = Math.min(donor.count(SAPLING) - 2, Math.min(gardener.roomFor(SAPLING), 7 - stock));
+        return stock + batch > 4 ? batch : 0;
     }
 
     static Body gardener(List<Body> people, Body builder, String item, Site site) {

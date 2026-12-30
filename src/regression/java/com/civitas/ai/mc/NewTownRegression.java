@@ -139,6 +139,7 @@ public final class NewTownRegression {
         flowerCompostUsesRealSurplus(NewTownBrain.POPPY);
         flowerCompostUsesRealSurplus("minecraft:dandelion");
         haulerSeedHandoffRechecksStock();
+        nurserySurplusAfterSeedHandoff();
         assert NewTownBrain.seedReserve(0) == 4;
         assert NewTownBrain.seedReserve(1) == 3;
         assert NewTownBrain.seedReserve(2) == 2;
@@ -1063,6 +1064,77 @@ public final class NewTownRegression {
         assert grower.count(seeds) == 1 && !hall.placed;
     }
 
+    private static void nurserySurplusAfterSeedHandoff() {
+        var world = Fixture.founded();
+        var depot = new FakeDepot(1, 64, 0);
+        var hauler = world.builder("zhou");
+        var grower = world.builder("su");
+        String sapling = NewTownBrain.SAPLING, seeds = NewTownBrain.WHEAT_SEEDS;
+        var hall = new SiteStub() {
+            @Override public String itemId() { return "minecraft:dandelion"; }
+            @Override public boolean requestsFinishedItems() { return true; }
+        };
+        grower.give(sapling, 3);
+        grower.give(seeds, 1);
+        hauler.give(sapling, 4);
+        hauler.give(seeds, 1);
+        grower.planted = 3;
+        assert NewTownBrain.nurserySaplings(hall, grower, hauler) == 0;
+        grower.compostShort = true;
+        assert NewTownBrain.nurserySaplings(hall, grower, hauler) == 2;
+        grower.saplingSpace = 1;
+        assert NewTownBrain.nurserySaplings(hall, grower, hauler) == 0;
+        grower.saplingSpace = 64;
+        assert grower.take(sapling, 1);
+        assert NewTownBrain.nurserySaplings(hall, grower, hauler) == 0;
+        grower.give(sapling, 1);
+        hauler.planted = 1;
+        assert NewTownBrain.nurserySaplings(hall, grower, hauler) == 0;
+        hauler.planted = 0;
+        assert hauler.take(seeds, 1);
+        assert NewTownBrain.nurserySaplings(hall, grower, hauler) == 0;
+        hauler.give(seeds, 1);
+        assert NewTownBrain.nurserySaplings(new SiteStub(), grower, hauler) == 0;
+        assert NewTownBrain.nurserySaplings(hall, grower, world.builder("lin")) == 0;
+        hauler.siteLilac = true;
+        assert NewTownBrain.nurserySaplings(hall, grower, hauler) == 0;
+        hauler.siteLilac = false;
+        hauler.give(seeds, 1);
+        assert NewTownBrain.nurserySaplings(hall, grower, hauler) == 0;
+        assert hauler.take(seeds, 1);
+        Runnable tick = () -> NewTownBrain.tick(true, world.people, List.of(hall), world.grove,
+                world.owners, world.ledger, world.session, "dev", depot);
+        hauler.x = 24;
+        tick.run();
+        assert hauler.x == depot.x && depot.deposited == 0;
+        grower.planted = 2;
+        tick.run();
+        grower.planted = 3;
+        depot.stock.put(seeds, 1);
+        tick.run();
+        depot.stock.clear();
+        hauler.give("minecraft:bone", 1);
+        tick.run();
+        assert hauler.take("minecraft:bone", 1);
+        assert hauler.take(sapling, 1);
+        tick.run();
+        assert depot.deposited == 0 && hauler.count(sapling) == 3;
+        hauler.give(sapling, 1);
+        var second = world.body("second", "civitas:hauler", depot.x, 64, 0);
+        second.give(sapling, 4);
+        second.give(seeds, 1);
+        world.people.add(second);
+        tick.run();
+        tick.run();
+        assert depot.deposited == 2 && depot.count(sapling) == 2 && hauler.count(sapling) == 2;
+        assert second.count(sapling) == 4 && second.count(seeds) == 1;
+        assert NewTownBrain.fetchExactFromDepot(world.session, grower, depot, sapling, 2) == 2;
+        assert grower.count(sapling) == 5 && depot.count(sapling) == 0;
+        tick.run();
+        assert depot.deposited == 2 && depot.withdrawn == 2;
+        assert hauler.count(seeds) == 1 && grower.count(seeds) == 1;
+    }
+
     private static void woolTransferOnlyOnDemand() {
         var world = Fixture.founded();
         var depot = new FakeDepot(1, 64, 0);
@@ -1777,9 +1849,10 @@ public final class NewTownRegression {
             boolean compostShort;
             @Override public boolean shortOfCompost() { return compostShort; }
             int planted;
-            int seedSpace = 64;
+            int seedSpace = 64, saplingSpace = 64;
             @Override public int roomFor(String itemId) {
                 int room = NewTownBrain.Body.super.roomFor(itemId);
+                if (NewTownBrain.SAPLING.equals(itemId)) return Math.min(saplingSpace, room);
                 return NewTownBrain.WHEAT_SEEDS.equals(itemId) ? Math.min(seedSpace, room) : room;
             }
             @Override public int liveCrops(String site) { return planted; }
