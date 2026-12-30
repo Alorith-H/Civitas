@@ -1,0 +1,290 @@
+[r261-normal-b / 20261230-044301-c392a40f]
+Seed deposit worker=搬运工 count=3 retained=1
+Seed pickup worker=副建筑工 count=3 held=4
+Compost fed seed worker=副建筑工 stage=0 held=3 reserve=1
+Compost fed seed worker=副建筑工 stage=1 held=2 reserve=1
+Compost fed seed worker=副建筑工 stage=1 held=1 reserve=1
+SURVIVAL physical v27 placed=444 desks=1
+LOOP 100 --- --- 444/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@132, 71, 171, 等待市政厅工地箱口粮/去浅水采海带堆肥@128, 71, 182, 等待市政厅工地箱口粮/等待材料交接@136, 69, 178]
+LOOP 200 --- --- 444/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@132, 71, 171, 等待市政厅工地箱口粮/去浅水采海带堆肥@118, 67, 183, 等待市政厅工地箱口粮/等待材料交接@136, 69, 178]
+LOOP 300 --- --- 444/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@132, 71, 171, 等待市政厅工地箱口粮/去浅水采海带堆肥@107, 64, 182, 等待市政厅工地箱口粮/等待材料交接@136, 69, 178]
+LOOP 400 --- --- 444/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@132, 71, 171, 等待市政厅工地箱口粮/去浅水采海带堆肥@95, 63, 182, 等待市政厅工地箱口粮/等待材料交接@136, 69, 178]
+LOOP 500 --- --- 444/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@132, 71, 171, 等待市政厅工地箱口粮/去浅水采海带堆肥@84, 66, 181, 等待市政厅工地箱口粮/等待材料交接@136, 69, 178]
+LOOP 600 --- --- 444/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@132, 71, 171, 等待市政厅工地箱口粮/去浅水采海带堆肥@72, 65, 181, 等待市政厅工地箱口粮/等待材料交接@136, 69, 178]
+LOOP 700 --- --- 444/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@132, 71, 171, 等待市政厅工地箱口粮/去浅水采海带堆肥@69, 62, 184, 等待市政厅工地箱口粮/等待材料交接@136, 69, 178]
+LOOP 800 --- --- 444/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@132, 71, 171, 等待市政厅工地箱口粮/去浅水采海带堆肥@68, 62, 185, 等待市政厅工地箱口粮/等待材料交接@136, 69, 178]
+LOOP 900 --- --- 444/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@132, 71, 171, 等待市政厅工地箱口粮/去浅水采海带堆肥@66, 62, 187, 等待市政厅工地箱口粮/等待材料交接@136, 69, 178]
+Compost gathered kelp worker=副建筑工 pos=BlockPos{x=64, y=57, z=188} held=1 water=true root=true
+Compost gathered kelp worker=副建筑工 pos=BlockPos{x=64, y=58, z=190} held=2 water=true root=true
+LOOP 1000 --- --- 444/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@132, 71, 171, 等待市政厅工地箱口粮/下潜采海带@64, 61, 189, 等待市政厅工地箱口粮/等待材料交接@136, 69, 178]
+Compost gathered kelp worker=副建筑工 pos=BlockPos{x=64, y=57, z=190} held=3 water=true root=true
+Compost gathered kelp worker=副建筑工 pos=BlockPos{x=63, y=57, z=191} held=4 water=true root=true
+Compost gathered kelp worker=副建筑工 pos=BlockPos{x=64, y=58, z=192} held=5 water=true root=true
+Compost gathered kelp worker=副建筑工 pos=BlockPos{x=64, y=57, z=192} held=6 water=true root=true
+Compost gathered kelp worker=副建筑工 pos=BlockPos{x=65, y=57, z=192} held=7 water=true root=true
+Compost gathered kelp worker=副建筑工 pos=BlockPos{x=67, y=59, z=192} held=8 water=true root=true
+LOOP 1100 --- --- 444/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@132, 71, 171, 等待市政厅工地箱口粮/去浅水采海带堆肥@65, 62, 192, 等待市政厅工地箱口粮/等待材料交接@136, 69, 178]
+Compost gathered kelp worker=副建筑工 pos=BlockPos{x=67, y=58, z=192} held=9 water=true root=true
+Compost gathered kelp worker=副建筑工 pos=BlockPos{x=67, y=57, z=192} held=10 water=true root=true
+Compost gathered kelp worker=副建筑工 pos=BlockPos{x=68, y=58, z=190} held=11 water=true root=true
+LOOP 1200 --- --- 444/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@132, 71, 171, 等待市政厅工地箱口粮/去浅水采海带堆肥@67, 62, 192, 等待市政厅工地箱口粮/等待材料交接@136, 69, 178]
+Compost gathered kelp worker=副建筑工 pos=BlockPos{x=68, y=57, z=190} held=12 water=true root=true
+LOOP 1300 --- --- 444/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@132, 71, 171, 等待市政厅工地箱口粮/去工地堆肥@69, 62, 189, 等待市政厅工地箱口粮/等待材料交接@136, 69, 178]
+LOOP 1400 --- --- 444/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@132, 71, 171, 等待市政厅工地箱口粮/去工地堆肥@70, 62, 188, 等待市政厅工地箱口粮/等待材料交接@136, 69, 178]
+LOOP 1500 --- --- 444/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@132, 71, 171, 等待市政厅工地箱口粮/去工地堆肥@72, 62, 186, 等待市政厅工地箱口粮/等待材料交接@136, 69, 178]
+LOOP 1600 --- --- 444/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@132, 71, 171, 等待市政厅工地箱口粮/去工地堆肥@73, 62, 184, 等待市政厅工地箱口粮/等待材料交接@136, 69, 178]
+LOOP 1700 --- --- 444/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@132, 71, 171, 等待市政厅工地箱口粮/去工地堆肥@74, 64, 182, 等待市政厅工地箱口粮/等待材料交接@136, 69, 178]
+LOOP 1800 --- --- 444/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@132, 71, 171, 等待市政厅工地箱口粮/去工地堆肥@84, 66, 181, 等待市政厅工地箱口粮/等待材料交接@136, 69, 178]
+LOOP 1900 --- --- 444/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@132, 71, 171, 等待市政厅工地箱口粮/去工地堆肥@96, 64, 180, 等待市政厅工地箱口粮/等待材料交接@136, 69, 178]
+LOOP 2000 --- --- 444/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@132, 71, 171, 等待市政厅工地箱口粮/去工地堆肥@108, 64, 180, 等待市政厅工地箱口粮/等待材料交接@136, 69, 178]
+LOOP 2100 --- --- 444/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@132, 71, 171, 等待市政厅工地箱口粮/去工地堆肥@120, 70, 180, 等待市政厅工地箱口粮/等待材料交接@136, 69, 178]
+Compost fed kelp worker=副建筑工 stage=1 held=11 remaining=11
+Compost fed kelp worker=副建筑工 stage=2 held=10 remaining=10
+LOOP 2200 --- --- 444/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@132, 71, 171, 等待市政厅工地箱口粮/工地堆肥 2/8@130, 70, 177, 等待市政厅工地箱口粮/等待材料交接@136, 69, 178]
+Compost fed kelp worker=副建筑工 stage=2 held=9 remaining=9
+Compost fed kelp worker=副建筑工 stage=2 held=8 remaining=8
+Compost fed kelp worker=副建筑工 stage=2 held=7 remaining=7
+Compost fed kelp worker=副建筑工 stage=3 held=6 remaining=6
+Compost fed kelp worker=副建筑工 stage=4 held=5 remaining=5
+Compost fed kelp worker=副建筑工 stage=4 held=4 remaining=4
+Compost fed kelp worker=副建筑工 stage=5 held=3 remaining=3
+Compost fed kelp worker=副建筑工 stage=6 held=2 remaining=2
+Compost fed kelp worker=副建筑工 stage=6 held=1 remaining=1
+LOOP 2300 --- --- 444/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@132, 71, 171, 等待市政厅工地箱口粮/工地堆肥 7/8@130, 70, 177, 等待市政厅工地箱口粮/等待材料交接@136, 69, 178]
+Compost collected BlockPos{x=134, y=69, z=176}
+Nursery 副建筑工 minecraft:dandelion x2 seeds=1 bone=0 meal=0
+LOOP 2400 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/附近缺橡树苗，请补入工地箱@136, 69, 178]
+LOOP 2500 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去浅水采海带堆肥@125, 69, 188]
+LOOP 2600 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去浅水采海带堆肥@99, 63, 182]
+LOOP 2700 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去浅水采海带堆肥@70, 60, 184]
+LOOP 2800 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去浅水采海带堆肥@68, 62, 185]
+LOOP 2900 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去浅水采海带堆肥@67, 62, 187]
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=66, y=59, z=189} held=1 water=true root=true
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=66, y=58, z=189} held=2 water=true root=true
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=66, y=57, z=189} held=3 water=true root=true
+LOOP 3000 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去浅水采海带堆肥@66, 62, 189]
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=68, y=57, z=190} held=4 water=true root=true
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=67, y=60, z=190} held=5 water=true root=true
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=67, y=59, z=190} held=6 water=true root=true
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=67, y=58, z=190} held=7 water=true root=true
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=67, y=57, z=190} held=8 water=true root=true
+LOOP 3100 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去浅水采海带堆肥@67, 61, 190]
+LOOP 3200 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去浅水采海带堆肥@66, 62, 189]
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=64, y=58, z=188} held=9 water=true root=true
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=64, y=57, z=188} held=10 water=true root=true
+LOOP 3300 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去浅水采海带堆肥@64, 62, 189]
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=63, y=57, z=191} held=11 water=true root=true
+LOOP 3400 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去浅水采海带堆肥@63, 62, 192]
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=63, y=58, z=195} held=12 water=true root=true
+LOOP 3500 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去工地堆肥@63, 62, 194]
+LOOP 3600 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去工地堆肥@65, 62, 193]
+LOOP 3700 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去工地堆肥@66, 62, 191]
+LOOP 3800 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去工地堆肥@68, 62, 189]
+LOOP 3900 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去工地堆肥@69, 62, 188]
+LOOP 4000 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去工地堆肥@71, 62, 186]
+LOOP 4100 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去工地堆肥@73, 62, 184]
+LOOP 4200 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去工地堆肥@76, 64, 182]
+LOOP 4300 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去工地堆肥@87, 66, 181]
+LOOP 4400 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去工地堆肥@98, 64, 180]
+LOOP 4500 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去工地堆肥@111, 64, 180]
+LOOP 4600 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去工地堆肥@123, 71, 180]
+Compost fed kelp worker=搬运工 stage=0 held=11 remaining=11
+Compost fed kelp worker=搬运工 stage=1 held=10 remaining=10
+Compost fed kelp worker=搬运工 stage=1 held=9 remaining=9
+Compost fed kelp worker=搬运工 stage=1 held=8 remaining=8
+LOOP 4700 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/工地堆肥 1/8@130, 70, 177]
+Compost fed kelp worker=搬运工 stage=1 held=7 remaining=7
+Compost fed kelp worker=搬运工 stage=1 held=6 remaining=6
+Compost fed kelp worker=搬运工 stage=2 held=5 remaining=5
+Compost fed kelp worker=搬运工 stage=2 held=4 remaining=4
+Compost fed kelp worker=搬运工 stage=3 held=3 remaining=3
+Compost fed kelp worker=搬运工 stage=3 held=2 remaining=2
+Compost fed kelp worker=搬运工 stage=3 held=1 remaining=1
+Compost fed kelp worker=搬运工 stage=3 held=0 remaining=0
+LOOP 4800 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去浅水采海带堆肥@129, 71, 177]
+LOOP 4900 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去浅水采海带堆肥@118, 69, 179]
+LOOP 5000 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去浅水采海带堆肥@107, 64, 181]
+LOOP 5100 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去浅水采海带堆肥@96, 63, 182]
+LOOP 5200 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去浅水采海带堆肥@84, 66, 181]
+LOOP 5300 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去浅水采海带堆肥@74, 61, 183]
+LOOP 5400 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去浅水采海带堆肥@72, 62, 185]
+LOOP 5500 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去浅水采海带堆肥@70, 62, 187]
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=68, y=62, z=192} held=1 water=true root=true
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=68, y=61, z=192} held=2 water=true root=true
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=68, y=60, z=192} held=3 water=true root=true
+LOOP 5600 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/等待市政厅工地箱口粮@69, 62, 189]
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=68, y=59, z=192} held=4 water=true root=true
+LOOP 5700 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/下潜采海带@68, 62, 191]
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=68, y=58, z=192} held=5 water=true root=true
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=68, y=57, z=192} held=6 water=true root=true
+LOOP 5800 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去浅水采海带堆肥@67, 62, 193]
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=66, y=59, z=196} held=7 water=true root=true
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=66, y=58, z=196} held=8 water=true root=true
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=66, y=57, z=196} held=9 water=true root=true
+LOOP 5900 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/留根采海带堆肥@66, 60, 196]
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=66, y=57, z=199} held=10 water=true root=true
+LOOP 6000 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去浅水采海带堆肥@66, 61, 199]
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=69, y=57, z=198} held=11 water=true root=true
+LOOP 6100 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/留根采海带堆肥@69, 60, 198]
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=69, y=59, z=200} held=12 water=true root=true
+LOOP 6200 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去工地堆肥@70, 62, 197]
+LOOP 6300 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去工地堆肥@72, 62, 195]
+LOOP 6400 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去工地堆肥@74, 62, 193]
+LOOP 6500 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去工地堆肥@75, 62, 192]
+LOOP 6600 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去工地堆肥@77, 62, 190]
+LOOP 6700 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去工地堆肥@78, 62, 189]
+LOOP 6800 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去工地堆肥@80, 62, 187]
+LOOP 6900 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去工地堆肥@82, 62, 185]
+LOOP 7000 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去工地堆肥@89, 64, 183]
+LOOP 7100 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去工地堆肥@101, 64, 180]
+LOOP 7200 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去工地堆肥@113, 64, 180]
+LOOP 7300 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/等待材料交接@130, 70, 177, 等待市政厅工地箱口粮/去工地堆肥@124, 71, 179]
+Compost fed kelp worker=搬运工 stage=3 held=11 remaining=11
+Compost fed kelp worker=搬运工 stage=4 held=10 remaining=10
+Compost fed kelp worker=搬运工 stage=4 held=9 remaining=9
+Compost fed kelp worker=搬运工 stage=5 held=8 remaining=8
+Compost fed kelp worker=搬运工 stage=5 held=7 remaining=7
+Compost fed kelp worker=搬运工 stage=5 held=6 remaining=6
+LOOP 7400 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 171, 等待市政厅工地箱口粮/去收繁种小麦@132, 70, 182, 等待市政厅工地箱口粮/工地堆肥 5/8@130, 70, 177]
+Compost fed kelp worker=搬运工 stage=5 held=5 remaining=5
+Compost fed kelp worker=搬运工 stage=5 held=4 remaining=4
+Compost fed kelp worker=搬运工 stage=5 held=3 remaining=3
+Compost fed kelp worker=搬运工 stage=6 held=2 remaining=2
+Compost collected BlockPos{x=134, y=69, z=176}
+Nursery 搬运工 minecraft:poppy x3 seeds=1 bone=0 meal=0
+LOOP 7500 --- --- 445/1153 chest=true tasks=[等待市政厅工地箱口粮/去工地箱取料@135, 70, 172, 等待市政厅工地箱口粮/去收繁种小麦@134, 67, 192, 等待市政厅工地箱口粮/等待工地箱材料@130, 70, 177]
+Seed harvest BlockPos{x=136, y=63, z=192} wheat=2 seed=3 resown=Block{minecraft:wheat}[age=0]
+LOOP 7600 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@135, 63, 193, 等待市政厅工地箱口粮/去砍树@135, 70, 183]
+LOOP 7700 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@135, 63, 193, 等待市政厅工地箱口粮/去砍树@140, 66, 192]
+LOOP 7800 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@135, 63, 193, 等待市政厅工地箱口粮/去砍树@142, 66, 199]
+LOOP 7900 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@135, 63, 193, 等待市政厅工地箱口粮/去砍树@150, 66, 200]
+LOOP 8000 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@135, 63, 193, 等待市政厅工地箱口粮/等待橡树苗掉落@159, 68, 201]
+LOOP 8100 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@135, 63, 193, 等待市政厅工地箱口粮/去工地堆肥@155, 66, 198]
+LOOP 8200 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@135, 63, 193, 等待市政厅工地箱口粮/去工地堆肥@148, 65, 190]
+LOOP 8300 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@135, 63, 193, 等待市政厅工地箱口粮/去工地堆肥@141, 69, 181]
+Compost fed kelp worker=搬运工 stage=0 held=1 remaining=1
+Compost fed kelp worker=搬运工 stage=1 held=0 remaining=0
+LOOP 8400 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/搬运材料去工地箱@134, 66, 197, 等待市政厅工地箱口粮/等待市政厅工地箱口粮@143, 68, 184]
+LOOP 8500 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/搬运材料去工地箱@134, 70, 184, 等待市政厅工地箱口粮/等待市政厅工地箱口粮@145, 67, 194]
+Seed deposit worker=副建筑工 count=2 retained=1
+LOOP 8600 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去工地箱取小麦种子@140, 69, 188]
+Seed pickup worker=搬运工 count=2 held=3
+LOOP 8700 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去浅水采海带堆肥@135, 69, 179]
+LOOP 8800 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去浅水采海带堆肥@123, 71, 179]
+LOOP 8900 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去浅水采海带堆肥@112, 66, 178]
+LOOP 9000 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去浅水采海带堆肥@101, 64, 179]
+LOOP 9100 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去浅水采海带堆肥@91, 64, 183]
+LOOP 9200 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去浅水采海带堆肥@92, 62, 188]
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=93, y=62, z=194} held=1 water=true root=true
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=93, y=61, z=194} held=2 water=true root=true
+LOOP 9300 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/留根采海带堆肥@92, 62, 190]
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=93, y=60, z=194} held=3 water=true root=true
+LOOP 9400 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去浅水采海带堆肥@93, 62, 192]
+SURVIVAL physical v27 placed=449 desks=1
+TEST RATE target=20 actual=19.162928505817373 restored=20.0
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=93, y=59, z=194} held=4 water=true root=true
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=93, y=58, z=194} held=5 water=true root=true
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=93, y=57, z=194} held=6 water=true root=true
+CHARTER SAVED --- steps=449 residents=3 treasury=0 wages=0 grant=-1
+survival-start PASS 672.28
+
+[r262-return-a / 20261230-045735-225f723c]
+SURVIVAL physical v27 placed=449 desks=1
+LOOP 100 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去工地堆肥@94, 62, 193]
+LOOP 200 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去工地堆肥@96, 62, 191]
+LOOP 300 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去工地堆肥@97, 62, 190]
+LOOP 400 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去工地堆肥@99, 62, 188]
+LOOP 500 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去工地堆肥@101, 62, 186]
+LOOP 600 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去工地堆肥@103, 64, 185]
+LOOP 700 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去工地堆肥@115, 65, 181]
+LOOP 800 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去工地堆肥@126, 71, 178]
+Compost fed kelp worker=搬运工 stage=1 held=5 remaining=5
+Compost fed kelp worker=搬运工 stage=2 held=4 remaining=4
+Compost fed kelp worker=搬运工 stage=2 held=3 remaining=3
+Compost fed kelp worker=搬运工 stage=2 held=2 remaining=2
+Compost fed kelp worker=搬运工 stage=3 held=1 remaining=1
+Compost fed kelp worker=搬运工 stage=3 held=0 remaining=0
+Compost fed seed worker=搬运工 stage=3 held=2 reserve=1
+LOOP 900 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/工地堆肥 4/8@130, 70, 177]
+Compost fed seed worker=搬运工 stage=4 held=1 reserve=1
+LOOP 1000 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去浅水采海带堆肥@130, 71, 180]
+LOOP 1100 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去浅水采海带堆肥@120, 69, 183]
+LOOP 1200 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去浅水采海带堆肥@109, 64, 182]
+LOOP 1300 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去浅水采海带堆肥@97, 63, 182]
+LOOP 1400 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去浅水采海带堆肥@86, 65, 182]
+LOOP 1500 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去浅水采海带堆肥@75, 66, 181]
+LOOP 1600 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去浅水采海带堆肥@70, 62, 183]
+LOOP 1700 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去浅水采海带堆肥@68, 62, 185]
+LOOP 1800 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去浅水采海带堆肥@68, 62, 187]
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=67, y=57, z=190} held=1 water=true root=true
+LOOP 1900 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去浅水采海带堆肥@67, 61, 190]
+LOOP 2000 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去浅水采海带堆肥@65, 62, 190]
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=63, y=57, z=191} held=2 water=true root=true
+LOOP 2100 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去浅水采海带堆肥@63, 62, 192]
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=63, y=58, z=195} held=3 water=true root=true
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=63, y=57, z=195} held=4 water=true root=true
+LOOP 2200 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/等待市政厅工地箱口粮@63, 60, 195]
+LOOP 2300 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/下潜采海带@64, 61, 193]
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=64, y=57, z=192} held=5 water=true root=true
+LOOP 2400 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去浅水采海带堆肥@65, 62, 191]
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=67, y=57, z=190} held=6 water=true root=true
+LOOP 2500 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去工地堆肥@68, 62, 189]
+LOOP 2600 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去工地堆肥@69, 62, 188]
+LOOP 2700 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去工地堆肥@71, 62, 186]
+LOOP 2800 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去工地堆肥@73, 62, 184]
+LOOP 2900 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去工地堆肥@75, 64, 182]
+LOOP 3000 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去工地堆肥@86, 66, 181]
+LOOP 3100 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去工地堆肥@98, 64, 180]
+LOOP 3200 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去工地堆肥@110, 64, 180]
+LOOP 3300 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去工地堆肥@122, 70, 180]
+Compost fed kelp worker=搬运工 stage=5 held=5 remaining=5
+Compost fed kelp worker=搬运工 stage=5 held=4 remaining=4
+Compost fed kelp worker=搬运工 stage=5 held=3 remaining=3
+LOOP 3400 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/工地堆肥 5/8@130, 70, 177]
+Compost fed kelp worker=搬运工 stage=5 held=2 remaining=2
+Compost fed kelp worker=搬运工 stage=5 held=1 remaining=1
+Compost fed kelp worker=搬运工 stage=5 held=0 remaining=0
+LOOP 3500 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去浅水采海带堆肥@122, 71, 177]
+LOOP 3600 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去浅水采海带堆肥@112, 64, 180]
+LOOP 3700 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去浅水采海带堆肥@101, 64, 182]
+LOOP 3800 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去浅水采海带堆肥@89, 64, 183]
+LOOP 3900 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去浅水采海带堆肥@79, 65, 181]
+LOOP 4000 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去浅水采海带堆肥@70, 61, 183]
+LOOP 4100 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去浅水采海带堆肥@69, 62, 184]
+LOOP 4200 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去浅水采海带堆肥@67, 62, 186]
+LOOP 4300 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去浅水采海带堆肥@66, 62, 188]
+LOOP 4400 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去浅水采海带堆肥@65, 62, 190]
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=65, y=57, z=192} held=1 water=true root=true
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=64, y=57, z=192} held=2 water=true root=true
+LOOP 4500 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去浅水采海带堆肥@66, 62, 191]
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=67, y=57, z=190} held=3 water=true root=true
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=66, y=58, z=189} held=4 water=true root=true
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=66, y=57, z=189} held=5 water=true root=true
+LOOP 4600 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去浅水采海带堆肥@67, 62, 189]
+Compost gathered kelp worker=搬运工 pos=BlockPos{x=68, y=57, z=192} held=6 water=true root=true
+LOOP 4700 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去工地堆肥@68, 62, 192]
+LOOP 4800 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去工地堆肥@70, 62, 190]
+LOOP 4900 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去工地堆肥@71, 62, 189]
+LOOP 5000 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去工地堆肥@73, 62, 187]
+LOOP 5100 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去工地堆肥@73, 62, 185]
+LOOP 5200 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去工地堆肥@73, 62, 183]
+LOOP 5300 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去工地堆肥@82, 66, 181]
+LOOP 5400 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去工地堆肥@94, 64, 181]
+LOOP 5500 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去工地堆肥@106, 64, 180]
+LOOP 5600 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去工地堆肥@118, 68, 180]
+LOOP 5700 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去工地堆肥@129, 71, 177]
+Compost fed kelp worker=搬运工 stage=5 held=5 remaining=5
+Compost fed kelp worker=搬运工 stage=5 held=4 remaining=4
+Compost fed kelp worker=搬运工 stage=5 held=3 remaining=3
+Compost fed kelp worker=搬运工 stage=6 held=2 remaining=2
+Compost fed kelp worker=搬运工 stage=6 held=1 remaining=1
+Compost fed kelp worker=搬运工 stage=6 held=0 remaining=0
+LOOP 5800 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去浅水采海带堆肥@126, 71, 179]
+LOOP 5900 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去浅水采海带堆肥@116, 66, 182]
+LOOP 6000 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去浅水采海带堆肥@105, 64, 184]
+LOOP 6100 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去浅水采海带堆肥@94, 63, 182]
+LOOP 6200 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去浅水采海带堆肥@82, 65, 181]
+LOOP 6300 --- --- 449/1153 chest=true tasks=[等待市政厅工地箱口粮/等待市政厅工地箱口粮@137, 70, 174, 等待市政厅工地箱口粮/等待材料交接@133, 70, 180, 等待市政厅工地箱口粮/去浅水采海带堆肥@73, 62, 184]
+SURVIVAL physical v27 placed=449 desks=1
+TEST RATE target=20 actual=19.395059997835123 restored=20.0
+survival-start FAIL 479.57
