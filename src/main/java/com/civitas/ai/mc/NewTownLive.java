@@ -5074,7 +5074,10 @@ public final class NewTownLive {
         private boolean needsComposterSlabs;
         private boolean shortOfCompost;
         @Override public boolean shortOfCompost() { return shortOfCompost; }
-        private int liveCrops(String site) {
+        @Override public boolean hasSiteLilac(String site) {
+            return count(LiveGrove.LILAC) > 0 && LiveGrove.plotData(this).getBoolean("civitas_compost_lilac_" + site);
+        }
+        @Override public int liveCrops(String site) {
             int planted = 0;
             for (long packed : LiveGrove.plotData(this).getLongArray("civitas_seed_plot_" + site)) {
                 var soil = BlockPos.of(packed);
@@ -5082,10 +5085,6 @@ public final class NewTownLive {
                         && level.getBlockState(soil.above()).is(Blocks.WHEAT)) planted++;
             }
             return planted;
-        }
-        @Override public int sparePlotSeeds(String site) {
-            int crops = liveCrops(site);
-            return crops == 0 ? 0 : Math.max(0, count(SEEDS) - NewTownBrain.seedReserve(crops));
         }
 
         @Override public boolean needsComposterSlabs() { return needsComposterSlabs; }
@@ -6206,6 +6205,8 @@ public final class NewTownLive {
             if (leftover > 0) {
                 live.give(itemId, leftover);
             }
+            if (SEEDS.equals(itemId) && taken > leftover && BuildingType.isKind(building.typeId, "town_hall"))
+                Civitas.LOGGER.info("Seed deposit worker={} count={} retained={}", body.id(), taken - leftover, body.count(SEEDS));
             return taken - leftover;
         }
 
@@ -10152,8 +10153,11 @@ public final class NewTownLive {
             if (stage < 7 && pot && !hut && surplus <= 0 && body.count(seed) <= 4
                     && spare == null && !fruit && body.count(cane) == 0 && depot.count(SEEDS) > 0
                     && body.roomFor(SEEDS) > 0) {
+                int held = body.count(SEEDS);
                 takeStock(body, site, session, depot, SEEDS,
                         Math.min(8, Math.min(depot.count(SEEDS), body.roomFor(SEEDS))));
+                if (body.count(SEEDS) > held)
+                    Civitas.LOGGER.info("Seed pickup worker={} count={} held={}", body.id(), body.count(SEEDS) - held, body.count(SEEDS));
                 return;
             }
             if (stage < 7 && spare == null && body.count(seed) <= 4 && body.count(cane) == 0 && !fruit && surplus < 6
@@ -10217,6 +10221,9 @@ public final class NewTownLive {
                 body.compostRetry = now + 10;
                 bin.setItem(0, input);
                 bin.setChanged();
+                if (material == Items.WHEAT_SEEDS && !hut)
+                    Civitas.LOGGER.info("Compost fed seed worker={} stage={} held={} reserve={}", body.id(), stage,
+                            body.count(SEEDS), body.forageReserve);
                 if (material == Items.LILAC) {
                     plotData(body).remove(picked);
                     Civitas.LOGGER.info("Compost fed lilac worker={} stage={} held={}", body.id(), stage, body.count(LILAC));

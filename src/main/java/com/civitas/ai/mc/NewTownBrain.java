@@ -29,7 +29,8 @@ public final class NewTownBrain {
     public interface Body {
         default boolean needsComposterSlabs() { return false; }
         default boolean shortOfCompost() { return false; }
-        default int sparePlotSeeds(String site) { return 0; }
+        default int liveCrops(String site) { return 0; }
+        default boolean hasSiteLilac(String site) { return false; }
         default boolean seekingSpruce() { return false; }
         default boolean needsBirchFuel(String site) { return false; }
         default int missingSticks(String site) { return 0; }
@@ -585,7 +586,7 @@ public final class NewTownBrain {
         if (binder != null && builderBefore == 0 && depot.count(item) == 0
                 && !site.alreadyBuilt() && !site.obstructed()
                 && people.stream().noneMatch(b -> b.count(item) > 0)) {
-            Body maker = bed || carpet ? cutter : gardener(people, builder, item);
+            Body maker = bed || carpet ? cutter : gardener(people, builder, item, site);
             if (carpet && maker != null && maker.count("minecraft:white_wool") + depot.count("minecraft:white_wool") >= 2) maker = null;
             if (bed && maker != null && (maker.count(RED_WOOL) + depot.count(RED_WOOL) >= 3)) maker = null;
             if (maker != null && (bed || RED_WOOL.equals(item)) && maker.shortOfCompost()
@@ -659,7 +660,7 @@ public final class NewTownBrain {
                         || b.count("minecraft:leather") > 0 || b.count("minecraft:paper") > 0 || b.count("minecraft:sugar_cane") > 0))
                 .findFirst().orElse(null) : null;
         boolean assigned = singleSupplier && people.stream().anyMatch(b -> b != builder && b.count(item) > 0);
-        Body gardener = nursery(item) ? gardener(people, builder, item) : null;
+        Body gardener = nursery(item) ? gardener(people, builder, item, site) : null;
         // Both flower recipes need bone meal when no wild plant is reachable.
         // Move spare saplings through the site chest only on the grower's request.
         if (wildflower(item) && gardener != null && gardener.shortOfCompost() && !assigned
@@ -675,7 +676,7 @@ public final class NewTownBrain {
             if (depot.count(WHEAT_SEEDS) == 0 && gardener.roomFor(WHEAT_SEEDS) > 0) {
                 for (Body donor : people) {
                     if (donor == gardener) continue;
-                    int spare = Math.min(donor.sparePlotSeeds(site.id()), gardener.roomFor(WHEAT_SEEDS));
+                    int spare = Math.min(sparePlotSeeds(site, gardener, donor), gardener.roomFor(WHEAT_SEEDS));
                     if (spare > 0 && depositToDepot(session, donor, depot, WHEAT_SEEDS, false,
                             Math.min(8, spare))) return;
                 }
@@ -1411,7 +1412,18 @@ public final class NewTownBrain {
         return 4 - Math.clamp(planted, 0, 3);
     }
 
-    private static Body gardener(List<Body> people, Body builder, String item) {
+    static int sparePlotSeeds(Site site, Body gardener, Body donor) {
+        if (donor == gardener || donor.count(WHEAT_SEEDS) <= 1) return 0;
+        int crops = donor.liveCrops(site.id());
+        if (crops > 0) return Math.max(0, donor.count(WHEAT_SEEDS) - seedReserve(crops));
+        // A hauler does not need to reserve the same three planting slots
+        // again. Keep a spare seed in each backpack and recheck on arrival.
+        if (!site.requestsFinishedItems() || !("civitas:hauler".equals(donor.job()) || "hauler".equals(donor.job()))
+                || gardener.liveCrops(site.id()) != 3 || gardener.count(WHEAT_SEEDS) != 1) return 0;
+        return Math.max(0, donor.count(WHEAT_SEEDS) - 1);
+    }
+
+    static Body gardener(List<Body> people, Body builder, String item, Site site) {
         if (RED_WOOL.equals(item)) {
             return people.stream().filter(b -> b != builder)
                     .max(java.util.Comparator.comparingInt((Body b) -> flowerScore(b, item))
@@ -1421,8 +1433,15 @@ public final class NewTownBrain {
                             .thenComparingInt(b -> Math.min(7, b.count("minecraft:oak_slab")))
                             .thenComparingInt(b -> Math.min(20, b.count(SAPLING)))).orElse(null);
         }
-        return people.stream().filter(b -> b != builder)
-                .max(java.util.Comparator.comparingInt(b -> flowerScore(b, item))).orElse(null);
+        var order = java.util.Comparator.comparingInt((Body b) -> flowerScore(b, item));
+        if (wildflower(item) && site.requestsFinishedItems()) {
+            // A worker returning with a marked lilac finishes that delivery.
+            // Otherwise, equally equipped workers should use the live plot
+            // before sending the hauler out to forage again.
+            order = order.thenComparingInt(b -> b.hasSiteLilac(site.id()) ? 2
+                    : b.count(WHEAT_SEEDS) > 0 && b.liveCrops(site.id()) == 3 ? 1 : 0);
+        }
+        return people.stream().filter(b -> b != builder).max(order).orElse(null);
     }
 
     static String feltBinder(String item) {

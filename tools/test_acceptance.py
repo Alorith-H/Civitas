@@ -312,8 +312,17 @@ class AcceptanceTests(unittest.TestCase):
             report.write_text(json.dumps(proof))
             with self.assertRaisesRegex(ValueError, 'accepted charter'):
                 suite.copy_start(report, dest, record)
+            proof['config'] = dict(approved, seed_handoff=True)
+            report.write_text(json.dumps(proof))
+            with self.assertRaisesRegex(ValueError, 'accepted charter'):
+                suite.copy_start(report, dest, record)
             proof['config'] = approved
             report.write_text(json.dumps(proof))
+            receipt = src / f'seed-handoff-{token}.txt'
+            receipt.write_text('controlled')
+            with self.assertRaisesRegex(ValueError, 'supplied charter'):
+                suite.copy_start(report, dest, record)
+            receipt.unlink()
             receipt = src / f'flower-delivery-{token}.txt'
             receipt.write_text('bone meal')
             with self.assertRaisesRegex(ValueError, 'supplied charter'):
@@ -372,6 +381,47 @@ class AcceptanceTests(unittest.TestCase):
 
             with patch.object(suite, 'run', fake_client), self.assertRaisesRegex(ValueError, 'wrong-world'):
                 suite.client(root / 'survival-start', time.monotonic() + 30, case, record)
+
+    def test_seed_trial_requires_an_independent_copy(self):
+        for flags in [[], ['--continue-start', 'prior.json', '--supply-flower-meal']]:
+            with patch.object(sys, 'argv', ['runner', '--check-seed-handoff', *flags]), \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                suite.main()
+
+    def test_seed_trial_requires_exact_carrier_to_compost_chain(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp)
+            record = dict(previous_result='PASS SURVIVAL RESTART world town hall 438/1153')
+            receipt = game / 'seed-handoff-trial.txt'
+            log = game / 'restart.log'
+            for initial in (2, 4, 9):
+                batch = initial - 1
+                line = f'world town hall donor grower {initial}'
+                receipt.write_text(line)
+                events = [f'SEED trial {line} step=438',
+                          f'Seed deposit worker=donor count={batch} retained=1',
+                          f'Seed pickup worker=grower count={batch} held={batch + 1}']
+                events += [f'Compost fed seed worker=grower stage=3 held={n} reserve=1'
+                           for n in range(batch, 0, -1)]
+                result = f'PASS SEED world trial sent=25 picked=60 fed={batch} retained=1+1 stored=0 crops=3'
+                phase = dict(id='trial', result=result)
+                log.write_text('\n'.join(events))
+                suite.check_seed_handoff(game, record, phase, 'world', log)
+                self.assertEqual(batch, record['seed_transfer']['consumed'])
+                self.assertEqual(initial, record['seed_transfer']['initial'])
+                for bad in (events[:-1], events + events[1:2], events[:1] + events[2:],
+                            events[:-1] + [events[-1].replace('reserve=1', 'reserve=0')],
+                            events[:-1] + [events[-1].replace('worker=grower', 'worker=donor')]):
+                    log.write_text('\n'.join(bad))
+                    with self.assertRaises(ValueError):
+                        suite.check_seed_handoff(game, record, phase, 'world', log)
+                log.write_text('\n'.join(events))
+                for bad in [result.replace('picked=60', 'picked=24'), result.replace('crops=3', 'crops=2')]:
+                    with self.assertRaises(ValueError):
+                        suite.check_seed_handoff(game, record, dict(phase, result=bad), 'world', log)
+                receipt.write_text(line + '\n' + line)
+                with self.assertRaises(ValueError):
+                    suite.check_seed_handoff(game, record, phase, 'world', log)
 
     def test_flower_supply_requires_a_normal_speed_copy(self):
         for flags in [[], ['--continue-start', 'prior.json', '--start-rate', '120']]:

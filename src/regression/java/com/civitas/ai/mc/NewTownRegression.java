@@ -138,6 +138,7 @@ public final class NewTownRegression {
         woolTransferOnlyOnDemand();
         flowerCompostUsesRealSurplus(NewTownBrain.POPPY);
         flowerCompostUsesRealSurplus("minecraft:dandelion");
+        haulerSeedHandoffRechecksStock();
         assert NewTownBrain.seedReserve(0) == 4;
         assert NewTownBrain.seedReserve(1) == 3;
         assert NewTownBrain.seedReserve(2) == 2;
@@ -983,6 +984,85 @@ public final class NewTownRegression {
         assert grower.count(grain) == 4 && depot.count(grain) == 0 && donor.count(grain) == 1;
     }
 
+    private static void haulerSeedHandoffRechecksStock() {
+        var world = Fixture.founded();
+        var depot = new FakeDepot(1, 64, 0);
+        var hauler = world.builder("zhou");
+        var grower = world.builder("su");
+        var seeds = NewTownBrain.WHEAT_SEEDS;
+        String flower = "minecraft:dandelion";
+        grower.give(NewTownBrain.SAPLING, 3);
+        grower.give(seeds, 1);
+        grower.compostShort = true;
+        hauler.give(seeds, 6);
+        var hall = new SiteStub() {
+            @Override public String itemId() { return flower; }
+            @Override public boolean requestsFinishedItems() { return true; }
+        };
+        Runnable tick = () -> NewTownBrain.tick(true, world.people, List.of(hall), world.grove,
+                world.owners, world.ledger, world.session, "dev", depot);
+        for (int crops = 0; crops < 3; crops++) {
+            grower.planted = crops;
+            tick.run();
+            assert depot.deposited == 0 && hauler.count(seeds) == 6;
+        }
+        grower.planted = 3;
+        var builder = world.builder("lin");
+        hauler.give(NewTownBrain.SAPLING, 4);
+        List<NewTownBrain.Body> reversed = List.of(builder, hauler, grower);
+        assert NewTownBrain.gardener(reversed, builder, flower, hall) == grower;
+        assert NewTownBrain.gardener(reversed, builder, flower, new SiteStub()) == hauler;
+        hauler.siteLilac = true;
+        assert NewTownBrain.gardener(reversed, builder, flower, hall) == hauler;
+        hauler.siteLilac = false;
+        hauler.give("minecraft:bone_meal", 1);
+        assert NewTownBrain.gardener(reversed, builder, flower, hall) == hauler;
+        assert hauler.take("minecraft:bone_meal", 1);
+        assert NewTownBrain.sparePlotSeeds(new SiteStub(), grower, hauler) == 0;
+        var other = world.body("extra", "civitas:hauler", 0, 64, 0);
+        other.give(seeds, 9);
+        assert NewTownBrain.sparePlotSeeds(hall, grower, other) == 8;
+        var unrelated = world.body("outsider", "other:hauler", 0, 64, 0);
+        unrelated.give(seeds, 9);
+        assert NewTownBrain.sparePlotSeeds(hall, grower, unrelated) == 0;
+        grower.seedSpace = 0;
+        tick.run();
+        assert depot.deposited == 0 && hauler.count(seeds) == 6;
+        grower.seedSpace = 2;
+        hauler.x = 25;
+        tick.run();
+        assert hauler.x == depot.x && depot.deposited == 0 && hauler.count(seeds) == 6;
+        // The trip did not reserve anything. Re-evaluate each dependency on arrival.
+        grower.planted = 2;
+        tick.run();
+        grower.planted = 3;
+        world.people.remove(grower);
+        tick.run();
+        world.people.add(1, grower);
+        world.people.remove(hauler);
+        tick.run();
+        world.people.add(hauler);
+        depot.stock.put(seeds, 1);
+        tick.run();
+        assert depot.deposited == 0 && depot.count(seeds) == 1 && hauler.count(seeds) == 6;
+        depot.stock.clear();
+        assert hauler.take(seeds, 4);
+        tick.run();
+        assert depot.deposited == 1 && depot.count(seeds) == 1 && hauler.count(seeds) == 1;
+        tick.run();
+        assert depot.deposited == 1;
+        assert NewTownBrain.fetchExactFromDepot(world.session, grower, depot, seeds, 1) == 1;
+        assert NewTownBrain.fetchExactFromDepot(world.session, grower, depot, seeds, 1) == 0;
+        assert grower.count(seeds) == 2 && depot.count(seeds) == 0 && depot.withdrawn == 1;
+        hauler.give(seeds, 5);
+        tick.run();
+        assert depot.deposited == 1 && hauler.count(seeds) == 6;
+        assert grower.take(seeds, 1);
+        tick.run();
+        assert depot.deposited == 3 && hauler.count(seeds) == 4 && depot.count(seeds) == 2;
+        assert grower.count(seeds) == 1 && !hall.placed;
+    }
+
     private static void woolTransferOnlyOnDemand() {
         var world = Fixture.founded();
         var depot = new FakeDepot(1, 64, 0);
@@ -1692,12 +1772,17 @@ public final class NewTownRegression {
             String activity = "旧状态";
             final Map<String, Integer> bag = new LinkedHashMap<>();
             boolean depotReach;
+            boolean siteLilac;
+            @Override public boolean hasSiteLilac(String site) { return siteLilac; }
             boolean compostShort;
             @Override public boolean shortOfCompost() { return compostShort; }
             int planted;
-            @Override public int sparePlotSeeds(String site) {
-                return planted == 0 ? 0 : Math.max(0, count(NewTownBrain.WHEAT_SEEDS) - NewTownBrain.seedReserve(planted));
+            int seedSpace = 64;
+            @Override public int roomFor(String itemId) {
+                int room = NewTownBrain.Body.super.roomFor(itemId);
+                return NewTownBrain.WHEAT_SEEDS.equals(itemId) ? Math.min(seedSpace, room) : room;
             }
+            @Override public int liveCrops(String site) { return planted; }
             boolean seeking;
             @Override public boolean seekingSpruce() { return seeking; }
 
