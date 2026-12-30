@@ -8946,6 +8946,7 @@ public final class NewTownLive {
         private final long now;
         private boolean chopFailed;
         private LiveBody waitingForFlower;
+        private LiveBody foundingPlanter;
         private static final String LILAC = "minecraft:lilac";
 
         private final List<NewTownBrain.Site> sites;
@@ -9955,8 +9956,11 @@ public final class NewTownLive {
             if (id == null) return null;
             var gardener = crew.stream().filter(b -> b instanceof LiveBody worker && id.equals(worker.citizen.getUUID()))
                     .map(b -> (LiveBody) b).findFirst().orElse(null);
-            if (gardener == null || now < gardener.gardenRetry || gardener.count(site.itemId()) > 0
-                    || crew.stream().noneMatch(b -> b != gardener && "civitas:builder".equals(b.job()))) return null;
+            if (gardener == null || crew.stream().noneMatch(b -> b != gardener && "civitas:builder".equals(b.job()))) return null;
+            // This grove is rebuilt for this tick's crew. Keep the actual planter
+            // visible to the composter even while it is occupied at the field.
+            foundingPlanter = gardener;
+            if (now < gardener.gardenRetry || gardener.count(site.itemId()) > 0) return null;
             var hall = site.building;
             var plots = plotData(gardener).getLongArray("civitas_seed_plot_" + hall.id);
             if (plots.length == 0 && gardener.count(SEEDS) < 4) {
@@ -10188,7 +10192,9 @@ public final class NewTownLive {
             // while still making the hoe, walking there or retrying a sow.
             boolean pot = hut || BuildingType.isKind(site.typeId, "town_hall");
             if (pot && !hut) {
-                body.forageReserve = NewTownBrain.seedReserve(body.liveCrops(site.id.toString()));
+                var planter = foundingPlanter != null && body != foundingPlanter
+                        && TownStorage.foundationDepot(level, site) ? foundingPlanter : null;
+                body.forageReserve = NewTownBrain.compostSeedReserve(site.id.toString(), body, planter);
             } else if (hut && body.forageReserve < 0) {
                 int plots = plotData(body).getLongArray("civitas_seed_plot_" + site.id).length;
                 body.forageReserve = plots == 0 ? Math.max(4, body.count(SEEDS)) : Math.max(1, 4 - plots);

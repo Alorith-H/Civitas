@@ -140,6 +140,7 @@ public final class NewTownRegression {
         flowerCompostUsesRealSurplus(NewTownBrain.POPPY);
         flowerCompostUsesRealSurplus("minecraft:dandelion");
         haulerSeedHandoffRechecksStock();
+        haulerCompostsThePlantersSurplus();
         nurserySurplusAfterSeedHandoff();
         assert NewTownBrain.seedReserve(0) == 4;
         assert NewTownBrain.seedReserve(1) == 3;
@@ -984,6 +985,47 @@ public final class NewTownRegression {
         assert NewTownBrain.fetchExactFromDepot(world.session, grower, depot, grain, 4) == 4;
         tick.run();
         assert grower.count(grain) == 4 && depot.count(grain) == 0 && donor.count(grain) == 1;
+    }
+
+    private static void haulerCompostsThePlantersSurplus() {
+        var world = Fixture.founded();
+        var grower = world.builder("su");
+        var helper = world.builder("zhou");
+        String grain = NewTownBrain.WHEAT_SEEDS;
+        grower.planted = 3;
+        grower.give(grain, 3);
+        helper.give(grain, 1);
+        var hall = new SiteStub() {
+            @Override public String itemId() { return NewTownBrain.POPPY; }
+            @Override public boolean requestsFinishedItems() { return true; }
+        };
+        String site = hall.id();
+        int offered = NewTownBrain.sparePlotSeeds(hall, helper, grower);
+        assert offered == 2 && grower.take(grain, offered);
+        helper.give(grain, offered);
+        assert NewTownBrain.compostSeedReserve(site, helper, null) == 4;
+        assert NewTownBrain.compostSeedReserve(site, helper, helper) == 4;
+        assert NewTownBrain.compostSeedReserve(site, world.builder("lin"), grower) == 4;
+        var outsider = world.body("other", "other:hauler", 1, 64, 0);
+        assert NewTownBrain.compostSeedReserve(site, outsider, grower) == 4;
+        assert NewTownBrain.compostSeedReserve(site, helper, grower) == 1;
+        assert NewTownBrain.consumeForSite(world.session, helper, grain, 1, () -> true);
+        grower.planted = 2;
+        assert NewTownBrain.compostSeedReserve(site, helper, grower) == 4;
+        assert NewTownBrain.compostSeedReserve(site, grower, grower) == 2;
+        grower.planted = 3;
+        assert grower.take(grain, 1);
+        assert NewTownBrain.compostSeedReserve(site, helper, grower) == 4;
+        grower.give(grain, 1);
+        helper.planted = 1;
+        assert NewTownBrain.compostSeedReserve(site, helper, grower) == 3;
+        helper.planted = 0;
+        assert NewTownBrain.compostSeedReserve(site, helper, grower) == 1;
+        assert !NewTownBrain.consumeForSite(world.session, helper, grain, 1, () -> false);
+        assert helper.count(grain) == 2;
+        assert NewTownBrain.consumeForSite(world.session, helper, grain, 1, () -> true);
+        assert helper.count(grain) == NewTownBrain.compostSeedReserve(site, helper, grower);
+        assert grower.count(grain) == 1 && grower.planted == 3;
     }
 
     private static void haulerSeedHandoffRechecksStock() {

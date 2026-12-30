@@ -1428,6 +1428,16 @@ public final class NewTownBrain {
         return 4 - Math.clamp(planted, 0, 3);
     }
 
+    // A hauler can be the only helper with the saplings for the next flower.
+    // It must not reserve a second nursery for the planter's existing wheat.
+    static int compostSeedReserve(String site, Body worker, Body planter) {
+        int own = worker.liveCrops(site);
+        if (own == 0 && planter != null && planter != worker
+                && ("civitas:hauler".equals(worker.job()) || "hauler".equals(worker.job()))
+                && planter.count(WHEAT_SEEDS) >= 1 && planter.liveCrops(site) == 3) return 1;
+        return seedReserve(own);
+    }
+
     static int sparePlotSeeds(Site site, Body gardener, Body donor) {
         if (donor == gardener || donor.count(WHEAT_SEEDS) <= 1) return 0;
         int crops = donor.liveCrops(site.id());
