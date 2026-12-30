@@ -20,7 +20,17 @@ final class SurvivalStartSmoke {
     private static final java.util.List<String> flowerNotices = new java.util.concurrent.CopyOnWriteArrayList<>();
     private static final java.util.List<String> confirmations = new java.util.concurrent.CopyOnWriteArrayList<>();
 
+    private static volatile String rationNotice = "";
+
+    static boolean requestedBread(BuildingInstance hall, BlockPos box, int count) {
+        return rationNotice.contains("请将面包×" + count + " 放入" + hall.typeName() + "工地箱 (" + box.toShortString() + ")");
+    }
+
     static void chat(String message) {
+        if (message.contains("[Civitas] 开工口粮告急")) {
+            rationNotice = message.replaceAll("§.", "");
+            Civitas.LOGGER.info("SURVIVAL ration request {}", rationNotice);
+        }
         if (message.contains("[Civitas]") && message.contains("已种下") && message.contains("施工进度")) {
             confirmations.add(message.replaceAll("§.", ""));
             Civitas.LOGGER.info("SURVIVAL flower confirmed {}", message);

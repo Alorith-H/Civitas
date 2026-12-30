@@ -312,12 +312,21 @@ class AcceptanceTests(unittest.TestCase):
             report.write_text(json.dumps(proof))
             with self.assertRaisesRegex(ValueError, 'accepted charter'):
                 suite.copy_start(report, dest, record)
+            proof['config'] = dict(approved, rations=True)
+            report.write_text(json.dumps(proof))
+            with self.assertRaisesRegex(ValueError, 'accepted charter'):
+                suite.copy_start(report, dest, record)
             proof['config'] = dict(approved, seed_handoff=True)
             report.write_text(json.dumps(proof))
             with self.assertRaisesRegex(ValueError, 'accepted charter'):
                 suite.copy_start(report, dest, record)
             proof['config'] = approved
             report.write_text(json.dumps(proof))
+            receipt = src / f'ration-delivery-{token}.txt'
+            receipt.write_text('controlled bread')
+            with self.assertRaisesRegex(ValueError, 'supplied charter'):
+                suite.copy_start(report, dest, record)
+            receipt.unlink()
             receipt = src / f'seed-handoff-{token}.txt'
             receipt.write_text('controlled')
             with self.assertRaisesRegex(ValueError, 'supplied charter'):
@@ -420,6 +429,54 @@ class AcceptanceTests(unittest.TestCase):
             with patch.object(suite, 'run', fake_client), patch.object(suite, 'check_closed_charter',
                     return_value={'steps': 80}), self.assertRaisesRegex(ValueError, 'wrong-world'):
                 suite.client(root / 'survival-start', time.monotonic() + 30, case, record)
+
+    def test_food_supply_requires_a_separate_charter_copy(self):
+        for flags in ([], ['--continue-start', 'prior.json', '--supply-flower-meal'],
+                      ['--continue-start', 'prior.json', '--check-seed-handoff']):
+            with patch.object(sys, 'argv', ['runner', '--supply-rations', *flags]), \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                suite.main()
+
+    def test_rations_require_actual_consumption_before_deadline_and_reload_after(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp)
+            log = game / 'stage.log'
+            marker = game / 'ration-delivery-d.txt'
+            (game / 'founding-w.txt').write_text('town hall a=12000 b=18000 c=19000\n75')
+            marker.write_text('w town hall d 2 82617')
+            stamp = dict(previous_steps=440, previous_result='PASS SURVIVAL RESTART w town hall 440/1153')
+            stage = dict(id='d', stage='delivery',
+                         result='PASS RATIONS DELIVERY w d bread=2 stored=0 deadline=82617 day=80100 440/1153')
+            start = ('SURVIVAL ration request 请将面包×2 放入市政厅工地箱 (-4, 65, 10)\n'
+                     'RATIONS offered bread=2 deadline=82617 day=79855 box=BlockPos{x=-4, y=65, z=10}\n')
+            one = 'Founding ration worker=a hall=hall hunger=0->45 remaining=1\n'
+            two = 'Founding ration worker=a hall=hall hunger=45->90 remaining=0\n'
+            for bad in [start + one, start + one + two + two, start + start + one + two,
+                        start.replace('×2', '×5') + one + two, start.replace('x=-4', 'x=4') + one + two,
+                        one + start + two,
+                        start + one + two.replace('90', '100'), start + two + one,
+                        start + one + two.replace('hall=hall', 'hall=shop'),
+                        start + one + two.replace('worker=a', 'worker=x')]:
+                log.write_text(bad)
+                with self.assertRaises(ValueError):
+                    suite.check_rations(game, stamp, stage, 'w', 'd', log)
+            log.write_text(start + one + two)
+            suite.check_rations(game, stamp, stage, 'w', 'd', log)
+            self.assertEqual(80100, stage['ration_day'])
+            after = dict(id='r', stage='restart',
+                         result='PASS RATIONS RESTART w d bread=2 stored=0 deadline=82617 day=83200 440/1153')
+            with self.assertRaises(ValueError):
+                suite.check_rations(game, stamp, after, 'w', 'd', log)
+            log.write_text('')
+            for old, new in [('83200', '82617'), ('440', '439'), ('bread=2', 'bread=1'),
+                             ('stored=0', 'stored=1'), (' w d ', ' w x ')]:
+                bad = dict(after, result=after['result'].replace(old, new))
+                with self.assertRaises(ValueError):
+                    suite.check_rations(game, stamp, bad, 'w', 'd', log)
+            suite.check_rations(game, stamp, after, 'w', 'd', log)
+            marker.write_text('w town other d 2 82617')
+            with self.assertRaises(ValueError):
+                suite.check_rations(game, stamp, after, 'w', 'd', log)
 
     def test_seed_trial_requires_an_independent_copy(self):
         for flags in [[], ['--continue-start', 'prior.json', '--supply-flower-meal']]:

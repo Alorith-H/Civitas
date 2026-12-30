@@ -36,6 +36,7 @@ public final class SurvivalLoopSmoke {
     private final String world = "SurvivalLoop-" + (resume == null ? run : resume);
     private final boolean freshStart = Boolean.getBoolean("civitas.survivalStart");
     private final FoundingSeedSmoke seedTrial = Boolean.getBoolean("civitas.seedHandoff") ? new FoundingSeedSmoke() : null;
+    private final FoundingRationSmoke rationSupply = FoundingRationSmoke.create(run, resume, freshStart);
     private final FoundingSupplySmoke flowerSupply = FoundingSupplySmoke.create(run, resume, freshStart);
     private boolean started;
     private volatile boolean finished;
@@ -531,6 +532,15 @@ public final class SurvivalLoopSmoke {
             }
             var hall = town.buildingList().getFirst();
             if (freshStart) {
+                if (rationSupply != null) {
+                    if (flowerSupply != null || seedTrial != null) throw new AssertionError("mixed supply cases");
+                    String proof = rationSupply.tick(server.overworld(), player, town, hall, ticks, duration, minimum);
+                    if (proof != null) {
+                        SurvivalStartSmoke.verify(server.overworld(), town, hall, run, resume, testRate);
+                        finish(proof);
+                        return;
+                    }
+                }
                 if (seedTrial != null) {
                     if (flowerSupply != null || minimum <= 0) throw new AssertionError("isolated charter copy required");
                     String transfer = seedTrial.tick(server.overworld(), town, hall, run, resume, ticks, duration);

@@ -142,12 +142,12 @@ def copy_start(path, game, record):
     phases = proof['phases']
     config = proof['config']
     if (proof['status'] != 'PASS' or proof['name'] != 'survival-start' or config.get('flower_meal')
-            or config.get('seed_handoff')
+            or config.get('seed_handoff') or config.get('rations')
             or config['scenario'] != 'survival-loop' or 'source' in config
             or [p['stage'] for p in phases] != (['restart'] if 'start_copy' in config else ['stop', 'restart'])):
         raise ValueError('expected an accepted charter world')
     src = prior.parent / 'game'
-    if any(src.glob('flower-delivery-*.txt')) or any(src.glob('seed-handoff-*.txt')):
+    if any(any(src.glob(f'{name}-*.txt')) for name in ('flower-delivery', 'seed-handoff', 'ration-delivery')):
         raise ValueError('supplied charter is not an unassisted source')
     world = str(uuid.UUID(proof.get('world_id', phases[0]['id'])))
     token = str(uuid.UUID(phases[-1]['id']))
@@ -327,6 +327,50 @@ def copy_growth(path, game, record, *, completed, harvest=False):
     return previous, source.name
 
 
+def check_rations(game, record, phase, world, delivery, log):
+    lines = (game / f'ration-delivery-{delivery}.txt').read_text(encoding='utf8').splitlines()
+    parts = lines[0].split() if len(lines) == 1 else []
+    if (len(parts) != 6 or parts[:3] != record['previous_result'].split()[3:6]
+            or parts[0] != world or parts[3] != delivery):
+        raise ValueError('foreign ration delivery')
+    loaves, deadline = map(int, parts[4:])
+    prefix = f"PASS RATIONS {phase['stage'].upper()} {world} {delivery} bread={loaves} stored=0 deadline={deadline} "
+    match = re.fullmatch(re.escape(prefix) + r'day=(\d+) (\d+)/1153', phase.get('result', ''))
+    if not match or not 1 <= loaves <= 6 or not record['previous_steps'] <= int(match[2]) < 1153:
+        raise ValueError('invalid ration receipt')
+    day = int(match[1])
+    messages = log.read_text(encoding='utf8', errors='replace')
+    offers = re.findall(r'RATIONS offered bread=(\d+) deadline=(\d+) day=(\d+) '
+                        r'box=BlockPos\{x=(-?\d+), y=(-?\d+), z=(-?\d+)\}', messages)
+    meals = re.findall(r'Founding ration worker=(\S+) hall=(\S+) hunger=(\d+)->(\d+) remaining=(\d+)', messages)
+    if phase['stage'] == 'delivery':
+        if (phase['id'] != delivery or not 0 < day < deadline or len(offers) != 1
+                or tuple(map(int, offers[0][:2])) != (loaves, deadline) or int(offers[0][2]) >= day
+                or len(meals) != loaves or messages.count('Founding ration worker=') != loaves
+                or messages.count('RATIONS offered bread=') != 1):
+            raise ValueError('missing or repeated ration offer or meal')
+        notice = messages.partition('RATIONS offered bread=')[0]
+        box = ', '.join(offers[0][3:])
+        if ('Founding ration worker=' in notice or not any(
+                'SURVIVAL ration request ' in line and f'请将面包×{loaves} 放入' in line
+                and f'工地箱 ({box})' in line for line in notice.splitlines())):
+            raise ValueError('missing or mismatched ration request')
+        crew = (game / f'founding-{world}.txt').read_text(encoding='utf8').splitlines()[0].split()
+        workers = {entry.split('=')[0] for entry in crew[2:]}
+        if crew[:2] != parts[1:3] or len(workers) != 3:
+            raise ValueError('foreign ration crew')
+        for left, (worker, hall, before, after, stock) in zip(range(loaves - 1, -1, -1), meals):
+            if (worker not in workers or hall != parts[2] or int(before) >= 70
+                    or int(after) != min(100, int(before) + 45) or int(stock) != left):
+                raise ValueError('unbalanced ration consumption')
+        record['ration_receipt'] = lines[0]
+    elif (phase['id'] == delivery or record['ration_receipt'] != lines[0] or day <= deadline
+          or 'RATIONS offered bread=' in messages or 'Founding ration worker=' in messages):
+        raise ValueError('replayed supply or missed emigration deadline')
+    phase.update(ration_day=day, ration_steps=int(match[2]))
+    return prefix
+
+
 def check_seed_handoff(game, record, phase, world, log):
     token = phase['id']
     receipt = game / f'seed-handoff-{token}.txt'
@@ -478,7 +522,7 @@ def client(folder, deadline, case, record):
         world = copy_shop(case['shop_copy'], case['scenario'].split('-')[1], game, record)
     if 'start_copy' in case:
         previous, world = copy_start(case['start_copy'], game, record)
-        stages = ['delivery', 'restart'] if case.get('flower_meal') else ['restart']
+        stages = ['delivery', 'restart'] if case.get('flower_meal') or case.get('rations') else ['restart']
     if case['scenario'] in ('farm-field', 'farm-growth', 'farm-water', 'farm-seeds', 'gather-work', 'roadmap-queue', 'roadmap-assets'):
         stages = ['run']
     if 'accepted' in case:
@@ -524,6 +568,9 @@ def client(folder, deadline, case, record):
             jvm.append('-Dcivitas.survivalStart=true')
             if 'start_copy' in case:
                 ticks = case['ticks']
+                if case.get('rations'):
+                    delivery = token if stage == 'delivery' else record['phases'][0]['id']
+                    jvm.append('-Dcivitas.rationDelivery=' + delivery)
                 if case.get('seed_handoff'):
                     jvm.append('-Dcivitas.seedHandoff=true')
                 if case.get('flower_meal'):
@@ -564,6 +611,8 @@ def client(folder, deadline, case, record):
             expected += previous + ' R237 copies=4 skipped=0'
         if (survival or shop) and stage == 'restart':
             expected += previous + ' '
+        if case.get('rations'):
+            expected = check_rations(game, record, phase, previous, delivery, log)
         if case.get('seed_handoff'):
             expected = check_seed_handoff(game, record, phase, previous, log)
         if case.get('flower_meal'):
@@ -646,6 +695,9 @@ def game_config(name, args):
         if args.check_seed_handoff:
             cfg.update(seed_handoff=True, ticks=args.start_ticks or 9000, rate=args.start_rate or 120,
                        condition='unassisted crop plot copy, observe real hauler seeds through compost')
+        if args.supply_rations:
+            cfg.update(rations=True, ticks=args.start_ticks or 3200,
+                       condition='controlled charter copy, requested bread once, reload past migration deadline')
         if args.supply_flower_meal:
             cfg.update(flower_meal=True, ticks=args.start_ticks or 3200,
                        condition='controlled charter copy, one requested bone meal, no delivery on restart')
@@ -681,6 +733,8 @@ def main():
     parser.add_argument('--continue-start', type=Path, help='continue an accepted survival-start in a fresh copy')
     parser.add_argument('--start-ticks', type=int, help='server ticks in the charter copy (default 24000)')
     parser.add_argument('--start-rate', type=int, choices=[20, 120], help='charter copy TPS (default 20)')
+    parser.add_argument('--supply-rations', action='store_true',
+                        help='give the requested bread once in a pre-emigration copy and test the old deadline')
     parser.add_argument('--check-seed-handoff', action='store_true',
                         help='unassisted copy with three live crops, track spare seeds from hauler to compost')
     parser.add_argument('--supply-flower-meal', action='store_true',
@@ -730,6 +784,7 @@ def main():
                 if job['name'] == 'survival-start' and 'start_copy' in cfg and not args.continue_start:
                     args.continue_start = Path(cfg['start_copy'])
                     args.supply_flower_meal |= bool(cfg.get('flower_meal'))
+                    args.supply_rations |= bool(cfg.get('rations'))
                     args.check_seed_handoff |= bool(cfg.get('seed_handoff'))
                     if args.start_ticks is None:
                         args.start_ticks = int(cfg['ticks'])
@@ -753,6 +808,8 @@ def main():
             parser.error(str(exc))
     if args.supply_hoe_planks and not args.continue_growth:
         parser.error('--supply-hoe-planks requires --continue-growth')
+    if args.supply_rations and (not args.continue_start or args.check_seed_handoff or args.supply_flower_meal):
+        parser.error('--supply-rations requires its own --continue-start copy')
     if args.check_seed_handoff and (not args.continue_start or args.supply_flower_meal):
         parser.error('--check-seed-handoff requires its own --continue-start copy')
     if args.supply_flower_meal and (not args.continue_start or args.start_rate not in (None, 20)):

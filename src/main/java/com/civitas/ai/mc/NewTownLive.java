@@ -24,6 +24,7 @@ import com.civitas.town.BuildingStatus;
 import com.civitas.town.BakeryProduction;
 import com.civitas.town.Banknotes;
 import com.civitas.town.CitizenRecord;
+import com.civitas.town.FoundingRations;
 import com.civitas.town.MarketDelivery;
 import com.civitas.town.MarketManager;
 import com.civitas.town.MarketOrder;
@@ -226,7 +227,7 @@ public final class NewTownLive {
     private static final long REACH_CACHE_TICKS = 40L;
     private static final int REACH_CACHE_ENTRIES = 64;
     private static final int HUNGER_EAT_THRESHOLD = 30;
-    private static final int FOOD_RESTORE = 45;
+    private static final int FOOD_RESTORE = FoundingRations.RESTORE;
     private static final long FOOD_RETRY_TICKS = 10L;
 
     private record ReachCache(long until, boolean reachable) {
@@ -2707,7 +2708,10 @@ public final class NewTownLive {
         }
         CitizenEntity citizen = body.citizen;
         // A delivery loaf is cargo even if the hauler becomes hungry en route.
-        if (citizen.hunger() >= HUNGER_EAT_THRESHOLD
+        var opening = town.foundingGrant < 0
+                && FoundingRations.portions(town.citizens.get(citizen.getUUID()), citizen.hunger()) > 0
+                ? FoundingRations.site(town) : null;
+        if (citizen.hunger() >= HUNGER_EAT_THRESHOLD && opening == null
                 || "civitas:hauler".equals(body.job()) && body.count(BakeryProduction.BREAD) > 0) {
             body.foodWait = null;
             body.seekingMeal = false;
@@ -2750,6 +2754,7 @@ public final class NewTownLive {
             syncFoodRecord(town, citizen);
             return true;
         }
+        if (opening != null) return eatAtFoundingSite(level, town, opening, body, now);
         // 2. Otherwise find an operational market with real edible stock.
         BuildingInstance market = town.market();
         if (market == null || !market.isOperational() || market.status != BuildingStatus.COMPLETE
@@ -2829,6 +2834,38 @@ public final class NewTownLive {
             return true;
         }
         return body.waitForFood(town, "饥饿：市场交易失败，等待重试");
+    }
+
+    private static boolean eatAtFoundingSite(ServerLevel level, Town town, BuildingInstance hall,
+                                              LiveBody body, long now) {
+        var box = new BlockPos(hall.siteChestX, hall.siteChestY, hall.siteChestZ);
+        if (!TownStorage.foundationDepot(level, hall)
+                || McBuildModule.playerLocked(level, box.getX(), box.getY(), box.getZ())) return false;
+        var stock = List.of(TownStorage.siteContainer(level, hall));
+        if (TownStorage.count(stock, BakeryProduction.BREAD) == 0) {
+            FoundingRations.request(level, town, hall);
+            return body.waitForFood(town, "等待市政厅工地箱口粮");
+        }
+        var citizen = body.citizen;
+        if (!CitizenBlocks.inReach(citizen, box)) {
+            if (!containerExposed(body, box) || !body.canReachWorkCached(box, now, REACH_CACHE_TICKS))
+                return body.waitForFood(town, "等待可达的口粮箱");
+            body.seekingMeal = true;
+            body.approachWarehouse(box, now);
+            citizen.setActivity("去市政厅工地箱用餐");
+            return true;
+        }
+        // Consume one real, unreserved serving at the chest. No backpack slot,
+        // warehouse relief, delivery cargo or treasury transaction is involved.
+        var bread = TownStorage.extract(stock, BakeryProduction.BREAD, 1);
+        if (bread.isEmpty()) return false;
+        int before = citizen.hunger();
+        citizen.setHunger(Math.min(100, before + FOOD_RESTORE));
+        citizen.setActivity("在市政厅工地箱吃面包");
+        syncFoodRecord(town, citizen);
+        Civitas.LOGGER.info("Founding ration worker={} hall={} hunger={}->{} remaining={}", body.id(),
+                hall.id, before, citizen.hunger(), TownStorage.count(stock, BakeryProduction.BREAD));
+        return true;
     }
 
     private static void syncFoodRecord(Town town, CitizenEntity citizen) {

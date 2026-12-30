@@ -50,6 +50,59 @@ public final class CitizenMigrationRegression {
         assert !CitizenMigration.spareHousing(3, 3);
         eraRequirements();
         charterGrant();
+        foundingRations();
+    }
+
+    private static void foundingRations() {
+        var town = new Town(UUID.randomUUID(), "筹建", UUID.randomUUID(), Level.OVERWORLD, BlockPos.ZERO);
+        var hall = new BuildingInstance(UUID.randomUUID(), ResourceLocation.fromNamespaceAndPath("civitas", "town_hall"),
+                0, 0, 0, 0, BuildingStatus.CONSTRUCTION);
+        hall.level = 1;
+        hall.hasSiteChest = true;
+        town.buildings.put(hall.id, hall);
+        var worker = new CitizenRecord(UUID.randomUUID(), "工人", 1);
+        var hauler = new CitizenRecord(UUID.randomUUID(), "搬运工", 2);
+        town.citizens.put(worker.entityId, worker);
+        town.citizens.put(hauler.entityId, hauler);
+        worker.jobId = "civitas:builder";
+        worker.satisfaction = 0;
+        worker.wageArrears = 750;
+        assert FoundingRations.site(town) == null;
+        hall.recordHistory(1, "founded", "charter");
+        assert FoundingRations.site(town) == hall;
+        hauler.alive = false;
+        assert FoundingRations.site(town) == null;
+        hauler.alive = true;
+        hall.hasSiteChest = false;
+        assert FoundingRations.site(town) == null;
+        hall.hasSiteChest = true;
+        hall.status = BuildingStatus.COMPLETE;
+        assert FoundingRations.site(town) == null;
+        hall.status = BuildingStatus.CONSTRUCTION;
+        town.foundingGrant = 0;
+        assert FoundingRations.site(town) == null;
+        assert FoundingRations.portions(worker, 0) == 0;
+        worker.lowSatisfactionSince = 10617;
+        assert FoundingRations.portions(worker, 0) == 2;
+        assert FoundingRations.portions(worker, 24) == 2;
+        assert FoundingRations.portions(worker, 25) == 1;
+        assert FoundingRations.portions(worker, 69) == 1;
+        assert FoundingRations.portions(worker, 70) == 0;
+        int first = CitizenHappiness.compute(false, FoundingRations.RESTORE, true, 750, false);
+        int second = CitizenHappiness.compute(false, 2 * FoundingRations.RESTORE, true, 750, false);
+        assert CitizenMigration.updateGrace(10617, first, 79851) == 10617;
+        assert CitizenMigration.updateGrace(10617, second, 79851) == -1;
+        worker.jobId = "civitas:hauler";
+        worker.satisfaction = 25;
+        assert FoundingRations.portions(worker, 0) == 2;
+        worker.satisfaction++;
+        assert FoundingRations.portions(worker, 0) == 0;
+        worker.satisfaction = 0;
+        worker.wageArrears = 0;
+        assert FoundingRations.portions(worker, 0) == 0;
+        worker.wageArrears = 1;
+        worker.jobId = "civitas:farmer";
+        assert FoundingRations.portions(worker, 0) == 0;
     }
 
     private static void charterGrant() {

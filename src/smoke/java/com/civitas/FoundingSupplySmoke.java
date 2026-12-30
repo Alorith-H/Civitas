@@ -114,7 +114,7 @@ final class FoundingSupplySmoke {
             if (worker == null || worker.countItem("minecraft:oak_sapling") < batch - 1) continue;
             for (String id : List.of(event.itemId(), MEAL, "minecraft:bone"))
                 if (TownStorage.count(stock, id) + inventory(level, town, id) > 0) return;
-            sendOne(level, mayor, box);
+            deliver(level, mayor, box, Items.BONE_MEAL, 1);
             check(TownStorage.count(List.of(TownStorage.siteContainer(level, hall)), MEAL) == 1, "wrong box");
             item = event.itemId();
             before = hall.placedSteps;
@@ -126,7 +126,7 @@ final class FoundingSupplySmoke {
         }
     }
 
-    private static void sendOne(ServerLevel level, ServerPlayer mayor, BlockPos box) {
+    static void deliver(ServerLevel level, ServerPlayer mayor, BlockPos box, net.minecraft.world.item.Item item, int count) {
         // Only move the test player. Use the vanilla chest menu, leaving workers and stock untouched.
         var home = mayor.position();
         check(level.isEmptyBlock(box.above()) && level.isEmptyBlock(box.above(2)), "blocked site chest");
@@ -136,14 +136,14 @@ final class FoundingSupplySmoke {
                 && mayor.containerMenu instanceof ChestMenu && mayor.containerMenu.stillValid(mayor), "site chest menu");
         var bag = mayor.getInventory();
         int slot = bag.getFreeSlot();
-        check(slot >= 0 && bag.countItem(Items.BONE_MEAL) == 0, "test player inventory");
-        bag.setItem(slot, new ItemStack(Items.BONE_MEAL, 1));
-        var source = mayor.containerMenu.slots.stream().filter(s -> s.container == bag && s.getItem().is(Items.BONE_MEAL))
+        check(slot >= 0 && bag.countItem(item) == 0, "test player inventory");
+        bag.setItem(slot, new ItemStack(item, count));
+        var source = mayor.containerMenu.slots.stream().filter(s -> s.container == bag && s.getItem().is(item))
                 .findFirst().orElseThrow();
         mayor.containerMenu.clicked(source.index, 0, ClickType.QUICK_MOVE, mayor);
         mayor.closeContainer();
         mayor.teleportTo(home.x, home.y, home.z);
-        check(bag.getItem(slot).isEmpty() && bag.countItem(Items.BONE_MEAL) == 0, "meal not transferred");
+        check(bag.getItem(slot).isEmpty() && bag.countItem(item) == 0, "supply not transferred");
     }
 
     private static int inventory(ServerLevel level, Town town, String id) {
