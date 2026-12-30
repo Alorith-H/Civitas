@@ -132,8 +132,8 @@ def snapshot(world):
     return {p: (p.stat().st_size, p.stat().st_mtime_ns) for p in world.rglob('*') if p.is_file()}
 
 
-def copy_start(path, game, record):
-    """Only import a closed, verifiable charter run. Never copy fixture controls."""
+def inspect_start(path):
+    """Verify an unfinished, unassisted charter without copying or opening the world."""
     prior = Path(path).resolve(strict=True)
     base = (BUILD / 'acceptance').resolve()
     if not prior.is_relative_to(base) or prior.parts[-2:] != ('survival-start', 'report.json'):
@@ -174,6 +174,12 @@ def copy_start(path, game, record):
         if not steps <= saved < total:
             raise ValueError('expected an unfinished closed charter without rollback')
         steps = saved
+    return world, save, files, result, steps, proof
+
+
+def copy_start(path, game, record):
+    """Only import a closed, verifiable charter run. Never copy fixture controls."""
+    world, save, files, result, steps, _ = inspect_start(path)
     before = snapshot(save)
     shutil.copytree(save, game / 'saves' / save.name)
     for p in files:
@@ -182,6 +188,30 @@ def copy_start(path, game, record):
         raise ValueError('reference in use')
     record.update(source=str(save), world_id=world, previous_result=result, previous_steps=steps)
     return world, save.name
+
+
+def audit_kelp(path):
+    from kelp_audit import audit
+
+    world, dest, receipts, result, steps, proof = inspect_start(path)
+    if 'start_copy' not in proof['config'] or 'closed' not in proof['phases'][-1]:
+        raise ValueError('expected a closed survival-start continuation')
+    original, source, prior, previous, initial, _ = inspect_start(proof['config']['start_copy'])
+    if (original != world or source.resolve() == dest.resolve() or str(source) != proof['source']
+            or previous != proof['previous_result'] or previous.split()[3:6] != result.split()[3:6]
+            or initial != proof['previous_steps'] or steps <= initial):
+        raise ValueError('unrelated or non-progressing kelp copy')
+    if receipts[-1].read_bytes() != prior[-1].read_bytes():
+        raise ValueError('changed founding receipt')
+    ids = receipts[-1].read_text(encoding='utf8').splitlines()[0].split()
+    crew = {str(uuid.UUID(v.split('=')[0])) for v in ids[2:]}
+    if len(crew) != 3 or len(ids) != 5:
+        raise ValueError('invalid founding crew')
+    before = snapshot(source), snapshot(dest)
+    counts = audit(source, dest, ids[1], crew, path.parent / 'restart.log')
+    if before != (snapshot(source), snapshot(dest)):
+        raise ValueError('charter changed during kelp audit')
+    return dict(counts, start=initial, end=steps)
 
 
 SHOP_FLOORS = {'market': (399, 1125, 218, 36), 'bakery': (99, 421, 39, 60)}
@@ -724,6 +754,7 @@ def game_config(name, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--list', action='store_true')
+    parser.add_argument('--audit-kelp', type=Path, help='read-only replay of a closed unassisted kelp continuation')
     parser.add_argument('--case', action='append', choices=CASES, default=[])
     parser.add_argument('--tag', action='append', default=[],
                         choices=sorted({t for c in CASES.values() for t in c['tags']}))
@@ -750,6 +781,14 @@ def main():
     parser.add_argument('--workers', type=int, choices=[1, 2], default=2)
     parser.add_argument('--timeout', type=int, help='override individual client timeout in seconds')
     args = parser.parse_args()
+    if args.audit_kelp:
+        if any(k != 'audit_kelp' and v != parser.get_default(k) for k, v in vars(args).items()):
+            parser.error('--audit-kelp runs alone and never starts a client')
+        try:
+            print(json.dumps(audit_kelp(args.audit_kelp.resolve(strict=True))))
+        except (ValueError, OSError, KeyError, IndexError, TypeError, EOFError) as exc:
+            parser.error(str(exc))
+        return 0
     if args.list:
         print(json.dumps(CASES, indent=2))
         return 0

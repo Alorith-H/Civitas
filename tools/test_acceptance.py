@@ -7,9 +7,11 @@ import sys
 import tempfile
 import time
 import unittest
+import zlib
 from unittest.mock import patch
 
 import acceptance as suite
+import kelp_audit as kelp
 from check_blueprints import check_layers
 
 
@@ -49,6 +51,88 @@ class BlueprintTests(unittest.TestCase):
         self.layers[2].pop()
         self.assertEqual(["L2 depth y=2"], self.check())
 
+
+
+class KelpTests(unittest.TestCase):
+    cut = 'Compost gathered kelp worker=b pos=BlockPos{x=-1, y=61, z=33} held=1 water=true root=true'
+    feed = 'Compost fed kelp worker=a stage=5 held=1 remaining=0'
+
+    def test_saved_cargo_and_unmarked_stock(self):
+        before = {'a': (2, 1), 'b': (0, 0)}
+        after = {'a': (1, 0), 'b': (1, 1)}
+        cuts, counts = kelp.reconcile([self.cut, self.feed], before, after)
+        self.assertEqual({(-1, 33): 61}, cuts)
+        self.assertEqual(dict(initial=1, gathered=1, fed=1, remaining=1, columns=1), counts)
+        self.assertEqual((2, 1), before['a'])
+        self.assertEqual({}, kelp.reconcile([self.feed], {'a': (2, 1)}, {'a': (1, 0)})[0])
+
+    def test_invalid_kelp_traces(self):
+        before = {'a': (2, 1), 'b': (0, 0)}
+        after = {'a': (1, 0), 'b': (1, 1)}
+        for bad in [self.cut.replace('root=true', 'root=false'), self.cut.replace('water=true', 'water=false'),
+                    self.cut.replace('held=1', 'held=2'), self.cut.replace('worker=b', 'worker=c')]:
+            with self.assertRaises(ValueError):
+                kelp.reconcile([bad, self.feed], before, after)
+        for bad in [self.feed.replace('stage=5', 'stage=7'), self.feed.replace('remaining=0', 'remaining=1'),
+                    self.feed.replace('worker=a', 'worker=b'), self.feed.replace('held=1', 'held=0')]:
+            with self.assertRaises(ValueError):
+                kelp.reconcile([self.cut, bad], before, after)
+        for events in [[], [self.cut, self.cut, self.feed], [self.cut, self.feed, self.feed], [self.feed]]:
+            with self.assertRaises(ValueError):
+                kelp.reconcile(events, before, after)
+        with self.assertRaises(ValueError):
+            kelp.reconcile([self.cut, self.feed], before, {'a': (1, 1), 'b': (1, 0)})
+
+    def test_original_root_in_negative_region(self):
+        def section(levels):
+            # A 17-entry palette stores 12 five-bit indices in each long.
+            palette = [{'Name': 'minecraft:water'}] * 16 + [{'Name': 'minecraft:kelp'}]
+            words = [0] * 342
+            for height in levels:
+                word, offset = divmod(15 + 16 + 256 * (height % 16), 12)
+                words[word] |= 16 << (5 * offset)
+            return dict(sections=[dict(Y=3, block_states=dict(palette=palette, data=words))])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            source, dest = (Path(tmp) / name for name in ('src', 'dest'))
+            for world in (source, dest):
+                (world / 'region').mkdir(parents=True)
+                (world / 'region/r.-1.0.mca').write_bytes(world.name.encode())
+            states = {b'src': section([57, 58, 59]), b'dest': section([57])}
+            with patch.object(kelp, 'chunk', lambda stream, index: stream.read() if index == 95 else b''):
+                kelp.check_roots(source, dest, {(-1, 33): 61}, states.__getitem__)
+                states[b'dest'] = section([58])
+                with self.assertRaisesRegex(ValueError, 'missing original kelp base'):
+                    kelp.check_roots(source, dest, {(-1, 33): 61}, states.__getitem__)
+
+    def test_only_complete_zlib_chunks(self):
+        def stream(body, kind=2):
+            header = bytes([0, 0, 1, 1]) + bytes(4092)
+            return io.BytesIO(header + (len(body) + 1).to_bytes(4, 'big') + bytes([kind]) + body)
+
+        payload = zlib.compress(b'kelp')
+        self.assertEqual(b'kelp', kelp.chunk(stream(payload), 0))
+        self.assertEqual(b'', kelp.chunk(stream(payload), 1))
+        for bad in (stream(payload[:-1]), stream(payload, 1), stream(b'corrupt')):
+            with self.assertRaises(ValueError):
+                kelp.chunk(bad, 0)
+
+    def test_kelp_replay_needs_matching_ordinary_progress(self):
+        proof = dict(config=dict(start_copy='source'), phases=[dict(closed={})], source='before',
+                     previous_result='PASS SURVIVAL RESTART world town hall 444/1153', previous_steps=444)
+        current = ('world', Path('after'), [], 'PASS SURVIVAL RESTART world town hall 445/1153', 445, proof)
+        for world, path, steps in [('other', 'before', 444), ('world', 'after', 444), ('world', 'before', 445)]:
+            previous = (world, Path(path), [], proof['previous_result'], steps, {})
+            with patch.object(suite, 'inspect_start', side_effect=[current, previous]):
+                with self.assertRaisesRegex(ValueError, 'unrelated or non-progressing'):
+                    suite.audit_kelp(Path('report.json'))
+
+    def test_kelp_read_only_replay(self):
+        with patch.object(sys, 'argv', ['runner', '--audit-kelp', 'report.json', '--case', 'regression']), \
+                contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as exc:
+                suite.main()
+            self.assertEqual(2, exc.exception.code)
 
 
 class AcceptanceTests(unittest.TestCase):
