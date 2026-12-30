@@ -662,6 +662,11 @@ public final class NewTownBrain {
                 .findFirst().orElse(null) : null;
         boolean assigned = singleSupplier && people.stream().anyMatch(b -> b != builder && b.count(item) > 0);
         Body gardener = nursery(item) ? gardener(people, builder, item, site) : null;
+        // Only one helper makes the bundle. If the stick and sapling are
+        // carried by different people, send one stick through the actual box.
+        if (OAK_LEAVES.equals(item) && gardener != null && !assigned && builderBefore == 0
+                && !site.alreadyBuilt() && !site.obstructed() && !site.cellLocked()
+                && shareLeafStick(session, site, people, gardener, depot)) return;
         // Both flower recipes need bone meal when no wild plant is reachable.
         // Move spare saplings through the site chest only on the grower's request.
         if (wildflower(item) && gardener != null && gardener.shortOfCompost() && !assigned
@@ -744,6 +749,23 @@ public final class NewTownBrain {
         if (builder.count(item) == 0 && depot.count(item) > 0) {
             fetchFromDepot(session, builder, depot, item);
         }
+    }
+
+    static boolean shareLeafStick(McSettleSession session, Site site, List<Body> people, Body maker, Depot depot) {
+        if (depot == null || !site.requestsFinishedItems() || !OAK_LEAVES.equals(site.itemId())
+                || maker.count(SAPLING) == 0 || maker.count(STICK) > 0 || maker.roomFor(STICK) == 0
+                || depot.count(STICK) > 0 || depot.count(OAK_LEAVES) > 0
+                || people.stream().anyMatch(b -> b.count(OAK_LEAVES) > 0)) return false;
+        for (Body donor : people) {
+            if (donor == maker || donor.count(STICK) == 0) continue;
+            if (!donor.atDepot(depot)) {
+                donor.approachDepot(depot);
+                donor.activity("送一根木棍去工地箱扎枝叶");
+                return true;
+            }
+            return depositToDepot(session, donor, depot, STICK, true, 1);
+        }
+        return false;
     }
 
     // A substitute can lose the gathering role while the usual grower
@@ -1415,6 +1437,7 @@ public final class NewTownBrain {
     static final String RED_BED = "minecraft:red_bed";
     static final String RED_WOOL = "minecraft:red_wool", POPPY = "minecraft:poppy", SAPLING = "minecraft:oak_sapling";
     static final String WHEAT_SEEDS = "minecraft:wheat_seeds";
+    static final String OAK_LEAVES = "minecraft:oak_leaves", STICK = "minecraft:stick";
 
     static boolean canPrune(boolean persistent, int distance, boolean openBelow, boolean dry) {
         return !persistent && distance >= 3 && openBelow && dry;
@@ -1492,13 +1515,13 @@ public final class NewTownBrain {
     }
 
     private static boolean nursery(String item) {
-        return wildflower(item) || "minecraft:oak_leaves".equals(item) || feltBinder(item) != null;
+        return wildflower(item) || OAK_LEAVES.equals(item) || feltBinder(item) != null;
     }
 
     static int flowerScore(Body body, String item) {
         if (feltBinder(item) != null) return Math.min(4, body.count(SAPLING)) * 2 + Math.min(1, body.count(feltBinder(item)));
-        if ("minecraft:oak_leaves".equals(item)) return (body.count("minecraft:oak_sapling") > 0 ? 4 : 0)
-                + (body.count("minecraft:stick") > 0 ? 2 : 0) + Math.min(1, body.count("minecraft:oak_sapling") / 8);
+        if (OAK_LEAVES.equals(item)) return (body.count(SAPLING) > 0 ? 4 : 0)
+                + (body.count(STICK) > 0 ? 2 : 0) + Math.min(1, body.count(SAPLING) / 8);
         int n = "minecraft:poppy".equals(item) ? 2 : 1;
         return (body.count("minecraft:oak_sapling") >= n ? 4 : 0)
                 + (body.count("minecraft:bone_meal") > 0 ? 2 : body.count("minecraft:bone") > 0 ? 1 : 0);

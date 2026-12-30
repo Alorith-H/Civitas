@@ -139,6 +139,7 @@ public final class NewTownRegression {
         woolTransferOnlyOnDemand();
         flowerCompostUsesRealSurplus(NewTownBrain.POPPY);
         flowerCompostUsesRealSurplus("minecraft:dandelion");
+        leafBundlesShareOnlyMissingSticks();
         haulerSeedHandoffRechecksStock();
         haulerCompostsThePlantersSurplus();
         nurserySurplusAfterSeedHandoff();
@@ -940,6 +941,47 @@ public final class NewTownRegression {
         maker.give(stick, 1);
         assert NewTownBrain.craftBatch(world.session, maker, bill, white, 2);
         assert maker.count(NewTownBrain.POPPY) == 1 && maker.count(white) == 2 && maker.count(stick) == 0;
+    }
+
+    private static void leafBundlesShareOnlyMissingSticks() {
+        var world = Fixture.founded();
+        var depot = new FakeDepot(1, 64, 0);
+        var builder = world.builder("lin");
+        var maker = world.builder("su");
+        var donor = world.builder("zhou");
+        String leaves = NewTownBrain.OAK_LEAVES, stick = NewTownBrain.STICK, seed = NewTownBrain.SAPLING;
+        var hall = new SiteStub() {
+            @Override public String itemId() { return leaves; }
+            @Override public boolean requestsFinishedItems() { return true; }
+        };
+        var other = new SiteStub() { @Override public String itemId() { return leaves; } };
+        donor.give(stick, 4);
+        assert !NewTownBrain.shareLeafStick(world.session, hall, world.people, maker, depot);
+        maker.give(seed, 1);
+        assert NewTownBrain.gardener(world.people, builder, leaves, hall) == maker;
+        assert !NewTownBrain.shareLeafStick(world.session, other, world.people, maker, depot);
+        assert NewTownBrain.shareLeafStick(world.session, hall, world.people, maker, depot);
+        assert donor.count(stick) == 4 && depot.deposited == 0 && world.moves == 1;
+        donor.depotReach = true;
+        depot.stock.put(leaves, 2);
+        assert !NewTownBrain.shareLeafStick(world.session, hall, world.people, maker, depot);
+        depot.stock.clear();
+        builder.give(leaves, 1);
+        assert !NewTownBrain.shareLeafStick(world.session, hall, world.people, maker, depot);
+        assert builder.take(leaves, 1);
+        depot.stock.put(stick, 1);
+        assert !NewTownBrain.shareLeafStick(world.session, hall, world.people, maker, depot);
+        depot.stock.clear();
+        assert NewTownBrain.shareLeafStick(world.session, hall, world.people, maker, depot);
+        assert !NewTownBrain.shareLeafStick(world.session, hall, world.people, maker, depot);
+        assert donor.count(stick) == 3 && depot.deposited == 1 && depot.count(stick) == 1;
+        assert NewTownBrain.fetchExactFromDepot(world.session, maker, depot, stick, 1) == 1;
+        assert !NewTownBrain.shareLeafStick(world.session, hall, world.people, maker, depot);
+        var bill = Map.of(seed, 1, stick, 1);
+        assert NewTownBrain.craftBatch(world.session, maker, bill, leaves, 2);
+        assert !NewTownBrain.craftBatch(world.session, maker, bill, leaves, 2);
+        assert maker.count(seed) == 0 && maker.count(stick) == 0 && maker.count(leaves) == 2;
+        assert depot.count(stick) == 0 && donor.count(stick) == 3;
     }
 
     private static void flowerCompostUsesRealSurplus(String flower) {

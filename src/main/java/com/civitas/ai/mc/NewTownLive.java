@@ -9128,6 +9128,7 @@ public final class NewTownLive {
             }
             if (!approachTimber(body, node)) return;
             var p = new BlockPos(node.x(), node.y(), node.z());
+            int before = body.count(NewTownBrain.SAPLING), sticks = body.count(NewTownBrain.STICK);
             if (!prunable(p, alternate) || p.equals(body.feet().below()) || !CitizenBlocks.destroy(level, body.citizen, p)) {
                 body.timberRetry.put(p, now + 200);
                 return;
@@ -9138,7 +9139,9 @@ public final class NewTownLive {
                 body.pruned = 0;
                 body.pruneAfter = now + 400;
             }
-            Civitas.LOGGER.debug("Pruned oak {} seedlings={}", p, body.count(NewTownBrain.SAPLING));
+            if (!alternate && (body.count(NewTownBrain.SAPLING) > before || body.count(NewTownBrain.STICK) > sticks))
+                Civitas.LOGGER.info("Pruned oak worker={} pos={} saplings={}->{} sticks={}->{}", body.id(), p,
+                        before, body.count(NewTownBrain.SAPLING), sticks, body.count(NewTownBrain.STICK));
         }
 
         private boolean openTreePlot(BlockPos p, Block sapling) {
@@ -9279,7 +9282,7 @@ public final class NewTownLive {
         }
 
         private void flowers(LiveBody body, McSettleSession session, String item, String demand) {
-            boolean leaves = item.equals("minecraft:oak_leaves");
+            boolean leaves = item.equals(NewTownBrain.OAK_LEAVES);
             boolean wool = NewTownBrain.feltBinder(item) != null;
             boolean white = item.equals("minecraft:white_wool");
             if (!leaves && !wool && resource(body, item, true) != null) {
@@ -9314,6 +9317,11 @@ public final class NewTownLive {
                 int n = missing.equals(seed) ? seeds - body.count(seed) : 1;
                 if (depot.count(missing) >= n && body.roomFor(missing) >= n) {
                     takeStock(body, site, session, depot, missing, n);
+                } else if (leaves && seed.equals(missing) && town.foundingGrant < 0
+                        && BuildingType.isKind(site.typeId, "town_hall") && site.buildTasks.isEmpty()
+                        && TownStorage.foundationDepot(level, site) && depot.count(seed) == 0
+                        && depot.count(item) == 0 && body.count(item) == 0) {
+                    gatherFibre(body, false, "扎枝叶缺橡树苗，可将橡树苗或橡树叶放入工地箱");
                 } else if (seed.equals(missing) && NewTownBrain.wildflower(demand)) {
                     gatherFibre(body);
                 } else if (bone.equals(missing) && (NewTownBrain.wildflower(demand) || NewTownBrain.RED_BED.equals(demand)
@@ -9350,6 +9358,8 @@ public final class NewTownLive {
                 body.activity(grind ? "研磨骨粉" : white ? "编织白毡" : wool ? "编织红毡" : leaves ? "捆扎橡树枝叶" : "培育工地花材");
                 Civitas.LOGGER.info("Nursery {} {} x{} seeds={} bone={} meal={}", body.id(), output, count,
                         body.count(seed), body.count(bone), body.count(meal));
+                if (leaves) Civitas.LOGGER.info("Leaf bundle worker={} saplings={} sticks={} leaves={}", body.id(),
+                        body.count(seed), body.count(binder), body.count(item));
             } else body.activity("检查育花材料和背包空间");
         }
 
