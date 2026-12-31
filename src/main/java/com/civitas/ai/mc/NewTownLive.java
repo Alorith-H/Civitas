@@ -223,6 +223,7 @@ public final class NewTownLive {
     private static final String COBBLE_ITEM = "minecraft:cobblestone";
     private static final long TOOL_REACH_CACHE_TICKS = 80L;
     private static final long FALLBACK_GATHER_GRACE_TICKS = 25L;
+    private static final long HALL_TIMBER_TRIP_TICKS = 400L;
     private static final long FLOWER_WAIT_TICKS = 1200L;
     // One campfire recipe plus time to collect the meal and walk back to the furnace.
     private static final long GLASS_MEAL_GRACE_TICKS = 1200L;
@@ -1269,6 +1270,12 @@ public final class NewTownLive {
         }
     }
 
+    static boolean timberTripCovers(String item, Set<String> trips, long waiting) {
+        if (waiting < 0 || waiting >= HALL_TIMBER_TRIP_TICKS || trips.isEmpty()) return false;
+        String log = "minecraft:oak_planks".equals(item) ? "minecraft:oak_log" : item;
+        return log.endsWith("_log") && trips.contains(log);
+    }
+
     static boolean mealCarriesFitting(String item, String job, boolean seekingMeal, int available) {
         return seekingMeal && available > 0 && NewTownBrain.furniture(item)
                 && ("civitas:builder".equals(job) || "civitas:hauler".equals(job));
@@ -1515,6 +1522,16 @@ public final class NewTownLive {
             return;
         }
         if (now - since < FALLBACK_GATHER_GRACE_TICKS) {
+            return;
+        }
+        // The advisory reach check only tries nearby heights. The actual
+        // cutter can already have a path to a lower stand under a tall tree.
+        // A trip is evidence for this tick only. Never restart the wait clock.
+        if (hallTimber && live.requestsFinishedItems() && town.foundingGrant < 0 && town.citizenCount() > 1
+                && target.pos().equals(live.target.pos()) && itemId.equals(target.itemId())
+                && timberTripCovers(itemId, grove.timberTrips, now - since)) {
+            if (now - since == FALLBACK_GATHER_GRACE_TICKS || now % 100 == 0)
+                Civitas.LOGGER.info("Hall timber trip step={} need={} waiting={}", building.placedSteps, itemId, now - since);
             return;
         }
         // A batch on its way to the furnace is not stock. Keep the original
@@ -9383,6 +9400,7 @@ public final class NewTownLive {
         private final BlockPos origin;
         private final long now;
         private boolean chopFailed;
+        private final Set<String> timberTrips = new HashSet<>();
         private LiveBody waitingForFlower;
         private LiveBody foundingPlanter;
         private static final String LILAC = "minecraft:lilac";
@@ -9502,6 +9520,12 @@ public final class NewTownLive {
                 body.activity(loose ? "改找可达地表材料" : "改找可达树木");
             } else {
                 body.moveToStand(body.timberStand);
+                if (!loose && body.timberItem != null && body.timberItem.endsWith("_log")
+                        && body.roomFor(body.timberItem) > 0 && !body.citizen.getNavigation().isDone()
+                        && body.timberStand.equals(body.citizen.getNavigation().getTargetPos())
+                        && level.isLoaded(pos) && body.timberItem.equals(dropId(level.getBlockState(pos)))
+                        && !McBuildModule.playerLocked(level, pos.getX(), pos.getY(), pos.getZ()))
+                    timberTrips.add(body.timberItem);
                 body.activity(loose ? "去采地表材料" : "去砍树");
             }
             return false;

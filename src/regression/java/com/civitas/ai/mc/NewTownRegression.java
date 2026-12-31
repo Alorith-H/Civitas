@@ -83,6 +83,7 @@ public final class NewTownRegression {
         charterGlassUsesOneSmelter();
         charterGlassSharesOnlyMissingSand();
         charterGlassMealDelayIsBounded();
+        charterTimberTripIsBounded();
         lanternHandoffDoesNotStarveRelief();
         charterLanternRetainsRawIronCarrier();
         charterLanternReceivesIronFromNonMaker();
@@ -901,6 +902,19 @@ public final class NewTownRegression {
         assert NewTownLive.charcoalBatchOwned(false, 0, false, false, false, false, true, 1);
         assert NewTownLive.charcoalBatchOwned(false, 0, false, true, true, false, true, 1);
         assert !NewTownLive.charcoalBatchOwned(false, 0, false, false, false, false, true, 2);
+    }
+
+    private static void charterTimberTripIsBounded() {
+        String oak = "minecraft:oak_log", pine = "minecraft:spruce_log";
+        assert NewTownLive.timberTripCovers(oak, Set.of(oak), 25);
+        assert NewTownLive.timberTripCovers("minecraft:oak_planks", Set.of(oak), 399);
+        assert NewTownLive.timberTripCovers(pine, Set.of(oak, pine), 100);
+        assert !NewTownLive.timberTripCovers(oak, Set.of(oak), 400);
+        assert !NewTownLive.timberTripCovers(oak, Set.of(oak), -1);
+        assert !NewTownLive.timberTripCovers(oak, Set.of(), 26);
+        assert !NewTownLive.timberTripCovers(oak, Set.of(pine), 50);
+        assert !NewTownLive.timberTripCovers("minecraft:oak_planks", Set.of(pine), 50);
+        assert !NewTownLive.timberTripCovers("minecraft:glass", Set.of("minecraft:glass"), 25);
     }
 
     private static void charterGlassMealDelayIsBounded() {
