@@ -1269,6 +1269,24 @@ public final class NewTownLive {
         }
     }
 
+    static boolean mealCarriesFitting(String item, String job, boolean seekingMeal, int available) {
+        return seekingMeal && available > 0 && NewTownBrain.furniture(item)
+                && ("civitas:builder".equals(job) || "civitas:hauler".equals(job));
+    }
+
+    private static boolean fittingAtMeal(ServerLevel level, Town town, String item) {
+        if (!NewTownBrain.furniture(item)) return false;
+        var bodies = BODIES.getOrDefault(level, Map.of());
+        for (var record : town.aliveCitizens()) {
+            var carrier = bodies.get(record.entityId);
+            if (carrier == null || !carrier.seekingMeal || !carrier.citizen.isAlive()
+                    || level.getEntity(record.entityId) != carrier.citizen
+                    || !town.id.equals(carrier.citizen.townId())) continue;
+            if (mealCarriesFitting(item, carrier.job(), carrier.seekingMeal, carrier.count(item))) return true;
+        }
+        return false;
+    }
+
     static boolean glassBatchAtMeal(List<NewTownBrain.Body> present, Set<String> foodBusy, long waiting) {
         if (present.size() < 2 || foodBusy.isEmpty() || waiting < 0 || waiting >= GLASS_MEAL_GRACE_TICKS)
             return false;
@@ -1391,6 +1409,7 @@ public final class NewTownLive {
         int bones = flower ? TownStorage.count(stock, "minecraft:bone") : 0;
         int meal = flower ? TownStorage.count(stock, "minecraft:bone_meal") : 0;
         boolean stocked = missing <= 0 || bedInputs || bones > 0 || meal > 0
+                || soloHall && town.citizenCount() > 1 && fittingAtMeal(level, town, itemId)
                 || soloHall && NewTownBrain.GLASS.equals(itemId) && town.citizenCount() > 1
                 && (live.glassInKiln() || town.aliveCitizens().stream().anyMatch(record ->
                         level.getEntity(record.entityId) instanceof CitizenEntity worker && worker.isAlive()
@@ -3176,7 +3195,7 @@ public final class NewTownLive {
         if (!"civitas:hauler".equals(body.job()) || town.center == null || need <= 0
                 || body.roomFor(FoundingKelp.ITEM) == 0 || body.roomFor("minecraft:dried_kelp") < need) return false;
         int held = body.count(FoundingKelp.ITEM);
-        if (held > 0 && !body.rationKelp.gathering()) return false;
+        if (held >= need) return false;
         var record = town.citizens.get(body.citizen.getUUID());
         var target = TownStructures.currentBuildTarget(hall);
         if (record == null || target == null) return false;
@@ -3187,8 +3206,12 @@ public final class NewTownLive {
         var data = LiveGrove.plotData(body);
         var fire = body.campfire.emptyFire(level, hall, data, now);
         if (fire == null) return false;
-        return body.rationKelp.gather(level, body.citizen, town.center, town.radius, hall.id.toString(), fire, 0, now,
+        boolean gathering = body.rationKelp.gather(level, body.citizen, town.center, town.radius, hall.id.toString(), fire, 0, now,
                 data, body.timberRetry, p -> LiveGrove.plotSafe(level, town, p), body::moveToStand, body::activity, limit);
+        // Recheck the water column, breathing reserve and real reach for each
+        // downward stroke. Keep the normal food interval for travel and cutting.
+        if (gathering && body.rationKelp.diving()) body.nextFoodTick = now + 1;
+        return gathering;
     }
 
     private static boolean eatAtFoundingSite(ServerLevel level, Town town, BuildingInstance hall,
@@ -3198,6 +3221,16 @@ public final class NewTownLive {
                 || McBuildModule.playerLocked(level, box.getX(), box.getY(), box.getZ())) return false;
         var stock = List.of(TownStorage.siteContainer(level, hall));
         if (TownStorage.count(stock, BakeryProduction.BREAD) == 0) {
+            // Entity water contact and the other diners' paths are not ready on
+            // the first tick after a reload. Do not abandon a half-filled trip.
+            if (body.citizen.tickCount < FOOD_RETRY_TICKS && "civitas:hauler".equals(body.job())
+                    && body.count(FoundingKelp.ITEM) == 1
+                    && FoundingKelp.held(LiveGrove.plotData(body), hall.id.toString(), 1) == 1
+                    && level.getFluidState(body.citizen.blockPosition()).is(net.minecraft.tags.FluidTags.WATER)) {
+                body.activity("在浅水核对口粮");
+                body.seekingMeal = true;
+                return true;
+            }
             if (body.leaveHearth != null && now < body.leaveHearthUntil
                     && body.citizen.blockPosition().distSqr(body.leaveHearth) <= 9) {
                 var away = body.reachableApproach(box);
@@ -3209,6 +3242,15 @@ public final class NewTownLive {
                 }
             }
             int need = FoundingRations.portions(town.citizens.get(body.citizen.getUUID()), body.citizen.hunger());
+            if (need > 0 && body.roomFor("minecraft:dried_kelp") > 0 && !body.inWater()
+                    && body.count(FoundingKelp.ITEM) == 0
+                    && body.campfire.recover(level, hall, body.citizen, LiveGrove.plotData(body), now,
+                    id -> town.aliveCitizens().stream().map(r -> BODIES.getOrDefault(level, Map.of()).get(r.entityId))
+                            .anyMatch(other -> other != null && other != body && other.seekingMeal
+                                    && other.campfire.walkingTo(id, now)), body::moveToStand)) {
+                body.seekingMeal = true;
+                return true;
+            }
             int relief = reliefMeal(level, town, hall, body, now);
             if (relief > 0) need = relief;
             if (gatherCampfireMeal(level, town, hall, body, need, relief, now)
@@ -10132,6 +10174,13 @@ public final class NewTownLive {
             var site = sites.stream().filter(s -> s instanceof LiveSite && demand.equals(s.itemId()))
                     .map(s -> ((LiveSite)s).building).findFirst().orElse(null);
             if (site == null) return;
+            // An invited diner leaves the active crew with the finished piece
+            // still in hand. Do not pay for a second one before the handoff.
+            if (BuildingType.isKind(site.typeId, "town_hall") && TownStorage.foundationDepot(level, site)
+                    && fittingAtMeal(level, town, item)) {
+                body.activity("等待用餐工人送回成品");
+                return;
+            }
             if (shopMaterialsCommitted(body, site, item)) {
                 body.activity("保留本层建材，等待商铺成品 " + item);
                 return;

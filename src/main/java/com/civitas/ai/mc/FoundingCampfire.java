@@ -13,6 +13,7 @@ import java.util.LinkedHashSet;
 import java.util.UUID;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
@@ -34,6 +35,8 @@ final class FoundingCampfire {
     private BlockPos fire, stand;
     private int readyStep;
     private long approachUntil, retry;
+    private UUID leftover;
+    private long walkUntil, nextSearch;
 
     static int portions(int need, int held, int marked, int room) {
         if (held != marked || held <= 0 || need <= 0 || room <= 0) return 0;
@@ -116,6 +119,57 @@ final class FoundingCampfire {
     boolean awaitingDrop(ServerLevel level, BuildingInstance site, CompoundTag data, ItemEntity item) {
         return pickupWindow(level.getGameTime(), data.getLong(WAIT + site.id), item.getAge())
                 && hearth(level, site) != null && fire.closerToCenterThan(item.position(), 2.0);
+    }
+
+    static boolean canCollect(long now, long until, int age) {
+        return until > now ? pickupWindow(now, until, age) : age > PICKUP_TICKS;
+    }
+
+    boolean walkingTo(UUID item, long now) {
+        return item.equals(leftover) && now < walkUntil;
+    }
+
+    private boolean available(ServerLevel level, ItemEntity item, long now, long until) {
+        var p = item.blockPosition();
+        return item.isAlive() && item.onGround() && !item.hasPickUpDelay() && item.getOwner() == null
+                && item.getItem().is(Items.DRIED_KELP) && !CitizenEntity.isReserved(item.getItem())
+                && canCollect(now, until, item.getAge()) && fire.closerToCenterThan(item.position(), 3)
+                && level.isLoaded(p) && !McBuildModule.playerLocked(level, p.getX(), p.getY(), p.getZ())
+                && McNavPassage.canStand(level, p);
+    }
+
+    // A cooked item can bounce past the far side of the fire. Only walk
+    // to the drop; ordinary citizen pickup and eating own both transfers.
+    boolean recover(ServerLevel level, BuildingInstance site, CitizenEntity citizen, CompoundTag data,
+                    long now, Predicate<UUID> taken, Consumer<BlockPos> move) {
+        if (leftover == null && now < nextSearch) return false;
+        if (leftover == null) nextSearch = now + 20;
+        if (hearth(level, site) == null || !fire.closerToCenterThan(citizen.position(), 12)) {
+            leftover = null;
+            return false;
+        }
+        long until = data.getLong(WAIT + site.id);
+        if (leftover == null) {
+            var drops = level.getEntitiesOfClass(ItemEntity.class, new net.minecraft.world.phys.AABB(fire).inflate(3),
+                    item -> available(level, item, now, until) && !taken.test(item.getUUID()));
+            var drop = drops.stream().min(java.util.Comparator.comparingDouble(item -> citizen.distanceToSqr(item))).orElse(null);
+            if (drop == null || citizen.pickupBounds().intersects(drop.getBoundingBox())) return false;
+            var path = citizen.getNavigation().createPath(drop.blockPosition(), 0);
+            if (path == null || !path.canReach()) return false;
+            leftover = drop.getUUID();
+            walkUntil = now + 160;
+            Civitas.LOGGER.info("Founding leftover worker={} pos={} age={}", citizen.getUUID(), drop.blockPosition(), drop.getAge());
+        }
+        if (now >= walkUntil || !(level.getEntity(leftover) instanceof ItemEntity item)
+                || !available(level, item, now, until)) {
+            leftover = null;
+            nextSearch = now + 80;
+            return false;
+        }
+        if (citizen.pickupBounds().intersects(item.getBoundingBox())) citizen.getNavigation().stop();
+        else move.accept(item.blockPosition());
+        citizen.setActivity("去营火旁捡干海带");
+        return true;
     }
 
     BlockPos emptyFire(ServerLevel level, BuildingInstance site, CompoundTag data, long now) {

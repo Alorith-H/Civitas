@@ -25,6 +25,7 @@ final class FoundingKelp {
     private int column;
     private BlockPos tip;
     private boolean distant;
+    private boolean diving, checkedCargo;
     private long retry, deadline, nextCut;
 
     static int held(CompoundTag data, String site, int actual) {
@@ -166,22 +167,44 @@ final class FoundingKelp {
         return tip != null;
     }
 
+    boolean diving() {
+        return diving;
+    }
+
+    static boolean resumeMeal(int actual, int marked, int need, boolean inWater, int air) {
+        return actual == 1 && marked == 1 && need == 2 && inWater && air >= 275;
+    }
+
     boolean gather(ServerLevel level, CitizenEntity worker, BlockPos origin, int radius, String site,
                    BlockPos bin, int stage, long now, CompoundTag data, Map<BlockPos, Long> skipped,
                    Predicate<BlockPos> allowed, Consumer<BlockPos> move, Consumer<String> activity, int mealLimit) {
+        diving = false;
         boolean meal = mealLimit > 0;
         int actual = worker.countItem(ITEM);
         int cargo = held(data, site, actual);
+        boolean firstCheck = !checkedCargo;
+        checkedCargo = true;
         if (actual != cargo || cargo >= (meal ? mealLimit : tripLimit(stage, distant)) || worker.getAirSupply() < 200) {
             tip = null;
             return false;
         }
         if (tip == null) {
-            if (now < retry || cargo > 0 || worker.getAirSupply() < 275) return false;
-            tip = find(level, origin, radius, now, allowed, skipped);
+            if (now < retry || worker.getAirSupply() < 275) return false;
+            if (cargo == 0) {
+                tip = find(level, origin, radius, now, allowed, skipped);
+            } else {
+                // A save can split a two-serving trip. Check the local patch just once
+                // after loading. Never start a fresh search while carrying food.
+                if (!firstCheck || !resumeMeal(actual, cargo, mealLimit, worker.isInWater(), worker.getAirSupply()))
+                    return false;
+                tip = nearby(worker.blockPosition(),
+                        probe -> atColumn(level, origin, radius, now, allowed, skipped, probe));
+                if (tip != null) Civitas.LOGGER.info("Ration resume worker={} pos={} held={} air={}",
+                        worker.getUUID(), tip, cargo, worker.getAirSupply());
+            }
             if (tip == null) return false;
             distant = distant(bin, tip);
-            deadline = now + 1200;
+            deadline = now + (cargo == 0 ? 1200 : 800);
         }
         if (!level.isLoaded(tip) || now >= deadline
                 || !eligible(level, origin, radius, tip, surface(level, tip), allowed)) {
@@ -199,6 +222,7 @@ final class FoundingKelp {
             } else {
                 worker.getNavigation().stop();
                 worker.setDeltaMovement(dx * .12, -.18, dz * .12);
+                diving = true;
                 activity.accept("下潜采海带");
             }
             return true;

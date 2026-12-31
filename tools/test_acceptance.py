@@ -176,6 +176,22 @@ class KelpTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 kelp.meals(events, crew, 0, 2, 0)
 
+    def test_cold_serving_requires_actual_consumption(self):
+        line = 'Founding meal worker=b item=minecraft:dried_kelp hunger=37->82 remaining=0'
+        stock = {'b': (0, 0)}
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / 'restart.log'
+            for events, remaining, ok in [([line], 0, True), ([], 1, False), ([], 0, False),
+                                          ([line], 1, False), ([line, line], 0, False)]:
+                log.write_text('\n'.join(events), encoding='utf8')
+                with patch.object(kelp, 'inventory', side_effect=[(stock, 1, {}), (stock, remaining, {})]):
+                    if ok:
+                        proof = kelp.audit(None, None, 'hall', {'b'}, log)
+                        self.assertEqual((1, 1, 0), (proof['dried_initial'], proof['eaten'], proof['dried_remaining']))
+                    else:
+                        with self.assertRaises(ValueError):
+                            kelp.audit(None, None, 'hall', {'b'}, log)
+
     def test_campfire_progress_uses_exact_slots(self):
         item = dict(Slot=2, id='minecraft:kelp', count=1)
         tag = dict(id='minecraft:campfire', Items=[item], CookingTimes=[0, 0, 57, 0],

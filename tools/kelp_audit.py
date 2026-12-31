@@ -262,11 +262,15 @@ def audit(source, dest, hall, crew, log):
         if any(fire_inputs(previous)[pos] < len(slots) for pos, slots in opening.items()):
             raise ValueError('unverified prior campfire stock')
     first, last, cooked = cooking_balance(lines, opening, closing)
-    cuts, result = reconcile(lines, before, after, carried_cooked=min(first, cooked))
+    eaten = meals(lines, crew, initial, cooked, remaining)
+    # A saved dry serving on the ground can be the only activity after reload.
+    # Require both the opening stock and the matching hunger and item debits.
+    carried = min(first, cooked) + min(initial, eaten.get('eaten', 0))
+    cuts, result = reconcile(lines, before, after, carried_cooked=carried)
     if result.get('campfire', 0) != sum(fire_inputs(lines).values()):
         raise ValueError('invalid fire position or recipe duration')
     if first or last or cooked:
         result.update(cooking_initial=first, cooking_remaining=last, cooked=cooked)
-    result.update(meals(lines, crew, initial, cooked, remaining))
+    result.update(eaten)
     check_roots(source, dest, cuts, parse)
     return result

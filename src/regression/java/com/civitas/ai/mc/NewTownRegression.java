@@ -172,6 +172,11 @@ public final class NewTownRegression {
         assert !FoundingCampfire.pickupWindow(400, 680, 1);
         assert !FoundingCampfire.pickupWindow(610, 680, 20);
         assert !FoundingCampfire.pickupWindow(610, 680, -1);
+        assert FoundingCampfire.canCollect(610, 680, 10);
+        assert !FoundingCampfire.canCollect(610, 680, 91);
+        assert !FoundingCampfire.canCollect(610, 0, 80);
+        assert FoundingCampfire.canCollect(610, 0, 81);
+        assert FoundingCampfire.canCollect(611, 610, 1684);
         assert FoundingCampfire.canServeFirst(10620, 51824, 2, 2, 2, false);
         assert !FoundingCampfire.canServeFirst(-1, 51824, 2, 2, 2, false);
         assert !FoundingCampfire.canServeFirst(51824, 10620, 2, 2, 2, false);
@@ -927,6 +932,12 @@ public final class NewTownRegression {
     }
 
     private static void charterGlassSharesOnlyMissingSand() {
+        assert NewTownLive.mealCarriesFitting("minecraft:barrel", "civitas:builder", true, 1);
+        assert NewTownLive.mealCarriesFitting("minecraft:torch", "civitas:hauler", true, 1);
+        assert !NewTownLive.mealCarriesFitting("minecraft:barrel", "civitas:builder", false, 1);
+        assert !NewTownLive.mealCarriesFitting("minecraft:barrel", "civitas:builder", true, 0);
+        assert !NewTownLive.mealCarriesFitting("minecraft:barrel", "civitas:farmer", true, 1);
+        assert !NewTownLive.mealCarriesFitting("minecraft:oak_log", "civitas:builder", true, 10);
         String sand = "minecraft:sand";
         var site = new SiteStub() {
             boolean pending;
@@ -1821,6 +1832,13 @@ public final class NewTownRegression {
         assert FoundingKelp.mealLimit(1000, 25000, 1, 64, false) == 1;
         assert FoundingKelp.mealLimit(1000, 25000, 2, 1, false) == 0;
         assert FoundingKelp.mealLimit(1000, 25000, 2, 64, true) == 0;
+        assert FoundingKelp.resumeMeal(1, 1, 2, true, 275);
+        assert !FoundingKelp.resumeMeal(1, 1, 2, true, 274);
+        assert !FoundingKelp.resumeMeal(1, 1, 2, false, 300);
+        assert !FoundingKelp.resumeMeal(1, 0, 2, true, 300);
+        assert !FoundingKelp.resumeMeal(2, 1, 2, true, 300);
+        assert !FoundingKelp.resumeMeal(1, 1, 1, true, 300);
+        assert !FoundingKelp.resumeMeal(1, 1, 0, true, 300);
         assert FoundingKelp.limit(7) == 0 && FoundingKelp.limit(8) == 0;
         var bin = new BlockPos(134, 69, 176);
         assert !FoundingKelp.distant(bin, bin.below(12).east(NewTownScan.NEAR));
