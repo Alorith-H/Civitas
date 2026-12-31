@@ -775,6 +775,19 @@ class AcceptanceTests(unittest.TestCase):
                       'SURVIVAL lantern confirmed reply\n')
             log.write_text(cooked, encoding='utf8')
             suite.check_lantern(game, record, second, 'w', 'd', log)
+            repeated = '铁锭或粗铁 ×1（制作灯笼）\n'
+            log.write_text(offer + repeated + pending + 'false', encoding='utf8')
+            suite.check_lantern(game, record, first, 'w', 'd', log)  # historical receipt
+            record['config'] = dict(single_lantern_request=True)
+            with self.assertRaisesRegex(ValueError, 'repeated lantern request'):
+                suite.check_lantern(game, record, first, 'w', 'd', log)
+            log.write_text(offer + pending + 'false', encoding='utf8')
+            suite.check_lantern(game, record, first, 'w', 'd', log)
+            log.write_text(repeated + cooked, encoding='utf8')
+            with self.assertRaisesRegex(ValueError, 'repeated lantern request'):
+                suite.check_lantern(game, record, second, 'w', 'd', log)
+            log.write_text(cooked + repeated, encoding='utf8')
+            suite.check_lantern(game, record, second, 'w', 'd', log)
             for invalid in (offer + cooked, cooked.replace('x=1', 'x=2'), cooked.replace('count=1', 'count=2'),
                             cooked + 'Iron collected again', cooked.replace('restart=true', 'restart=false'),
                             cooked + 'SURVIVAL lantern confirmed duplicate', cooked.replace('lantern confirmed', 'other')):

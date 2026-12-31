@@ -451,6 +451,12 @@ def check_lantern(game, record, phase, world, delivery, log):
             or messages.count('Iron loaded ') != int(not reload)
             or messages.count('Iron collected ') != int(reload)):
         raise ValueError('missing or repeated iron transaction')
+    # Older receipts predate the reminder check. Keep them importable.
+    if record.get('config', {}).get('single_lantern_request'):
+        outstanding = (messages.partition('SURVIVAL lantern confirmed ')[0] if reload
+                       else messages.partition('LANTERN offered raw=1')[2])
+        if '×1（制作灯笼' in outstanding:
+            raise ValueError('repeated lantern request after delivery')
     if messages.count('SURVIVAL lantern confirmed ') != int(reload):
         raise ValueError('missing, premature or repeated lantern confirmation')
     if reload:
@@ -871,7 +877,7 @@ def game_config(name, args):
             cfg.update(rations=True, ticks=args.start_ticks or 3200,
                        condition='controlled charter copy, requested bread once, reload past migration deadline')
         if args.supply_lantern_iron:
-            cfg.update(lantern=True, ticks=args.start_ticks or 3200,
+            cfg.update(lantern=True, single_lantern_request=True, ticks=args.start_ticks or 3200,
                        condition='controlled charter copy, requested raw iron once, reload during smelting')
         if args.supply_flower_meal:
             cfg.update(flower_meal=True, ticks=args.start_ticks or 3200,

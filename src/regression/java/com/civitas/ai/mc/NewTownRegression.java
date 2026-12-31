@@ -83,6 +83,7 @@ public final class NewTownRegression {
         charterGlassUsesOneSmelter();
         charterGlassSharesOnlyMissingSand();
         charterGlassMealDelayIsBounded();
+        lanternHandoffDoesNotStarveRelief();
         charterLanternRetainsRawIronCarrier();
         surplusNeedsPhysicalPickup();
         var turf = Fixture.founded();
@@ -713,6 +714,21 @@ public final class NewTownRegression {
         world.builder("zhou").give("minecraft:iron_ingot", 1);
         tick.run();
         assert calls.equals(List.of("su", "zhou")) && carrier.count("minecraft:raw_iron") == 1;
+    }
+
+    private static void lanternHandoffDoesNotStarveRelief() {
+        var order = new NewTownLive.LanternHandoff();
+        UUID hall = new UUID(1, 1);
+        assert !order.active(hall, 490, 0, false, false);
+        assert !order.active(hall, 490, 20, true, true);
+        assert order.active(hall, 490, 100, true, false);
+        assert !order.active(hall, 490, 200, true, true);
+        assert !order.active(hall, 490, 250, false, false);
+        assert order.active(hall, 490, 699, true, false);
+        assert !order.active(hall, 490, 700, true, false);
+        assert !order.active(hall, 490, 1800, true, false);
+        assert order.active(hall, 491, 1900, true, false);
+        assert order.active(new UUID(2, 2), 491, 2900, true, false);
     }
 
     private static void charterGlassMealDelayIsBounded() {

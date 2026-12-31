@@ -1331,14 +1331,18 @@ public final class NewTownLive {
         var stock = TownStorage.siteAndWarehouse(level, town, building);
         var access = soloHall ? NewTownAccessSavedData.get(level.getServer()).find(building.id) : null;
         int missing = 1;
-        if (lantern && (TownStorage.count(stock, "minecraft:iron_ingot") > 0
-                || people.stream().anyMatch(w -> w.count("minecraft:iron_ingot") > 0)
+        // Meal duty removes a carrier from the work crew, not from this town.
+        boolean hallLantern = NewTownBrain.LANTERN.equals(itemId) && live.requestsFinishedItems()
+                && town.foundingGrant < 0 && town.citizenCount() > 1 && building.hasSiteChest;
+        var carriers = hallLantern ? present : people;
+        if ((lantern || hallLantern) && (TownStorage.count(stock, "minecraft:iron_ingot") > 0
+                || carriers.stream().anyMatch(w -> w.count("minecraft:iron_ingot") > 0)
                 || lanternKiln(level, town, building, true) != null
                 || (TownStorage.count(stock, "minecraft:raw_iron") > 0
-                    || people.stream().anyMatch(w -> w.count("minecraft:raw_iron") > 0))
+                    || carriers.stream().anyMatch(w -> w.count("minecraft:raw_iron") > 0))
                     && canSmeltLanternIron(level, town, building)
                 || TownStorage.count(stock, "minecraft:iron_nugget")
-                + people.stream().mapToInt(w -> w.count("minecraft:iron_nugget")).sum() >= 8)) missing = 0;
+                + carriers.stream().mapToInt(w -> w.count("minecraft:iron_nugget")).sum() >= 8)) missing = 0;
         if (anvil) {
             int blocks = TownStorage.count(stock, "minecraft:iron_block");
             int ingots = TownStorage.count(stock, "minecraft:iron_ingot");
@@ -2983,6 +2987,24 @@ public final class NewTownLive {
         return LiveGrove.plotData(diner);
     }
 
+    // Let a fed hauler finish the current lantern before starting an optional
+    // trip for a neighbour. A blocked order cannot renew its own priority.
+    static final class LanternHandoff {
+        private UUID site;
+        private int step;
+        private long since;
+
+        boolean active(UUID hall, int placed, long now, boolean carryingIron, boolean gathering) {
+            if (!carryingIron || gathering) return false;
+            if (!hall.equals(site) || placed != step) {
+                site = hall;
+                step = placed;
+                since = now;
+            }
+            return now >= since && now - since < 600L;
+        }
+    }
+
     private static int reliefMeal(ServerLevel level, Town town, BuildingInstance hall, LiveBody body, long now) {
         if (!"civitas:hauler".equals(body.job()) || body.citizen.hunger() < HUNGER_EAT_THRESHOLD) return 0;
         var target = TownStructures.currentBuildTarget(hall);
@@ -2993,7 +3015,15 @@ public final class NewTownLive {
         if (diner == body || !"civitas:builder".equals(diner.job())) return 0;
         int hunger = diner.citizen.hunger();
         int need = FoundingRations.portions(town.citizens.get(diner.citizen.getUUID()), hunger);
-        return FoundingCampfire.reliefPortions(body.citizen.hunger(), hunger, need, body.count(target.itemId()) > 0);
+        int portions = FoundingCampfire.reliefPortions(body.citizen.hunger(), hunger, need, body.count(target.itemId()) > 0);
+        if (portions > 0 && NewTownBrain.LANTERN.equals(target.itemId())) {
+            boolean iron = body.count("minecraft:iron_ingot") > 0 || body.count("minecraft:iron_nugget") >= 8
+                    || body.count("minecraft:raw_iron") > 0 && canSmeltLanternIron(level, town, hall)
+                    || lanternKiln(level, town, hall, true) != null;
+            if (body.lanternHandoff.active(hall.id, hall.placedSteps, now, iron,
+                    body.rationKelp.gathering() || body.count(FoundingKelp.ITEM) > 0)) return 0;
+        }
+        return portions;
     }
 
     private static boolean gatherCampfireMeal(ServerLevel level, Town town, BuildingInstance hall, LiveBody body,
@@ -5301,6 +5331,7 @@ public final class NewTownLive {
         private long clayDeadline;
         private final FoundingKelp kelp = new FoundingKelp();
         private final FoundingKelp rationKelp = new FoundingKelp();
+        private final LanternHandoff lanternHandoff = new LanternHandoff();
         private int forageReserve = -1;
         private long forageAfter;
         private long plotRetry;
