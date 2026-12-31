@@ -379,6 +379,27 @@ public final class NewTownLive {
         return empty;
     }
 
+    /** A furnace reserved for this hall's lantern iron or charcoal still holds its batch. */
+    private static boolean lanternKilnBusy(ServerLevel level, BuildingInstance hall, boolean cookingOnly) {
+        if (!BuildingType.isKind(hall.typeId, "town_hall")) return false;
+        var plan = hall.type().buildSteps(hall.level);
+        for (int i = 0; i < Math.min(hall.placedSteps, plan.size()); i++) {
+            if (!plan.get(i).state().is(Blocks.FURNACE)) continue;
+            var target = TownStructures.targetFor(hall, plan.get(i));
+            if (target == null) continue;
+            var p = target.pos();
+            if (!level.isLoaded(p) || !(level.getBlockEntity(p) instanceof net.minecraft.world.level.block.entity.FurnaceBlockEntity kiln)) continue;
+            var data = ((net.neoforged.neoforge.common.extensions.IBlockEntityExtension) kiln).getPersistentData();
+            boolean iron = hall.id.equals(data.getUUID("civitas_stone_site")) && data.getBoolean("civitas_cutter_iron");
+            boolean charcoal = hall.id.equals(data.getUUID("civitas_charcoal_site"));
+            if (!iron && !charcoal) continue;
+            if (!cookingOnly) return true;
+            if (level.getBlockState(p).getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT)
+                    && !kiln.getItem(0).isEmpty()) return true;
+        }
+        return false;
+    }
+
     private static net.minecraft.world.level.block.entity.FurnaceBlockEntity pendingGlass(
             ServerLevel level, BuildingInstance host, UUID site) {
         var steps = host.type().buildSteps(host.level);
@@ -1342,7 +1363,8 @@ public final class NewTownLive {
                     || carriers.stream().anyMatch(w -> w.count("minecraft:raw_iron") > 0))
                     && canSmeltLanternIron(level, town, building)
                 || TownStorage.count(stock, "minecraft:iron_nugget")
-                + carriers.stream().mapToInt(w -> w.count("minecraft:iron_nugget")).sum() >= 8)) missing = 0;
+                + carriers.stream().mapToInt(w -> w.count("minecraft:iron_nugget")).sum() >= 8
+                || carriers.stream().anyMatch(w -> w.count(NewTownBrain.LANTERN) > 0))) missing = 0;
         if (anvil) {
             int blocks = TownStorage.count(stock, "minecraft:iron_block");
             int ingots = TownStorage.count(stock, "minecraft:iron_ingot");
@@ -2988,20 +3010,35 @@ public final class NewTownLive {
     }
 
     // Let a fed hauler finish the current lantern before starting an optional
-    // trip for a neighbour. A blocked order cannot renew its own priority.
+    // trip for a neighbour. A blocked order cannot renew its own priority, and
+    // time spent waiting for the hall's iron or charcoal furnace does not count:
+    // a slow kiln must not hand the lantern to a second worker mid-batch.
     static final class LanternHandoff {
+        static final long TICKS = 600L;
         private UUID site;
         private int step;
         private long since;
+        private long paused;
+        private long pausedAt = -1;
 
-        boolean active(UUID hall, int placed, long now, boolean carryingIron, boolean gathering) {
+        boolean active(UUID hall, int placed, long now, boolean carryingIron, boolean gathering, boolean waiting) {
             if (!carryingIron || gathering) return false;
             if (!hall.equals(site) || placed != step) {
                 site = hall;
                 step = placed;
                 since = now;
+                paused = 0;
+                pausedAt = -1;
             }
-            return now >= since && now - since < 600L;
+            if (now < since) return false;
+            if (waiting) {
+                if (pausedAt < 0) pausedAt = now;
+            } else if (pausedAt >= 0) {
+                paused += now - pausedAt;
+                pausedAt = -1;
+            }
+            long spent = now - since - paused - (pausedAt >= 0 ? now - pausedAt : 0);
+            return spent < TICKS;
         }
     }
 
@@ -3021,7 +3058,8 @@ public final class NewTownLive {
                     || body.count("minecraft:raw_iron") > 0 && canSmeltLanternIron(level, town, hall)
                     || lanternKiln(level, town, hall, true) != null;
             if (body.lanternHandoff.active(hall.id, hall.placedSteps, now, iron,
-                    body.rationKelp.gathering() || body.count(FoundingKelp.ITEM) > 0)) return 0;
+                    body.rationKelp.gathering() || body.count(FoundingKelp.ITEM) > 0,
+                    lanternKilnBusy(level, hall, true))) return 0;
         }
         return portions;
     }
@@ -10662,6 +10700,20 @@ public final class NewTownLive {
             return null;
         }
 
+        /** Another worker of this town still carries the iron for the hall's lantern. */
+        private boolean lanternIronElsewhere(LiveBody self, BuildingInstance hall) {
+            Map<UUID, LiveBody> bodies = BODIES.get(level);
+            if (bodies == null) return false;
+            for (LiveBody other : bodies.values()) {
+                if (other == self || other.citizen == null || !other.citizen.isAlive()) continue;
+                if (!town.id.toString().equals(other.townKey)) continue;
+                if (other.roomFor(NewTownBrain.LANTERN) <= 0) continue;
+                if (other.count("minecraft:iron_ingot") > 0 || other.count("minecraft:iron_nugget") >= 8
+                        || other.count("minecraft:raw_iron") > 0) return true;
+            }
+            return false;
+        }
+
         private void fittings(LiveBody body, BuildingInstance site, BlockPos table, McSettleSession session, String item) {
 
             if (NewTownBrain.LANTERN.equals(item)) {
@@ -10672,10 +10724,23 @@ public final class NewTownLive {
                     if (fetchFurnitureSupply(body, session, boxes, nugget, 8 - body.count(nugget))
                             || fetchFurnitureSupply(body, session, boxes, iron, 1 - body.count(iron))) return;
                     if (body.count(iron) == 0) {
+                        // Raw iron already in this hall's furnace is the batch this
+                        // maker must tend and collect itself. Only a companion's
+                        // iron means somebody else is finishing the lantern; never
+                        // ask the mayor for more iron mid-batch.
+                        boolean pending = lanternKiln(level, town, site, true) != null;
+                        if (!pending && lanternIronElsewhere(body, site)) {
+                            body.activity("等待同伴完成灯笼");
+                            return;
+                        }
                         var kiln = lanternKiln(level, town, site, false);
-                        if (kiln == null) { body.activity("灯笼缺铁锭，请补入工地箱"); return; }
+                        if (kiln == null) {
+                            body.activity(lanternKilnBusy(level, site, false) ? "等待熔炉空出"
+                                    : body.count("minecraft:raw_iron") > 0 ? "灯笼缺空闲熔炉" : "灯笼缺铁锭，请补入工地箱");
+                            return;
+                        }
                         String raw = "minecraft:raw_iron";
-                        if (body.count(raw) == 0 && lanternKiln(level, town, site, true) == null) {
+                        if (body.count(raw) == 0 && !pending) {
                             if (!fetchFurnitureSupply(body, session, boxes, raw, 1))
                                 body.activity("灯笼缺铁锭或粗铁，请补入工地箱");
                             return;

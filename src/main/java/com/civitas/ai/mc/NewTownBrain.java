@@ -416,6 +416,8 @@ public final class NewTownBrain {
                                     ? cutterStock(b)
                                     : "minecraft:furnace".equals(item) ? b.count(COBBLE)
                                     : "minecraft:lectern".equals(item) ? bindingStock(b)
+                                    : LANTERN.equals(item) ? 1000 * lanternIron(b)
+                                    + b.count("minecraft:oak_planks") + 4 * b.count("minecraft:oak_log")
                                     : "minecraft:spruce_slab".equals(item) || "minecraft:spruce_planks".equals(item)
                                     ? 4 * b.count("minecraft:spruce_log") + b.count("minecraft:spruce_planks")
                                     : b.count("minecraft:oak_planks") + 4 * b.count("minecraft:oak_log"))).orElse(null);
@@ -783,6 +785,12 @@ public final class NewTownBrain {
         int fuel = body.count("minecraft:oak_log") > 0 ? GLASS_FUEL
                 : Math.min(GLASS_FUEL, body.count("minecraft:oak_planks"));
         return Math.min(GLASS_BATCH, body.count("minecraft:sand")) * (GLASS_FUEL + 1) + fuel;
+    }
+
+    /** Prefer the worker already holding the lantern's iron; raw ore ranks below ready metal. */
+    private static int lanternIron(Body body) {
+        if (body.count("minecraft:iron_ingot") > 0 || body.count("minecraft:iron_nugget") >= 8) return 2;
+        return body.count("minecraft:raw_iron") > 0 ? 1 : 0;
     }
 
     static boolean shareLeafStick(McSettleSession session, Site site, List<Body> people, Body maker, Depot depot) {

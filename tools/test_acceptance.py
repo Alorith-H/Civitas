@@ -822,10 +822,10 @@ class AcceptanceTests(unittest.TestCase):
                         start + one + two.replace('90', '100'), start + two + one,
                         start + one + two.replace('hall=hall', 'hall=shop'),
                         start + one + two.replace('worker=a', 'worker=x')]:
-                log.write_text(bad)
+                log.write_text(bad, encoding='utf8')
                 with self.assertRaises(ValueError):
                     suite.check_rations(game, stamp, stage, 'w', 'd', log)
-            log.write_text(start + one + two)
+            log.write_text(start + one + two, encoding='utf8')
             suite.check_rations(game, stamp, stage, 'w', 'd', log)
             self.assertEqual(80100, stage['ration_day'])
             after = dict(id='r', stage='restart',

@@ -719,16 +719,42 @@ public final class NewTownRegression {
     private static void lanternHandoffDoesNotStarveRelief() {
         var order = new NewTownLive.LanternHandoff();
         UUID hall = new UUID(1, 1);
-        assert !order.active(hall, 490, 0, false, false);
-        assert !order.active(hall, 490, 20, true, true);
-        assert order.active(hall, 490, 100, true, false);
-        assert !order.active(hall, 490, 200, true, true);
-        assert !order.active(hall, 490, 250, false, false);
-        assert order.active(hall, 490, 699, true, false);
-        assert !order.active(hall, 490, 700, true, false);
-        assert !order.active(hall, 490, 1800, true, false);
-        assert order.active(hall, 491, 1900, true, false);
-        assert order.active(new UUID(2, 2), 491, 2900, true, false);
+        assert !order.active(hall, 490, 0, false, false, false);
+        assert !order.active(hall, 490, 20, true, true, false);
+        assert order.active(hall, 490, 100, true, false, false);
+        assert !order.active(hall, 490, 200, true, true, false);
+        assert !order.active(hall, 490, 250, false, false, false);
+        assert order.active(hall, 490, 699, true, false, false);
+        assert !order.active(hall, 490, 700, true, false, false);
+        assert !order.active(hall, 490, 1800, true, false, false);
+        assert order.active(hall, 491, 1900, true, false, false);
+        assert order.active(new UUID(2, 2), 491, 2900, true, false, false);
+        // Waiting on the hall's iron or charcoal kiln freezes the clock: a slow
+        // furnace must not expire the handoff and pull the maker off the lantern.
+        var paused = new NewTownLive.LanternHandoff();
+        UUID site = new UUID(3, 3);
+        assert paused.active(site, 490, 0, true, false, true);
+        assert paused.active(site, 490, 5000, true, false, true);
+        assert paused.active(site, 490, 5000, true, false, false);
+        assert paused.active(site, 490, 5599, true, false, false);
+        assert !paused.active(site, 490, 5600, true, false, false);
+        // Several waits all pause; a new step or site starts a fresh budget.
+        var two = new NewTownLive.LanternHandoff();
+        assert two.active(site, 491, 0, true, false, false);
+        assert two.active(site, 491, 100, true, false, true);
+        assert two.active(site, 491, 300, true, false, false);
+        assert two.active(site, 491, 500, true, false, true);
+        assert two.active(site, 491, 800, true, false, false);
+        assert two.active(site, 491, 1000, true, false, false);
+        assert !two.active(site, 491, 1100, true, false, false);
+        assert two.active(site, 492, 1101, true, false, true);
+        assert two.active(site, 492, 9000, true, false, true);
+        assert two.active(site, 492, 9000, true, false, false);
+        assert two.active(site, 492, 9599, true, false, false);
+        assert !two.active(site, 492, 9600, true, false, false);
+        // Gathering kelp or handing off the iron still ends the priority at once.
+        assert !two.active(site, 493, 0, true, true, true);
+        assert !two.active(site, 493, 1, false, false, true);
     }
 
     private static void charterGlassMealDelayIsBounded() {
