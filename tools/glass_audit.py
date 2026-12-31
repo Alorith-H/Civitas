@@ -2,7 +2,7 @@
 import re
 import uuid
 
-from kelp_audit import POS, chunk, parse
+from kelp_audit import POS, chunk, log_text, parse
 
 
 STOP = re.compile(r'SURVIVAL glass kiln=' + POS + r' sand=(\d+) glass=(\d+) steps=(\d+) site=([\da-f-]+)$')
@@ -52,7 +52,7 @@ def slots(entry, site):
 
 
 def checkpoint(world, log, site, initial, closed):
-    text = log.read_text(encoding='utf8', errors='replace')
+    text = log_text(log)
     stops = [m for line in text.splitlines() if (m := STOP.search(line))]
     if len(stops) != 1 or stops[0][7] != site:
         raise ValueError('missing or foreign glass checkpoint')

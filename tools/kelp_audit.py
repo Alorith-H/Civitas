@@ -16,6 +16,17 @@ FIRE = re.compile(r'worker=([\w-]+) pos=BlockPos\{x=-?\d+, y=-?\d+, z=-?\d+\} he
 MEAL = re.compile(r'worker=([\w-]+) item=minecraft:dried_kelp hunger=(\d+)->(\d+) remaining=\d+')
 
 
+def log_text(path):
+    """Decode a game log: UTF-8 on Linux, the console code page (GBK) on Windows."""
+    data = path.read_bytes()
+    for encoding in ('utf-8', 'gbk'):
+        try:
+            return data.decode(encoding)
+        except UnicodeDecodeError:
+            pass
+    return data.decode('utf-8', errors='replace')
+
+
 def meals(lines, crew, initial, cooked, remaining):
     """The cook and the diner can differ. Invitations do not count as food."""
     eaten = collections.Counter()
@@ -136,7 +147,7 @@ def fire_inputs(lines):
 
 
 def verify_checkpoint(world, log, minimum, closed):
-    lines = log.read_text(encoding='utf8', errors='replace').splitlines()
+    lines = log_text(log).splitlines()
     matches = [m for line in lines if (m := CHECKPOINT.search(line))]
     if len(matches) != 1:
         raise ValueError('missing or repeated cooking checkpoint')
@@ -245,9 +256,9 @@ def audit(source, dest, hall, crew, log):
                                                             for world in (source, dest))
     if before.keys() != crew or after.keys() != crew:
         raise ValueError('unrelated citizen inventories')
-    lines = log.read_text(encoding='utf8', errors='replace').splitlines()
+    lines = log_text(log).splitlines()
     if opening:
-        previous = (source.parents[2] / 'restart.log').read_text(encoding='utf8', errors='replace').splitlines()
+        previous = log_text(source.parents[2] / 'restart.log').splitlines()
         if any(fire_inputs(previous)[pos] < len(slots) for pos, slots in opening.items()):
             raise ValueError('unverified prior campfire stock')
     first, last, cooked = cooking_balance(lines, opening, closing)

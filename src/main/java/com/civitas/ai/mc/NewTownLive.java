@@ -390,8 +390,12 @@ public final class NewTownLive {
             var p = target.pos();
             if (!level.isLoaded(p) || !(level.getBlockEntity(p) instanceof net.minecraft.world.level.block.entity.FurnaceBlockEntity kiln)) continue;
             var data = ((net.neoforged.neoforge.common.extensions.IBlockEntityExtension) kiln).getPersistentData();
-            boolean iron = hall.id.equals(data.getUUID("civitas_stone_site")) && data.getBoolean("civitas_cutter_iron");
-            boolean charcoal = hall.id.equals(data.getUUID("civitas_charcoal_site"));
+            // An ordinary furnace carries neither tag: check before reading or the
+            // whole server tick throws on the missing UUID.
+            boolean iron = data.hasUUID("civitas_stone_site")
+                    && hall.id.equals(data.getUUID("civitas_stone_site")) && data.getBoolean("civitas_cutter_iron");
+            boolean charcoal = data.hasUUID("civitas_charcoal_site")
+                    && hall.id.equals(data.getUUID("civitas_charcoal_site"));
             if (!iron && !charcoal) continue;
             if (!cookingOnly) return true;
             if (level.getBlockState(p).getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT)

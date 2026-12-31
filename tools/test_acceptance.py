@@ -795,6 +795,30 @@ class AcceptanceTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     suite.check_lantern(game, record, second, 'w', 'd', log)
 
+    def test_gbk_lantern_delivery_log_still_passes_and_missing_request_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp)
+            log = game / 'delivery.log'
+            (game / 'lantern-delivery-d.txt').write_text('w town hall d 490')
+            first = dict(stage='delivery', id='d', tps={'actual': 20}, result='PASS LANTERN DELIVERY w d 490/1153')
+            record = dict(previous_steps=490, previous_result='PASS SURVIVAL RESTART w town hall 490/1153', phases=[first])
+            kiln = 'BlockPos{x=1, y=2, z=3}'
+            offer = f'铁锭或粗铁 ×1（制作灯笼）\nLANTERN offered raw=1 box=b\nIron loaded {kiln} input=1\n'
+            pending = f'LANTERN pending raw=1 kiln={kiln} restart='
+            text = offer + pending + 'false'
+            # Windows console logs are GBK, never valid UTF-8, so this exercises the fallback decoder.
+            log.write_bytes(text.encode('gbk'))
+            with self.assertRaises(UnicodeDecodeError):
+                log.read_bytes().decode('utf8')
+            self.assertEqual(text, suite.log_text(log))
+            suite.check_lantern(game, record, first, 'w', 'd', log)
+            self.assertEqual(kiln, first['lantern_kiln'])
+            # Negative control: a GBK log without the Chinese request line must still fail.
+            missing = f'已保存世界\nLANTERN offered raw=1 box=b\nIron loaded {kiln} input=1\n{pending}false'
+            log.write_bytes(missing.encode('gbk'))
+            with self.assertRaisesRegex(ValueError, 'missing requested iron'):
+                suite.check_lantern(game, record, first, 'w', 'd', log)
+
     def test_food_supply_requires_a_separate_charter_copy(self):
         for flags in ([], ['--continue-start', 'prior.json', '--supply-flower-meal'],
                       ['--continue-start', 'prior.json', '--check-seed-handoff']):
@@ -842,6 +866,34 @@ class AcceptanceTests(unittest.TestCase):
             marker.write_text('w town other d 2 82617')
             with self.assertRaises(ValueError):
                 suite.check_rations(game, stamp, after, 'w', 'd', log)
+
+    def test_gbk_rations_delivery_log_still_passes_and_missing_request_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp)
+            log = game / 'delivery.log'
+            (game / 'founding-w.txt').write_text('town hall a=12000 b=18000 c=19000\n75')
+            (game / 'ration-delivery-d.txt').write_text('w town hall d 2 82617')
+            stamp = dict(previous_steps=440, previous_result='PASS SURVIVAL RESTART w town hall 440/1153')
+            stage = dict(id='d', stage='delivery',
+                         result='PASS RATIONS DELIVERY w d bread=2 stored=0 deadline=82617 day=80100 440/1153')
+            start = ('SURVIVAL ration request 请将面包×2 放入市政厅工地箱 (-4, 65, 10)\n'
+                     'RATIONS offered bread=2 deadline=82617 day=79855 box=BlockPos{x=-4, y=65, z=10}\n')
+            one = 'Founding ration worker=a hall=hall hunger=0->45 remaining=1\n'
+            two = 'Founding ration worker=a hall=hall hunger=45->90 remaining=0\n'
+            text = start + one + two
+            # Windows console logs are GBK, never valid UTF-8, so this exercises the fallback decoder.
+            log.write_bytes(text.encode('gbk'))
+            with self.assertRaises(UnicodeDecodeError):
+                log.read_bytes().decode('utf8')
+            self.assertEqual(text, suite.log_text(log))
+            suite.check_rations(game, stamp, stage, 'w', 'd', log)
+            self.assertEqual(80100, stage['ration_day'])
+            # Negative control: a GBK log with a missing or mismatched Chinese request still fails.
+            for broken in ('已保存世界\n' + start.splitlines(True)[1] + one + two,
+                           start.replace('×2', '×5') + one + two):
+                log.write_bytes(broken.encode('gbk'))
+                with self.assertRaisesRegex(ValueError, 'missing or mismatched ration request'):
+                    suite.check_rations(game, stamp, stage, 'w', 'd', log)
 
     def test_seed_trial_requires_an_independent_copy(self):
         for flags in [[], ['--continue-start', 'prior.json', '--supply-flower-meal']]:

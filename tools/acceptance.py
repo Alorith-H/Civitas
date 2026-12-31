@@ -69,6 +69,17 @@ def run(cmd, log, deadline, cwd=ROOT):
             raise RuntimeError(f'exit {code}, see {log.name}')
 
 
+def log_text(path):
+    """Decode a game log: UTF-8 on Linux, the console code page (GBK) on Windows."""
+    data = Path(path).read_bytes()
+    for encoding in ('utf-8', 'gbk'):
+        try:
+            return data.decode(encoding)
+        except UnicodeDecodeError:
+            pass
+    return data.decode('utf-8', errors='replace')
+
+
 def argfile(path, args, encoding='utf8'):
     def quote(value):
         return '"' + str(value).replace('\\', '\\\\').replace('"', '\\"') + '"'
@@ -162,7 +173,7 @@ def lantern_history(src, proof, world, identity):
                 raise ValueError('changed lantern kiln')
     elif (proof.get('lantern_receipt') != line or proof.get('external_raw_iron') != 1
           or not int(parts[4]) < proof['previous_steps'] < phases[-1]['closed']['steps']
-          or 'LANTERN offered raw=' in (src.parent / 'restart.log').read_text(encoding='utf8', errors='replace')):
+          or 'LANTERN offered raw=' in log_text(src.parent / 'restart.log')):
         raise ValueError('lost or repeated lantern delivery')
     return markers[0], parts[3]
 
@@ -442,7 +453,7 @@ def check_lantern(game, record, phase, world, delivery, log):
             or (phase['id'] == delivery) == reload
             or not (previous < int(match[1]) < 1153 if reload else int(match[1]) == previous)):
         raise ValueError('missing normal-speed lantern progress')
-    messages = log.read_text(encoding='utf8', errors='replace')
+    messages = log_text(log)
     pending = re.findall(r'LANTERN pending raw=1 kiln=(BlockPos\{[^}]+\}) restart=(true|false)', messages)
     if len(pending) != 1 or pending[0][1] != str(reload).lower():
         raise ValueError('missing pending iron')
@@ -482,7 +493,7 @@ def check_rations(game, record, phase, world, delivery, log):
     if not match or not 1 <= loaves <= 6 or not record['previous_steps'] <= int(match[2]) < 1153:
         raise ValueError('invalid ration receipt')
     day = int(match[1])
-    messages = log.read_text(encoding='utf8', errors='replace')
+    messages = log_text(log)
     offers = re.findall(r'RATIONS offered bread=(\d+) deadline=(\d+) day=(\d+) '
                         r'box=BlockPos\{x=(-?\d+), y=(-?\d+), z=(-?\d+)\}', messages)
     meals = re.findall(r'Founding ration worker=(\S+) hall=(\S+) hunger=(\d+)->(\d+) remaining=(\d+)', messages)
@@ -533,7 +544,7 @@ def check_seed_handoff(game, record, phase, world, log):
     if not match or not 0 < int(match[1]) < int(match[2]) or int(match[3]) != batch:
         raise ValueError('invalid seed transfer result')
     trial = 'SEED trial ' + lines[0] + ' step='
-    messages = log.read_text(encoding='utf8', errors='replace')
+    messages = log_text(log)
     if messages.count(trial) != 1:
         raise ValueError('missing or repeated seed trial')
     moves = re.findall(r'(?:Seed deposit|Seed pickup|Compost fed seed) worker=[^\r\n]+',
@@ -590,11 +601,11 @@ def check_closed_charter(launch, launcher, game, folder, deadline, stage, world,
     try:
         run([launch['java'], command], log, deadline, game)
     except RuntimeError as exc:
-        error = re.search(r'java\.lang\.AssertionError: ([^\r\n]+)', log.read_text(errors='replace'))
+        error = re.search(r'java\.lang\.AssertionError: ([^\r\n]+)', log_text(log))
         if error:
             raise ValueError('closed charter: ' + error[1]) from exc
         raise
-    lines = [line for line in log.read_text(errors='replace').splitlines() if line.startswith('CHARTER SAVED ')]
+    lines = [line for line in log_text(log).splitlines() if line.startswith('CHARTER SAVED ')]
     match = re.fullmatch(r'CHARTER SAVED ' + re.escape(world)
                          + r' steps=(\d+) residents=(3) treasury=(\d+) wages=(\d+) grant=(-1|500000)',
                          lines[0]) if len(lines) == 1 else None
@@ -751,7 +762,7 @@ def client(folder, deadline, case, record):
                 phase['result'] = result.read_text(encoding='utf8').splitlines()[0][:240]
             if log.exists():
                 rates = re.findall(r'TEST RATE target=(\S+) actual=(\S+) restored=(\S+)',
-                                   log.read_text(errors='replace'))
+                                   log_text(log))
                 if rates:
                     phase['tps'] = dict(zip(('target', 'actual', 'restored'), map(float, rates[-1])))
         expected = 'PASS SURVIVAL RESTART ' + WORLD if farm else f'PASS {result_name} {stage.upper()} '
@@ -817,7 +828,7 @@ def client(folder, deadline, case, record):
                 from glass_audit import check_collection
                 if phase['closed']['steps'] <= record['previous_steps']:
                     raise ValueError('no new construction after glass reload')
-                phase['glass_collection'] = check_collection(log.read_text(encoding='utf8', errors='replace').splitlines(),
+                phase['glass_collection'] = check_collection(log_text(log).splitlines(),
                                                              record['glass_source'])
             if case.get('stop_at_campfire'):
                 from kelp_audit import verify_checkpoint
