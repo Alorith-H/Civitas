@@ -1,4 +1,5 @@
 """Round-trip checks for the shared, offline v27 charter saves."""
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -32,6 +33,21 @@ class CharterArchiveTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'preserved'):
                 restore_saves.restore()
             self.assertEqual('local', changed.read_text(encoding='utf8'))
+
+    def test_report_links_survive_relocation_and_reject_another_branch(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(acceptance, 'BUILD', Path(tmp)):
+            folder = restore_saves.restore()
+            report = folder / '535' / 'survival-start' / 'report.json'
+            with patch('kelp_audit.audit', return_value={}) as replay:
+                acceptance.audit_kelp(report)
+                self.assertEqual(replay.call_args.args[0].parents[3].name, '511')
+            proof = json.loads(report.read_text(encoding='utf8'))
+            proof['source'] = proof['source'].replace('/511/', '/509/')
+            report.write_text(json.dumps(proof), encoding='utf8')
+            with self.assertRaisesRegex(ValueError, 'history'):
+                restore_saves.check_reports(folder)
+            with self.assertRaisesRegex(ValueError, 'unrelated'):
+                acceptance.audit_kelp(report)
 
     def test_wrong_checksum_never_publishes_a_folder(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(acceptance, 'BUILD', Path(tmp)), \

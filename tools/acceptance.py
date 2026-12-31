@@ -275,8 +275,12 @@ def audit_kelp(path):
     if 'start_copy' not in proof['config'] or 'closed' not in proof['phases'][-1]:
         raise ValueError('expected a closed survival-start continuation')
     supplied = bool(proof['config'].get('after_lantern'))
-    original, source, prior, previous, initial, _ = inspect_start(proof['config']['start_copy'], after_lantern=supplied)
-    if (original != world or source.resolve() == dest.resolve() or str(source) != proof['source']
+    # Shared snapshots store portable links relative to this report. An absolute
+    # link from a local run still resolves as-is. inspect_start checks containment.
+    base = path.resolve().parent
+    original, source, prior, previous, initial, _ = inspect_start(base / proof['config']['start_copy'],
+                                                                after_lantern=supplied)
+    if (original != world or source.resolve() == dest.resolve() or source.resolve() != (base / proof['source']).resolve()
             or previous != proof['previous_result']
             or not supplied and previous.split()[3:6] != result.split()[3:6]
             or supplied and receipts[0].read_bytes() != prior[0].read_bytes()

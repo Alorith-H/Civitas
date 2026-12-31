@@ -18,14 +18,32 @@ STEPS = (*BASE_STEPS, *ADDITIONS)
 
 def check_reports(folder):
     identities = set()
+    history = {}
     for steps in STEPS:
         report = folder / str(steps) / 'survival-start' / 'report.json'
-        world, _, _, _, saved, proof = acceptance.inspect_start(report, after_lantern=steps != 490)
+        world, save, files, result, saved, proof = acceptance.inspect_start(report, after_lantern=steps != 490)
         identities.add(world)
         phase = proof['phases'][-1]
         ledger = dict(steps=steps, residents=3, treasury=0, wages=0, grant=-1)
         if saved != steps or phase['closed'] != ledger or not 19 <= phase['tps']['actual'] <= 21:
             raise ValueError(f'wrong charter state at {steps}')
+        history[steps] = (report, save, tuple(f.read_bytes() for f in files), result, proof)
+    # The original 490 checkpoint predates this bundle. All other snapshots
+    # must have a packaged parent, including both sibling branches from 494.
+    for step, (report, _, receipts, _, proof) in history.items():
+        if step == 490:
+            continue
+        parent = proof['previous_steps']
+        if parent not in history or parent >= step:
+            raise ValueError(f'missing earlier snapshot for {step}')
+        prior, source, original, previous, _ = history[parent]
+        if (proof['config']['start_copy'] != f'../../{parent}/survival-start/report.json'
+                or proof['source'] != f'../../{parent}/survival-start/game/saves/{source.name}'
+                or (report.parent / proof['config']['start_copy']).resolve() != prior.resolve()
+                or proof['previous_result'] != previous or receipts[-3:] != original[-3:]
+                or (parent == 490) != bool(proof['config'].get('lantern'))
+                or (parent != 490 and receipts[0] != original[0])):
+            raise ValueError(f'broken charter history at {step}')
     if len(identities) != 1:
         raise ValueError('unrelated charter saves')
 
