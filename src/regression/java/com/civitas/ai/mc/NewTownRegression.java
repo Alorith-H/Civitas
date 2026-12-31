@@ -755,6 +755,19 @@ public final class NewTownRegression {
         // Gathering kelp or handing off the iron still ends the priority at once.
         assert !two.active(site, 493, 0, true, true, true);
         assert !two.active(site, 493, 1, false, false, true);
+        // The finished lantern in hand is still the hauler's handoff and pauses the
+        // clock, so a hungry maker finishes walking it to the builder before kelp.
+        assert two.active(site, 494, 0, true, false, true);
+        assert two.active(site, 494, 9000, true, false, true);
+        // What counts as iron still for the lantern: ingots, eight nuggets, raw
+        // iron with a free furnace, or a batch already smelting in the hall's kiln.
+        assert NewTownLive.lanternHandoffInHand(1, 0, 0, false, false);
+        assert NewTownLive.lanternHandoffInHand(0, 8, 0, false, false);
+        assert !NewTownLive.lanternHandoffInHand(0, 7, 0, false, false);
+        assert NewTownLive.lanternHandoffInHand(0, 0, 1, true, false);
+        assert !NewTownLive.lanternHandoffInHand(0, 0, 1, false, false);
+        assert NewTownLive.lanternHandoffInHand(0, 0, 0, false, true);
+        assert !NewTownLive.lanternHandoffInHand(0, 0, 0, true, false);
     }
 
     private static void charterGlassMealDelayIsBounded() {

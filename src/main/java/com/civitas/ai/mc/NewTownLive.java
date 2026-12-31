@@ -3054,14 +3054,22 @@ public final class NewTownLive {
         int need = FoundingRations.portions(town.citizens.get(diner.citizen.getUUID()), hunger);
         int portions = FoundingCampfire.reliefPortions(body.citizen.hunger(), hunger, need, body.count(target.itemId()) > 0);
         if (portions > 0 && NewTownBrain.LANTERN.equals(target.itemId())) {
-            boolean iron = body.count("minecraft:iron_ingot") > 0 || body.count("minecraft:iron_nugget") >= 8
-                    || body.count("minecraft:raw_iron") > 0 && canSmeltLanternIron(level, town, hall)
-                    || lanternKiln(level, town, hall, true) != null;
-            if (body.lanternHandoff.active(hall.id, hall.placedSteps, now, iron,
+            // The finished lantern is still this hauler's handoff: he must carry it
+            // to the builder before an optional kelp trip may pull him away.
+            boolean holdingLantern = body.count(NewTownBrain.LANTERN) > 0;
+            boolean handoff = holdingLantern || lanternHandoffInHand(body.count("minecraft:iron_ingot"),
+                    body.count("minecraft:iron_nugget"), body.count("minecraft:raw_iron"),
+                    canSmeltLanternIron(level, town, hall), lanternKiln(level, town, hall, true) != null);
+            if (body.lanternHandoff.active(hall.id, hall.placedSteps, now, handoff,
                     body.rationKelp.gathering() || body.count(FoundingKelp.ITEM) > 0,
-                    lanternKilnBusy(level, hall, true))) return 0;
+                    holdingLantern || lanternKilnBusy(level, hall, true))) return 0;
         }
         return portions;
+    }
+
+    /** The hauler still has to finish this lantern: its iron, a kiln batch, or the finished lantern itself. */
+    static boolean lanternHandoffInHand(int ingots, int nuggets, int rawIron, boolean canSmeltRaw, boolean pendingKiln) {
+        return ingots > 0 || nuggets >= 8 || rawIron > 0 && canSmeltRaw || pendingKiln;
     }
 
     private static boolean gatherCampfireMeal(ServerLevel level, Town town, BuildingInstance hall, LiveBody body,
@@ -10700,7 +10708,7 @@ public final class NewTownLive {
             return null;
         }
 
-        /** Another worker of this town still carries the iron for the hall's lantern. */
+        /** Another worker of this town still carries the iron for the hall's lantern, or its finished lantern. */
         private boolean lanternIronElsewhere(LiveBody self, BuildingInstance hall) {
             Map<UUID, LiveBody> bodies = BODIES.get(level);
             if (bodies == null) return false;
@@ -10709,7 +10717,7 @@ public final class NewTownLive {
                 if (!town.id.toString().equals(other.townKey)) continue;
                 if (other.roomFor(NewTownBrain.LANTERN) <= 0) continue;
                 if (other.count("minecraft:iron_ingot") > 0 || other.count("minecraft:iron_nugget") >= 8
-                        || other.count("minecraft:raw_iron") > 0) return true;
+                        || other.count("minecraft:raw_iron") > 0 || other.count(NewTownBrain.LANTERN) > 0) return true;
             }
             return false;
         }
