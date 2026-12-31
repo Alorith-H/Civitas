@@ -224,6 +224,8 @@ public final class NewTownLive {
     private static final long TOOL_REACH_CACHE_TICKS = 80L;
     private static final long FALLBACK_GATHER_GRACE_TICKS = 25L;
     private static final long FLOWER_WAIT_TICKS = 1200L;
+    // One campfire recipe plus time to collect the meal and walk back to the furnace.
+    private static final long GLASS_MEAL_GRACE_TICKS = 1200L;
     private static final long ROUTE_PROGRESS_STALL_TICKS = 80L;
     private static final long REACH_CACHE_TICKS = 40L;
     private static final int REACH_CACHE_ENTRIES = 64;
@@ -803,7 +805,7 @@ public final class NewTownLive {
                 var live = (LiveSite) raw;
                 if (live.building.status == BuildingStatus.AWAITING_MATERIALS
                         || !crewHandled && raw == sites.getFirst()) {
-                    notifyFallbackLogShortage(level, town, live, workPeople, grove);
+                    notifyFallbackLogShortage(level, town, live, workPeople, grove, people, foodBusy);
                 }
             }
             if (lumberProduction) {
@@ -1242,6 +1244,22 @@ public final class NewTownLive {
         }
     }
 
+    static boolean glassBatchAtMeal(List<NewTownBrain.Body> present, Set<String> foodBusy, long waiting) {
+        if (present.size() < 2 || foodBusy.isEmpty() || waiting < 0 || waiting >= GLASS_MEAL_GRACE_TICKS)
+            return false;
+        for (var worker : present) {
+            if (!foodBusy.contains(worker.id())) continue;
+            String job = worker.job();
+            if (!("civitas:hauler".equals(job) || "hauler".equals(job)
+                    || "civitas:builder".equals(job) || "builder".equals(job))) continue;
+            // Sand and actual furnace fuel must travel with the same worker.
+            if (worker.count("minecraft:sand") >= NewTownBrain.GLASS_BATCH
+                    && worker.count("minecraft:oak_planks") >= NewTownBrain.GLASS_FUEL
+                    && worker.roomFor(NewTownBrain.GLASS) >= NewTownBrain.GLASS_BATCH) return true;
+        }
+        return false;
+    }
+
     static boolean needsFlowerHelp(String item, long waiting, NewTownBrain.Body grower,
                                    int flowers, int bones, int meal) {
         if (!NewTownBrain.wildflower(item) || grower == null || waiting < FLOWER_WAIT_TICKS
@@ -1259,7 +1277,8 @@ public final class NewTownLive {
      * grace period becomes one mayor-visible request.
      */
     private static void notifyFallbackLogShortage(ServerLevel level, Town town, LiveSite live,
-                                                  List<NewTownBrain.Body> people, LiveGrove grove) {
+                                                  List<NewTownBrain.Body> people, LiveGrove grove,
+                                                  List<NewTownBrain.Body> present, Set<String> foodBusy) {
         BuildingInstance building = live.building;
         TownManager.confirmFlowerProgress(level, town, building);
         TownManager.confirmLanternProgress(level, town, building);
@@ -1448,6 +1467,10 @@ public final class NewTownLive {
         if (now - since < FALLBACK_GATHER_GRACE_TICKS) {
             return;
         }
+        // A batch on its way to the furnace is not stock. Keep the original
+        // shortage clock running so a delayed or abandoned trip still prompts.
+        if (soloHall && town.foundingGrant < 0 && NewTownBrain.GLASS.equals(itemId)
+                && glassBatchAtMeal(present, foodBusy, now - since)) return;
         // The helper may be temporarily absent from the construction crew
         // while tending wheat. Never ask for a flower already on its way.
         if (flower && (!needsFlowerHelp(itemId, now - since, grove.waitingForFlower, flowers, bones, meal)

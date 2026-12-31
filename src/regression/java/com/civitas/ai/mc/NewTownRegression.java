@@ -82,6 +82,7 @@ public final class NewTownRegression {
         glassPaneRequiresFullBatch();
         charterGlassUsesOneSmelter();
         charterGlassSharesOnlyMissingSand();
+        charterGlassMealDelayIsBounded();
         charterLanternRetainsRawIronCarrier();
         surplusNeedsPhysicalPickup();
         var turf = Fixture.founded();
@@ -712,6 +713,34 @@ public final class NewTownRegression {
         world.builder("zhou").give("minecraft:iron_ingot", 1);
         tick.run();
         assert calls.equals(List.of("su", "zhou")) && carrier.count("minecraft:raw_iron") == 1;
+    }
+
+    private static void charterGlassMealDelayIsBounded() {
+        var people = Fixture.founded();
+        var maker = people.builder("zhou");
+        var meal = Set.of(maker.id());
+        String sand = "minecraft:sand", fuel = "minecraft:oak_planks";
+        maker.give(sand, 5);
+        maker.give(fuel, 3);
+        people.builder("lin").give(sand, 1);
+        people.builder("lin").give(fuel, 1);
+        assert !NewTownLive.glassBatchAtMeal(people.people, meal, 30);
+        maker.give(sand, 1);
+        assert !NewTownLive.glassBatchAtMeal(people.people, meal, 30);
+        maker.give(fuel, 1);
+        assert NewTownLive.glassBatchAtMeal(people.people, meal, 30);
+        assert NewTownLive.glassBatchAtMeal(people.people, meal, 1199);
+        assert !NewTownLive.glassBatchAtMeal(people.people, meal, 1200);
+        assert !NewTownLive.glassBatchAtMeal(people.people, Set.of("lin"), 30);
+        assert !NewTownLive.glassBatchAtMeal(people.people, Set.of(), 30);
+        assert !NewTownLive.glassBatchAtMeal(List.of(maker), meal, 30);
+        assert maker.count(sand) == 6 && maker.count(fuel) == 4 && maker.count(NewTownBrain.GLASS) == 0;
+        var other = people.body("farmer", "civitas:farmer", 0, 64, 0);
+        other.give(sand, 6);
+        other.give(fuel, 4);
+        assert !NewTownLive.glassBatchAtMeal(List.of(maker, other), Set.of("farmer"), 30);
+        maker.give(NewTownBrain.GLASS, 59);
+        assert !NewTownLive.glassBatchAtMeal(people.people, meal, 30);
     }
 
     private static void charterGlassSharesOnlyMissingSand() {
