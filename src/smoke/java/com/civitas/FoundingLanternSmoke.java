@@ -28,6 +28,11 @@ final class FoundingLanternSmoke {
     private boolean offered, resumed;
     private int firstPlaced;
     private long acknowledged = -1;
+    // The charter copy can arrive with odd nuggets, sticks and torches left over
+    // from the previous launch. Pin those totals when the handoff is first
+    // observed so the restart still proves one iron ingot, nine crafted nuggets
+    // and one torch were conserved exactly.
+    private int baseNuggets = -1, baseTorches = -1;
 
     static FoundingLanternSmoke create(String run, String resume, boolean charter) {
         String token = System.getProperty("civitas.lanternDelivery");
@@ -75,7 +80,9 @@ final class FoundingLanternSmoke {
                 if (ticks < 520) return null;
                 if (hall.save().getInt("lanternNoticeStep") != minimum) throw new AssertionError("stale request");
                 if (!NewTownLive.canSmeltLanternIron(level, town, hall)) throw new AssertionError("no kiln");
-                verifyStock(level, town, hall, 0);
+                snapshot(level, town, hall);
+                verifyStock(level, town, hall, baseNuggets);
+                verifyTorches(level, town, hall, baseTorches);
                 var box = new BlockPos(hall.siteChestX, hall.siteChestY, hall.siteChestZ);
                 if (!event.detail().contains("工地箱 (" + box.toShortString() + ")"))
                     throw new AssertionError("missing lantern destination");
@@ -101,7 +108,9 @@ final class FoundingLanternSmoke {
             if (resumed) return null;
             if (!kiln.getItem(0).is(Items.RAW_IRON) || kiln.getItem(0).getCount() != 1 || !kiln.getItem(2).isEmpty())
                 throw new AssertionError("expected one pending raw iron");
-            verifyStock(level, town, hall, 0);
+            snapshot(level, town, hall);
+            verifyStock(level, town, hall, baseNuggets);
+            verifyTorches(level, town, hall, baseTorches);
             Civitas.LOGGER.info("LANTERN pending raw=1 kiln={} restart={}", furnace.pos(), restart);
             if (!restart) return "PASS LANTERN DELIVERY " + world + " " + delivery + " " + minimum + "/1153";
             resumed = true;
@@ -117,19 +126,47 @@ final class FoundingLanternSmoke {
                 && hall.placedSteps == minimum + 1) return null;
         if (!TownStructures.equivalent(level.getBlockState(target.pos()), target.state()))
             throw new AssertionError("missing real lantern");
-        verifyStock(level, town, hall, 1);
+        // The lantern consumes 8 nuggets and 1 torch. The delivered ingot is
+        // always converted to nine nuggets when the maker holds fewer than
+        // eight, so the town keeps one more nugget than the baseline. A maker
+        // without a torch crafts a full batch of four, so the town keeps three
+        // more torches, or uses one already in stock.
+        verifyStock(level, town, hall, baseNuggets + 1);
+        int torches = stock(level, town, hall, "minecraft:torch");
+        if (torches != baseTorches - 1 && torches != baseTorches + 3)
+            throw new AssertionError("torch=" + torches + " base=" + baseTorches);
         return "PASS LANTERN RESTART " + world + " " + delivery + " " + hall.placedSteps + "/1153";
     }
 
+    // Snapshot the leftover nuggets and torches when the handoff is first
+    // observed, after the crew entities are loaded, so a charter copy that
+    // arrives with odd stock still proves exact conservation.
+    private void snapshot(ServerLevel level, Town town, BuildingInstance hall) {
+        if (baseNuggets >= 0) return;
+        int nuggets = stock(level, town, hall, "minecraft:iron_nugget");
+        int torches = stock(level, town, hall, "minecraft:torch");
+        baseNuggets = nuggets;
+        baseTorches = torches;
+    }
+
+    private static int stock(ServerLevel level, Town town, BuildingInstance hall, String item) {
+        int total = TownStorage.count(TownStorage.siteAndWarehouse(level, town, hall), item);
+        for (var record : town.aliveCitizens()) {
+            if (!(level.getEntity(record.entityId) instanceof CitizenEntity worker)) throw new AssertionError("crew");
+            total += worker.countItem(item);
+        }
+        return total;
+    }
+
     private static void verifyStock(ServerLevel level, Town town, BuildingInstance hall, int nuggets) {
-        var boxes = TownStorage.siteAndWarehouse(level, town, hall);
         for (String item : List.of("minecraft:raw_iron", "minecraft:iron_ingot", "minecraft:iron_nugget", "minecraft:lantern")) {
-            int total = TownStorage.count(boxes, item);
-            for (var record : town.aliveCitizens()) {
-                if (!(level.getEntity(record.entityId) instanceof CitizenEntity worker)) throw new AssertionError("crew");
-                total += worker.countItem(item);
-            }
+            int total = stock(level, town, hall, item);
             if (total != (item.equals("minecraft:iron_nugget") ? nuggets : 0)) throw new AssertionError(item + "=" + total);
         }
+    }
+
+    private static void verifyTorches(ServerLevel level, Town town, BuildingInstance hall, int torches) {
+        int total = stock(level, town, hall, "minecraft:torch");
+        if (total != torches) throw new AssertionError("torch=" + total + " base=" + torches);
     }
 }
