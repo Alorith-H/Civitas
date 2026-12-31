@@ -8445,6 +8445,11 @@ public final class NewTownLive {
         }
 
         @Override
+        public int remainingPlanks() {
+            return remainingBatch(level, building, itemId(), NewTownBrain.CRAFT_BATCH * 4);
+        }
+
+        @Override
         public int reservedLogs(String log) {
             if (!shopConstruction(building) && !requestsFinishedItems()) return 0;
             return remainingBatch(level, building, log, Integer.MAX_VALUE);

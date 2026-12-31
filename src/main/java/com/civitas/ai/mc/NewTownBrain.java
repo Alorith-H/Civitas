@@ -158,6 +158,9 @@ public final class NewTownBrain {
         /** Logs still needed as posts on the current layer, before sawing surplus. */
         default int reservedLogs(String log) { return 0; }
 
+        /** Still-open cells for the current plank species, up to one milling batch. */
+        default int remainingPlanks() { return CRAFT_BATCH * 4; }
+
         default boolean requestsFinishedItems() { return false; }
 
         default boolean glassInKiln() { return false; }
@@ -370,11 +373,12 @@ public final class NewTownBrain {
         // A carrier may already be delivering the boards. Milling every
         // worker's building logs in that case leaves the next roof posts short.
         if (site.allowsPlankCrafting() && site.itemId() != null && site.itemId().endsWith("_planks")
-                && !site.alreadyBuilt() && !site.obstructed()
+                && !site.alreadyBuilt() && !site.obstructed() && !site.cellLocked()
                 && (depot == null || depot.count(site.itemId()) == 0)
                 && people.stream().noneMatch(body -> body.count(site.itemId()) > 0)) {
-            if (people.size() == 1 && depot != null && site.requestsFinishedItems()) {
-                String log = logFor(site.itemId());
+            String log = logFor(site.itemId());
+            boolean hall = depot != null && site.requestsFinishedItems();
+            if (people.size() == 1 && hall) {
                 int surplus = builder.count(log) + depot.count(log) - site.reservedLogs(log);
                 // Reserved posts still count toward the gatherer's carry limit.
                 // Bank a full batch before seeking more logs for boards.
@@ -383,6 +387,7 @@ public final class NewTownBrain {
                     working(ledger, people);
                     return;
                 }
+                if (surplus > 0) surplus = Math.min(surplus, Math.ceilDiv(site.remainingPlanks(), 4));
                 if (surplus > 0 && builder.count(log) == 0 && builder.roomFor(log) > 0) {
                     fetchExactFromDepot(session, builder, depot, log, Math.min(surplus, CRAFT_BATCH));
                     working(ledger, people);
@@ -390,13 +395,13 @@ public final class NewTownBrain {
                 }
                 if (surplus > 0) craftPlanks(session, builder, site.itemId(), surplus);
             } else {
-                String log = logFor(site.itemId());
                 int carried = people.stream().mapToInt(body -> body.count(log)).sum();
-                boolean hall = depot != null && site.requestsFinishedItems() && !site.cellLocked();
                 // Post stock banked by a helper is part of the same course.
                 // Reserve it once, across all hands and the physical chest.
                 int spare = carried + (hall ? depot.count(log) : 0);
                 if (spare > 0) spare -= site.reservedLogs(log);
+                // One shared budget for the whole crew, including any chest withdrawal.
+                if (hall && spare > 0) spare = Math.min(spare, Math.ceilDiv(site.remainingPlanks(), 4));
                 if (hall && spare > 0 && carried == 0 && builder.roomFor(log) > 0) {
                     fetchExactFromDepot(session, builder, depot, log, Math.min(spare, CRAFT_BATCH));
                     working(ledger, people);

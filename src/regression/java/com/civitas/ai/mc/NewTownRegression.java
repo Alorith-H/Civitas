@@ -290,6 +290,7 @@ public final class NewTownRegression {
         soleBuilderReservesPosts();
         sharedCrewReservesPostsOnce();
         sharedCrewBanksPostsBeforeMilling();
+        hallMillsOnlyMissingBoards();
         builderCanRoundTheHallDoor();
         playerLockExpires();
         McBuildLedger orders = new McBuildLedger();
@@ -476,6 +477,42 @@ public final class NewTownRegression {
             int boards = depot.count(site.itemId()) + world.people.stream().mapToInt(b -> b.count(site.itemId())).sum();
             assert site.placements == 1 && boards == 3;
             assert depot.count(log) == batch && world.people.stream().noneMatch(b -> b.count(log) > 0);
+        }
+    }
+
+    private static void hallMillsOnlyMissingBoards() {
+        String log = "minecraft:oak_log";
+        for (int missing : List.of(0, 1, 4, 5, 16, 17, 64)) {
+            for (boolean alone : List.of(true, false)) {
+                for (boolean inBox : List.of(true, false)) {
+                    var site = new SiteStub() {
+                        @Override public boolean requestsFinishedItems() { return true; }
+                        @Override public int reservedLogs(String item) { return log.equals(item) ? 36 : 0; }
+                        @Override public int remainingPlanks() { return missing; }
+                    };
+                    Fixture world = alone ? Fixture.oneBuilder(site) : Fixture.founded();
+                    world.grove.standing = false;
+                    FakeDepot depot = new FakeDepot(1, 64, 0);
+                    if (inBox) depot.stock.put(log, 53);
+                    else if (alone) world.builder("lin").give(log, 53);
+                    else {
+                        depot.stock.put(log, 36);
+                        world.builder("lin").give(log, 1);
+                        world.builder("su").give(log, 16);
+                    }
+                    int input = Math.ceilDiv(missing, 4);
+                    for (int tick = 0; tick < 20 && !site.placed; tick++) {
+                        NewTownBrain.tick(true, world.people, List.of(site), world.grove,
+                                world.owners, world.ledger, world.session, "dev", depot);
+                        if (inBox && tick == 0) assert depot.withdrawn == input : "withdrew " + depot.withdrawn;
+                    }
+                    int logs = depot.count(log) + world.people.stream().mapToInt(b -> b.count(log)).sum();
+                    int boards = depot.count(site.itemId()) + site.placements
+                            + world.people.stream().mapToInt(b -> b.count(site.itemId())).sum();
+                    assert site.placements == (missing == 0 ? 0 : 1);
+                    assert logs == 53 - input && boards == input * 4 : "need=" + missing + " logs=" + logs + " boards=" + boards;
+                }
+            }
         }
     }
 
