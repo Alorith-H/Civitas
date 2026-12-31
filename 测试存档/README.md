@@ -1,6 +1,6 @@
 # NEW 建厅测试存档
 
-供开发和回归使用。八份快照来自同一座真实三人城镇的不同关服时点及独立分支，蓝图 v27，市政厅共 1153 步。环境为 Minecraft Java 1.21.1、NeoForge 21.1.236、Java 21。全部为云端隔离测试世界，只含固定离线测试玩家。不要用个人世界覆盖它们。
+供开发和回归使用。九份快照来自同一座真实三人城镇的不同关服时点及独立分支，蓝图 v27，市政厅共 1153 步。环境为 Minecraft Java 1.21.1、NeoForge 21.1.236、Java 21。全部为云端隔离测试世界，只含固定离线测试玩家。不要用个人世界覆盖它们。
 
 ## 先恢复，再复制
 
@@ -11,7 +11,7 @@ python3 -B tools/restore_saves.py
 python3 -B tools/test_restore_saves.py
 ```
 
-恢复工具校验归档，再核对八份报告、三人身份回执、账目和供料分支。目录位于 `build/acceptance/charter-v27/<步数>/survival-start/`。相同内容可以重复执行。如果已有本地改动，工具会报错并保留目录。先另存自己的修改再恢复。已有未修改的基础档时，复跑恢复命令只补入缺少的 561、584、612 步目录。验收器始终复制到新目录，别在原始快照上直接开服。
+恢复工具校验归档，再核对九份报告、三人身份回执、账目和供料分支。目录位于 `build/acceptance/charter-v27/<步数>/survival-start/`。相同内容可以重复执行。如果已有本地改动，工具会报错并保留目录。先另存自己的修改再恢复。已有未修改的基础档时，复跑恢复命令只补入缺少的 561、584、612、627 步目录。验收器始终复制到新目录，别在原始快照上直接开服。
 
 | 步数 | 来源 | 场景和限制 |
 |---|---|---|
@@ -23,8 +23,9 @@ python3 -B tools/test_restore_saves.py
 | 561 | R285 `d75afe5` | 从 535 分出。原炉收完 6 玻璃，后续再烧 6 块，8 块已上墙、4 块在手。三处垫脚石已回收，下一格为橡木板。 |
 | 584 | R288 `b288955` | 从 561 分出，无新增投料。下一格玻璃。原炉 (121,71,158) 中有 6 沙和 3 块待燃橡木板，另 1 块已点燃，当前 96/200 刻，余火 205。重开先核对本炉能否一次收取 6 块玻璃。 |
 | 612 | R288 `e96a6f6` | 从 GitHub 重新检出 584 后续建，无新增投料。先从原炉收 6 块玻璃，已上墙。第二炉有 4 玻璃、2 沙、1 块待燃木板。下一格为 (128,73,163) 的玻璃。 |
+| 627 | R289 `ce7ca6b` | 从 612 继承一次粗铁交付。原炉收齐 6 块，3 块上墙、3 块由工人携带。下一格是 (124,73,166) 的灯笼。已收到缺铁与口粮请求，保留为独立缺料样本。 |
 
-除了 490，其余都继承**同一次**粗铁交付，必须加 `--after-lantern`，不得再交料。八份都未完工，镇库和已付工资为 0，拨款标记为 -1。不能把几条分支相加，也不能把 494 以后的结果写成无补给。
+除了 490，其余都继承**同一次**粗铁交付，必须加 `--after-lantern`，不得再交料。九份都未完工，镇库和已付工资为 0，拨款标记为 -1。不能把几条分支相加，也不能把 494 以后的结果写成无补给。
 
 ## 复测示例
 
@@ -36,7 +37,7 @@ python3 -B tools/acceptance.py --continue-start build/acceptance/charter-v27/494
 python3 -B tools/acceptance.py --continue-start build/acceptance/charter-v27/511/survival-start/report.json --after-lantern --start-rate 20 --start-ticks 2200 --workers 1
 python3 -B tools/acceptance.py --continue-start build/acceptance/charter-v27/561/survival-start/report.json --after-lantern --start-rate 20 --start-ticks 5300 --workers 1
 python3 -B tools/acceptance.py --continue-start build/acceptance/charter-v27/584/survival-start/report.json --after-lantern --start-rate 20 --start-ticks 3200 --workers 1
-python3 -B tools/acceptance.py --continue-start build/acceptance/charter-v27/612/survival-start/report.json --after-lantern --start-rate 20 --start-ticks 3200 --workers 1
+python3 -B tools/acceptance.py --continue-start build/acceptance/charter-v27/612/survival-start/report.json --after-lantern --start-rate 20 --start-ticks 2300 --workers 1
 ```
 
 核验吃饭时，对**本次新生成的**报告运行 `python3 -B tools/acceptance.py --audit-kelp <报告路径>`。在 509 步副本上建议观察 2300 刻，在 535 步副本上可用 4600 刻。树木、寻路和掉落会影响用时。失败时保留现场，勿改写源回执。
@@ -53,18 +54,23 @@ python3 -B tools/acceptance.py --audit-kelp build/acceptance/charter-v27/511/sur
 
 584 步副本以 19.856 TPS 续跑 5300 刻，关服读回 3 名居民和 1 个办事台，采食复核为 3 株全部烤熟、2 人吃完。玩家在途中遭溺尸击杀，关服时已重生，背包为空。重开后已核实首炉收取。
 
-612 步副本以 20.198 TPS 续跑 3200 刻。测试玩家多次遭溺尸击杀，保存时生命值约 10.33、氧气 300、背包为空。3 名居民仍在。注意 (125,69,180) 附近有 16 个散落的沙子，不能计入可用库存。下一轮从副本继续核对第二炉和玩家重生点安全。
+612 步副本以 20.198 TPS 续跑 3200 刻。测试玩家多次遭溺尸击杀，保存时生命值约 10.33、氧气 300、背包为空。3 名居民仍在。注意 (125,69,180) 附近有 16 个散落的沙子，不能计入可用库存。第二炉已在后续副本中复核。
+
+627 步副本以 19.316 TPS 续跑 2300 刻。游戏提示另需 1 份铁锭或粗铁，或直接提供 1 盏灯笼，同时请求面包 3 个。工地箱在 (132,69,176)。本轮没有追加交付，最低饥饿值为 9。若要研究缺料停工，可从 627 建立副本。要复现这段有进度的施工，请从 612 开始。
 
 ## 复核普通重开的玻璃炉
 
-使用装有 `nbtlib==2.0.4` 的 Python。参数为重开后的报告，两个命令分别验证 535→561、584→612 的首笔收货及关服炉格。前者从 5 块成品续烧，后者从第一块尚在烧制时继续。两次均须先从原炉收齐 6 块玻璃。
+使用装有 `nbtlib==2.0.4` 的 Python。参数为重开后的报告，三个命令分别验证 535→561、584→612、612→627 的首笔收货及关服炉格。三段重开时炉内分别有 5、0、4 块成品，均须先从原炉收齐 6 块玻璃。
 
 ```sh
 python3 -B tools/acceptance.py --audit-glass build/acceptance/charter-v27/561/survival-start/report.json
 python3 -B tools/acceptance.py --audit-glass build/acceptance/charter-v27/612/survival-start/report.json
+python3 -B tools/acceptance.py --audit-glass build/acceptance/charter-v27/627/survival-start/report.json
 ```
 
 ## 归档内容
+
+`charter-v27-627.tar.xz` 的 SHA-256 为 `713e44e1f587e857d43b098751a642fa3f75edbe609aa91331895dd0c9e70aba`。
 
 `charter-v27-612.tar.xz` 的 SHA-256 为 `ae40a69a200a71c088f5f1f73e0610b7d8f3e2ba44eb6f1ac821c293c84c06c8`。
 

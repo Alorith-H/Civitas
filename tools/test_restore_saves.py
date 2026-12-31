@@ -66,6 +66,10 @@ class CharterArchiveTests(unittest.TestCase):
             self.assertEqual((584, 0, 6, 6), (next_run['start'], next_run['carried'], next_run['smelted'],
                                                next_run['collected']))
             self.assertEqual(dict(sand=2, fuel=1, glass=4, cook=2, burn=99), next_run['closing'])
+            last = replay(627)
+            self.assertEqual(next_run['closing'], last['opening'])
+            self.assertEqual((612, 4, 2, 6, None), (last['start'], last['carried'], last['smelted'],
+                                                     last['collected'], last['closing']))
             with self.assertRaisesRegex(ValueError, 'no outstanding'):
                 replay(584)
             log = folder / '612' / 'survival-start' / 'restart.log'
