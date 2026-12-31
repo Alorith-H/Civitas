@@ -1360,12 +1360,13 @@ public final class NewTownLive {
         boolean hallLantern = NewTownBrain.LANTERN.equals(itemId) && live.requestsFinishedItems()
                 && town.foundingGrant < 0 && town.citizenCount() > 1 && building.hasSiteChest;
         var carriers = hallLantern ? present : people;
+        // Raw iron already in the hall or in a worker's hands is supplied; a busy
+        // kiln only delays smelting and must not repeat the iron request.
         if ((lantern || hallLantern) && (TownStorage.count(stock, "minecraft:iron_ingot") > 0
                 || carriers.stream().anyMatch(w -> w.count("minecraft:iron_ingot") > 0)
                 || lanternKiln(level, town, building, true) != null
-                || (TownStorage.count(stock, "minecraft:raw_iron") > 0
-                    || carriers.stream().anyMatch(w -> w.count("minecraft:raw_iron") > 0))
-                    && canSmeltLanternIron(level, town, building)
+                || TownStorage.count(stock, "minecraft:raw_iron") > 0
+                || carriers.stream().anyMatch(w -> w.count("minecraft:raw_iron") > 0)
                 || TownStorage.count(stock, "minecraft:iron_nugget")
                 + carriers.stream().mapToInt(w -> w.count("minecraft:iron_nugget")).sum() >= 8
                 || carriers.stream().anyMatch(w -> w.count(NewTownBrain.LANTERN) > 0))) missing = 0;
@@ -3017,9 +3018,11 @@ public final class NewTownLive {
     // trip for a neighbour. A blocked order cannot renew its own priority, and
     // time spent waiting for the hall's iron or charcoal furnace does not count:
     // a slow kiln must not hand the lantern to a second worker mid-batch.
-    // The 600-tick budget restarts only on real progress through the handoff
-    // stages (raw iron -> ingot -> nuggets/torches -> lantern -> placed), so a
-    // detour for an oak log or a second trip to the furnace cannot expire it.
+    // The 600-tick budget restarts whenever the handoff moves to another stage
+    // (raw iron -> ingot -> nuggets/torches -> lantern -> placing), so a detour
+    // for an oak log or a second trip to the furnace cannot expire it, and a
+    // stage that changes backwards starts a fresh budget instead of locking the
+    // handoff into a stale high-water stage.
     static final class LanternHandoff {
         static final long TICKS = 600L;
         static final int STAGE_IRON = 0;
@@ -3041,7 +3044,7 @@ public final class NewTownLive {
         boolean active(UUID hall, int placed, long now, boolean carryingIron, boolean gathering, boolean waiting,
                        int progress) {
             if (!carryingIron || gathering) return false;
-            if (!hall.equals(site) || placed != step || progress > stage) {
+            if (!hall.equals(site) || placed != step || progress != stage) {
                 site = hall;
                 step = placed;
                 stage = progress;
@@ -3090,7 +3093,7 @@ public final class NewTownLive {
         return portions;
     }
 
-    /** Progress through the lantern handoff; only a higher stage renews the 600-tick budget. */
+    /** Progress through the lantern handoff; every stage change renews the 600-tick budget. */
     static int lanternHandoffStage(boolean holdingLantern, boolean placing, int ingots, int nuggets) {
         if (holdingLantern) return LanternHandoff.STAGE_LANTERN;
         if (placing) return LanternHandoff.STAGE_PLACING;
@@ -3102,7 +3105,21 @@ public final class NewTownLive {
     /** The hall's lantern reached the site chest or the builder's hands, but its step is still unplaced. */
     private static boolean lanternAwaitingPlacement(ServerLevel level, Town town, BuildingInstance hall) {
         if (!TownStorage.foundationDepot(level, hall)) return false;
-        if (TownStorage.count(List.of(TownStorage.siteContainer(level, hall)), NewTownBrain.LANTERN) > 0) return true;
+        // The finished lantern may have landed in the main site chest or in an
+        // overflow chest marked for the site.
+        if (TownStorage.count(TownStorage.siteContainers(level, hall), NewTownBrain.LANTERN) > 0) return true;
+        // Only this hall's assigned builder holds a lantern that is about to be
+        // placed here; a lantern in another builder's hands belongs to another site.
+        var board = logisticsBoard(level, town.id, false);
+        String assigned = board == null ? null : board.assignedBuilder(hall.id.toString());
+        LiveBody builder = assigned == null ? null : liveBody(level, assigned);
+        if (builder != null && builder.citizen != null && builder.citizen.isAlive()
+                && "civitas:builder".equals(builder.job())) {
+            return builder.count(NewTownBrain.LANTERN) > 0;
+        }
+        // No usable assignment (no board, no assigned builder, or that builder is
+        // offline, dead or transferred): any builder of this town carrying the
+        // finished lantern is on the way to place it.
         Map<UUID, LiveBody> bodies = BODIES.get(level);
         if (bodies == null) return false;
         for (LiveBody other : bodies.values()) {
@@ -3116,6 +3133,18 @@ public final class NewTownLive {
     /** The hauler still has to finish this lantern: its iron, a kiln batch, or the finished lantern itself. */
     static boolean lanternHandoffInHand(int ingots, int nuggets, int rawIron, boolean canSmeltRaw, boolean pendingKiln) {
         return ingots > 0 || nuggets >= 8 || rawIron > 0 && canSmeltRaw || pendingKiln;
+    }
+
+    /**
+     * Whether an owned furnace still holds this site's charcoal batch. While the
+     * batch burns the fuel slot can be empty (a log fuel is consumed at ignition
+     * and the second stick halfway through), so a lit furnace still counts; a
+     * lone charcoal in the output is always collected.
+     */
+    static boolean charcoalBatchOwned(boolean ownLog, int logCount, boolean outputEmpty, boolean fuelEmpty,
+                                      boolean fuelOurs, boolean lit, boolean charcoalOutput, int charcoalCount) {
+        return ownLog && logCount == 1 && outputEmpty && (lit || !fuelEmpty && fuelOurs)
+                || charcoalOutput && charcoalCount == 1;
     }
 
     private static boolean gatherCampfireMeal(ServerLevel level, Town town, BuildingInstance hall, LiveBody body,
@@ -5562,7 +5591,7 @@ public final class NewTownLive {
         private boolean mineReturning;
         private long lastDig;
         private long bindingShortageSince = -1;
-        private long oakWaitSince = -1, lastOakSearch = -1;
+        private long oakWaitSince = -1;
         private long foundationWait, lastFoundationSearch = -21;
         private boolean toolPreparationActive;
         private boolean toolPreparationUnavailable;
@@ -9916,7 +9945,6 @@ public final class NewTownLive {
             Civitas.LOGGER.debug("Timber {} {} {} -> {}", p, log, before, body.count(log));
             if ("minecraft:oak_log".equals(log)) {
                 body.oakWaitSince = -1;
-                body.lastOakSearch = -1;
             }
             return true;
         }
@@ -10789,7 +10817,7 @@ public final class NewTownLive {
         }
 
         /** Another worker of this town still carries the iron for the hall's lantern, or its finished lantern. */
-        private boolean lanternIronElsewhere(LiveBody self, BuildingInstance hall) {
+        private boolean lanternIronElsewhere(LiveBody self) {
             Map<UUID, LiveBody> bodies = BODIES.get(level);
             if (bodies == null) return false;
             for (LiveBody other : bodies.values()) {
@@ -10797,7 +10825,7 @@ public final class NewTownLive {
                 if (!town.id.toString().equals(other.townKey)) continue;
                 if (other.roomFor(NewTownBrain.LANTERN) <= 0) continue;
                 if (other.count("minecraft:iron_ingot") > 0 || other.count("minecraft:iron_nugget") >= 8
-                        || other.count("minecraft:raw_iron") > 0 && canSmeltLanternIron(level, town, hall)
+                        || other.count("minecraft:raw_iron") > 0
                         || other.count(NewTownBrain.LANTERN) > 0) return true;
             }
             return false;
@@ -10818,14 +10846,18 @@ public final class NewTownLive {
                         // iron means somebody else is finishing the lantern; never
                         // ask the mayor for more iron mid-batch.
                         boolean pending = lanternKiln(level, town, site, true) != null;
-                        if (!pending && lanternIronElsewhere(body, site)) {
+                        if (!pending && lanternIronElsewhere(body)) {
                             body.activity("等待同伴完成灯笼");
                             return;
                         }
                         var kiln = lanternKiln(level, town, site, false);
                         if (kiln == null) {
-                            body.activity(lanternKilnBusy(level, site, false) ? "等待熔炉空出"
-                                    : body.count("minecraft:raw_iron") > 0 ? "灯笼缺空闲熔炉" : "灯笼缺铁锭或粗铁，请补入工地箱");
+                            boolean busy = lanternKilnBusy(level, site, false);
+                            boolean supplied = body.count("minecraft:raw_iron") > 0 || body.count(iron) > 0
+                                    || TownStorage.count(boxes, "minecraft:raw_iron") > 0
+                                    || TownStorage.count(boxes, iron) > 0;
+                            body.activity(busy ? "等待熔炉空出" : supplied ? "灯笼缺空闲熔炉"
+                                    : "灯笼缺铁锭或粗铁，请补入工地箱");
                             return;
                         }
                         String raw = "minecraft:raw_iron";
@@ -11053,12 +11085,10 @@ public final class NewTownLive {
             if (BuildingType.isKind(site.typeId, "farm")
                     && fetchFurnitureSupply(body, session, TownStorage.warehouseContainers(level, town), log, 1)) {
                 body.oakWaitSince = -1;
-                body.lastOakSearch = -1;
                 return;
             }
             if (depot.count(log) > 0) {
                 body.oakWaitSince = -1;
-                body.lastOakSearch = -1;
                 takeStock(body, site, session, depot, log, 1);
             }
             else {
@@ -11066,8 +11096,7 @@ public final class NewTownLive {
                 // The wait window measures an uninterrupted lack of oak: seeing a
                 // tree does not restart it (the tree may be unreachable or fail to
                 // chop); only a real harvest or pickup resets it.
-                if (body.oakWaitSince < 0 || now - body.lastOakSearch > 60) body.oakWaitSince = now;
-                body.lastOakSearch = now;
+                if (body.oakWaitSince < 0) body.oakWaitSince = now;
                 if (BuildingType.isKind(site.typeId, "farm") && tree == null && now - body.oakWaitSince >= 400
                         && body.timberMemory.scans() >= NewTownScan.RINGS.length && now % 20 == 0
                         && demand > body.count(log) && TownStorage.count(TownStorage.warehouseContainers(level, town), log) == 0) {
@@ -11231,15 +11260,19 @@ public final class NewTownLive {
                 var data = ((net.neoforged.neoforge.common.extensions.IBlockEntityExtension) furnace).getPersistentData();
                 boolean own = data.hasUUID(marker) && site.id.equals(data.getUUID(marker));
                 if (data.hasUUID("civitas_stone_site") || data.hasUUID("civitas_glass_site")) continue;
-                if (!own && (data.hasUUID(marker) || !furnace.isEmpty()
-                        || level.getBlockState(p).getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT))) continue;
+                boolean lit = level.getBlockState(p).getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT);
+                if (!own && (data.hasUUID(marker) || !furnace.isEmpty() || lit)) continue;
                 boolean ownLog = furnace.getItem(0).is(Items.OAK_LOG) || furnace.getItem(0).is(Items.BIRCH_LOG);
                 boolean ownFuel = furnace.getItem(1).isEmpty() || furnace.getItem(1).is(Items.STICK)
                         || furnace.getItem(1).is(Items.OAK_LOG) || furnace.getItem(1).is(Items.BIRCH_LOG);
-                boolean ownBatch = ownLog && furnace.getItem(0).getCount() == 1 && furnace.getItem(2).isEmpty()
-                        && !furnace.getItem(1).isEmpty() && ownFuel
-                        || furnace.getItem(0).isEmpty() && furnace.getItem(2).is(Items.CHARCOAL)
-                        && furnace.getItem(2).getCount() == 1 && ownFuel;
+                // While the batch is burning the fuel slot can already be empty: a log
+                // fuel is consumed at ignition and the second stick halfway through, so a
+                // lit furnace still holds our batch. A lone charcoal in the output is ours
+                // regardless of what sits in the fuel slot.
+                boolean ownBatch = charcoalBatchOwned(ownLog, furnace.getItem(0).getCount(),
+                        furnace.getItem(2).isEmpty(), furnace.getItem(1).isEmpty(), ownFuel, lit,
+                        furnace.getItem(0).isEmpty() && furnace.getItem(2).is(Items.CHARCOAL),
+                        furnace.getItem(2).getCount());
                 if (own && !furnace.isEmpty() && !ownBatch) {
                     body.activity("等待工地熔炉腾空");
                     return;

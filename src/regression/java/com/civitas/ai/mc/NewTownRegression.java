@@ -760,7 +760,7 @@ public final class NewTownRegression {
         assert two.active(site, 494, 0, true, false, true);
         assert two.active(site, 494, 9000, true, false, true);
         // The 600-tick budget is per handoff stage: waiting for the furnace or
-        // hauling an oak log cannot expire it, and progress restarts it once.
+        // hauling an oak log cannot expire it, and every stage change restarts it.
         var staged = new NewTownLive.LanternHandoff();
         UUID hall2 = new UUID(4, 4);
         int raw = NewTownLive.LanternHandoff.STAGE_IRON, ingot = NewTownLive.LanternHandoff.STAGE_INGOT;
@@ -790,13 +790,17 @@ public final class NewTownRegression {
         assert staged.active(hall2, 1, 13000, true, false, false, placing);
         assert staged.active(hall2, 1, 13599, true, false, false, placing);
         assert !staged.active(hall2, 1, 13600, true, false, false, placing);
-        // A higher stage seen while paused renews only when the pause ends.
+        // A stage change seen while paused starts a fresh budget, paused from that moment.
         assert staged.active(hall2, 2, 0, true, false, true, raw);
         assert staged.active(hall2, 2, 5000, true, false, true, placing);
         assert staged.active(hall2, 2, 5000, true, false, false, placing);
         assert staged.active(hall2, 2, 5599, true, false, false, placing);
         assert !staged.active(hall2, 2, 5600, true, false, false, placing);
-        assert !staged.active(hall2, 2, 5600, true, false, false, lantern);
+        // Falling back to a lower stage (a placing flag that clears) also renews
+        // the budget instead of locking the handoff into a stale high-water stage.
+        assert staged.active(hall2, 2, 5600, true, false, false, lantern);
+        assert staged.active(hall2, 2, 6199, true, false, false, lantern);
+        assert !staged.active(hall2, 2, 6200, true, false, false, lantern);
         // The finished lantern in hand still pauses the clock at its own stage.
         assert staged.active(hall2, 3, 0, true, false, true, lantern);
         assert staged.active(hall2, 3, 9000, true, false, true, lantern);
@@ -815,6 +819,18 @@ public final class NewTownRegression {
         assert !NewTownLive.lanternHandoffInHand(0, 0, 1, false, false);
         assert NewTownLive.lanternHandoffInHand(0, 0, 0, false, true);
         assert !NewTownLive.lanternHandoffInHand(0, 0, 0, true, false);
+        // The charcoal batch stays ours while it burns even after the fuel slot
+        // empties (log fuel is consumed at ignition, sticks halfway through), and
+        // a lone charcoal in the output is collected whatever sits in the fuel slot.
+        assert NewTownLive.charcoalBatchOwned(true, 1, true, true, true, true, false, 0);
+        assert NewTownLive.charcoalBatchOwned(true, 1, true, false, true, false, false, 0);
+        assert !NewTownLive.charcoalBatchOwned(true, 1, true, true, true, false, false, 0);
+        assert !NewTownLive.charcoalBatchOwned(true, 1, true, false, false, false, false, 0);
+        assert !NewTownLive.charcoalBatchOwned(true, 2, true, false, true, true, false, 0);
+        assert !NewTownLive.charcoalBatchOwned(true, 1, false, false, true, true, false, 0);
+        assert NewTownLive.charcoalBatchOwned(false, 0, false, false, false, false, true, 1);
+        assert NewTownLive.charcoalBatchOwned(false, 0, false, true, true, false, true, 1);
+        assert !NewTownLive.charcoalBatchOwned(false, 0, false, false, false, false, true, 2);
     }
 
     private static void charterGlassMealDelayIsBounded() {
