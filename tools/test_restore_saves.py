@@ -40,6 +40,29 @@ class CharterArchiveTests(unittest.TestCase):
                 restore_saves.restore()
             self.assertFalse((Path(tmp) / 'acceptance' / 'charter-v27').exists())
 
+    def test_upgrade_checks_the_base_before_adding_a_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(acceptance, 'BUILD', Path(tmp)):
+            with patch.object(restore_saves, 'ADDITIONS', {}), \
+                    patch.object(restore_saves, 'STEPS', restore_saves.BASE_STEPS):
+                folder = restore_saves.restore()
+            report = folder / '535' / 'survival-start' / 'report.json'
+            new = folder / '561'
+            original = report.read_bytes()
+            identity = report.stat().st_ino
+            report.write_bytes(b'local')
+            with self.assertRaisesRegex(ValueError, 'preserved'):
+                restore_saves.restore()
+            self.assertFalse(new.exists())
+            self.assertEqual(b'local', report.read_bytes())
+            report.write_bytes(original)
+            with patch.dict(restore_saves.ADDITIONS, {561: '0' * 64}):
+                with self.assertRaisesRegex(ValueError, 'differs'):
+                    restore_saves.restore()
+            self.assertFalse(new.exists())
+            self.assertEqual(folder, restore_saves.restore())
+            self.assertEqual(identity, report.stat().st_ino)
+            self.assertTrue((new / 'survival-start' / 'report.json').is_file())
+
 
 if __name__ == '__main__':
     unittest.main()

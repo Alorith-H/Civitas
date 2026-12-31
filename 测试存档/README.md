@@ -1,6 +1,6 @@
 # NEW 建厅测试存档
 
-供开发和回归使用。五份快照来自同一座真实三人城镇的不同关服时点及独立分支，蓝图 v27，市政厅共 1153 步。环境为 Minecraft Java 1.21.1、NeoForge 21.1.236、Java 21。全部为云端隔离测试世界，只含固定离线测试玩家。不要用个人世界覆盖它们。
+供开发和回归使用。六份快照来自同一座真实三人城镇的不同关服时点及独立分支，蓝图 v27，市政厅共 1153 步。环境为 Minecraft Java 1.21.1、NeoForge 21.1.236、Java 21。全部为云端隔离测试世界，只含固定离线测试玩家。不要用个人世界覆盖它们。
 
 ## 先恢复，再复制
 
@@ -11,7 +11,7 @@ python3 -B tools/restore_saves.py
 python3 -B tools/test_restore_saves.py
 ```
 
-恢复工具校验归档，再核对五份报告、三人身份回执、账目和供料分支。目录位于 `build/acceptance/charter-v27/<步数>/survival-start/`。相同内容可以重复执行。如果已有本地改动，工具会报错并保留目录。先另存自己的修改再恢复。验收器始终复制到新目录，别在原始快照上直接开服。
+恢复工具校验归档，再核对六份报告、三人身份回执、账目和供料分支。目录位于 `build/acceptance/charter-v27/<步数>/survival-start/`。相同内容可以重复执行。如果已有本地改动，工具会报错并保留目录。先另存自己的修改再恢复。已有未修改的五份基础档时，复跑恢复命令只补入 561 步目录。验收器始终复制到新目录，别在原始快照上直接开服。
 
 | 步数 | 来源 | 场景和限制 |
 |---|---|---|
@@ -20,8 +20,9 @@ python3 -B tools/test_restore_saves.py
 | 509 | R275 `8aea62d` | 从 494 分出。营火旁有 1 份掉落的干海带。 |
 | 511 | R274 `191ad7d` | 同样从 494 分出。搬运工在水中，背包带有为本工地采收的 1 株海带。 |
 | 535 | R275 `8aea62d` | 从 511 分出。炉子 (121,71,158) 内有 1 沙、5 玻璃。原运行早于 R277 的专用停炉选项，需另核对原炉收取与实铺。 |
+| 561 | R285 `d75afe5` | 从 535 分出。原炉收完 6 玻璃，后续再烧 6 块，8 块已上墙、4 块在手。三处垫脚石已回收，下一格为橡木板。 |
 
-除了 490，其余都继承**同一次**粗铁交付，必须加 `--after-lantern`，不得再交料。五份都未完工，镇库和已付工资为 0，拨款标记为 -1。不能把几条分支相加，也不能把 494 以后的结果写成无补给。
+除了 490，其余都继承**同一次**粗铁交付，必须加 `--after-lantern`，不得再交料。六份都未完工，镇库和已付工资为 0，拨款标记为 -1。不能把几条分支相加，也不能把 494 以后的结果写成无补给。
 
 ## 复测示例
 
@@ -31,10 +32,15 @@ python3 -B tools/test_restore_saves.py
 python3 -B tools/acceptance.py --continue-start build/acceptance/charter-v27/490/survival-start/report.json --supply-lantern-iron --start-rate 20 --start-ticks 3800 --workers 1
 python3 -B tools/acceptance.py --continue-start build/acceptance/charter-v27/494/survival-start/report.json --after-lantern --start-rate 20 --start-ticks 3400 --workers 1
 python3 -B tools/acceptance.py --continue-start build/acceptance/charter-v27/511/survival-start/report.json --after-lantern --start-rate 20 --start-ticks 2200 --workers 1
+python3 -B tools/acceptance.py --continue-start build/acceptance/charter-v27/561/survival-start/report.json --after-lantern --start-rate 20 --start-ticks 5300 --workers 1
 ```
 
 核验吃饭时，对**本次新生成的**报告运行 `python3 -B tools/acceptance.py --audit-kelp <报告路径>`。在 509 步副本上建议观察 2300 刻，在 535 步副本上可用 4600 刻。树木、寻路和掉落会影响用时。失败时保留现场，勿改写源回执。
 
+561 步档来自自然生存。创建这个分支时，测试玩家曾被溺尸击杀、溺水后正常重生。保存时生命值 20、氧气 300、背包为空，三名居民均在。后续仍可能遇到敌对生物，勿把玩家重生计作居民迁出。
+
 ## 归档内容
+
+新增文件 `charter-v27-561.tar.xz` 的 SHA-256 为 `6a46b043b7b76421d7af60171bb80f57513c63f6b16cd4eff858c1bea6133124`，可与下方基础包一起恢复。
 
 `charter-v27.tar.xz` 的 SHA-256 为 `cb744c30a80900c1ea38e3dae34e0e539bda6a790b9081ee5e434295268330ea`。归档包含关服后的世界数据、创镇与验收回执、报告和关键事件摘录。报告中的云端路径已改为相对引用。490 的上一段 489 未打包，历史报告只作为续档入口。未包含旧备份、会话锁、账号配置、启动参数、完整客户端日志、游戏资源或模组二进制。新增快照时另建版本文件，写明来源提交和真实投料，并验证可从干净检出恢复。
