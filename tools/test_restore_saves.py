@@ -52,6 +52,27 @@ class CharterArchiveTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'unrelated'):
                 acceptance.audit_kelp(report)
 
+    @unittest.skipUnless(importlib.util.find_spec('nbtlib'), 'glass audit requires nbtlib')
+    def test_replay_glass_from_shared_furnaces(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(acceptance, 'BUILD', Path(tmp)):
+            folder = restore_saves.restore()
+            def replay(step):
+                return acceptance.audit_glass(folder / str(step) / 'survival-start' / 'report.json')
+
+            first = replay(561)
+            self.assertEqual((535, 5, 1, 6, None), (first['start'], first['carried'], first['smelted'],
+                                                     first['collected'], first['closing']))
+            next_run = replay(612)
+            self.assertEqual((584, 0, 6, 6), (next_run['start'], next_run['carried'], next_run['smelted'],
+                                               next_run['collected']))
+            self.assertEqual(dict(sand=2, fuel=1, glass=4, cook=2, burn=99), next_run['closing'])
+            with self.assertRaisesRegex(ValueError, 'no outstanding'):
+                replay(584)
+            log = folder / '612' / 'survival-start' / 'restart.log'
+            log.write_bytes(log.read_bytes().replace(b'glass count=6', b'glass count=5'))
+            with self.assertRaisesRegex(ValueError, 'unexpected glass batch'):
+                replay(612)
+
     @unittest.skipUnless(importlib.util.find_spec('nbtlib'), 'export requires nbtlib')
     def test_stage_only_shared_test_data(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(acceptance, 'BUILD', Path(tmp)):

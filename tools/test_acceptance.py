@@ -85,7 +85,7 @@ class GlassTests(unittest.TestCase):
     def test_saved_batch_needs_real_load_after_progress(self):
         e = self.furnace()
         stop = f'SURVIVAL glass kiln={self.pos} sand=5 glass=1 steps=467 site={self.site}'
-        with tempfile.TemporaryDirectory() as tmp, patch.object(glass, 'chunk', return_value=b''), \
+        with tempfile.TemporaryDirectory() as tmp, patch.object(glass, 'chunk', return_value=b'chunk'), \
                 patch.object(glass, 'parse', return_value={'block_entities': [e]}):
             world = Path(tmp)
             (world / 'region').mkdir()
@@ -109,6 +109,43 @@ class GlassTests(unittest.TestCase):
                      [self.take.replace('count=6', 'count=5')], [self.take, self.load, self.load]]:
             with self.assertRaises(ValueError):
                 glass.check_collection(rows, opening)
+
+    def test_first_cook_is_only_accepted_for_lit_ordinary_batches(self):
+        first = self.furnace()
+        first['Items'].pop()
+        first['Items'][0]['count'] = 6
+        first.update(CookTime=96, BurnTime=205)
+        self.assertEqual(0, glass.slots(first, self.site, allow_first_cook=True)['glass'])
+        with self.assertRaises(ValueError):
+            glass.slots(first, self.site)
+        for cook, burn in [(0, 300), (96, 0), (96, 210)]:
+            with self.assertRaises(ValueError):
+                glass.slots(dict(first, CookTime=cook, BurnTime=burn), self.site, allow_first_cook=True)
+
+    def test_glass_replay_reconciles_both_sides(self):
+        src = Path('before/game/saves/test')
+        dst = Path('after/game/saves/test')
+        empty = dict(id='minecraft:furnace', Items=[])
+        def replay(prior, current, closing):
+            with patch.object(glass, 'log_text', side_effect=[prior, current]), \
+                    patch.object(glass, 'saved_furnace', side_effect=[self.furnace(), closing]):
+                return glass.audit(src, dst, self.site, set(), Path('after/restart.log'))
+
+        self.assertIsNone(replay(self.load, self.take, empty)['closing'])
+        later = self.take + '\n' + self.load
+        self.assertEqual(1, replay(self.load, later, self.furnace())['closing']['glass'])
+        for old, new, end in [(self.take, self.take, empty), (self.load, self.take, self.furnace()),
+                              (self.load, later, empty), (self.load, self.load, empty),
+                              (self.load, self.take + '\n' + self.load.replace('121', '99'), self.furnace())]:
+            with self.assertRaises(ValueError):
+                replay(old, new, end)
+
+    def test_glass_replay_only_runs_alone(self):
+        for other in [['--audit-kelp', 'x'], ['--case', 'regression'], ['--continue-start', 'x']]:
+            with patch.object(sys, 'argv', ['runner', '--audit-glass', 'x', *other]), \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as exc:
+                suite.main()
+            self.assertEqual(2, exc.exception.code)
 
     def test_glass_stop_rejects_new_supplies(self):
         for option in (None, '--supply-lantern-iron', '--supply-rations', '--supply-flower-meal',

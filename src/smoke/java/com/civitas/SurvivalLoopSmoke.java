@@ -14,6 +14,8 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.*;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.gameevent.GameEvent;
 import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
 import net.minecraft.world.phys.BlockHitResult;
@@ -23,6 +25,8 @@ import net.neoforged.api.distmarker.Dist;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.VanillaGameEvent;
+import net.neoforged.neoforge.event.level.ExplosionEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 import java.nio.file.Files;
@@ -160,6 +164,33 @@ public final class SurvivalLoopSmoke {
         if (porchCopy) NeoForge.EVENT_BUS.addListener(doubleChecks::beforeMove);
         NeoForge.EVENT_BUS.addListener(this::serverPre);
         NeoForge.EVENT_BUS.addListener(this::server);
+        if (freshStart) {
+            NeoForge.EVENT_BUS.addListener(this::sandBreak);
+            NeoForge.EVENT_BUS.addListener(this::sandBlast);
+        }
+    }
+
+    // Only observe the server. Detonate lists candidate blocks, not guaranteed drops.
+    private void sandBlast(ExplosionEvent.Detonate event) {
+        Level level = event.getLevel();
+        if (level.isClientSide() || !event.getExplosion().interactsWithBlocks()) return;
+        var sand = event.getAffectedBlocks().stream().filter(p -> level.hasChunkAt(p)
+                && level.getBlockState(p).is(Blocks.SAND)).distinct().sorted().toList();
+        if (sand.isEmpty()) return;
+        var source = event.getExplosion().getDirectSourceEntity();
+        Civitas.LOGGER.info("SURVIVAL sand blast tick={} source={} center={} candidates={} positions={}",
+                level.getGameTime(), source == null ? "unknown" : source.getType().getDescriptionId(),
+                BlockPos.containing(event.getExplosion().center()), sand.size(), sand);
+    }
+
+    private void sandBreak(VanillaGameEvent event) {
+        if (event.getLevel().isClientSide() || !event.getVanillaEvent().equals(GameEvent.BLOCK_DESTROY)
+                || !(event.getCause() instanceof com.civitas.entity.CitizenEntity worker)) return;
+        var state = event.getContext().affectedState();
+        if (state != null && state.is(Blocks.SAND)) {
+            Civitas.LOGGER.info("SURVIVAL sand break tick={} worker={} pos={}", event.getLevel().getGameTime(),
+                    worker.getUUID(), BlockPos.containing(event.getEventPosition()));
+        }
     }
 
     private void client(ClientTickEvent.Post event) {

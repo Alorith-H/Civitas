@@ -270,7 +270,16 @@ def copy_start(path, game, record, *, after_lantern=False):
 
 def audit_kelp(path):
     from kelp_audit import audit
+    return audit_continuation(path, 'kelp', audit)
 
+
+def audit_glass(path):
+    from glass_audit import audit
+    return audit_continuation(path, 'glass', audit)
+
+
+def audit_continuation(path, resource, audit):
+    """Verify the same charter, crew and supply history for read-only continuation audits."""
     world, dest, receipts, result, steps, proof = inspect_start(path, after_lantern=None)
     if 'start_copy' not in proof['config'] or 'closed' not in proof['phases'][-1]:
         raise ValueError('expected a closed survival-start continuation')
@@ -285,7 +294,7 @@ def audit_kelp(path):
             or not supplied and previous.split()[3:6] != result.split()[3:6]
             or supplied and receipts[0].read_bytes() != prior[0].read_bytes()
             or initial != proof['previous_steps'] or steps <= initial):
-        raise ValueError('unrelated or non-progressing kelp copy')
+        raise ValueError(f'unrelated or non-progressing {resource} copy')
     if receipts[-1].read_bytes() != prior[-1].read_bytes():
         raise ValueError('changed founding receipt')
     ids = receipts[-1].read_text(encoding='utf8').splitlines()[0].split()
@@ -295,7 +304,7 @@ def audit_kelp(path):
     before = snapshot(source), snapshot(dest)
     counts = audit(source, dest, ids[1], crew, path.parent / 'restart.log')
     if before != (snapshot(source), snapshot(dest)):
-        raise ValueError('charter changed during kelp audit')
+        raise ValueError(f'charter changed during {resource} audit')
     return dict(counts, start=initial, end=steps)
 
 
@@ -920,6 +929,7 @@ def game_config(name, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--list', action='store_true')
+    parser.add_argument('--audit-glass', type=Path, help='verify prior furnace slots and first pickup after restart')
     parser.add_argument('--audit-kelp', type=Path, help='read-only replay of a closed kelp continuation')
     parser.add_argument('--case', action='append', choices=CASES, default=[])
     parser.add_argument('--tag', action='append', default=[],
@@ -954,11 +964,14 @@ def main():
     parser.add_argument('--workers', type=int, choices=[1, 2], default=2)
     parser.add_argument('--timeout', type=int, help='override individual client timeout in seconds')
     args = parser.parse_args()
-    if args.audit_kelp:
-        if any(k != 'audit_kelp' and v != parser.get_default(k) for k, v in vars(args).items()):
-            parser.error('--audit-kelp runs alone and never starts a client')
+    for name, audit in (('audit_kelp', audit_kelp), ('audit_glass', audit_glass)):
+        path = getattr(args, name)
+        if path is None:
+            continue
+        if any(k != name and v != parser.get_default(k) for k, v in vars(args).items()):
+            parser.error(f"--{name.replace('_', '-')} runs alone and never starts a client")
         try:
-            print(json.dumps(audit_kelp(args.audit_kelp.resolve(strict=True))))
+            print(json.dumps(audit(path.resolve(strict=True))))
         except (ValueError, OSError, KeyError, IndexError, TypeError, EOFError) as exc:
             parser.error(str(exc))
         return 0

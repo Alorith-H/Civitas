@@ -55,6 +55,15 @@ python3 -B tools/acceptance.py --audit-kelp build/acceptance/charter-v27/511/sur
 
 612 步副本以 20.198 TPS 续跑 3200 刻。测试玩家多次遭溺尸击杀，保存时生命值约 10.33、氧气 300、背包为空。3 名居民仍在。注意 (125,69,180) 附近有 16 个散落的沙子，不能计入可用库存。下一轮从副本继续核对第二炉和玩家重生点安全。
 
+## 复核普通重开的玻璃炉
+
+使用装有 `nbtlib==2.0.4` 的 Python。参数为重开后的报告，两个命令分别验证 535→561、584→612 的首笔收货及关服炉格。前者从 5 块成品续烧，后者从第一块尚在烧制时继续。两次均须先从原炉收齐 6 块玻璃。
+
+```sh
+python3 -B tools/acceptance.py --audit-glass build/acceptance/charter-v27/561/survival-start/report.json
+python3 -B tools/acceptance.py --audit-glass build/acceptance/charter-v27/612/survival-start/report.json
+```
+
 ## 归档内容
 
 `charter-v27-612.tar.xz` 的 SHA-256 为 `ae40a69a200a71c088f5f1f73e0610b7d8f3e2ba44eb6f1ac821c293c84c06c8`。

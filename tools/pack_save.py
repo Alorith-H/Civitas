@@ -17,7 +17,7 @@ EVENTS = (
     'Compost gathered kelp ', 'Ration gathered kelp ', 'Compost fed kelp ', 'Founding campfire worker=',
     'Founding meal worker=', 'Founding meal invitation ', 'Founding ration worker=',
     'Glass loaded ', 'Glass collected ', 'NEWACCESS place ', 'NEWACCESS remove ', 'NEWACCESS resume ',
-    'Hall sand ', 'TEST RATE target=',
+    'Hall sand ', 'SURVIVAL sand break ', 'SURVIVAL sand blast ', 'TEST RATE target=',
 )
 
 
