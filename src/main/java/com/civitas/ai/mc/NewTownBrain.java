@@ -22,6 +22,9 @@ public final class NewTownBrain {
     public static final int HANDOFF_BATCH = 32;
     public static final String DIRT = "minecraft:dirt";
     public static final String COBBLE = "minecraft:cobblestone";
+    static final String GLASS = "minecraft:glass";
+    static final int GLASS_BATCH = 6;
+    static final int GLASS_FUEL = 4;
 
     public record Pos(int x, int y, int z) {
     }
@@ -494,6 +497,21 @@ public final class NewTownBrain {
                                          Site site, Grove grove, Depot depot) {
         String item = site.itemId();
         int builderBefore = builder.count(item);
+        // A whole window block is a furnace product. Only the original hall
+        // depot has this supply route. Keep solo orders and warehouse jobs intact.
+        if (GLASS.equals(item) && people.size() > 1 && grove != null && site.requestsFinishedItems()
+                && !site.cellLocked() && !site.alreadyBuilt() && !site.obstructed()
+                && depot.count(item) == 0 && people.stream().noneMatch(b -> b.count(item) > 0)
+                && site.surplus(item) == null) {
+            Body smelter = people.stream().filter(b -> b != builder && b.roomFor(GLASS) >= GLASS_BATCH)
+                    .max(java.util.Comparator.comparingInt(NewTownBrain::glassStock)).orElse(null);
+            if (smelter != null) {
+                for (Body other : people) if (other != smelter)
+                    waitForHandoff(other, depot, "等待工地玻璃出炉");
+                grove.furnish(smelter, session, GLASS);
+                return;
+            }
+        }
         if ("minecraft:spruce_log".equals(item) && depot.count(item) == 0 && !site.alreadyBuilt()
                 && !site.obstructed() && people.stream().noneMatch(b -> b.count(item) > 0)
                 && supplySpruce(session, people, builder, depot)) return;
@@ -749,6 +767,12 @@ public final class NewTownBrain {
         if (builder.count(item) == 0 && depot.count(item) > 0) {
             fetchFromDepot(session, builder, depot, item);
         }
+    }
+
+    private static int glassStock(Body body) {
+        int fuel = body.count("minecraft:oak_log") > 0 ? GLASS_FUEL
+                : Math.min(GLASS_FUEL, body.count("minecraft:oak_planks"));
+        return Math.min(GLASS_BATCH, body.count("minecraft:sand")) * (GLASS_FUEL + 1) + fuel;
     }
 
     static boolean shareLeafStick(McSettleSession session, Site site, List<Body> people, Body maker, Depot depot) {

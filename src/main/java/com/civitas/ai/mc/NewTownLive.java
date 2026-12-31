@@ -9771,6 +9771,11 @@ public final class NewTownLive {
                 body.activity("保留本层建材，等待商铺成品 " + item);
                 return;
             }
+            if (NewTownBrain.GLASS.equals(item)) {
+                if (BuildingType.isKind(site.typeId, "town_hall") && TownStorage.foundationDepot(level, site))
+                    fireMaterial(body, site, session, new LiveDepot(level, site), Items.GLASS);
+                return;
+            }
             // Farm irrigation water is billed as water_bucket. With no site chest yet,
             // pull a real bucket from the warehouse instead of parking on 工地箱待补材料.
             if ("minecraft:water_bucket".equals(item)) {
@@ -10744,14 +10749,31 @@ public final class NewTownLive {
                     && town.townHall() != null ? town.townHall() : site;
             var steps = host.type().buildSteps(host.level);
             boolean iron = result == Items.IRON_INGOT, brick = result == Items.BRICK;
-            int batch = iron ? 1 : glass ? 6 : smooth || cutter ? 3 : 4;
-            int fuel = iron ? 1 : glass ? 4 : smooth || cutter ? 2 : 3;
+            int batch = iron ? 1 : glass ? NewTownBrain.GLASS_BATCH : smooth || cutter ? 3 : 4;
+            int fuel = iron ? 1 : glass ? NewTownBrain.GLASS_FUEL : smooth || cutter ? 2 : 3;
             String second = "civitas_stone_refire";
+            // A previously busy first furnace can become free while another
+            // is still cooking for this site. Resume the marked batch first.
+            BlockPos pending = null;
+            if (glass) {
+                for (int i = 0; i < Math.min(host.placedSteps, steps.size()); i++) {
+                    if (!steps.get(i).state().is(Blocks.FURNACE)) continue;
+                    var target = TownStructures.targetFor(host, steps.get(i));
+                    if (target == null || !level.isLoaded(target.pos())
+                            || !(level.getBlockEntity(target.pos()) instanceof net.minecraft.world.level.block.entity.FurnaceBlockEntity kiln)) continue;
+                    var data = ((net.neoforged.neoforge.common.extensions.IBlockEntityExtension) kiln).getPersistentData();
+                    if (data.hasUUID(marker) && site.id.equals(data.getUUID(marker))) {
+                        pending = target.pos();
+                        break;
+                    }
+                }
+            }
             for (int i = 0; i < Math.min(host.placedSteps, steps.size()); i++) {
                 if (!steps.get(i).state().is(Blocks.FURNACE)) continue;
                 var target = TownStructures.targetFor(host, steps.get(i));
                 if (target == null) continue;
                 BlockPos p = target.pos();
+                if (pending != null && !pending.equals(p)) continue;
                 if (!level.isLoaded(p) || McBuildModule.playerLocked(level, p.getX(), p.getY(), p.getZ())
                         || !(level.getBlockEntity(p) instanceof net.minecraft.world.level.block.entity.FurnaceBlockEntity kiln)) continue;
                 var data = ((net.neoforged.neoforge.common.extensions.IBlockEntityExtension) kiln).getPersistentData();

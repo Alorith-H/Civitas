@@ -80,6 +80,7 @@ public final class NewTownRegression {
         kelpCompostTracksHarvestedItems();
         flowerReminderRequiresAnIngredientShortage();
         glassPaneRequiresFullBatch();
+        charterGlassUsesOneSmelter();
         surplusNeedsPhysicalPickup();
         var turf = Fixture.founded();
         assert NewTownLive.useDirtForTurf(0, turf.people);
@@ -668,6 +669,50 @@ public final class NewTownRegression {
         assert source.withdrawn == 16 && depot.deposited == 0;
         tick.run();
         assert depot.deposited == 16 && source.withdrawn == 16;
+    }
+
+    private static void charterGlassUsesOneSmelter() {
+        var site = new SiteStub() {
+            @Override public String itemId() { return NewTownBrain.GLASS; }
+            @Override public boolean requestsFinishedItems() { return true; }
+        };
+        var world = Fixture.founded();
+        var depot = new FakeDepot(1, 64, 0);
+        var calls = new ArrayList<String>();
+        var grove = new FakeGrove() {
+            @Override public void furnish(NewTownBrain.Body body, McSettleSession session, String item) {
+                assert item.equals(NewTownBrain.GLASS);
+                calls.add(body.id());
+            }
+        };
+        var helper = world.builder("zhou");
+        var builder = world.builder("lin");
+        world.builder("su").give("minecraft:sand", 10);
+        helper.give("minecraft:sand", 17);
+        helper.give("minecraft:oak_planks", 1);
+        for (var b : world.people) ((Fixture.FakeBody) b).depotReach = true;
+        Runnable tick = () -> NewTownBrain.tick(true, world.people, List.of(site), grove,
+                world.owners, world.ledger, world.session, "dev", depot);
+        tick.run();
+        assert calls.equals(List.of("zhou")) && !site.placed && depot.deposited == 0;
+        assert helper.count("minecraft:sand") == 17 && helper.count(NewTownBrain.GLASS) == 0;
+        // Completed product in another worker's bag must go through the box.
+        helper.give(NewTownBrain.GLASS, 6);
+        for (int i = 0; i < 4 && !site.placed; i++) tick.run();
+        assert site.placements == 1 && calls.size() == 1 && depot.deposited == 6;
+        assert depot.withdrawn == 6 && builder.count(NewTownBrain.GLASS) == 5;
+        assert depot.count(NewTownBrain.GLASS) == 0 && helper.count(NewTownBrain.GLASS) == 0;
+        var supplied = Fixture.founded();
+        site.placed = false;
+        depot.stock.put(NewTownBrain.GLASS, 1);
+        supplied.builder("lin").depotReach = true;
+        NewTownBrain.tick(true, supplied.people, List.of(site), grove,
+                supplied.owners, supplied.ledger, supplied.session, "dev", depot);
+        assert supplied.builder("lin").count(NewTownBrain.GLASS) == 1 && calls.size() == 1;
+        var solo = Fixture.oneBuilder(site);
+        NewTownBrain.tick(true, solo.people, List.of(site), grove,
+                solo.owners, solo.ledger, solo.session, "dev", depot);
+        assert calls.size() == 1 && !site.placed && solo.builder("lin").activity.contains("等待工地箱补入");
     }
 
     private static void glassPaneRequiresFullBatch() {
