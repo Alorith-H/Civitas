@@ -159,6 +159,14 @@ public final class NewTownRegression {
         assert FoundingCampfire.portions(0, 3, 3, 3) == 0;
         assert FoundingCampfire.portions(2, 3, 1, 3) == 0;
         assert FoundingCampfire.portions(2, 1, 0, 3) == 0;
+        assert FoundingCampfire.pickupWindow(600, 680, 0);
+        assert FoundingCampfire.pickupWindow(610, 680, 11);
+        assert FoundingCampfire.pickupWindow(679, 680, 79);
+        assert !FoundingCampfire.pickupWindow(680, 680, 80);
+        assert !FoundingCampfire.pickupWindow(610, 0, 1);
+        assert !FoundingCampfire.pickupWindow(400, 680, 1);
+        assert !FoundingCampfire.pickupWindow(610, 680, 20);
+        assert !FoundingCampfire.pickupWindow(610, 680, -1);
         assert FoundingCampfire.canServeFirst(10620, 51824, 2, 2, 2, false);
         assert !FoundingCampfire.canServeFirst(-1, 51824, 2, 2, 2, false);
         assert !FoundingCampfire.canServeFirst(51824, 10620, 2, 2, 2, false);

@@ -5,6 +5,7 @@ import com.civitas.data.CivitasData;
 import com.civitas.data.JobType;
 import com.civitas.registry.CivitasRegistry;
 import com.civitas.town.Town;
+import com.civitas.ai.mc.NewTownLive;
 import com.civitas.ai.mc.nav.McNavPace;
 import com.civitas.town.TownManager;
 import com.civitas.town.TownSavedData;
@@ -26,6 +27,7 @@ import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.goal.FloatGoal;
 import net.minecraft.world.entity.ai.goal.OpenDoorGoal;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 
@@ -172,15 +174,19 @@ public final class CitizenEntity extends PathfinderMob {
         return level().getBlockState(feet).getBlock() instanceof net.minecraft.world.level.block.DoorBlock
                 || level().getBlockState(feet.above()).getBlock() instanceof net.minecraft.world.level.block.DoorBlock;
     }
-    private void pickupNearbyItems() {
-        if (!(level() instanceof ServerLevel)) {
-            return;
-        }
+    public AABB pickupBounds() {
         // Vertically a bit taller than vanilla: construction digs one block down into terrain and
         // the drop then sits at the worker's feet level, one block below the box. With the old
         // 0.75 the worker stood right next to it, added it to the "cannot reach" blacklist and
         // left the site dirty.
-        AABB box = getBoundingBox().inflate(1.6D, 1.2D, 1.6D);
+        return getBoundingBox().inflate(1.6D, 1.2D, 1.6D);
+    }
+
+    private void pickupNearbyItems() {
+        if (!(level() instanceof ServerLevel)) {
+            return;
+        }
+        AABB box = pickupBounds();
         for (net.minecraft.world.entity.item.ItemEntity item
                 : level().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, box)) {
             if (!item.isAlive() || item.hasPickUpDelay()) {
@@ -196,6 +202,7 @@ public final class CitizenEntity extends PathfinderMob {
             if (isReserved(stack) || (CitizenBlocks.isPlayerDrop(item) && !CitizenBlocks.edible(stack))) {
                 continue;
             }
+            if (stack.is(Items.DRIED_KELP) && NewTownLive.yieldCampfireDrop(this, item)) continue;
             int before = stack.getCount();
             ItemStack leftover = addItem(stack);
             int taken = before - (leftover.isEmpty() ? 0 : leftover.getCount());

@@ -60,6 +60,7 @@ import net.minecraft.world.item.DiggerItem;
 import net.minecraft.world.item.HoeItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.PickaxeItem;
 import net.minecraft.world.entity.LivingEntity;
@@ -2868,6 +2869,28 @@ public final class NewTownLive {
             return true;
         }
         return body.waitForFood(town, "饥饿：市场交易失败，等待重试");
+    }
+
+    /** Give the waiting diner the first chance to pick up the actual drop. Never lock or move it. */
+    public static boolean yieldCampfireDrop(CitizenEntity picker, ItemEntity item) {
+        if (!(picker.level() instanceof ServerLevel level) || item.getOwner() != null
+                || !item.getItem().is(Items.DRIED_KELP)) return false;
+        var town = picker.town();
+        var hall = town == null ? null : FoundingRations.site(town);
+        if (hall == null) return false;
+        for (var record : town.aliveCitizens()) {
+            var other = BODIES.getOrDefault(level, Map.of()).get(record.entityId);
+            if (other == null || other.citizen == picker || !other.citizen.isAlive()
+                    || level.getEntity(record.entityId) != other.citizen || !town.id.equals(other.citizen.townId())
+                    || !other.citizen.pickupBounds().intersects(item.getBoundingBox())
+                    || !other.campfire.awaitingDrop(level, hall, LiveGrove.plotData(other), item)
+                    || FoundingRations.portions(record, other.citizen.hunger()) == 0
+                    || com.civitas.town.BreadMeal.locked(town, record.entityId)
+                    || other.roomFor("minecraft:dried_kelp") == 0) continue;
+            Civitas.LOGGER.debug("Founding meal yield picker={} diner={} age={}", picker.getUUID(), other.id(), item.getAge());
+            return true;
+        }
+        return false;
     }
 
     private static net.minecraft.nbt.CompoundTag campfireDiner(ServerLevel level, Town town, LiveBody cook,

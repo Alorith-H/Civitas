@@ -16,6 +16,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.crafting.SingleRecipeInput;
@@ -27,6 +28,7 @@ import net.minecraft.world.level.block.entity.CampfireBlockEntity;
  * the cooking timer, the ejected item and its pickup, even across a reload. */
 final class FoundingCampfire {
     private static final String WAIT = "civitas_campfire_until_";
+    private static final int PICKUP_TICKS = 80;
     private UUID hall;
     private BlockPos fire, stand;
     private int readyStep;
@@ -96,6 +98,17 @@ final class FoundingCampfire {
         return level.getBlockEntity(fire) instanceof CampfireBlockEntity block ? block : null;
     }
 
+    static boolean pickupWindow(long now, long until, int age) {
+        // The block entity and the ejected item may tick on the same server tick.
+        return until > now && age >= 0 && age <= PICKUP_TICKS
+                && until - now <= PICKUP_TICKS + 1 - age;
+    }
+
+    boolean awaitingDrop(ServerLevel level, BuildingInstance site, CompoundTag data, ItemEntity item) {
+        return pickupWindow(level.getGameTime(), data.getLong(WAIT + site.id), item.getAge())
+                && hearth(level, site) != null && fire.closerToCenterThan(item.position(), 2.0);
+    }
+
     BlockPos emptyFire(ServerLevel level, BuildingInstance site, CompoundTag data, long now) {
         if (now < retry || data.getLong(WAIT + site.id) > now) return null;
         var block = hearth(level, site);
@@ -154,7 +167,7 @@ final class FoundingCampfire {
             }
             placed++;
             FoundingKelp.mark(data, site.id.toString(), marked - placed);
-            pickupUntil = Math.max(pickupUntil, now + duration + 80);
+            pickupUntil = Math.max(pickupUntil, now + duration + PICKUP_TICKS);
             Civitas.LOGGER.info("Founding campfire worker={} pos={} held={} remaining={} duration={}",
                     worker.id(), fire, worker.count(FoundingKelp.ITEM), marked - placed, duration);
         }
