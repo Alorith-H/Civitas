@@ -107,6 +107,73 @@ class KelpTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 kelp.meals(events, crew, 0, 2, 0)
 
+    def test_campfire_progress_uses_exact_slots(self):
+        item = dict(Slot=2, id='minecraft:kelp', count=1)
+        tag = dict(id='minecraft:campfire', Items=[item], CookingTimes=[0, 0, 57, 0],
+                   CookingTotalTimes=[0, 0, 600, 0])
+        self.assertEqual({2: 57}, kelp.cooking_slots(tag))
+        for overrides in [dict(id='minecraft:chest'), dict(Items=[item, item]), dict(Items=[dict(item, count=2)]),
+                          dict(Items=[dict(item, Slot=4)]), dict(CookingTimes=[10]), dict(CookingTimes=[0, 0, 600, 0]),
+                          dict(CookingTotalTimes=[0, 0, 300, 0]), dict(Items=[dict(item, id='minecraft:salmon')])]:
+            with self.assertRaises(ValueError):
+                kelp.cooking_slots(dict(tag, **overrides))
+
+    def test_cooking_checkpoint_requires_progress_and_matching_saved_fire(self):
+        pos = 'BlockPos{x=-1, y=71, z=168}'
+        fire = f'Founding campfire worker=b pos={pos} held=0 remaining=0 duration=600'
+        stop = f'SURVIVAL cooking fire={pos} slots=1 steps=452'
+        entry = dict(id='minecraft:campfire', x=-1, y=71, z=168, CookingTimes=[52, 0, 0, 0],
+                     CookingTotalTimes=[600, 0, 0, 0], Items=[dict(id=kelp.KELP, Slot=0, count=1)])
+        with tempfile.TemporaryDirectory() as tmp, patch.object(kelp, 'chunk', return_value=b'') as read, \
+                patch.object(kelp, 'parse', return_value={'block_entities': [entry]}):
+            world = Path(tmp)
+            (world / 'region').mkdir()
+            (world / 'region' / 'r.-1.0.mca').touch()
+            log = world / 'restart.log'
+            log.write_text(f'{fire}\n{stop}\n')
+            self.assertEqual({'pos': [-1, 71, 168], 'elapsed': {'0': 52}},
+                             kelp.verify_checkpoint(world, log, 445, 452))
+            self.assertEqual(31 + 10 * 32, read.call_args.args[1])
+            for text, lo, hi in [(stop, 445, 452), (f'{fire}\n{stop}\n{stop}', 445, 452),
+                                 (f'{fire}\n{stop}', 452, 452), (f'{fire}\n{stop}', 445, 451),
+                                 (f'{fire}\n{stop.replace("slots=1", "slots=2")}', 445, 452)]:
+                log.write_text(text)
+                with self.assertRaises(ValueError):
+                    kelp.verify_checkpoint(world, log, lo, hi)
+            log.write_text(f'{fire}\n{stop}\n')
+            entry['CookingTimes'][0] = 12
+            with self.assertRaises(ValueError):
+                kelp.verify_checkpoint(world, log, 445, 452)
+
+    def test_meal_survives_restart_without_being_counted_twice(self):
+        fire = 'Founding campfire worker=b pos=BlockPos{x=125, y=71, z=168} held=0 remaining=0 duration=600'
+        pos = (125, 71, 168)
+        saved = {pos: {0: 57}}
+        self.assertFalse(kelp.fire_inputs([fire + '0']))
+        self.assertEqual((0, 1, 0), kelp.cooking_balance([fire], {}, saved))
+        self.assertEqual((1, 1, 0), kelp.cooking_balance([], saved, {pos: {0: 102}}))
+        self.assertEqual((1, 0, 1), kelp.cooking_balance([], saved, {}))
+        stock = {'b': (0, 0)}
+        _, counts = kelp.reconcile([], stock, stock, carried_cooked=1)
+        self.assertNotIn('campfire', counts)
+        for changed in [{pos: {1: 102}}, {pos: {0: 10}}, {(125, 71, 169): {0: 90}}, {pos: {0: 90, 1: 90}}]:
+            with self.assertRaises(ValueError):
+                kelp.cooking_balance([], saved, changed)
+        with self.assertRaises(ValueError):
+            kelp.cooking_balance([], {}, saved)
+        with self.assertRaises(ValueError):
+            kelp.meals([], {'b'}, 0, 1, 0)
+
+    def test_cooking_stop_cannot_be_an_assisted_run(self):
+        for option in (None, '--supply-lantern-iron', '--supply-rations', '--supply-flower-meal', '--check-seed-handoff'):
+            argv = ['runner', '--stop-at-campfire']
+            if option:
+                argv.extend(['--continue-start', 'world', option])
+            with patch.object(sys, 'argv', argv), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as exc:
+                    suite.main()
+                self.assertEqual(2, exc.exception.code)
+
     def test_invalid_kelp_traces(self):
         before = {'a': (2, 1), 'b': (0, 0)}
         after = {'a': (1, 0), 'b': (1, 1)}

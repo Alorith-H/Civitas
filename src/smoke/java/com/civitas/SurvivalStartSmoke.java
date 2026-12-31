@@ -102,6 +102,34 @@ final class SurvivalStartSmoke {
         throw new AssertionError("no proposal tab");
     }
 
+    // Only stop on a real hall fire, with time left to save and restore its slots.
+    static boolean cooking(ServerLevel level, BuildingInstance hall) {
+        var plan = hall.type().buildSteps(hall.level);
+        for (int i = 0; i < hall.placedSteps; i++) {
+            var step = plan.get(i);
+            if (!"minecraft:campfire".equals(step.requiredItem())) continue;
+            var target = TownStructures.targetFor(hall, step);
+            if (target == null || !level.isLoaded(target.pos())
+                    || !(level.getBlockEntity(target.pos()) instanceof net.minecraft.world.level.block.entity.CampfireBlockEntity fire))
+                continue;
+            var tag = fire.saveWithoutMetadata(level.registryAccess());
+            int[] times = tag.getIntArray("CookingTimes");
+            int[] totals = tag.getIntArray("CookingTotalTimes");
+            int active = 0;
+            for (int slot = 0; slot < fire.getItems().size(); slot++) {
+                var item = fire.getItems().get(slot);
+                if (item.isEmpty()) continue;
+                if (!item.is(net.minecraft.world.item.Items.KELP) || item.getCount() != 1
+                        || totals[slot] != 600 || times[slot] < 40 || times[slot] > 350) return false;
+                active++;
+            }
+            if (active == 0) continue;
+            Civitas.LOGGER.info("SURVIVAL cooking fire={} slots={} steps={}", target.pos(), active, hall.placedSteps);
+            return true;
+        }
+        return false;
+    }
+
     static void observe(ServerLevel level, Town town, BuildingInstance hall) {
         Civitas.LOGGER.info("SURVIVAL time={} hall={}/{} treasury={} residents=[hunger/mood/savings/arrears] {} proposals={}",
                 level.getDayTime(), hall.placedSteps, hall.totalSteps, town.treasuryYuan,

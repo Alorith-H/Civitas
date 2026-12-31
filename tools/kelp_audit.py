@@ -36,7 +36,7 @@ def meals(lines, crew, initial, cooked, remaining):
     return {}
 
 
-def reconcile(lines, before, after):
+def reconcile(lines, before, after, *, carried_cooked=0):
     """Track actual and tagged items separately, including cargo from the previous run."""
     stock = before.copy()
     cuts = {}
@@ -70,7 +70,7 @@ def reconcile(lines, before, after):
                 raise ValueError('unexpected kelp debit')
             stock[worker] = (held, remaining)
             total['campfire' if cooking else 'fed'] += 1
-    if not total or stock != after:
+    if (not total and carried_cooked <= 0) or stock != after:
         raise ValueError('no kelp activity or saved inventory mismatch')
     counts = dict(initial=sum(n for _, n in before.values()), gathered=total['gathered'],
                   fed=total['fed'], remaining=sum(n for _, n in after.values()), columns=len(cuts))
@@ -101,9 +101,63 @@ def chunk(stream, index):
     return data
 
 
+POS = r'BlockPos\{x=(-?\d+), y=(-?\d+), z=(-?\d+)\}'
+CHECKPOINT = re.compile(r'SURVIVAL cooking fire=' + POS + r' slots=([12]) steps=(\d+)$')
+PLACED = re.compile(r'Founding campfire worker=[\w-]+ pos=' + POS + r' held=\d+ remaining=\d+ duration=600$')
+
+
+def parse(data):
+    try:
+        import nbtlib
+    except ImportError as exc:
+        raise ValueError('kelp save checks require nbtlib 2.0.4') from exc
+    return nbtlib.File.parse(io.BytesIO(data))
+
+
+def cooking_slots(entry):
+    """Only accept single vanilla inputs with their original four-slot timer arrays."""
+    times, totals = entry.get('CookingTimes', []), entry.get('CookingTotalTimes', [])
+    if entry.get('id') != 'minecraft:campfire' or len(times) != 4 or len(totals) != 4:
+        raise ValueError('invalid campfire timers')
+    slots = {}
+    for item in entry.get('Items', []):
+        slot = int(item.get('Slot', -1))
+        if (not 0 <= slot < 4 or slot in slots or item.get('id') != KELP or int(item.get('count', 1)) != 1
+                or totals[slot] != 600 or not 0 <= times[slot] < totals[slot]):
+            raise ValueError('invalid campfire input or slot')
+        slots[slot] = int(times[slot])
+    if not 1 <= len(slots) <= 2:
+        raise ValueError('unexpected campfire serving count')
+    return slots
+
+
+def fire_inputs(lines):
+    return collections.Counter(tuple(map(int, m.groups())) for line in lines if (m := PLACED.search(line)))
+
+
+def verify_checkpoint(world, log, minimum, closed):
+    lines = log.read_text(encoding='utf8', errors='replace').splitlines()
+    matches = [m for line in lines if (m := CHECKPOINT.search(line))]
+    if len(matches) != 1:
+        raise ValueError('missing or repeated cooking checkpoint')
+    x, y, z, count, step = map(int, matches[0].groups())
+    if not minimum < step <= closed or fire_inputs(lines)[x, y, z] < count:
+        raise ValueError('no new work or missing real campfire inputs')
+    with (world / 'region' / f'r.{x // 512}.{z // 512}.mca').open('rb') as stream:
+        data = chunk(stream, x // 16 % 32 + 32 * (z // 16 % 32))
+    entries = [e for e in parse(data)['block_entities'] if (e['x'], e['y'], e['z']) == (x, y, z)]
+    if len(entries) != 1:
+        raise ValueError('missing saved campfire')
+    slots = cooking_slots(entries[0])
+    if len(slots) != count or min(slots.values()) < 40:
+        raise ValueError('cooking checkpoint changed before save')
+    return dict(pos=[x, y, z], elapsed={str(i): n for i, n in slots.items()})
+
+
 def inventory(world, hall, parse):
     crew = {}
     dried = 0
+    fires = {}
     for layer, key in [('entities', 'Entities'), ('region', 'block_entities')]:
         for path in (world / layer).glob('*.mca'):
             with path.open('rb') as stream:
@@ -131,10 +185,13 @@ def inventory(world, hall, parse):
                         elif kind == 'minecraft:item' and entry['Item'].get('id') == KELP:
                             raise ValueError('loose kelp needs manual accounting')
                         elif any(v.get('id') == KELP for v in entry.get('Items', [])):
-                            raise ValueError('stored kelp needs manual accounting')
+                            pos = tuple(int(entry[k]) for k in ('x', 'y', 'z'))
+                            if kind != 'minecraft:campfire' or pos in fires:
+                                raise ValueError('stored kelp needs manual accounting')
+                            fires[pos] = cooking_slots(entry)
     if len(crew) != 3:
         raise ValueError('expected three saved citizen inventories')
-    return crew, dried
+    return crew, dried, fires
 
 
 def check_roots(source, dest, cuts, parse):
@@ -166,20 +223,39 @@ def check_roots(source, dest, cuts, parse):
             raise ValueError(f'missing original kelp base at {x} {y} {z}')
 
 
+def cooking_balance(lines, opening, closing):
+    """An item on the fire is still raw. Only completed slots can become a meal."""
+    placed = fire_inputs(lines)
+    if len(set(opening) | set(closing) | set(placed)) > 1:
+        raise ValueError('different campfire positions')
+    first, last = (sum(map(len, side.values())) for side in (opening, closing))
+    completed = first + sum(placed.values()) - last
+    if completed < 0:
+        raise ValueError('unexplained campfire stock')
+    if not placed and last:
+        for pos, slots in closing.items():
+            for slot, timer in slots.items():
+                if slot not in opening.get(pos, {}) or timer < opening[pos][slot]:
+                    raise ValueError('cooking slot changed or rewound')
+    return first, last, completed
+
+
 def audit(source, dest, hall, crew, log):
-    try:
-        import nbtlib
-    except ImportError as exc:
-        raise ValueError('offline --audit-kelp requires nbtlib 2.0.4') from exc
-
-    def parse(data):
-        return nbtlib.File.parse(io.BytesIO(data))
-
-    (before, initial), (after, remaining) = (inventory(world, hall, parse) for world in (source, dest))
+    (before, initial, opening), (after, remaining, closing) = (inventory(world, hall, parse)
+                                                            for world in (source, dest))
     if before.keys() != crew or after.keys() != crew:
         raise ValueError('unrelated citizen inventories')
     lines = log.read_text(encoding='utf8', errors='replace').splitlines()
-    cuts, result = reconcile(lines, before, after)
-    result.update(meals(lines, crew, initial, result.get('campfire', 0), remaining))
+    if opening:
+        previous = (source.parents[2] / 'restart.log').read_text(encoding='utf8', errors='replace').splitlines()
+        if any(fire_inputs(previous)[pos] < len(slots) for pos, slots in opening.items()):
+            raise ValueError('unverified prior campfire stock')
+    first, last, cooked = cooking_balance(lines, opening, closing)
+    cuts, result = reconcile(lines, before, after, carried_cooked=min(first, cooked))
+    if result.get('campfire', 0) != sum(fire_inputs(lines).values()):
+        raise ValueError('invalid fire position or recipe duration')
+    if first or last or cooked:
+        result.update(cooking_initial=first, cooking_remaining=last, cooked=cooked)
+    result.update(meals(lines, crew, initial, cooked, remaining))
     check_roots(source, dest, cuts, parse)
     return result

@@ -533,6 +533,14 @@ public final class SurvivalLoopSmoke {
             }
             var hall = town.buildingList().getFirst();
             if (freshStart) {
+                if (Boolean.getBoolean("civitas.stopAtCampfire")) {
+                    if (minimum <= 0 || resume == null || lanternSupply != null || flowerSupply != null
+                            || rationSupply != null || seedTrial != null)
+                        throw new AssertionError("unassisted campfire continuation required");
+                    if (ticks > duration) throw new AssertionError("no cooking checkpoint after progress");
+                    if (ticks % 20 == 0 && hall.placedSteps > initial
+                            && SurvivalStartSmoke.cooking(server.overworld(), hall)) duration = ticks - 1;
+                }
                 if (lanternSupply != null) {
                     if (rationSupply != null || flowerSupply != null || seedTrial != null || testRate != 20)
                         throw new AssertionError("isolated lantern case at 20 TPS required");

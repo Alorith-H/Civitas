@@ -3,6 +3,7 @@ import argparse
 import concurrent.futures
 import ctypes
 import datetime
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -175,6 +176,14 @@ def inspect_start(path):
         if not steps <= saved < total:
             raise ValueError('expected an unfinished closed charter without rollback')
         steps = saved
+    if config.get('stop_at_campfire'):
+        from kelp_audit import verify_checkpoint
+        closed = phases[-1].get('closed', {})
+        if closed.get('steps') != steps or not 0 < proof.get('previous_steps', 0) < steps:
+            raise ValueError('missing closed cooking checkpoint')
+        check = verify_checkpoint(save, prior.parent / 'restart.log', proof['previous_steps'], steps)
+        if phases[-1].get('cooking') != check:
+            raise ValueError('saved cooking slots differ from checkpoint')
     return world, save, files, result, steps, proof
 
 
@@ -636,6 +645,8 @@ def client(folder, deadline, case, record):
             jvm.append('-Dcivitas.survivalStart=true')
             if 'start_copy' in case:
                 ticks = case['ticks']
+                if case.get('stop_at_campfire'):
+                    jvm.append('-Dcivitas.stopAtCampfire=true')
                 if case.get('lantern'):
                     delivery = token if stage == 'delivery' else record['phases'][0]['id']
                     jvm.append('-Dcivitas.lanternDelivery=' + delivery)
@@ -725,6 +736,10 @@ def client(folder, deadline, case, record):
                 minimum = int(progress[1])
             phase['closed'] = check_closed_charter(launch, launcher, game, folder, deadline, stage,
                                                     world.removeprefix('SurvivalLoop-'), minimum)
+            if case.get('stop_at_campfire'):
+                from kelp_audit import verify_checkpoint
+                phase['cooking'] = verify_checkpoint(game / 'saves' / world, log, record['previous_steps'],
+                                                     phase['closed']['steps'])
 
 
 def execute(root, name, config, action):
@@ -765,6 +780,8 @@ def game_config(name, args):
         cfg.update(start_copy=str(args.continue_start.resolve()), rate=args.start_rate or 20,
                    ticks=args.start_ticks or 24000, timeout=3000,
                    condition='unassisted survival charter copy, natural day cycle, hall must progress')
+        if args.stop_at_campfire:
+            cfg.update(stop_at_campfire=True, condition='unassisted charter progress, save while cooking kelp')
         if args.check_seed_handoff:
             cfg.update(seed_handoff=True, ticks=args.start_ticks or 9000, rate=args.start_rate or 120,
                        condition='unassisted crop plot copy, observe real hauler seeds through compost')
@@ -810,6 +827,8 @@ def main():
     parser.add_argument('--continue-start', type=Path, help='continue an accepted survival-start in a fresh copy')
     parser.add_argument('--start-ticks', type=int, help='server ticks in the charter copy (default 24000)')
     parser.add_argument('--start-rate', type=int, choices=[20, 120], help='charter copy TPS (default 20)')
+    parser.add_argument('--stop-at-campfire', action='store_true',
+                        help='save an unassisted continuation after progress while real kelp is cooking')
     parser.add_argument('--supply-lantern-iron', action='store_true',
                         help='supply one requested raw iron and reload its furnace at 20 TPS')
     parser.add_argument('--supply-rations', action='store_true',
@@ -874,6 +893,7 @@ def main():
                     args.supply_rations |= bool(cfg.get('rations'))
                     args.supply_lantern_iron |= bool(cfg.get('lantern'))
                     args.check_seed_handoff |= bool(cfg.get('seed_handoff'))
+                    args.stop_at_campfire |= bool(cfg.get('stop_at_campfire'))
                     if args.start_ticks is None:
                         args.start_ticks = int(cfg['ticks'])
                     if args.start_rate is None:
@@ -894,6 +914,11 @@ def main():
                 parser.error('nothing to retry')
         except (ValueError, OSError, KeyError, TypeError) as exc:
             parser.error(str(exc))
+    if args.stop_at_campfire and (not args.continue_start or args.supply_lantern_iron or args.supply_rations
+                                  or args.check_seed_handoff or args.supply_flower_meal):
+        parser.error('--stop-at-campfire requires an unassisted --continue-start')
+    if args.stop_at_campfire and importlib.util.find_spec('nbtlib') is None:
+        parser.error('--stop-at-campfire requires nbtlib 2.0.4 to verify the saved cooking slots')
     if args.supply_hoe_planks and not args.continue_growth:
         parser.error('--supply-hoe-planks requires --continue-growth')
     if args.supply_lantern_iron and (not args.continue_start or args.start_rate not in (None, 20)
