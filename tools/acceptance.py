@@ -133,8 +133,42 @@ def snapshot(world):
     return {p: (p.stat().st_size, p.stat().st_mtime_ns) for p in world.rglob('*') if p.is_file()}
 
 
-def inspect_start(path):
-    """Verify an unfinished, unassisted charter without copying or opening the world."""
+def lantern_history(src, proof, world, identity):
+    """Verify the original delivery or a closed continuation that preserved its receipt."""
+    phases = proof['phases']
+    original = proof['config'].get('lantern')
+    if ('start_copy' not in proof['config'] or proof['config']['rate'] != 20
+            or any(p['closed'] != dict(steps=p['closed']['steps'], residents=3, treasury=0, wages=0, grant=-1)
+                   or not 19 <= p['tps']['actual'] <= 21 for p in phases)):
+        raise ValueError('invalid supplied charter ledger or speed')
+    markers = list(src.glob('lantern-delivery-*.txt'))
+    if len(markers) != 1:
+        raise ValueError('expected one lantern receipt')
+    line = markers[0].read_text(encoding='utf8').strip()
+    parts = line.split()
+    if (len(parts) != 5 or parts[:3] != [world, *identity.split()] or not 0 < int(parts[4]) < phases[-1]['closed']['steps']
+            or markers[0].name != f'lantern-delivery-{uuid.UUID(parts[3])}.txt'):
+        raise ValueError('foreign lantern history')
+    if original:
+        if (phases[0]['id'] != parts[3] or phases[0]['closed']['steps'] != proof['previous_steps']
+                or proof['previous_result'].split()[3:6] != parts[:3]):
+            raise ValueError('changed lantern origin')
+        for p in phases:
+            if (src / f"result-{uuid.UUID(p['id'])}.txt").read_text(encoding='utf8').splitlines()[0] != p['result']:
+                raise ValueError('changed lantern result')
+            replay = dict(p)
+            check_lantern(src, proof, replay, world, parts[3], src.parent / (p['stage'] + '.log'))
+            if replay['lantern_kiln'] != p['lantern_kiln']:
+                raise ValueError('changed lantern kiln')
+    elif (proof.get('lantern_receipt') != line or proof.get('external_raw_iron') != 1
+          or not int(parts[4]) < proof['previous_steps'] < phases[-1]['closed']['steps']
+          or 'LANTERN offered raw=' in (src.parent / 'restart.log').read_text(encoding='utf8', errors='replace')):
+        raise ValueError('lost or repeated lantern delivery')
+    return markers[0], parts[3]
+
+
+def inspect_start(path, *, after_lantern=False):
+    """Default to unassisted worlds. Only read-only replay may infer the supply history."""
     prior = Path(path).resolve(strict=True)
     base = (BUILD / 'acceptance').resolve()
     if not prior.is_relative_to(base) or prior.parts[-2:] != ('survival-start', 'report.json'):
@@ -142,14 +176,20 @@ def inspect_start(path):
     proof = json.loads(prior.read_text(encoding='utf8'))
     phases = proof['phases']
     config = proof['config']
+    supplied = bool(config.get('lantern') or config.get('after_lantern'))
+    stages = ['restart'] if 'start_copy' in config else ['stop', 'restart']
+    if config.get('lantern'):
+        stages = ['delivery', 'restart']
     if (proof['status'] != 'PASS' or proof['name'] != 'survival-start' or config.get('flower_meal')
-            or config.get('seed_handoff') or config.get('rations') or config.get('lantern')
+            or config.get('seed_handoff') or config.get('rations')
+            or after_lantern is not None and supplied != after_lantern
+            or supplied and (config.get('stop_at_campfire') or config.get('lantern') and config.get('after_lantern'))
             or config['scenario'] != 'survival-loop' or 'source' in config
-            or [p['stage'] for p in phases] != (['restart'] if 'start_copy' in config else ['stop', 'restart'])):
+            or [p['stage'] for p in phases] != stages):
         raise ValueError('expected an accepted charter world')
     src = prior.parent / 'game'
-    if any(any(src.glob(f'{name}-*.txt')) for name in ('flower-delivery', 'seed-handoff', 'ration-delivery',
-                                                       'lantern-delivery')):
+    if (any(any(src.glob(f'{name}-*.txt')) for name in ('flower-delivery', 'seed-handoff', 'ration-delivery'))
+            or not supplied and any(src.glob('lantern-delivery-*.txt'))):
         raise ValueError('supplied charter is not an unassisted source')
     world = str(uuid.UUID(proof.get('world_id', phases[0]['id'])))
     token = str(uuid.UUID(phases[-1]['id']))
@@ -161,6 +201,11 @@ def inspect_start(path):
     stop, identity, founding = (p.read_text(encoding='utf8').strip() for p in files)
     result = (src / f'result-{token}.txt').read_text(encoding='utf8').splitlines()[0]
     prefix = f'PASS SURVIVAL RESTART {world} {identity} '
+    if supplied:
+        marker, delivery = lantern_history(src, proof, world, identity)
+        files.insert(0, marker)
+        if config.get('lantern'):
+            prefix = f'PASS LANTERN RESTART {world} {delivery} '
     if (not identity or not stop.startswith(f'PASS SURVIVAL STOP restart fixture ready {world} {identity} ')
             or not founding.startswith(identity + ' ') or not result.startswith(prefix)
             or result != phases[-1]['result'] or not (save / 'level.dat').is_file()):
@@ -187,9 +232,11 @@ def inspect_start(path):
     return world, save, files, result, steps, proof
 
 
-def copy_start(path, game, record):
+def copy_start(path, game, record, *, after_lantern=False):
     """Only import a closed, verifiable charter run. Never copy fixture controls."""
-    world, save, files, result, steps, _ = inspect_start(path)
+    world, save, files, result, steps, _ = inspect_start(path, after_lantern=after_lantern)
+    if after_lantern:
+        record.update(lantern_receipt=files[0].read_text(encoding='utf8').strip(), external_raw_iron=1)
     before = snapshot(save)
     shutil.copytree(save, game / 'saves' / save.name)
     for p in files:
@@ -203,12 +250,15 @@ def copy_start(path, game, record):
 def audit_kelp(path):
     from kelp_audit import audit
 
-    world, dest, receipts, result, steps, proof = inspect_start(path)
+    world, dest, receipts, result, steps, proof = inspect_start(path, after_lantern=None)
     if 'start_copy' not in proof['config'] or 'closed' not in proof['phases'][-1]:
         raise ValueError('expected a closed survival-start continuation')
-    original, source, prior, previous, initial, _ = inspect_start(proof['config']['start_copy'])
+    supplied = bool(proof['config'].get('after_lantern'))
+    original, source, prior, previous, initial, _ = inspect_start(proof['config']['start_copy'], after_lantern=supplied)
     if (original != world or source.resolve() == dest.resolve() or str(source) != proof['source']
-            or previous != proof['previous_result'] or previous.split()[3:6] != result.split()[3:6]
+            or previous != proof['previous_result']
+            or not supplied and previous.split()[3:6] != result.split()[3:6]
+            or supplied and receipts[0].read_bytes() != prior[0].read_bytes()
             or initial != proof['previous_steps'] or steps <= initial):
         raise ValueError('unrelated or non-progressing kelp copy')
     if receipts[-1].read_bytes() != prior[-1].read_bytes():
@@ -598,7 +648,7 @@ def client(folder, deadline, case, record):
     if 'shop_copy' in case:
         world = copy_shop(case['shop_copy'], case['scenario'].split('-')[1], game, record)
     if 'start_copy' in case:
-        previous, world = copy_start(case['start_copy'], game, record)
+        previous, world = copy_start(case['start_copy'], game, record, after_lantern=bool(case.get('after_lantern')))
         stages = ['delivery', 'restart'] if any(case.get(k) for k in ('flower_meal', 'rations', 'lantern')) else ['restart']
     if case['scenario'] in ('farm-field', 'farm-growth', 'farm-water', 'farm-seeds', 'gather-work', 'roadmap-queue', 'roadmap-assets'):
         stages = ['run']
@@ -710,6 +760,8 @@ def client(folder, deadline, case, record):
             raise ValueError(phase.get('result', 'missing TPS restoration'))
         if shop and stage == 'restart' and not 19 <= phase['tps']['actual'] <= 21:
             raise ValueError('shop restart outside normal speed')
+        if case.get('after_lantern') and not 19 <= phase['tps']['actual'] <= 21:
+            raise ValueError('supplied charter restart outside normal speed')
         if not phase.get('result', '').startswith(expected):
             raise ValueError(phase.get('result', 'missing result'))
         if stage == 'run' and not previous:
@@ -780,6 +832,9 @@ def game_config(name, args):
         cfg.update(start_copy=str(args.continue_start.resolve()), rate=args.start_rate or 20,
                    ticks=args.start_ticks or 24000, timeout=3000,
                    condition='unassisted survival charter copy, natural day cycle, hall must progress')
+        if args.after_lantern:
+            cfg.update(after_lantern=True, ticks=args.start_ticks or 4200,
+                       condition='supplied charter, one previous raw iron, no further deliveries')
         if args.stop_at_campfire:
             cfg.update(stop_at_campfire=True, condition='unassisted charter progress, save while cooking kelp')
         if args.check_seed_handoff:
@@ -817,7 +872,7 @@ def game_config(name, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--list', action='store_true')
-    parser.add_argument('--audit-kelp', type=Path, help='read-only replay of a closed unassisted kelp continuation')
+    parser.add_argument('--audit-kelp', type=Path, help='read-only replay of a closed kelp continuation')
     parser.add_argument('--case', action='append', choices=CASES, default=[])
     parser.add_argument('--tag', action='append', default=[],
                         choices=sorted({t for c in CASES.values() for t in c['tags']}))
@@ -825,6 +880,7 @@ def main():
     parser.add_argument('--continue-shop', type=Path, action='append', default=[],
                         help='continue a PASS shop-market-ground or shop-bakery-ground report on a copy')
     parser.add_argument('--continue-start', type=Path, help='continue an accepted survival-start in a fresh copy')
+    parser.add_argument('--after-lantern', action='store_true', help='retain a prior lantern delivery, no new supply')
     parser.add_argument('--start-ticks', type=int, help='server ticks in the charter copy (default 24000)')
     parser.add_argument('--start-rate', type=int, choices=[20, 120], help='charter copy TPS (default 20)')
     parser.add_argument('--stop-at-campfire', action='store_true',
@@ -892,6 +948,7 @@ def main():
                     args.supply_flower_meal |= bool(cfg.get('flower_meal'))
                     args.supply_rations |= bool(cfg.get('rations'))
                     args.supply_lantern_iron |= bool(cfg.get('lantern'))
+                    args.after_lantern |= bool(cfg.get('after_lantern'))
                     args.check_seed_handoff |= bool(cfg.get('seed_handoff'))
                     args.stop_at_campfire |= bool(cfg.get('stop_at_campfire'))
                     if args.start_ticks is None:
@@ -914,6 +971,10 @@ def main():
                 parser.error('nothing to retry')
         except (ValueError, OSError, KeyError, TypeError) as exc:
             parser.error(str(exc))
+    if args.after_lantern and (not args.continue_start or args.start_rate not in (None, 20) or args.stop_at_campfire
+                               or args.supply_lantern_iron or args.supply_rations or args.supply_flower_meal
+                               or args.check_seed_handoff):
+        parser.error('--after-lantern requires a separate --continue-start at 20 TPS without deliveries')
     if args.stop_at_campfire and (not args.continue_start or args.supply_lantern_iron or args.supply_rations
                                   or args.check_seed_handoff or args.supply_flower_meal):
         parser.error('--stop-at-campfire requires an unassisted --continue-start')

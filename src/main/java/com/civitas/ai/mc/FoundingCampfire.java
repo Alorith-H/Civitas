@@ -7,6 +7,7 @@ import com.civitas.ai.mc.settle.McSettleSession;
 import com.civitas.entity.CitizenBlocks;
 import com.civitas.entity.CitizenEntity;
 import com.civitas.town.BuildingInstance;
+import com.civitas.town.CitizenHappiness;
 import com.civitas.town.TownStructures;
 import java.util.LinkedHashSet;
 import java.util.UUID;
@@ -41,6 +42,14 @@ final class FoundingCampfire {
 
     static boolean canServeFirst(long since, long first, int required, int placed, int room, boolean hasFood) {
         return since >= 0 && since < first && required > 0 && required <= placed && room >= required && !hasFood;
+    }
+
+    /** A hauler still fit for work can make a trip for a hungrier builder.
+     *  Do not interrupt a delivery or increase the usual two-serving limit. */
+    static int reliefPortions(int cookHunger, int dinerHunger, int need, boolean carryingOrder) {
+        if (carryingOrder || CitizenHappiness.hungry(cookHunger) || !CitizenHappiness.hungry(dinerHunger)
+                || need < 1 || need > 2) return 0;
+        return need;
     }
 
     private void locate(BuildingInstance site) {

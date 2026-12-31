@@ -622,6 +622,62 @@ class AcceptanceTests(unittest.TestCase):
                     return_value={'steps': 80}), self.assertRaisesRegex(ValueError, 'wrong-world'):
                 suite.client(root / 'survival-start', time.monotonic() + 30, case, record)
 
+    def test_after_lantern_cannot_enable_another_delivery(self):
+        for flags in ([], ['--continue-start', 'prior.json', '--start-rate', '120'],
+                      *(['--continue-start', 'prior.json', flag] for flag in (
+                          '--supply-lantern-iron', '--supply-rations', '--supply-flower-meal',
+                          '--check-seed-handoff', '--stop-at-campfire'))):
+            with patch.object(sys, 'argv', ['runner', '--after-lantern', *flags]), \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                suite.main()
+
+    def test_retained_lantern_history_never_becomes_unassisted(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(suite, 'BUILD', Path(tmp)):
+            root = Path(tmp)
+            case = root / 'acceptance' / 'carried' / 'survival-start'
+            src = case / 'game'
+            world, run, delivery = (str(suite.uuid.uuid4()) for _ in range(3))
+            save = src / 'saves' / ('SurvivalLoop-' + world)
+            save.mkdir(parents=True)
+            (save / 'level.dat').write_bytes(b'original')
+            line = f'{world} town hall {delivery} 490'
+            marker = src / f'lantern-delivery-{delivery}.txt'
+            marker.write_text(line)
+            stop = f'PASS SURVIVAL STOP restart fixture ready {world} town hall 80/1153'
+            result = f'PASS SURVIVAL RESTART {world} town hall 495/1153'
+            (src / f'result-{world}.txt').write_text(stop)
+            (src / f'result-{run}.txt').write_text(result)
+            (src / f'loop-{world}.txt').write_text('town hall')
+            (src / f'founding-{world}.txt').write_text('town hall workers\n80')
+            log = case / 'restart.log'
+            log.write_text('no supply')
+            cfg = dict(scenario='survival-loop', rate=20, start_copy='earlier', after_lantern=True)
+            phase = dict(id=run, stage='restart', result=result, tps=dict(target=20, actual=20, restored=20),
+                         closed=dict(steps=496, residents=3, treasury=0, wages=0, grant=-1))
+            proof = dict(name='survival-start', status='PASS', config=cfg, world_id=world, previous_steps=494,
+                         phases=[phase], external_raw_iron=1, lantern_receipt=line)
+            path = case / 'report.json'
+            path.write_text(json.dumps(proof))
+            with self.assertRaises(ValueError):
+                suite.inspect_start(path)
+            record, dest = {}, root / 'new'
+            suite.copy_start(path, dest, record, after_lantern=True)
+            self.assertEqual((496, 1, line), (record['previous_steps'], record['external_raw_iron'],
+                                           (dest / marker.name).read_text()))
+            for wrong in (line.replace('hall', 'other'), line.replace('490', '497'), ''):
+                marker.write_text(wrong)
+                with self.assertRaises(ValueError):
+                    suite.inspect_start(path, after_lantern=True)
+            marker.write_text(line)
+            log.write_text('LANTERN offered raw=1')
+            with self.assertRaises(ValueError):
+                suite.inspect_start(path, after_lantern=True)
+            log.write_text('')
+            for change in (dict(external_raw_iron=0), dict(previous_steps=496), dict(status='FAIL')):
+                path.write_text(json.dumps(dict(proof, **change)))
+                with self.assertRaises(ValueError):
+                    suite.inspect_start(path, after_lantern=True)
+
     def test_lantern_requires_separate_normal_speed_copy(self):
         for flags in ([], ['--continue-start', 'prior.json', '--start-rate', '120'],
                       ['--continue-start', 'prior.json', '--supply-rations'],
@@ -764,7 +820,8 @@ class AcceptanceTests(unittest.TestCase):
                             ticks=3200, flower_meal=True)
                 world = '368ba758-e7e0-408e-9456-53a80da5b3c2'
 
-                def fake_copy(path, game, stamp):
+                def fake_copy(path, game, stamp, *, after_lantern):
+                    self.assertFalse(after_lantern)
                     save = game / 'saves' / ('SurvivalLoop-' + world)
                     save.mkdir(parents=True)
                     (save / 'level.dat').touch()

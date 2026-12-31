@@ -2893,8 +2893,8 @@ public final class NewTownLive {
         return false;
     }
 
-    private static net.minecraft.nbt.CompoundTag campfireDiner(ServerLevel level, Town town, LiveBody cook,
-                                                                BlockPos fire, int placed, long now) {
+    private static LiveBody firstCampfireDiner(ServerLevel level, Town town, LiveBody cook,
+                                               BlockPos fire, int placed, long now) {
         var diner = cook;
         long first = town.citizens.get(cook.citizen.getUUID()).lowSatisfactionSince;
         for (var record : town.aliveCitizens()) {
@@ -2920,9 +2920,15 @@ public final class NewTownLive {
             first = record.lowSatisfactionSince;
             diner = other;
         }
+        return diner;
+    }
+
+    private static net.minecraft.nbt.CompoundTag campfireDiner(ServerLevel level, Town town, LiveBody cook,
+                                                                BlockPos fire, int placed, long now) {
+        var diner = firstCampfireDiner(level, town, cook, fire, placed, now);
         if (diner != cook) {
             Civitas.LOGGER.info("Founding meal invitation cook={} diner={} since={} placed={}",
-                    cook.id(), diner.id(), first, placed);
+                    cook.id(), diner.id(), town.citizens.get(diner.citizen.getUUID()).lowSatisfactionSince, placed);
             // Workers who stayed beside the previous batch should step away
             // from the drop, not collect the next person's food by proximity.
             for (var record : town.aliveCitizens()) {
@@ -2936,8 +2942,21 @@ public final class NewTownLive {
         return LiveGrove.plotData(diner);
     }
 
+    private static int reliefMeal(ServerLevel level, Town town, BuildingInstance hall, LiveBody body, long now) {
+        if (!"civitas:hauler".equals(body.job()) || body.citizen.hunger() < HUNGER_EAT_THRESHOLD) return 0;
+        var target = TownStructures.currentBuildTarget(hall);
+        if (target == null) return 0;
+        var fire = body.campfire.emptyFire(level, hall, LiveGrove.plotData(body), now);
+        if (fire == null) return 0;
+        var diner = firstCampfireDiner(level, town, body, fire, 2, now);
+        if (diner == body || !"civitas:builder".equals(diner.job())) return 0;
+        int hunger = diner.citizen.hunger();
+        int need = FoundingRations.portions(town.citizens.get(diner.citizen.getUUID()), hunger);
+        return FoundingCampfire.reliefPortions(body.citizen.hunger(), hunger, need, body.count(target.itemId()) > 0);
+    }
+
     private static boolean gatherCampfireMeal(ServerLevel level, Town town, BuildingInstance hall, LiveBody body,
-                                               int need, long now) {
+                                               int need, int relief, long now) {
         if (!"civitas:hauler".equals(body.job()) || town.center == null || need <= 0
                 || body.roomFor(FoundingKelp.ITEM) == 0 || body.roomFor("minecraft:dried_kelp") < need) return false;
         int held = body.count(FoundingKelp.ITEM);
@@ -2945,8 +2964,9 @@ public final class NewTownLive {
         var record = town.citizens.get(body.citizen.getUUID());
         var target = TownStructures.currentBuildTarget(hall);
         if (record == null || target == null) return false;
-        int limit = FoundingKelp.mealLimit(record.lowSatisfactionSince, now, need,
-                held + body.roomFor(FoundingKelp.ITEM), body.count(target.itemId()) > 0);
+        int room = held + body.roomFor(FoundingKelp.ITEM);
+        int limit = relief > 0 && room >= relief ? relief : FoundingKelp.mealLimit(
+                record.lowSatisfactionSince, now, need, room, body.count(target.itemId()) > 0);
         if (limit == 0) return false;
         var data = LiveGrove.plotData(body);
         var fire = body.campfire.emptyFire(level, hall, data, now);
@@ -2973,7 +2993,9 @@ public final class NewTownLive {
                 }
             }
             int need = FoundingRations.portions(town.citizens.get(body.citizen.getUUID()), body.citizen.hunger());
-            if (gatherCampfireMeal(level, town, hall, body, need, now)
+            int relief = reliefMeal(level, town, hall, body, now);
+            if (relief > 0) need = relief;
+            if (gatherCampfireMeal(level, town, hall, body, need, relief, now)
                     || body.campfire.tend(level, hall, body.citizen, body, session, LiveGrove.plotData(body),
                     need, now, body::moveToStand, (fire, placed) -> campfireDiner(level, town, body, fire, placed, now))) {
                 body.seekingMeal = true;
