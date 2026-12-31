@@ -1,0 +1,45 @@
+"""Round-trip checks for the shared, offline v27 charter saves."""
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import acceptance
+import restore_saves
+
+
+class CharterArchiveTests(unittest.TestCase):
+    def test_distinct_copies_and_supply_history(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(acceptance, 'BUILD', Path(tmp)):
+            folder = restore_saves.restore()
+            self.assertEqual(folder, restore_saves.restore())
+            for n in restore_saves.STEPS:
+                report = folder / str(n) / 'survival-start' / 'report.json'
+                game = Path(tmp) / str(n) / 'game'
+                record = {}
+                _, name = acceptance.copy_start(report, game, record, after_lantern=n != 490)
+                self.assertEqual(n, record['previous_steps'])
+                self.assertEqual(int(n != 490), record.get('external_raw_iron', 0))
+                self.assertEqual(int(n != 490), len(list(game.glob('lantern-delivery-*.txt'))))
+                source = Path(record['source']) / 'level.dat'
+                copy = game / 'saves' / name / 'level.dat'
+                self.assertEqual(source.read_bytes(), copy.read_bytes())
+                self.assertFalse(source.samefile(copy))
+                with self.assertRaises(ValueError):
+                    acceptance.inspect_start(report, after_lantern=n == 490)
+            changed = folder / '490' / 'survival-start' / 'report.json'
+            changed.write_text('local', encoding='utf8')
+            with self.assertRaisesRegex(ValueError, 'preserved'):
+                restore_saves.restore()
+            self.assertEqual('local', changed.read_text(encoding='utf8'))
+
+    def test_wrong_checksum_never_publishes_a_folder(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(acceptance, 'BUILD', Path(tmp)), \
+                patch.object(restore_saves, 'SHA256', '0' * 64):
+            with self.assertRaisesRegex(ValueError, 'differs'):
+                restore_saves.restore()
+            self.assertFalse((Path(tmp) / 'acceptance' / 'charter-v27').exists())
+
+
+if __name__ == '__main__':
+    unittest.main()
