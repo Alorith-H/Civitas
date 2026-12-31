@@ -1,11 +1,14 @@
 """Round-trip checks for the shared, offline v27 charter saves."""
+import importlib.util
 import json
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import acceptance
+import pack_save
 import restore_saves
 
 
@@ -48,6 +51,40 @@ class CharterArchiveTests(unittest.TestCase):
                 restore_saves.check_reports(folder)
             with self.assertRaisesRegex(ValueError, 'unrelated'):
                 acceptance.audit_kelp(report)
+
+    @unittest.skipUnless(importlib.util.find_spec('nbtlib'), 'export requires nbtlib')
+    def test_stage_only_shared_test_data(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(acceptance, 'BUILD', Path(tmp)):
+            folder = restore_saves.restore()
+            source = folder / '561' / 'survival-start'
+            run = folder.parent / 'replay' / 'survival-start'
+            shutil.copytree(source, run)
+            report = run / 'report.json'
+            data = json.loads(report.read_text(encoding='utf8'))
+            data['config']['start_copy'] = str((source / data['config']['start_copy']).resolve())
+            data['source'] = str((source / data['source']).resolve())
+            report.write_text(json.dumps(data), encoding='utf8')
+            world = next((run / 'game' / 'saves').iterdir())
+            (run / 'game' / 'options.txt').write_text('private')
+            (world / 'session.lock').write_text('closed')
+            with (run / 'restart.log').open('a', encoding='utf8') as log:
+                log.write('\n[CHAT] private\n')
+            with patch.object(restore_saves, 'restore', return_value=folder):
+                output, digest = pack_save.pack(report)
+                self.assertEqual((output, digest), pack_save.pack(report))
+                staged = folder.parent / 'export'
+                restore_saves.unpack(output, digest, (561,), staged)
+                exported = staged / '561' / 'survival-start'
+                _, save, _, _, step, _ = acceptance.inspect_start(exported / 'report.json', after_lantern=True)
+                self.assertEqual(step, 561)
+                self.assertEqual((save / 'level.dat').read_bytes(), (world / 'level.dat').read_bytes())
+                self.assertFalse((save / 'session.lock').exists())
+                self.assertFalse((exported / 'game' / 'options.txt').exists())
+                self.assertNotIn('private', (exported / 'restart.log').read_text(encoding='utf8'))
+                self.assertNotIn(tmp, (exported / 'report.json').read_text(encoding='utf8'))
+                (world / 'playerdata' / 'other.dat').write_bytes(b'unexpected')
+                with self.assertRaisesRegex(ValueError, 'unreviewed'):
+                    pack_save.pack(report)
 
     def test_wrong_checksum_never_publishes_a_folder(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(acceptance, 'BUILD', Path(tmp)), \
