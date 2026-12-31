@@ -162,6 +162,8 @@ public final class NewTownBrain {
 
         default boolean glassInKiln() { return false; }
 
+        default boolean lanternInKiln() { return false; }
+
         default boolean waitingOnPlayer() {
             return false;
         }
@@ -596,15 +598,20 @@ public final class NewTownBrain {
         }
         if (LANTERN.equals(item)) {
             cutter = people.stream().filter(b -> b != builder && b.roomFor(item) > 0)
-                    .max(java.util.Comparator.comparingInt((Body b) -> b.count("minecraft:iron_ingot") * 9
-                            + b.count("minecraft:iron_nugget"))
-                            .thenComparingInt(b -> site.requestsFinishedItems() ? b.count("minecraft:raw_iron") : 0)
+                    .max(java.util.Comparator.comparingInt((Body b) -> site.requestsFinishedItems() ? lanternIron(b) : 0)
+                            .thenComparingInt(b -> b.count("minecraft:iron_ingot") * 9 + b.count("minecraft:iron_nugget"))
                             .thenComparing(Body::id)).orElse(null);
             if (cutter != null && builderBefore == 0 && depot.count(item) == 0 && !site.alreadyBuilt()
-                    && !site.obstructed() && people.stream().noneMatch(b -> b.count(item) > 0)
-                    && cutter.count("minecraft:iron_nugget") < 8
-                    && (supplyBatch(session, people, cutter, depot, "minecraft:iron_nugget", 8 - cutter.count("minecraft:iron_nugget"))
-                    || supplyBatch(session, people, cutter, depot, "minecraft:iron_ingot", 1 - cutter.count("minecraft:iron_ingot")))) return;
+                    && !site.cellLocked() && !site.obstructed() && people.stream().noneMatch(b -> b.count(item) > 0)
+                    && cutter.count("minecraft:iron_nugget") < 8 && cutter.count("minecraft:iron_ingot") == 0
+                    && !site.lanternInKiln()) {
+                if (supplyBatch(session, people, cutter, depot, "minecraft:iron_nugget", 8 - cutter.count("minecraft:iron_nugget"))
+                        || supplyBatch(session, people, cutter, depot, "minecraft:iron_ingot", 1)) return;
+                // The assigned builder and a worker with a full bag can both
+                // donate iron even though neither can be the current maker.
+                if (site.requestsFinishedItems() && cutter.count("minecraft:raw_iron") == 0
+                        && supplyBatch(session, people, cutter, depot, "minecraft:raw_iron", 1)) return;
+            }
         }
         if (ANVIL.equals(item)) cutter = people.stream().filter(b -> b != builder && b.roomFor(item) > 0)
                 .max(java.util.Comparator.comparingInt((Body b) -> b.count("minecraft:iron_block") * 9
@@ -788,7 +795,7 @@ public final class NewTownBrain {
     }
 
     /** Prefer the worker already holding the lantern's iron; raw ore ranks below ready metal. */
-    private static int lanternIron(Body body) {
+    static int lanternIron(Body body) {
         if (body.count("minecraft:iron_ingot") > 0 || body.count("minecraft:iron_nugget") >= 8) return 2;
         return body.count("minecraft:raw_iron") > 0 ? 1 : 0;
     }

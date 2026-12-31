@@ -3018,11 +3018,8 @@ public final class NewTownLive {
     // trip for a neighbour. A blocked order cannot renew its own priority, and
     // time spent waiting for the hall's iron or charcoal furnace does not count:
     // a slow kiln must not hand the lantern to a second worker mid-batch.
-    // The 600-tick budget restarts whenever the handoff moves to another stage
-    // (raw iron -> ingot -> nuggets/torches -> lantern -> placing), so a detour
-    // for an oak log or a second trip to the furnace cannot expire it, and a
-    // stage that changes backwards starts a fresh budget instead of locking the
-    // handoff into a stale high-water stage.
+    // Each distinct stage can start one window, in either direction. Moving
+    // the same iron between people cannot renew the same stages indefinitely.
     static final class LanternHandoff {
         static final long TICKS = 600L;
         static final int STAGE_IRON = 0;
@@ -3032,7 +3029,7 @@ public final class NewTownLive {
         static final int STAGE_PLACING = 4;
         private UUID site;
         private int step;
-        private int stage = -1;
+        private int seenStages;
         private long since;
         private long paused;
         private long pausedAt = -1;
@@ -3044,10 +3041,14 @@ public final class NewTownLive {
         boolean active(UUID hall, int placed, long now, boolean carryingIron, boolean gathering, boolean waiting,
                        int progress) {
             if (!carryingIron || gathering) return false;
-            if (!hall.equals(site) || placed != step || progress != stage) {
+            if (!hall.equals(site) || placed != step) {
                 site = hall;
                 step = placed;
-                stage = progress;
+                seenStages = 0;
+            }
+            int flag = 1 << progress;
+            if ((seenStages & flag) == 0) {
+                seenStages |= flag;
                 since = now;
                 paused = 0;
                 pausedAt = -1;
@@ -3061,6 +3062,29 @@ public final class NewTownLive {
             }
             long spent = now - since - paused - (pausedAt >= 0 ? now - pausedAt : 0);
             return spent < TICKS;
+        }
+    }
+
+    /** Charge at most one tick of a real oak search, never the time spent on a different job. */
+    static final class OakWait {
+        private UUID site;
+        private int step, searched;
+        private long last;
+
+        int search(UUID id, int placed, long now) {
+            if (!id.equals(site) || placed != step || now < last) {
+                site = id;
+                step = placed;
+                searched = 0;
+            } else if (now != last && searched < 400) {
+                searched++;
+            }
+            last = now;
+            return searched;
+        }
+
+        void clear() {
+            site = null;
         }
     }
 
@@ -5591,7 +5615,7 @@ public final class NewTownLive {
         private boolean mineReturning;
         private long lastDig;
         private long bindingShortageSince = -1;
-        private long oakWaitSince = -1;
+        private final OakWait oakWait = new OakWait();
         private long foundationWait, lastFoundationSearch = -21;
         private boolean toolPreparationActive;
         private boolean toolPreparationUnavailable;
@@ -8351,6 +8375,11 @@ public final class NewTownLive {
         }
 
         @Override
+        public boolean lanternInKiln() {
+            return requestsFinishedItems() && lanternKiln(level, town, building, true) != null;
+        }
+
+        @Override
         public boolean glassInKiln() {
             var kiln = pendingGlass(level, building, building.id);
             return kiln != null && (kiln.getItem(0).is(Items.SAND) || kiln.getItem(2).is(Items.GLASS));
@@ -9944,7 +9973,7 @@ public final class NewTownLive {
             }
             Civitas.LOGGER.debug("Timber {} {} {} -> {}", p, log, before, body.count(log));
             if ("minecraft:oak_log".equals(log)) {
-                body.oakWaitSince = -1;
+                body.oakWait.clear();
             }
             return true;
         }
@@ -10816,19 +10845,19 @@ public final class NewTownLive {
             return null;
         }
 
-        /** Another worker of this town still carries the iron for the hall's lantern, or its finished lantern. */
-        private boolean lanternIronElsewhere(LiveBody self) {
+        /** A full backpack can still deliver its contents through the hall depot. */
+        private String lanternCargoElsewhere(LiveBody self) {
             Map<UUID, LiveBody> bodies = BODIES.get(level);
-            if (bodies == null) return false;
+            if (bodies == null) return null;
+            boolean hasIron = false;
             for (LiveBody other : bodies.values()) {
                 if (other == self || other.citizen == null || !other.citizen.isAlive()) continue;
-                if (!town.id.toString().equals(other.townKey)) continue;
-                if (other.roomFor(NewTownBrain.LANTERN) <= 0) continue;
-                if (other.count("minecraft:iron_ingot") > 0 || other.count("minecraft:iron_nugget") >= 8
-                        || other.count("minecraft:raw_iron") > 0
-                        || other.count(NewTownBrain.LANTERN) > 0) return true;
+                if (!town.id.toString().equals(other.townKey) || !town.id.equals(other.citizen.townId())
+                        || level.getEntity(other.citizen.getUUID()) != other.citizen) continue;
+                if (other.count(NewTownBrain.LANTERN) > 0) return "等待同伴送来灯笼";
+                if (NewTownBrain.lanternIron(other) > 0) hasIron = true;
             }
-            return false;
+            return hasIron && NewTownBrain.lanternIron(self) == 0 ? "等待同伴交接灯笼铁料" : null;
         }
 
         private void fittings(LiveBody body, BuildingInstance site, BlockPos table, McSettleSession session, String item) {
@@ -10841,13 +10870,12 @@ public final class NewTownLive {
                     if (fetchFurnitureSupply(body, session, boxes, nugget, 8 - body.count(nugget))
                             || fetchFurnitureSupply(body, session, boxes, iron, 1 - body.count(iron))) return;
                     if (body.count(iron) == 0) {
-                        // Raw iron already in this hall's furnace is the batch this
-                        // maker must tend and collect itself. Only a companion's
-                        // iron means somebody else is finishing the lantern; never
-                        // ask the mayor for more iron mid-batch.
+                        // A marked batch already belongs to this hall. Finish it
+                        // before looking for another worker's material.
                         boolean pending = lanternKiln(level, town, site, true) != null;
-                        if (!pending && lanternIronElsewhere(body)) {
-                            body.activity("等待同伴完成灯笼");
+                        String transfer = pending ? null : lanternCargoElsewhere(body);
+                        if (transfer != null) {
+                            body.activity(transfer);
                             return;
                         }
                         var kiln = lanternKiln(level, town, site, false);
@@ -11082,22 +11110,23 @@ public final class NewTownLive {
 
         private void obtainOak(LiveBody body, BuildingInstance site, McSettleSession session, LiveDepot depot, int demand) {
             String log = "minecraft:oak_log";
+            int before = body.count(log);
             if (BuildingType.isKind(site.typeId, "farm")
                     && fetchFurnitureSupply(body, session, TownStorage.warehouseContainers(level, town), log, 1)) {
-                body.oakWaitSince = -1;
+                if (body.count(log) > before) body.oakWait.clear();
                 return;
             }
             if (depot.count(log) > 0) {
-                body.oakWaitSince = -1;
                 takeStock(body, site, session, depot, log, 1);
+                if (body.count(log) > before) body.oakWait.clear();
             }
             else {
                 var tree = timber(body, log);
                 // The wait window measures an uninterrupted lack of oak: seeing a
                 // tree does not restart it (the tree may be unreachable or fail to
                 // chop); only a real harvest or pickup resets it.
-                if (body.oakWaitSince < 0) body.oakWaitSince = now;
-                if (BuildingType.isKind(site.typeId, "farm") && tree == null && now - body.oakWaitSince >= 400
+                int searched = body.oakWait.search(site.id, site.placedSteps, now);
+                if (BuildingType.isKind(site.typeId, "farm") && tree == null && searched >= 400
                         && body.timberMemory.scans() >= NewTownScan.RINGS.length && now % 20 == 0
                         && demand > body.count(log) && TownStorage.count(TownStorage.warehouseContainers(level, town), log) == 0) {
                     TownManager.notifyMayorMaterialShortage(level, town, site, log, demand - body.count(log));

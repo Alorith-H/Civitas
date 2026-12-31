@@ -85,6 +85,8 @@ public final class NewTownRegression {
         charterGlassMealDelayIsBounded();
         lanternHandoffDoesNotStarveRelief();
         charterLanternRetainsRawIronCarrier();
+        charterLanternReceivesIronFromNonMaker();
+        oakWaitIsLocalToActiveSearch();
         surplusNeedsPhysicalPickup();
         var turf = Fixture.founded();
         assert NewTownLive.useDirtForTurf(0, turf.people);
@@ -716,6 +718,61 @@ public final class NewTownRegression {
         assert calls.equals(List.of("su", "zhou")) && carrier.count("minecraft:raw_iron") == 1;
     }
 
+    private static void charterLanternReceivesIronFromNonMaker() {
+        String raw = "minecraft:raw_iron";
+        for (String id : List.of("lin", "su")) {
+            var world = Fixture.founded();
+            var depot = new FakeDepot(1, 64, 0);
+            var site = new SiteStub() {
+                boolean pending;
+                @Override public String itemId() { return NewTownBrain.LANTERN; }
+                @Override public boolean requestsFinishedItems() { return true; }
+                @Override public boolean lanternInKiln() { return pending; }
+            };
+            List<String> calls = new ArrayList<>();
+            var grove = new FakeGrove() {
+                @Override public void furnish(NewTownBrain.Body maker, McSettleSession session, String item) {
+                    calls.add(maker.id());
+                }
+            };
+            for (var b : world.people) ((Fixture.FakeBody) b).depotReach = true;
+            var donor = world.builder(id);
+            donor.give(raw, 2);
+            if (id.equals("su")) donor.lanternSpace = 0;
+            assert NewTownBrain.lanternIron(donor) == 1;
+            var maker = world.builder("zhou");
+            maker.give("minecraft:iron_nugget", 1);
+            Runnable tick = () -> NewTownBrain.tick(true, world.people, List.of(site), grove,
+                    world.owners, world.ledger, world.session, "dev", depot);
+            site.pending = true;
+            tick.run();
+            assert calls.equals(List.of("zhou")) && donor.count(raw) == 2 && depot.deposited == 0;
+            site.pending = false;
+            tick.run();
+            assert donor.count(raw) == 1 && depot.count(raw) == 1 && maker.count(raw) == 0;
+            tick.run();
+            assert maker.count(raw) == 1 && donor.count(raw) == 1 && depot.count(raw) == 0;
+            tick.run();
+            assert depot.deposited == 1 && depot.withdrawn == 1 && calls.equals(List.of("zhou", "zhou"));
+            assert world.session.service().backpack(maker.id()).quantity(raw) == 1;
+            assert world.session.service().backpack(donor.id()).quantity(raw) == 1;
+        }
+    }
+
+    private static void oakWaitIsLocalToActiveSearch() {
+        var window = new NewTownLive.OakWait();
+        UUID farm = new UUID(4, 7);
+        for (int i = 0; i < 399; i++) assert window.search(farm, 42, i) == i;
+        assert window.search(farm, 42, 5000) == 399;
+        assert window.search(farm, 42, 5000) == 399;
+        assert window.search(farm, 42, 5001) == 400;
+        assert window.search(farm, 43, 5002) == 0;
+        assert window.search(farm, 43, 5003) == 1;
+        assert window.search(new UUID(4, 8), 43, 5004) == 0;
+        window.clear();
+        assert window.search(new UUID(4, 8), 43, 5010) == 0;
+    }
+
     private static void lanternHandoffDoesNotStarveRelief() {
         var order = new NewTownLive.LanternHandoff();
         UUID hall = new UUID(1, 1);
@@ -801,6 +858,14 @@ public final class NewTownRegression {
         assert staged.active(hall2, 2, 5600, true, false, false, lantern);
         assert staged.active(hall2, 2, 6199, true, false, false, lantern);
         assert !staged.active(hall2, 2, 6200, true, false, false, lantern);
+        // Revisiting either of two known stages cannot grant a third window.
+        assert staged.active(hall2, 8, 0, true, false, false, raw);
+        assert staged.active(hall2, 8, 500, true, false, false, ingot);
+        for (int i = 501; i < 1100; i++)
+            assert staged.active(hall2, 8, i, true, false, false, i % 2);
+        assert !staged.active(hall2, 8, 1100, true, false, false, raw);
+        assert !staged.active(hall2, 8, 1101, true, false, false, ingot);
+        assert staged.active(hall2, 8, 1102, true, false, false, nugget);
         // The finished lantern in hand still pauses the clock at its own stage.
         assert staged.active(hall2, 3, 0, true, false, true, lantern);
         assert staged.active(hall2, 3, 9000, true, false, true, lantern);
@@ -2290,9 +2355,10 @@ public final class NewTownRegression {
             boolean compostShort;
             @Override public boolean shortOfCompost() { return compostShort; }
             int planted;
-            int seedSpace = 64, saplingSpace = 64;
+            int seedSpace = 64, saplingSpace = 64, lanternSpace = 64;
             @Override public int roomFor(String itemId) {
                 int room = NewTownBrain.Body.super.roomFor(itemId);
+                if (NewTownBrain.LANTERN.equals(itemId)) return Math.min(lanternSpace, room);
                 if (NewTownBrain.SAPLING.equals(itemId)) return Math.min(saplingSpace, room);
                 return NewTownBrain.WHEAT_SEEDS.equals(itemId) ? Math.min(seedSpace, room) : room;
             }
