@@ -26,6 +26,8 @@ final class FoundingLanternSmoke {
     private final boolean restart;
     private final Path receipt;
     private boolean offered, resumed;
+    private int firstPlaced;
+    private long acknowledged = -1;
 
     static FoundingLanternSmoke create(String run, String resume, boolean charter) {
         String token = System.getProperty("civitas.lanternDelivery");
@@ -51,19 +53,32 @@ final class FoundingLanternSmoke {
         var steps = hall.type().buildSteps(hall.level);
         var target = TownStructures.targetFor(hall, steps.get(minimum));
         if (target == null || !"minecraft:lantern".equals(target.itemId())) throw new AssertionError("expected lantern");
+        String message = hall.typeName() + "已装好灯笼（" + target.pos().toShortString() + "），施工进度 "
+                + (minimum + 1) + "/" + hall.totalSteps;
+        long replies = SurvivalStartSmoke.confirmations(message);
+        if (replies > 1 || replies > 0 && hall.placedSteps <= minimum)
+            throw new AssertionError("early or repeated lantern confirmation");
         String id = world + " " + town.id + " " + hall.id + " " + delivery + " " + minimum;
         if (!restart && !offered) {
             if (hall.placedSteps != minimum || level.getBlockState(target.pos()).is(Blocks.LANTERN))
                 throw new AssertionError("lamp already present");
+            // A launch can catch up in the first few seconds. Acknowledge a fresh
+            // request immediately, then wait at the same unsatisfied cell before handing it over.
             for (var event : NewTownLive.gatherNoticeEvents(level, hall.id)) {
                 if (!"shortage-notice".equals(event.action()) || !target.itemId().equals(event.itemId())
                         || !hall.id.toString().equals(event.siteId()) || event.count() != 1
                         || !target.pos().equals(new BlockPos(event.x(), event.y(), event.z()))
                         || !SurvivalStartSmoke.receivedLantern(event.detail(), town)
-                        || level.getGameTime() - event.tick() > 200) continue;
+                        || (acknowledged < 0 ? level.getGameTime() - event.tick() > 200 : event.tick() != acknowledged))
+                    continue;
+                acknowledged = event.tick();
+                if (ticks < 520) return null;
+                if (hall.save().getInt("lanternNoticeStep") != minimum) throw new AssertionError("stale request");
                 if (!NewTownLive.canSmeltLanternIron(level, town, hall)) throw new AssertionError("no kiln");
                 verifyStock(level, town, hall, 0);
                 var box = new BlockPos(hall.siteChestX, hall.siteChestY, hall.siteChestZ);
+                if (!event.detail().contains("工地箱 (" + box.toShortString() + ")"))
+                    throw new AssertionError("missing lantern destination");
                 FoundingSupplySmoke.deliver(level, player, box, Items.RAW_IRON, 1);
                 if (TownStorage.count(List.of(TownStorage.siteContainer(level, hall)), "minecraft:raw_iron") != 1)
                     throw new AssertionError("iron not delivered");
@@ -95,6 +110,11 @@ final class FoundingLanternSmoke {
         if (!restart) return null;
         if (!resumed) throw new AssertionError("did not reopen in-flight iron");
         if (ticks < 800 || hall.placedSteps == minimum) return null;
+        if (firstPlaced == 0) firstPlaced = ticks;
+        if (replies != 1 || ticks - firstPlaced < 100) return null;
+        // At the first window wait for real follow-up construction, including the glass batch.
+        if (minimum + 1 < steps.size() && steps.get(minimum + 1).state().is(Blocks.GLASS)
+                && hall.placedSteps == minimum + 1) return null;
         if (!TownStructures.equivalent(level.getBlockState(target.pos()), target.state()))
             throw new AssertionError("missing real lantern");
         verifyStock(level, town, hall, 1);

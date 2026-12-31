@@ -33,6 +33,10 @@ final class SurvivalStartSmoke {
     }
 
     static void chat(String message) {
+        if (message.contains("[Civitas]") && message.contains("已装好灯笼") && message.contains("施工进度")) {
+            confirmations.add(message.replaceAll("§.", ""));
+            Civitas.LOGGER.info("SURVIVAL lantern confirmed {}", message);
+        }
         if (message.contains("镇长补给请求") && message.contains("铁锭或粗铁 ×1（制作灯笼"))
             lanternNotice = message.replaceAll("§.", "");
         if (message.contains("[Civitas] 开工口粮告急")) {

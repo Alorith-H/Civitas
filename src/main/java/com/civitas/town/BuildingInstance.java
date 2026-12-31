@@ -38,6 +38,8 @@ public final class BuildingInstance {
     // Transient so reopening a world can remind the mayor about unresolved shortages.
     final Map<String, Long> shortageReminderAt = new LinkedHashMap<>();
     int flowerNoticeStep = -1;
+    // A lantern can still be in the furnace when the founding world is closed.
+    int lanternNoticeStep = -1;
     /** True after land fee paid (or municipal starter). */
     public boolean landPaid;
     /** Primary owner citizen UUID when land was bought; null for municipal. */
@@ -268,6 +270,7 @@ public final class BuildingInstance {
         tag.putInt("facing", facing);
         tag.putString("status", status.name());
         tag.putInt("placed", placedSteps);
+        if (lanternNoticeStep >= 0) tag.putInt("lanternNoticeStep", lanternNoticeStep);
         tag.putInt("total", totalSteps);
         tag.putInt("work", workTicks);
         tag.putLong("created", createdTick);
@@ -358,6 +361,7 @@ public final class BuildingInstance {
                 tag.getInt("x"), tag.getInt("y"), tag.getInt("z"), tag.getInt("facing"), status);
         building.ramp.load(tag, building.corePos());
         building.placedSteps = tag.getInt("placed");
+        if (tag.contains("lanternNoticeStep")) building.lanternNoticeStep = tag.getInt("lanternNoticeStep");
         building.totalSteps = tag.getInt("total");
         building.workTicks = tag.getInt("work");
         building.createdTick = tag.getLong("created");

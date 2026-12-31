@@ -2957,6 +2957,25 @@ public final class TownManager {
         return notifyMayorMaterialShortage(level, town, site, itemId, missing, 0, false);
     }
 
+    /** A request is resolved by the installed block, regardless of who supplied the material. */
+    public static void confirmLanternProgress(ServerLevel level, Town town, BuildingInstance site) {
+        int step = site.lanternNoticeStep;
+        if (step < 0 || site.placedSteps <= step || !level.dimension().equals(town.dimension)) return;
+        if (site.type() == null || town.founder == null) return;
+        var plan = site.type().buildSteps(site.level);
+        var target = step < plan.size() ? TownStructures.targetFor(site, plan.get(step)) : null;
+        if (target != null && !level.isLoaded(target.pos())) return;
+        site.lanternNoticeStep = -1;
+        TownSavedData.get(level.getServer()).setDirty();
+        if (target == null || !"minecraft:lantern".equals(target.itemId())
+                || !TownStructures.equivalent(level.getBlockState(target.pos()), target.state())) return;
+        Member mayor = town.members.get(town.founder);
+        var player = level.getServer().getPlayerList().getPlayer(town.founder);
+        if (mayor != null && mayor.role == Member.Role.FOUNDER && player != null)
+            msg(player, "§a[Civitas] " + site.typeName() + "已装好灯笼（" + target.pos().toShortString()
+                    + "），施工进度 " + site.placedSteps + "/" + site.totalSteps + "。");
+    }
+
     public static String notifyMayorFlowerShortage(ServerLevel level, Town town, BuildingInstance site,
                                                    String itemId, int missing) {
         if (!"minecraft:poppy".equals(itemId) && !"minecraft:dandelion".equals(itemId)) return "";
@@ -3024,6 +3043,10 @@ public final class TownManager {
             materials = "铁锭或粗铁 ×" + missing + "（制作切石机）";
         }
         String destination = site.hasSiteChest ? "其工地箱或共享仓库" : "共享仓库";
+        boolean hallLantern = "minecraft:lantern".equals(itemId) && site.hasSiteChest && town.citizenCount() > 1
+                && BuildingType.isKind(site.typeId, "town_hall") && TownStorage.foundationDepot(level, site);
+        if (hallLantern)
+            destination = "工地箱 (" + site.siteChestX + ", " + site.siteChestY + ", " + site.siteChestZ + ") 或共享仓库";
         if (growing) {
             boolean poppy = "minecraft:poppy".equals(itemId);
             materials = (poppy ? "虞美人" : "蒲公英") + "×" + missing
@@ -3034,6 +3057,10 @@ public final class TownManager {
                 + " §7(" + site.originX + ", " + site.originY + ", " + site.originZ + ") §e缺 §f"
                 + materials + "§e；请补入" + destination + "，补入后会自动续工。";
         msg(player, text);
+        if (hallLantern && site.lanternNoticeStep != site.placedSteps) {
+            site.lanternNoticeStep = site.placedSteps;
+            TownSavedData.get(level.getServer()).setDirty();
+        }
         return text;
     }
 

@@ -1247,6 +1247,7 @@ public final class NewTownLive {
                                                   List<NewTownBrain.Body> people, LiveGrove grove) {
         BuildingInstance building = live.building;
         TownManager.confirmFlowerProgress(level, town, building);
+        TownManager.confirmLanternProgress(level, town, building);
         if (!building.hasSiteChest && BuildingType.isKind(building.typeId, "town_hall")
                 && TownStorage.warehouseContainers(level, town).isEmpty()) return;
         TownStructures.BuildTarget target = TownStructures.currentBuildTarget(building);

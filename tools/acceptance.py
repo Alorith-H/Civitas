@@ -359,6 +359,8 @@ def copy_growth(path, game, record, *, completed, harvest=False):
 
 
 def check_lantern(game, record, phase, world, delivery, log):
+    if phase.get('result', '').startswith('FAIL '):
+        raise ValueError(phase['result'])
     previous = record['previous_steps']
     identity = record['previous_result'].split()[3:6]
     parts = (game / f'lantern-delivery-{delivery}.txt').read_text(encoding='utf8').split()
@@ -380,6 +382,8 @@ def check_lantern(game, record, phase, world, delivery, log):
             or messages.count('Iron loaded ') != int(not reload)
             or messages.count('Iron collected ') != int(reload)):
         raise ValueError('missing or repeated iron transaction')
+    if messages.count('SURVIVAL lantern confirmed ') != int(reload):
+        raise ValueError('missing, premature or repeated lantern confirmation')
     if reload:
         if (kiln != record['phases'][0]['lantern_kiln']
                 or f'Iron collected {kiln} minecraft:iron_ingot count=1' not in messages):

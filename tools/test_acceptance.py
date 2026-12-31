@@ -568,6 +568,8 @@ class AcceptanceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             game = Path(tmp)
             log = game / 'client.log'
+            with self.assertRaisesRegex(ValueError, 'lantern timeout'):
+                suite.check_lantern(game, {}, {'result': 'FAIL SURVIVAL lantern timeout'}, 'w', 'd', log)
             (game / 'lantern-delivery-d.txt').write_text('w town hall d 490')
             first = dict(stage='delivery', id='d', tps={'actual': 20}, result='PASS LANTERN DELIVERY w d 490/1153')
             record = dict(previous_steps=490, previous_result='PASS SURVIVAL RESTART w town hall 490/1153', phases=[first])
@@ -577,11 +579,13 @@ class AcceptanceTests(unittest.TestCase):
             log.write_text(offer + pending + 'false', encoding='utf8')
             suite.check_lantern(game, record, first, 'w', 'd', log)
             second = dict(stage='restart', id='r', tps={'actual': 20}, result='PASS LANTERN RESTART w d 491/1153')
-            cooked = f'{pending}true\nIron collected {kiln} minecraft:iron_ingot count=1\n'
+            cooked = (f'{pending}true\nIron collected {kiln} minecraft:iron_ingot count=1\n'
+                      'SURVIVAL lantern confirmed reply\n')
             log.write_text(cooked, encoding='utf8')
             suite.check_lantern(game, record, second, 'w', 'd', log)
             for invalid in (offer + cooked, cooked.replace('x=1', 'x=2'), cooked.replace('count=1', 'count=2'),
-                            cooked + 'Iron collected again', cooked.replace('restart=true', 'restart=false')):
+                            cooked + 'Iron collected again', cooked.replace('restart=true', 'restart=false'),
+                            cooked + 'SURVIVAL lantern confirmed duplicate', cooked.replace('lantern confirmed', 'other')):
                 log.write_text(invalid, encoding='utf8')
                 with self.assertRaises(ValueError):
                     suite.check_lantern(game, record, second, 'w', 'd', log)
