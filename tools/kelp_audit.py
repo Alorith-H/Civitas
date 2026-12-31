@@ -42,7 +42,8 @@ def reconcile(lines, before, after):
     cuts = {}
     total = collections.Counter()
     for line in lines:
-        cut = 'Compost gathered kelp '
+        meal = 'Ration gathered kelp ' in line
+        cut = 'Ration gathered kelp ' if meal else 'Compost gathered kelp '
         fed = 'Compost fed kelp '
         fire = 'Founding campfire '
         if cut in line:
@@ -51,11 +52,13 @@ def reconcile(lines, before, after):
                 raise ValueError('invalid kelp harvest, worker, water or root')
             worker = match[1]
             x, y, z, held = map(int, match.groups()[1:])
-            if not 1 <= held <= 12 or stock[worker] != (held - 1, held - 1):
+            if not 1 <= held <= (2 if meal else 12) or stock[worker] != (held - 1, held - 1):
                 raise ValueError('unexpected kelp harvest count')
             stock[worker] = (held, held)
             cuts[x, z] = min(y, cuts.get((x, z), y))
             total['gathered'] += 1
+            if meal:
+                total['for_food'] += 1
         elif fed in line or fire in line:
             cooking = fire in line
             match = (FIRE if cooking else FEED).fullmatch(line.split(fire if cooking else fed, 1)[1])
@@ -73,6 +76,8 @@ def reconcile(lines, before, after):
                   fed=total['fed'], remaining=sum(n for _, n in after.values()), columns=len(cuts))
     if total['campfire']:
         counts['campfire'] = total['campfire']
+    if total['for_food']:
+        counts['for_food'] = total['for_food']
     return cuts, counts
 
 

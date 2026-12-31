@@ -53,6 +53,14 @@ final class FoundingKelp {
         return stage == 6 ? 6 : stage == 5 ? 10 : BATCH;
     }
 
+    // Provision only a single hungry hauler. Compost travel allowances
+    // never increase the amount collected for dinner.
+    static int mealLimit(long since, long now, int need, int room, boolean carryingOrder) {
+        if (since < 0 || now - since < com.civitas.town.CitizenMigration.DAY_TICKS
+                || need <= 0 || room < need || carryingOrder) return 0;
+        return Math.min(2, need);
+    }
+
     // Visit the centre first, then alternate to either side, with no repeated columns.
     static int offset(int index) {
         return index % 2 == 0 ? index / 2 : -1 - index / 2;
@@ -160,10 +168,11 @@ final class FoundingKelp {
 
     boolean gather(ServerLevel level, CitizenEntity worker, BlockPos origin, int radius, String site,
                    BlockPos bin, int stage, long now, CompoundTag data, Map<BlockPos, Long> skipped,
-                   Predicate<BlockPos> allowed, Consumer<BlockPos> move, Consumer<String> activity) {
+                   Predicate<BlockPos> allowed, Consumer<BlockPos> move, Consumer<String> activity, int mealLimit) {
+        boolean meal = mealLimit > 0;
         int actual = worker.countItem(ITEM);
         int cargo = held(data, site, actual);
-        if (actual != cargo || cargo >= tripLimit(stage, distant) || worker.getAirSupply() < 200) {
+        if (actual != cargo || cargo >= (meal ? mealLimit : tripLimit(stage, distant)) || worker.getAirSupply() < 200) {
             tip = null;
             return false;
         }
@@ -186,7 +195,7 @@ final class FoundingKelp {
             double dx = tip.getX() + .5 - worker.getX(), dz = tip.getZ() + .5 - worker.getZ();
             if (!worker.isInWater() || dx * dx + dz * dz > 2.25) {
                 if (!swim(level, worker, tip)) move.accept(tip.atY(top - 1));
-                activity.accept("去浅水采海带堆肥");
+                activity.accept(meal ? "去浅水采海带做口粮" : "去浅水采海带堆肥");
             } else {
                 worker.getNavigation().stop();
                 worker.setDeltaMovement(dx * .12, -.18, dz * .12);
@@ -201,16 +210,17 @@ final class FoundingKelp {
             return false;
         }
         mark(data, site, cargo + 1);
-        activity.accept("留根采海带堆肥");
-        Civitas.LOGGER.info("Compost gathered kelp worker={} pos={} held={} water={} root={}", worker.getUUID(),
+        activity.accept(meal ? "留根采海带做口粮" : "留根采海带堆肥");
+        Civitas.LOGGER.info("{} gathered kelp worker={} pos={} held={} water={} root={}", meal ? "Ration" : "Compost", worker.getUUID(),
                 cut, cargo + 1, level.getBlockState(cut).is(Blocks.WATER), level.getBlockState(cut.below()).is(Blocks.KELP));
         if (cargo == 0) {
             deadline = now + 800;
-            Civitas.LOGGER.info("Compost kelp trip worker={} stage={} distant={} limit={}",
-                    worker.getUUID(), stage, distant, tripLimit(stage, distant));
+            if (meal) Civitas.LOGGER.info("Ration kelp trip worker={} limit={}", worker.getUUID(), mealLimit);
+            else Civitas.LOGGER.info("Compost kelp trip worker={} stage={} distant={} limit={}",
+                        worker.getUUID(), stage, distant, tripLimit(stage, distant));
         }
         nextCut = now + 10;
-        tip = cargo + 1 < tripLimit(stage, distant) && worker.getAirSupply() >= 240
+        tip = cargo + 1 < (meal ? mealLimit : tripLimit(stage, distant)) && worker.getAirSupply() >= 240
                 ? nearby(cut, probe -> atColumn(level, origin, radius, now, allowed, skipped, probe)) : null;
         return true;
     }

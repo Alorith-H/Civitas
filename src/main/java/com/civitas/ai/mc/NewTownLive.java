@@ -2879,6 +2879,25 @@ public final class NewTownLive {
         return LiveGrove.plotData(diner);
     }
 
+    private static boolean gatherCampfireMeal(ServerLevel level, Town town, BuildingInstance hall, LiveBody body,
+                                               int need, long now) {
+        if (!"civitas:hauler".equals(body.job()) || town.center == null || need <= 0
+                || body.roomFor(FoundingKelp.ITEM) == 0 || body.roomFor("minecraft:dried_kelp") < need) return false;
+        int held = body.count(FoundingKelp.ITEM);
+        if (held > 0 && !body.rationKelp.gathering()) return false;
+        var record = town.citizens.get(body.citizen.getUUID());
+        var target = TownStructures.currentBuildTarget(hall);
+        if (record == null || target == null) return false;
+        int limit = FoundingKelp.mealLimit(record.lowSatisfactionSince, now, need,
+                held + body.roomFor(FoundingKelp.ITEM), body.count(target.itemId()) > 0);
+        if (limit == 0) return false;
+        var data = LiveGrove.plotData(body);
+        var fire = body.campfire.emptyFire(level, hall, data, now);
+        if (fire == null) return false;
+        return body.rationKelp.gather(level, body.citizen, town.center, town.radius, hall.id.toString(), fire, 0, now,
+                data, body.timberRetry, p -> LiveGrove.plotSafe(level, town, p), body::moveToStand, body::activity, limit);
+    }
+
     private static boolean eatAtFoundingSite(ServerLevel level, Town town, BuildingInstance hall,
                                               LiveBody body, long now, McSettleSession session) {
         var box = new BlockPos(hall.siteChestX, hall.siteChestY, hall.siteChestZ);
@@ -2897,7 +2916,8 @@ public final class NewTownLive {
                 }
             }
             int need = FoundingRations.portions(town.citizens.get(body.citizen.getUUID()), body.citizen.hunger());
-            if (body.campfire.tend(level, hall, body.citizen, body, session, LiveGrove.plotData(body),
+            if (gatherCampfireMeal(level, town, hall, body, need, now)
+                    || body.campfire.tend(level, hall, body.citizen, body, session, LiveGrove.plotData(body),
                     need, now, body::moveToStand, (fire, placed) -> campfireDiner(level, town, body, fire, placed, now))) {
                 body.seekingMeal = true;
                 return true;
@@ -5160,6 +5180,7 @@ public final class NewTownLive {
         private BlockPos clayTarget;
         private long clayDeadline;
         private final FoundingKelp kelp = new FoundingKelp();
+        private final FoundingKelp rationKelp = new FoundingKelp();
         private int forageReserve = -1;
         private long forageAfter;
         private long plotRetry;
@@ -10175,6 +10196,10 @@ public final class NewTownLive {
         }
 
         private boolean plotSafe(BlockPos p) {
+            return plotSafe(level, town, p);
+        }
+
+        private static boolean plotSafe(ServerLevel level, Town town, BlockPos p) {
             return !McBuildModule.playerLocked(level,p.getX(),p.getY(),p.getZ())
                     && !McBuildModule.playerLocked(level,p.getX(),p.getY()+1,p.getZ())
                     && town.buildings.values().stream().noneMatch(b -> nearPlot(p,b.originX,b.originZ,b.footprint()))
@@ -10220,7 +10245,7 @@ public final class NewTownLive {
             if (target == null || !NewTownBrain.wildflower(target.itemId()) || body.roomFor(FoundingKelp.ITEM) == 0
                     || !TownStorage.foundationDepot(level, site)) return false;
             return body.kelp.gather(level, body.citizen, origin, town.radius, site.id.toString(), bin, stage, now,
-                    plotData(body), body.timberRetry, this::plotSafe, body::moveToStand, body::activity);
+                    plotData(body), body.timberRetry, this::plotSafe, body::moveToStand, body::activity, 0);
         }
 
         private void compost(LiveBody body, McSettleSession session, BuildingInstance site, BlockPos table, LiveDepot depot) {

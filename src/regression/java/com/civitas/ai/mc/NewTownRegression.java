@@ -1520,6 +1520,12 @@ public final class NewTownRegression {
         for (int i = 0; i < 129; i++) assert cells.add(FoundingKelp.offset(i));
         assert cells.size() == 129 && cells.contains(-64) && cells.contains(64);
         assert FoundingKelp.limit(0) == 12 && FoundingKelp.limit(6) == 3;
+        assert FoundingKelp.mealLimit(-1, 90000, 2, 64, false) == 0;
+        assert FoundingKelp.mealLimit(1000, 24999, 2, 64, false) == 0;
+        assert FoundingKelp.mealLimit(1000, 25000, 2, 64, false) == 2;
+        assert FoundingKelp.mealLimit(1000, 25000, 1, 64, false) == 1;
+        assert FoundingKelp.mealLimit(1000, 25000, 2, 1, false) == 0;
+        assert FoundingKelp.mealLimit(1000, 25000, 2, 64, true) == 0;
         assert FoundingKelp.limit(7) == 0 && FoundingKelp.limit(8) == 0;
         var bin = new BlockPos(134, 69, 176);
         assert !FoundingKelp.distant(bin, bin.below(12).east(NewTownScan.NEAR));

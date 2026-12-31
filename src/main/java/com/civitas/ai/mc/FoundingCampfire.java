@@ -86,6 +86,22 @@ final class FoundingCampfire {
         return false;
     }
 
+    private CampfireBlockEntity hearth(ServerLevel level, BuildingInstance site) {
+        if (site.type() == null) return null;
+        locate(site);
+        if (fire == null || site.placedSteps < readyStep || !level.isLoaded(fire)) return null;
+        var state = level.getBlockState(fire);
+        if (!state.is(Blocks.CAMPFIRE) || !state.getValue(CampfireBlock.LIT)
+                || McBuildModule.playerLocked(level, fire.getX(), fire.getY(), fire.getZ())) return null;
+        return level.getBlockEntity(fire) instanceof CampfireBlockEntity block ? block : null;
+    }
+
+    BlockPos emptyFire(ServerLevel level, BuildingInstance site, CompoundTag data, long now) {
+        if (now < retry || data.getLong(WAIT + site.id) > now) return null;
+        var block = hearth(level, site);
+        return block != null && block.getItems().stream().allMatch(ItemStack::isEmpty) ? fire : null;
+    }
+
     boolean tend(ServerLevel level, BuildingInstance site, CitizenEntity citizen, NewTownBrain.Body worker,
                  McSettleSession session, CompoundTag data, int need, long now, Consumer<BlockPos> move,
                  BiFunction<BlockPos, Integer, CompoundTag> diner) {
@@ -100,13 +116,13 @@ final class FoundingCampfire {
         int marked = FoundingKelp.held(data, site.id.toString(), held);
         int meals = portions(need, held, marked, worker.roomFor("minecraft:dried_kelp"));
         if (until == 0 && meals == 0) return false;
-        locate(site);
-        if (fire == null || site.placedSteps < readyStep || !level.isLoaded(fire)) return false;
-        var state = level.getBlockState(fire);
-        if (!state.is(Blocks.CAMPFIRE) || !state.getValue(CampfireBlock.LIT)
-                || McBuildModule.playerLocked(level, fire.getX(), fire.getY(), fire.getZ())
-                || !(level.getBlockEntity(fire) instanceof CampfireBlockEntity hearth)) return false;
+        var hearth = hearth(level, site);
+        if (hearth == null) return false;
         if (until == 0 && hearth.getItems().stream().anyMatch(s -> !s.isEmpty())) return false;
+        if (until == 0 && FoundingKelp.swim(level, citizen, fire)) {
+            worker.activity("带海带游回市政厅营火");
+            return true;
+        }
         if (stand == null) approachUntil = now + 800;
         stand = approach(level, citizen);
         if (stand == null) return pause(now);

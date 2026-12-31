@@ -81,6 +81,17 @@ class KelpTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             kelp.reconcile([fire.replace('held=0', 'held=1')], {'b': (2, 1)}, {'b': (1, 0)})
 
+    def test_kelp_for_food_still_needs_a_root_and_a_two_item_limit(self):
+        first = self.cut.replace('Compost', 'Ration')
+        second = first.replace('held=1', 'held=2')
+        _, counts = kelp.reconcile([first, second], {'b': (0, 0)}, {'b': (2, 2)})
+        self.assertEqual(2, counts['for_food'])
+        self.assertEqual(counts['gathered'], counts['remaining'])
+        with self.assertRaises(ValueError):
+            kelp.reconcile([first.replace('root=true', 'root=false')], {'b': (0, 0)}, {'b': (1, 1)})
+        with self.assertRaises(ValueError):
+            kelp.reconcile([first.replace('held=1', 'held=3')], {'b': (2, 2)}, {'b': (3, 3)})
+
     def test_shared_campfire_needs_real_meals(self):
         invite = 'Founding meal invitation cook=a diner=b since=100 placed=2'
         first = 'Founding meal worker=b item=minecraft:dried_kelp hunger=0->45 remaining=1'
