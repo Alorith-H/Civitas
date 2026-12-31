@@ -587,7 +587,9 @@ public final class NewTownBrain {
         if (LANTERN.equals(item)) {
             cutter = people.stream().filter(b -> b != builder && b.roomFor(item) > 0)
                     .max(java.util.Comparator.comparingInt((Body b) -> b.count("minecraft:iron_ingot") * 9
-                            + b.count("minecraft:iron_nugget")).thenComparing(Body::id)).orElse(null);
+                            + b.count("minecraft:iron_nugget"))
+                            .thenComparingInt(b -> site.requestsFinishedItems() ? b.count("minecraft:raw_iron") : 0)
+                            .thenComparing(Body::id)).orElse(null);
             if (cutter != null && builderBefore == 0 && depot.count(item) == 0 && !site.alreadyBuilt()
                     && !site.obstructed() && people.stream().noneMatch(b -> b.count(item) > 0)
                     && cutter.count("minecraft:iron_nugget") < 8

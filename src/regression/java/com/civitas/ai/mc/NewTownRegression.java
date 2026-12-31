@@ -81,6 +81,7 @@ public final class NewTownRegression {
         flowerReminderRequiresAnIngredientShortage();
         glassPaneRequiresFullBatch();
         charterGlassUsesOneSmelter();
+        charterLanternRetainsRawIronCarrier();
         surplusNeedsPhysicalPickup();
         var turf = Fixture.founded();
         assert NewTownLive.useDirtForTurf(0, turf.people);
@@ -669,6 +670,32 @@ public final class NewTownRegression {
         assert source.withdrawn == 16 && depot.deposited == 0;
         tick.run();
         assert depot.deposited == 16 && source.withdrawn == 16;
+    }
+
+    private static void charterLanternRetainsRawIronCarrier() {
+        var site = new SiteStub() {
+            @Override public String itemId() { return NewTownBrain.LANTERN; }
+            @Override public boolean requestsFinishedItems() { return true; }
+        };
+        var world = Fixture.founded();
+        var depot = new FakeDepot(1, 64, 0);
+        var calls = new ArrayList<String>();
+        var grove = new FakeGrove() {
+            @Override public void furnish(NewTownBrain.Body body, McSettleSession session, String item) {
+                assert item.equals(NewTownBrain.LANTERN);
+                calls.add(body.id());
+            }
+        };
+        for (var b : world.people) ((Fixture.FakeBody) b).depotReach = true;
+        Runnable tick = () -> NewTownBrain.tick(true, world.people, List.of(site), grove,
+                world.owners, world.ledger, world.session, "dev", depot);
+        var carrier = world.builder("su");
+        carrier.give("minecraft:raw_iron", 1);
+        tick.run();
+        assert calls.equals(List.of("su")) && !site.placed && carrier.count("minecraft:raw_iron") == 1;
+        world.builder("zhou").give("minecraft:iron_ingot", 1);
+        tick.run();
+        assert calls.equals(List.of("su", "zhou")) && carrier.count("minecraft:raw_iron") == 1;
     }
 
     private static void charterGlassUsesOneSmelter() {

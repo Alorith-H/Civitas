@@ -347,6 +347,35 @@ public final class NewTownLive {
         return board == null ? List.of() : board.events();
     }
 
+    /** Only offer raw iron where the original crew can use a real, already installed furnace. */
+    public static boolean canSmeltLanternIron(ServerLevel level, Town town, BuildingInstance hall) {
+        return lanternKiln(level, town, hall, false) != null;
+    }
+
+    private static BlockPos lanternKiln(ServerLevel level, Town town, BuildingInstance hall, boolean pendingOnly) {
+        if (town.citizenCount() < 2 || !BuildingType.isKind(hall.typeId, "town_hall")
+                || !hall.hasSiteChest || !hall.buildTasks.isEmpty() || !TownStorage.foundationDepot(level, hall)) return null;
+        var plan = hall.type().buildSteps(hall.level);
+        BlockPos empty = null;
+        for (int i = 0; i < Math.min(hall.placedSteps, plan.size()); i++) {
+            if (!plan.get(i).state().is(Blocks.FURNACE)) continue;
+            var target = TownStructures.targetFor(hall, plan.get(i));
+            if (target == null) continue;
+            var p = target.pos();
+            if (!level.isLoaded(p) || !(level.getBlockEntity(p) instanceof net.minecraft.world.level.block.entity.FurnaceBlockEntity kiln)) continue;
+            var data = ((net.neoforged.neoforge.common.extensions.IBlockEntityExtension) kiln).getPersistentData();
+            if (data.hasUUID("civitas_stone_site")) {
+                if (hall.id.equals(data.getUUID("civitas_stone_site")) && data.getBoolean("civitas_cutter_iron")) return p;
+                continue;
+            }
+            if (!pendingOnly && empty == null && kiln.isEmpty() && !data.hasUUID("civitas_charcoal_site")
+                    && !data.hasUUID("civitas_glass_site") && !McBuildModule.playerLocked(level, p.getX(), p.getY(), p.getZ())
+                    && !level.getBlockState(p).getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT))
+                empty = p;
+        }
+        return empty;
+    }
+
     /** Drains the bounded multi-site diagnostics queue. */
     public static List<NewTownLogistics.Event> drainLogisticsEvents(ServerLevel level, UUID townId) {
         NewTownLogistics.Board board = logisticsBoard(level, townId, false);
@@ -1269,6 +1298,10 @@ public final class NewTownLive {
         int missing = 1;
         if (lantern && (TownStorage.count(stock, "minecraft:iron_ingot") > 0
                 || people.stream().anyMatch(w -> w.count("minecraft:iron_ingot") > 0)
+                || lanternKiln(level, town, building, true) != null
+                || (TownStorage.count(stock, "minecraft:raw_iron") > 0
+                    || people.stream().anyMatch(w -> w.count("minecraft:raw_iron") > 0))
+                    && canSmeltLanternIron(level, town, building)
                 || TownStorage.count(stock, "minecraft:iron_nugget")
                 + people.stream().mapToInt(w -> w.count("minecraft:iron_nugget")).sum() >= 8)) missing = 0;
         if (anvil) {
@@ -10510,7 +10543,18 @@ public final class NewTownLive {
                 if (body.count(nugget) < 8) {
                     if (fetchFurnitureSupply(body, session, boxes, nugget, 8 - body.count(nugget))
                             || fetchFurnitureSupply(body, session, boxes, iron, 1 - body.count(iron))) return;
-                    if (body.count(iron) == 0) { body.activity("灯笼缺铁锭，请补入工地箱"); return; }
+                    if (body.count(iron) == 0) {
+                        var kiln = lanternKiln(level, town, site, false);
+                        if (kiln == null) { body.activity("灯笼缺铁锭，请补入工地箱"); return; }
+                        String raw = "minecraft:raw_iron";
+                        if (body.count(raw) == 0 && lanternKiln(level, town, site, true) == null) {
+                            if (!fetchFurnitureSupply(body, session, boxes, raw, 1))
+                                body.activity("灯笼缺铁锭或粗铁，请补入工地箱");
+                            return;
+                        }
+                        fireMaterial(body, site, session, new LiveDepot(level, site), Items.IRON_INGOT, true, kiln);
+                        return;
+                    }
                     item = nugget;
                 } else if (body.count(torch) == 0) {
                     if (fetchFurnitureSupply(body, session, boxes, torch, 1)) return;
@@ -10767,6 +10811,11 @@ public final class NewTownLive {
 
         private void fireMaterial(LiveBody body, BuildingInstance site, McSettleSession session, LiveDepot depot,
                                   Item result, boolean cutter) {
+            fireMaterial(body, site, session, depot, result, cutter, null);
+        }
+
+        private void fireMaterial(LiveBody body, BuildingInstance site, McSettleSession session, LiveDepot depot,
+                                  Item result, boolean cutter, BlockPos pending) {
             boolean smooth = result == Items.SMOOTH_STONE, glass = result == Items.GLASS;
             String marker = glass ? "civitas_glass_site" : "civitas_stone_site";
             String plank = "minecraft:oak_planks", stone = "minecraft:stone";
@@ -10779,7 +10828,6 @@ public final class NewTownLive {
             String second = "civitas_stone_refire";
             // A previously busy first furnace can become free while another
             // is still cooking for this site. Resume the marked batch first.
-            BlockPos pending = null;
             if (glass) {
                 for (int i = 0; i < Math.min(host.placedSteps, steps.size()); i++) {
                     if (!steps.get(i).state().is(Blocks.FURNACE)) continue;

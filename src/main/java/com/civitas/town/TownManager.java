@@ -3016,7 +3016,8 @@ public final class TownManager {
         } else if ("minecraft:lantern".equals(itemId) && site.hasSiteChest
                 && !(BuildingType.isKind(site.typeId, "town_hall") && town.citizenCount() == 1
                 && TownStorage.foundationDepot(level, site))) {
-            materials = "铁锭 ×1（制作灯笼，也可直接提供 1 个灯笼）";
+            String iron = com.civitas.ai.mc.NewTownLive.canSmeltLanternIron(level, town, site) ? "铁锭或粗铁" : "铁锭";
+            materials = iron + " ×1（制作灯笼，也可直接提供 1 个灯笼）";
         } else if ("minecraft:anvil".equals(itemId) && site.hasSiteChest) {
             materials = "铁锭 ×" + missing + "（制作铁砧，也可直接提供 1 个铁砧）";
         } else if ("minecraft:iron_ingot".equals(itemId) && !site.hasSiteChest) {

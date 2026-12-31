@@ -142,12 +142,13 @@ def inspect_start(path):
     phases = proof['phases']
     config = proof['config']
     if (proof['status'] != 'PASS' or proof['name'] != 'survival-start' or config.get('flower_meal')
-            or config.get('seed_handoff') or config.get('rations')
+            or config.get('seed_handoff') or config.get('rations') or config.get('lantern')
             or config['scenario'] != 'survival-loop' or 'source' in config
             or [p['stage'] for p in phases] != (['restart'] if 'start_copy' in config else ['stop', 'restart'])):
         raise ValueError('expected an accepted charter world')
     src = prior.parent / 'game'
-    if any(any(src.glob(f'{name}-*.txt')) for name in ('flower-delivery', 'seed-handoff', 'ration-delivery')):
+    if any(any(src.glob(f'{name}-*.txt')) for name in ('flower-delivery', 'seed-handoff', 'ration-delivery',
+                                                       'lantern-delivery')):
         raise ValueError('supplied charter is not an unassisted source')
     world = str(uuid.UUID(proof.get('world_id', phases[0]['id'])))
     token = str(uuid.UUID(phases[-1]['id']))
@@ -357,6 +358,39 @@ def copy_growth(path, game, record, *, completed, harvest=False):
     return previous, source.name
 
 
+def check_lantern(game, record, phase, world, delivery, log):
+    previous = record['previous_steps']
+    identity = record['previous_result'].split()[3:6]
+    parts = (game / f'lantern-delivery-{delivery}.txt').read_text(encoding='utf8').split()
+    if len(parts) != 5 or parts != identity + [delivery, str(previous)] or parts[0] != world:
+        raise ValueError('foreign lantern receipt')
+    reload = phase['stage'] == 'restart'
+    prefix = f"PASS LANTERN {phase['stage'].upper()} {world} {delivery} "
+    match = re.fullmatch(re.escape(prefix) + r'(\d+)/1153', phase.get('result', ''))
+    if (not match or not 19 <= phase.get('tps', {}).get('actual', 0) <= 21
+            or (phase['id'] == delivery) == reload
+            or not (previous < int(match[1]) < 1153 if reload else int(match[1]) == previous)):
+        raise ValueError('missing normal-speed lantern progress')
+    messages = log.read_text(encoding='utf8', errors='replace')
+    pending = re.findall(r'LANTERN pending raw=1 kiln=(BlockPos\{[^}]+\}) restart=(true|false)', messages)
+    if len(pending) != 1 or pending[0][1] != str(reload).lower():
+        raise ValueError('missing pending iron')
+    kiln = pending[0][0]
+    if (messages.count('LANTERN offered raw=') != int(not reload)
+            or messages.count('Iron loaded ') != int(not reload)
+            or messages.count('Iron collected ') != int(reload)):
+        raise ValueError('missing or repeated iron transaction')
+    if reload:
+        if (kiln != record['phases'][0]['lantern_kiln']
+                or f'Iron collected {kiln} minecraft:iron_ingot count=1' not in messages):
+            raise ValueError('different iron furnace')
+    elif ('铁锭或粗铁 ×1（制作灯笼' not in messages.partition('LANTERN offered raw=1')[0]
+          or 'LANTERN offered raw=1 ' not in messages or f'Iron loaded {kiln} ' not in messages):
+        raise ValueError('missing requested iron')
+    phase['lantern_kiln'] = kiln
+    return prefix
+
+
 def check_rations(game, record, phase, world, delivery, log):
     lines = (game / f'ration-delivery-{delivery}.txt').read_text(encoding='utf8').splitlines()
     parts = lines[0].split() if len(lines) == 1 else []
@@ -552,7 +586,7 @@ def client(folder, deadline, case, record):
         world = copy_shop(case['shop_copy'], case['scenario'].split('-')[1], game, record)
     if 'start_copy' in case:
         previous, world = copy_start(case['start_copy'], game, record)
-        stages = ['delivery', 'restart'] if case.get('flower_meal') or case.get('rations') else ['restart']
+        stages = ['delivery', 'restart'] if any(case.get(k) for k in ('flower_meal', 'rations', 'lantern')) else ['restart']
     if case['scenario'] in ('farm-field', 'farm-growth', 'farm-water', 'farm-seeds', 'gather-work', 'roadmap-queue', 'roadmap-assets'):
         stages = ['run']
     if 'accepted' in case:
@@ -598,6 +632,9 @@ def client(folder, deadline, case, record):
             jvm.append('-Dcivitas.survivalStart=true')
             if 'start_copy' in case:
                 ticks = case['ticks']
+                if case.get('lantern'):
+                    delivery = token if stage == 'delivery' else record['phases'][0]['id']
+                    jvm.append('-Dcivitas.lanternDelivery=' + delivery)
                 if case.get('rations'):
                     delivery = token if stage == 'delivery' else record['phases'][0]['id']
                     jvm.append('-Dcivitas.rationDelivery=' + delivery)
@@ -643,6 +680,8 @@ def client(folder, deadline, case, record):
             expected += previous + ' '
         if case.get('rations'):
             expected = check_rations(game, record, phase, previous, delivery, log)
+        if case.get('lantern'):
+            expected = check_lantern(game, record, phase, previous, delivery, log)
         if case.get('seed_handoff'):
             expected = check_seed_handoff(game, record, phase, previous, log)
         if case.get('flower_meal'):
@@ -728,6 +767,9 @@ def game_config(name, args):
         if args.supply_rations:
             cfg.update(rations=True, ticks=args.start_ticks or 3200,
                        condition='controlled charter copy, requested bread once, reload past migration deadline')
+        if args.supply_lantern_iron:
+            cfg.update(lantern=True, ticks=args.start_ticks or 3200,
+                       condition='controlled charter copy, requested raw iron once, reload during smelting')
         if args.supply_flower_meal:
             cfg.update(flower_meal=True, ticks=args.start_ticks or 3200,
                        condition='controlled charter copy, one requested bone meal, no delivery on restart')
@@ -764,6 +806,8 @@ def main():
     parser.add_argument('--continue-start', type=Path, help='continue an accepted survival-start in a fresh copy')
     parser.add_argument('--start-ticks', type=int, help='server ticks in the charter copy (default 24000)')
     parser.add_argument('--start-rate', type=int, choices=[20, 120], help='charter copy TPS (default 20)')
+    parser.add_argument('--supply-lantern-iron', action='store_true',
+                        help='supply one requested raw iron and reload its furnace at 20 TPS')
     parser.add_argument('--supply-rations', action='store_true',
                         help='give the requested bread once in a pre-emigration copy and test the old deadline')
     parser.add_argument('--check-seed-handoff', action='store_true',
@@ -824,6 +868,7 @@ def main():
                     args.continue_start = Path(cfg['start_copy'])
                     args.supply_flower_meal |= bool(cfg.get('flower_meal'))
                     args.supply_rations |= bool(cfg.get('rations'))
+                    args.supply_lantern_iron |= bool(cfg.get('lantern'))
                     args.check_seed_handoff |= bool(cfg.get('seed_handoff'))
                     if args.start_ticks is None:
                         args.start_ticks = int(cfg['ticks'])
@@ -847,6 +892,9 @@ def main():
             parser.error(str(exc))
     if args.supply_hoe_planks and not args.continue_growth:
         parser.error('--supply-hoe-planks requires --continue-growth')
+    if args.supply_lantern_iron and (not args.continue_start or args.start_rate not in (None, 20)
+                                     or args.check_seed_handoff or args.supply_flower_meal or args.supply_rations):
+        parser.error('--supply-lantern-iron requires its own normal-speed --continue-start copy')
     if args.supply_rations and (not args.continue_start or args.check_seed_handoff or args.supply_flower_meal):
         parser.error('--supply-rations requires its own --continue-start copy')
     if args.check_seed_handoff and (not args.continue_start or args.supply_flower_meal):

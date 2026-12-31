@@ -555,6 +555,37 @@ class AcceptanceTests(unittest.TestCase):
                     return_value={'steps': 80}), self.assertRaisesRegex(ValueError, 'wrong-world'):
                 suite.client(root / 'survival-start', time.monotonic() + 30, case, record)
 
+    def test_lantern_requires_separate_normal_speed_copy(self):
+        for flags in ([], ['--continue-start', 'prior.json', '--start-rate', '120'],
+                      ['--continue-start', 'prior.json', '--supply-rations'],
+                      ['--continue-start', 'prior.json', '--check-seed-handoff'],
+                      ['--continue-start', 'prior.json', '--supply-flower-meal']):
+            with patch.object(sys, 'argv', ['runner', '--supply-lantern-iron', *flags]), \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                suite.main()
+
+    def test_lantern_requires_same_furnace_and_single_delivery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp)
+            log = game / 'client.log'
+            (game / 'lantern-delivery-d.txt').write_text('w town hall d 490')
+            first = dict(stage='delivery', id='d', tps={'actual': 20}, result='PASS LANTERN DELIVERY w d 490/1153')
+            record = dict(previous_steps=490, previous_result='PASS SURVIVAL RESTART w town hall 490/1153', phases=[first])
+            kiln = 'BlockPos{x=1, y=2, z=3}'
+            offer = f'铁锭或粗铁 ×1（制作灯笼）\nLANTERN offered raw=1 box=b\nIron loaded {kiln} input=1\n'
+            pending = f'LANTERN pending raw=1 kiln={kiln} restart='
+            log.write_text(offer + pending + 'false', encoding='utf8')
+            suite.check_lantern(game, record, first, 'w', 'd', log)
+            second = dict(stage='restart', id='r', tps={'actual': 20}, result='PASS LANTERN RESTART w d 491/1153')
+            cooked = f'{pending}true\nIron collected {kiln} minecraft:iron_ingot count=1\n'
+            log.write_text(cooked, encoding='utf8')
+            suite.check_lantern(game, record, second, 'w', 'd', log)
+            for invalid in (offer + cooked, cooked.replace('x=1', 'x=2'), cooked.replace('count=1', 'count=2'),
+                            cooked + 'Iron collected again', cooked.replace('restart=true', 'restart=false')):
+                log.write_text(invalid, encoding='utf8')
+                with self.assertRaises(ValueError):
+                    suite.check_lantern(game, record, second, 'w', 'd', log)
+
     def test_food_supply_requires_a_separate_charter_copy(self):
         for flags in ([], ['--continue-start', 'prior.json', '--supply-flower-meal'],
                       ['--continue-start', 'prior.json', '--check-seed-handoff']):

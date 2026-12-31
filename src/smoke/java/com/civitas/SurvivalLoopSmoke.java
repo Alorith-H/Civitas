@@ -37,6 +37,7 @@ public final class SurvivalLoopSmoke {
     private final boolean freshStart = Boolean.getBoolean("civitas.survivalStart");
     private final FoundingSeedSmoke seedTrial = Boolean.getBoolean("civitas.seedHandoff") ? new FoundingSeedSmoke() : null;
     private final FoundingRationSmoke rationSupply = FoundingRationSmoke.create(run, resume, freshStart);
+    private final FoundingLanternSmoke lanternSupply = FoundingLanternSmoke.create(run, resume, freshStart);
     private final FoundingSupplySmoke flowerSupply = FoundingSupplySmoke.create(run, resume, freshStart);
     private boolean started;
     private volatile boolean finished;
@@ -532,6 +533,16 @@ public final class SurvivalLoopSmoke {
             }
             var hall = town.buildingList().getFirst();
             if (freshStart) {
+                if (lanternSupply != null) {
+                    if (rationSupply != null || flowerSupply != null || seedTrial != null || testRate != 20)
+                        throw new AssertionError("isolated lantern case at 20 TPS required");
+                    String proof = lanternSupply.tick(server.overworld(), player, town, hall, ticks, duration, minimum);
+                    if (proof != null) {
+                        SurvivalStartSmoke.verify(server.overworld(), town, hall, run, resume, testRate);
+                        finish(proof);
+                        return;
+                    }
+                }
                 if (rationSupply != null) {
                     if (flowerSupply != null || seedTrial != null) throw new AssertionError("mixed supply cases");
                     String proof = rationSupply.tick(server.overworld(), player, town, hall, ticks, duration, minimum);
