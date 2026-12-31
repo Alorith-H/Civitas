@@ -3012,8 +3012,15 @@ public final class TownManager {
         notifyMayorMaterialShortage(level, town, farm, "minecraft:wooden_hoe", 1, planks, false);
     }
 
+    public static String notifyMayorLanternShortage(ServerLevel level, Town town, BuildingInstance site,
+                                                    int availableNuggets) {
+        if (availableNuggets >= 8) return "";
+        return notifyMayorMaterialShortage(level, town, site, "minecraft:lantern", 1,
+                8 - Math.max(0, availableNuggets), false);
+    }
+
     private static String notifyMayorMaterialShortage(ServerLevel level, Town town, BuildingInstance site,
-                                                      String itemId, int missing, int alternativePlanks, boolean growing) {
+                                                      String itemId, int missing, int alternativeCount, boolean growing) {
         if (level == null || town == null || town.founder == null || site == null || site.type() == null
                 || itemId == null || itemId.isBlank() || missing <= 0) {
             return "";
@@ -3030,13 +3037,14 @@ public final class TownManager {
         if (now < site.shortageReminderAt.getOrDefault(itemId, 0L)) return "";
         site.shortageReminderAt.put(itemId, now + 1200L);
         String materials = formatMaterials(new LinkedHashMap<>(Map.of(itemId, missing)));
-        if ("minecraft:wooden_hoe".equals(itemId) && alternativePlanks > 0) {
-            materials += "（也可补任意木板×" + alternativePlanks + "，农民会制作木锄）";
+        if ("minecraft:wooden_hoe".equals(itemId) && alternativeCount > 0) {
+            materials += "（也可补任意木板×" + alternativeCount + "，农民会制作木锄）";
         } else if ("minecraft:lantern".equals(itemId) && site.hasSiteChest
                 && !(BuildingType.isKind(site.typeId, "town_hall") && town.citizenCount() == 1
                 && TownStorage.foundationDepot(level, site))) {
             String iron = com.civitas.ai.mc.NewTownLive.canSmeltLanternIron(level, town, site) ? "铁锭或粗铁" : "铁锭";
-            materials = iron + " ×1（制作灯笼，也可直接提供 1 个灯笼）";
+            String nuggets = alternativeCount > 0 ? "，也可补铁粒 ×" + alternativeCount : "";
+            materials = iron + " ×1（制作灯笼" + nuggets + "，或直接提供 1 个灯笼）";
         } else if ("minecraft:anvil".equals(itemId) && site.hasSiteChest) {
             materials = "铁锭 ×" + missing + "（制作铁砧，也可直接提供 1 个铁砧）";
         } else if ("minecraft:iron_ingot".equals(itemId) && !site.hasSiteChest) {

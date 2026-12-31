@@ -87,6 +87,7 @@ public final class NewTownRegression {
         lanternHandoffDoesNotStarveRelief();
         charterLanternRetainsRawIronCarrier();
         charterLanternReceivesIronFromNonMaker();
+        charterLanternUsesOnlyMissingNuggets();
         oakWaitIsLocalToActiveSearch();
         surplusNeedsPhysicalPickup();
         var turf = Fixture.founded();
@@ -788,6 +789,27 @@ public final class NewTownRegression {
         world.builder("zhou").give("minecraft:iron_ingot", 1);
         tick.run();
         assert calls.equals(List.of("su", "zhou")) && carrier.count("minecraft:raw_iron") == 1;
+    }
+
+    private static void charterLanternUsesOnlyMissingNuggets() {
+        String nugget = "minecraft:iron_nugget";
+        for (int held = 0; held <= 8; held++) {
+            var world = Fixture.founded();
+            var depot = new FakeDepot(1, 64, 0);
+            var maker = world.builder("zhou");
+            maker.depotReach = true;
+            if (held > 0) maker.give(nugget, held);
+            int need = 8 - held;
+            if (need > 0) {
+                depot.stock.put(nugget, need - 1);
+                assert !NewTownBrain.supplyBatch(world.session, world.people, maker, depot, nugget, need);
+                assert depot.withdrawn == 0 && maker.count(nugget) == held;
+            }
+            depot.stock.put(nugget, need + 1);
+            assert NewTownBrain.supplyBatch(world.session, world.people, maker, depot, nugget, need) == (need > 0);
+            assert maker.count(nugget) == 8 && depot.withdrawn == need && depot.count(nugget) == 1;
+            assert NewTownBrain.lanternIron(maker) == 2;
+        }
     }
 
     private static void charterLanternReceivesIronFromNonMaker() {

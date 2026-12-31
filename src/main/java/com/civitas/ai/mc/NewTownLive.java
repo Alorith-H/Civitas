@@ -1385,6 +1385,8 @@ public final class NewTownLive {
         boolean hallLantern = NewTownBrain.LANTERN.equals(itemId) && live.requestsFinishedItems()
                 && town.foundingGrant < 0 && town.citizenCount() > 1 && building.hasSiteChest;
         var carriers = hallLantern ? present : people;
+        int lanternNuggets = lantern || hallLantern ? TownStorage.count(stock, "minecraft:iron_nugget")
+                + carriers.stream().mapToInt(w -> w.count("minecraft:iron_nugget")).sum() : 0;
         // Raw iron already in the hall or in a worker's hands is supplied; a busy
         // kiln only delays smelting and must not repeat the iron request.
         if ((lantern || hallLantern) && (TownStorage.count(stock, "minecraft:iron_ingot") > 0
@@ -1392,8 +1394,7 @@ public final class NewTownLive {
                 || lanternKiln(level, town, building, true) != null
                 || TownStorage.count(stock, "minecraft:raw_iron") > 0
                 || carriers.stream().anyMatch(w -> w.count("minecraft:raw_iron") > 0)
-                || TownStorage.count(stock, "minecraft:iron_nugget")
-                + carriers.stream().mapToInt(w -> w.count("minecraft:iron_nugget")).sum() >= 8
+                || lanternNuggets >= 8
                 || carriers.stream().anyMatch(w -> w.count(NewTownBrain.LANTERN) > 0))) missing = 0;
         if (anvil) {
             int blocks = TownStorage.count(stock, "minecraft:iron_block");
@@ -1557,6 +1558,7 @@ public final class NewTownLive {
                     return;
                 }
                 String notice = flower ? TownManager.notifyMayorFlowerShortage(level, town, building, itemId, missing)
+                        : hallLantern ? TownManager.notifyMayorLanternShortage(level, town, building, lanternNuggets)
                         : TownManager.notifyMayorMaterialShortage(level, town, building, itemId, missing);
                 if (!notice.isBlank()) {
                     if (bed) {
