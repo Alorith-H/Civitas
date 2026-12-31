@@ -81,6 +81,7 @@ public final class NewTownRegression {
         flowerReminderRequiresAnIngredientShortage();
         glassPaneRequiresFullBatch();
         charterGlassUsesOneSmelter();
+        charterGlassSharesOnlyMissingSand();
         charterLanternRetainsRawIronCarrier();
         surplusNeedsPhysicalPickup();
         var turf = Fixture.founded();
@@ -711,6 +712,46 @@ public final class NewTownRegression {
         world.builder("zhou").give("minecraft:iron_ingot", 1);
         tick.run();
         assert calls.equals(List.of("su", "zhou")) && carrier.count("minecraft:raw_iron") == 1;
+    }
+
+    private static void charterGlassSharesOnlyMissingSand() {
+        String sand = "minecraft:sand";
+        var site = new SiteStub() {
+            boolean pending;
+            @Override public String itemId() { return NewTownBrain.GLASS; }
+            @Override public boolean requestsFinishedItems() { return true; }
+            @Override public boolean glassInKiln() { return pending; }
+        };
+        var world = Fixture.founded();
+        var depot = new FakeDepot(1, 64, 0);
+        var calls = new ArrayList<String>();
+        var grove = new FakeGrove() {
+            @Override public void furnish(NewTownBrain.Body body, McSettleSession session, String item) {
+                assert NewTownBrain.GLASS.equals(item);
+                calls.add(body.id());
+            }
+        };
+        var maker = world.builder("zhou");
+        var donor = world.builder("lin");
+        for (var b : world.people) ((Fixture.FakeBody) b).depotReach = true;
+        maker.give(sand, 4);
+        donor.give(sand, 4);
+        assert NewTownBrain.settleGive(world.session, maker, sand, 4, "initial-smelter-sand");
+        assert NewTownBrain.settleGive(world.session, donor, sand, 4, "initial-donor-sand");
+        Runnable tick = () -> NewTownBrain.tick(true, world.people, List.of(site), grove,
+                world.owners, world.ledger, world.session, "dev", depot);
+        site.pending = true;
+        tick.run();
+        assert depot.deposited == 0 && calls.equals(List.of("zhou"));
+        site.pending = false;
+        tick.run();
+        assert depot.count(sand) == 2 && donor.count(sand) == 2 && maker.count(sand) == 4;
+        tick.run();
+        assert maker.count(sand) == 6 && depot.count(sand) == 0 && depot.withdrawn == 2;
+        tick.run();
+        assert calls.equals(List.of("zhou", "zhou")) && depot.deposited == 2;
+        assert world.session.service().backpack("zhou").quantity(sand) == 6;
+        assert world.session.service().backpack("lin").quantity(sand) == 2;
     }
 
     private static void charterGlassUsesOneSmelter() {

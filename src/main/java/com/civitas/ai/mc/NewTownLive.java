@@ -377,6 +377,20 @@ public final class NewTownLive {
         return empty;
     }
 
+    private static net.minecraft.world.level.block.entity.FurnaceBlockEntity pendingGlass(
+            ServerLevel level, BuildingInstance host, UUID site) {
+        var steps = host.type().buildSteps(host.level);
+        for (int i = 0; i < Math.min(host.placedSteps, steps.size()); i++) {
+            if (!steps.get(i).state().is(Blocks.FURNACE)) continue;
+            var target = TownStructures.targetFor(host, steps.get(i));
+            if (target == null || !level.isLoaded(target.pos())
+                    || !(level.getBlockEntity(target.pos()) instanceof net.minecraft.world.level.block.entity.FurnaceBlockEntity kiln)) continue;
+            var data = ((net.neoforged.neoforge.common.extensions.IBlockEntityExtension) kiln).getPersistentData();
+            if (data.hasUUID("civitas_glass_site") && site.equals(data.getUUID("civitas_glass_site"))) return kiln;
+        }
+        return null;
+    }
+
     /** Drains the bounded multi-site diagnostics queue. */
     public static List<NewTownLogistics.Event> drainLogisticsEvents(ServerLevel level, UUID townId) {
         NewTownLogistics.Board board = logisticsBoard(level, townId, false);
@@ -1327,6 +1341,10 @@ public final class NewTownLive {
         int bones = flower ? TownStorage.count(stock, "minecraft:bone") : 0;
         int meal = flower ? TownStorage.count(stock, "minecraft:bone_meal") : 0;
         boolean stocked = missing <= 0 || bedInputs || bones > 0 || meal > 0
+                || soloHall && NewTownBrain.GLASS.equals(itemId) && town.citizenCount() > 1
+                && (live.glassInKiln() || town.aliveCitizens().stream().anyMatch(record ->
+                        level.getEntity(record.entityId) instanceof CitizenEntity worker && worker.isAlive()
+                        && town.id.equals(worker.townId()) && worker.countItem(itemId) > 0))
                 || access != null && itemId.equals(access.itemId()) && !access.owned().isEmpty()
                 || cutter && (TownStorage.count(stock, "minecraft:raw_iron") > 0
                 || TownStorage.count(stock, "minecraft:stonecutter") > 0
@@ -6412,6 +6430,8 @@ public final class NewTownLive {
                 Civitas.LOGGER.info("Sapling deposit worker={} count={} retained={}", body.id(), taken - leftover, body.count(itemId));
             if (SEEDS.equals(itemId) && taken > leftover && BuildingType.isKind(building.typeId, "town_hall"))
                 Civitas.LOGGER.info("Seed deposit worker={} count={} retained={}", body.id(), taken - leftover, body.count(SEEDS));
+            if (taken > leftover && "minecraft:sand".equals(itemId) && TownStorage.foundationDepot(level, building))
+                Civitas.LOGGER.info("Hall sand deposit worker={} count={} stock={}", body.id(), taken - leftover, count(itemId));
             return taken - leftover;
         }
 
@@ -6440,6 +6460,8 @@ public final class NewTownLive {
                             new BlockPos(x(), y() + 1, z()), remainder.copyWithCount(leftInChest));
                 }
             }
+            if (taken > leftover && "minecraft:sand".equals(itemId) && TownStorage.foundationDepot(level, building))
+                Civitas.LOGGER.info("Hall sand pickup worker={} count={} stock={}", body.id(), taken - leftover, count(itemId));
             return taken - leftover;
         }
     }
@@ -8149,6 +8171,12 @@ public final class NewTownLive {
         public boolean requestsFinishedItems() {
             return BuildingType.isKind(building.typeId, "town_hall") && allowsPlankCrafting()
                     && building.buildTasks.isEmpty() && TownStorage.foundationDepot(level, building);
+        }
+
+        @Override
+        public boolean glassInKiln() {
+            var kiln = pendingGlass(level, building, building.id);
+            return kiln != null && (kiln.getItem(0).is(Items.SAND) || kiln.getItem(2).is(Items.GLASS));
         }
 
         @Override
@@ -10875,17 +10903,8 @@ public final class NewTownLive {
             // A previously busy first furnace can become free while another
             // is still cooking for this site. Resume the marked batch first.
             if (glass) {
-                for (int i = 0; i < Math.min(host.placedSteps, steps.size()); i++) {
-                    if (!steps.get(i).state().is(Blocks.FURNACE)) continue;
-                    var target = TownStructures.targetFor(host, steps.get(i));
-                    if (target == null || !level.isLoaded(target.pos())
-                            || !(level.getBlockEntity(target.pos()) instanceof net.minecraft.world.level.block.entity.FurnaceBlockEntity kiln)) continue;
-                    var data = ((net.neoforged.neoforge.common.extensions.IBlockEntityExtension) kiln).getPersistentData();
-                    if (data.hasUUID(marker) && site.id.equals(data.getUUID(marker))) {
-                        pending = target.pos();
-                        break;
-                    }
-                }
+                var marked = pendingGlass(level, host, site.id);
+                if (marked != null) pending = marked.getBlockPos();
             }
             for (int i = 0; i < Math.min(host.placedSteps, steps.size()); i++) {
                 if (!steps.get(i).state().is(Blocks.FURNACE)) continue;

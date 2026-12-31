@@ -160,6 +160,8 @@ public final class NewTownBrain {
 
         default boolean requestsFinishedItems() { return false; }
 
+        default boolean glassInKiln() { return false; }
+
         default boolean waitingOnPlayer() {
             return false;
         }
@@ -506,6 +508,12 @@ public final class NewTownBrain {
             Body smelter = people.stream().filter(b -> b != builder && b.roomFor(GLASS) >= GLASS_BATCH)
                     .max(java.util.Comparator.comparingInt(NewTownBrain::glassStock)).orElse(null);
             if (smelter != null) {
+                // Before another trip to the beach, pool only the shortfall of one batch.
+                // Recheck the current cell and the actual furnace on every handoff tick.
+                String sand = "minecraft:sand";
+                int need = GLASS_BATCH - smelter.count(sand);
+                if (need > 0 && !site.glassInKiln()
+                        && supplyBatch(session, people, smelter, depot, sand, need)) return;
                 for (Body other : people) if (other != smelter)
                     waitForHandoff(other, depot, "等待工地玻璃出炉");
                 grove.furnish(smelter, session, GLASS);
