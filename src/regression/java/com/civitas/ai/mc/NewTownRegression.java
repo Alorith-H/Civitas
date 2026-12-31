@@ -759,6 +759,53 @@ public final class NewTownRegression {
         // clock, so a hungry maker finishes walking it to the builder before kelp.
         assert two.active(site, 494, 0, true, false, true);
         assert two.active(site, 494, 9000, true, false, true);
+        // The 600-tick budget is per handoff stage: waiting for the furnace or
+        // hauling an oak log cannot expire it, and progress restarts it once.
+        var staged = new NewTownLive.LanternHandoff();
+        UUID hall2 = new UUID(4, 4);
+        int raw = NewTownLive.LanternHandoff.STAGE_IRON, ingot = NewTownLive.LanternHandoff.STAGE_INGOT;
+        int nugget = NewTownLive.LanternHandoff.STAGE_NUGGETS, lantern = NewTownLive.LanternHandoff.STAGE_LANTERN;
+        int placing = NewTownLive.LanternHandoff.STAGE_PLACING;
+        assert staged.active(hall2, 1, 0, true, false, true, raw);
+        assert staged.active(hall2, 1, 5000, true, false, true, raw);
+        assert staged.active(hall2, 1, 5000, true, false, false, raw);
+        assert staged.active(hall2, 1, 5599, true, false, false, raw);
+        assert !staged.active(hall2, 1, 5600, true, false, false, raw);
+        // Staying in the same stage cannot renew the budget, even after a pause.
+        assert staged.active(hall2, 4, 0, true, false, false, raw);
+        assert staged.active(hall2, 4, 500, true, false, true, raw);
+        assert staged.active(hall2, 4, 700, true, false, false, raw);
+        assert staged.active(hall2, 4, 799, true, false, false, raw);
+        assert !staged.active(hall2, 4, 800, true, false, false, raw);
+        // Reaching the ingot stage starts one fresh 600-tick budget.
+        assert staged.active(hall2, 1, 10000, true, false, false, ingot);
+        assert staged.active(hall2, 1, 10599, true, false, false, ingot);
+        assert !staged.active(hall2, 1, 10600, true, false, false, ingot);
+        assert staged.active(hall2, 1, 11000, true, false, false, nugget);
+        assert staged.active(hall2, 1, 11599, true, false, false, nugget);
+        assert !staged.active(hall2, 1, 11600, true, false, false, nugget);
+        assert staged.active(hall2, 1, 12000, true, false, false, lantern);
+        assert staged.active(hall2, 1, 12599, true, false, false, lantern);
+        assert !staged.active(hall2, 1, 12600, true, false, false, lantern);
+        assert staged.active(hall2, 1, 13000, true, false, false, placing);
+        assert staged.active(hall2, 1, 13599, true, false, false, placing);
+        assert !staged.active(hall2, 1, 13600, true, false, false, placing);
+        // A higher stage seen while paused renews only when the pause ends.
+        assert staged.active(hall2, 2, 0, true, false, true, raw);
+        assert staged.active(hall2, 2, 5000, true, false, true, placing);
+        assert staged.active(hall2, 2, 5000, true, false, false, placing);
+        assert staged.active(hall2, 2, 5599, true, false, false, placing);
+        assert !staged.active(hall2, 2, 5600, true, false, false, placing);
+        assert !staged.active(hall2, 2, 5600, true, false, false, lantern);
+        // The finished lantern in hand still pauses the clock at its own stage.
+        assert staged.active(hall2, 3, 0, true, false, true, lantern);
+        assert staged.active(hall2, 3, 9000, true, false, true, lantern);
+        // Progress mapping: placed step only counts once the lantern left the hands.
+        assert NewTownLive.lanternHandoffStage(true, true, 0, 0) == lantern;
+        assert NewTownLive.lanternHandoffStage(false, true, 0, 0) == placing;
+        assert NewTownLive.lanternHandoffStage(false, false, 0, 8) == nugget;
+        assert NewTownLive.lanternHandoffStage(false, false, 1, 0) == ingot;
+        assert NewTownLive.lanternHandoffStage(false, false, 0, 0) == raw;
         // What counts as iron still for the lantern: ingots, eight nuggets, raw
         // iron with a free furnace, or a batch already smelting in the hall's kiln.
         assert NewTownLive.lanternHandoffInHand(1, 0, 0, false, false);

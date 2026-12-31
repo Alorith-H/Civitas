@@ -76,6 +76,24 @@ public final class NewTownScan {
             return nearest(wood, worker.x(), worker.y(), worker.z());
         }
 
+        // Read-only species lookup over the shared wood cache. Refresh uses the
+        // full probe so other species stay cached; only the match is filtered.
+        Pos timberOf(long now, Pos center, Pos worker, Probe probe, java.util.function.Predicate<Pos> accept) {
+            refresh(now, center.x(), center.y(), center.z(), probe, false);
+            Pos best = null;
+            int bestDistance = Integer.MAX_VALUE;
+            for (Pos pos : wood) {
+                if (!accept.test(pos)) continue;
+                int distance = Math.max(Math.abs(pos.x() - worker.x()),
+                        Math.max(Math.abs(pos.y() - worker.y()), Math.abs(pos.z() - worker.z())));
+                if (distance < bestDistance) {
+                    bestDistance = distance;
+                    best = pos;
+                }
+            }
+            return best;
+        }
+
         private void refresh(long now, int x, int y, int z, Probe probe) {
             refresh(now, x, y, z, probe, true);
         }
