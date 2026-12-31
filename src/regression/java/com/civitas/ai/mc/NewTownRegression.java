@@ -289,6 +289,7 @@ public final class NewTownRegression {
         soleBuilderSourcesFoundation();
         soleBuilderReservesPosts();
         sharedCrewReservesPostsOnce();
+        sharedCrewBanksPostsBeforeMilling();
         builderCanRoundTheHallDoor();
         playerLockExpires();
         McBuildLedger orders = new McBuildLedger();
@@ -447,6 +448,34 @@ public final class NewTownRegression {
             int boards = depot.count(site.itemId()) + site.placements
                     + world.people.stream().mapToInt(b -> b.count(site.itemId())).sum();
             assert kept == 5 && boards == 4 * extra : "posts=" + kept + ", boards=" + boards;
+        }
+    }
+
+    private static void sharedCrewBanksPostsBeforeMilling() {
+        String log = "minecraft:oak_log";
+        int batch = NewTownBrain.GATHER_BATCH;
+        for (boolean inBox : List.of(false, true)) {
+            var site = new SiteStub() {
+                @Override public boolean requestsFinishedItems() { return true; }
+                @Override public int reservedLogs(String item) { return item.equals(log) ? batch : 0; }
+            };
+            var world = Fixture.founded();
+            world.grove.standing = false;
+            var depot = new FakeDepot(1, 64, 0);
+            if (inBox) depot.stock.put(log, batch + 1);
+            else world.builder("su").give(log, batch);
+            NewTownBrain.tick(true, world.people, List.of(site), world.grove,
+                    world.owners, world.ledger, world.session, "dev", depot);
+            assert depot.count(log) == batch && depot.withdrawn == (inBox ? 1 : 0);
+            assert depot.deposited == (inBox ? 0 : batch);
+            assert !site.placed && world.people.stream().noneMatch(b -> b.count(site.itemId()) > 0);
+            if (!inBox) world.builder("su").give(log, 1);
+            for (int tick = 0; tick < 20 && !site.placed; tick++)
+                NewTownBrain.tick(true, world.people, List.of(site), world.grove,
+                        world.owners, world.ledger, world.session, "dev", depot);
+            int boards = depot.count(site.itemId()) + world.people.stream().mapToInt(b -> b.count(site.itemId())).sum();
+            assert site.placements == 1 && boards == 3;
+            assert depot.count(log) == batch && world.people.stream().noneMatch(b -> b.count(log) > 0);
         }
     }
 

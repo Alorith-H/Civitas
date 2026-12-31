@@ -391,8 +391,17 @@ public final class NewTownBrain {
                 if (surplus > 0) craftPlanks(session, builder, site.itemId(), surplus);
             } else {
                 String log = logFor(site.itemId());
-                int spare = people.stream().mapToInt(body -> body.count(log)).sum();
+                int carried = people.stream().mapToInt(body -> body.count(log)).sum();
+                boolean hall = depot != null && site.requestsFinishedItems() && !site.cellLocked();
+                // Post stock banked by a helper is part of the same course.
+                // Reserve it once, across all hands and the physical chest.
+                int spare = carried + (hall ? depot.count(log) : 0);
                 if (spare > 0) spare -= site.reservedLogs(log);
+                if (hall && spare > 0 && carried == 0 && builder.roomFor(log) > 0) {
+                    fetchExactFromDepot(session, builder, depot, log, Math.min(spare, CRAFT_BATCH));
+                    working(ledger, people);
+                    return;
+                }
                 for (Body body : people) {
                     if (spare <= 0) break;
                     spare -= craftPlanks(session, body, site.itemId(), spare);
@@ -779,6 +788,11 @@ public final class NewTownBrain {
             String raw = rawFor(item);
             if (body.count(raw) < GATHER_BATCH && body.roomFor(raw) > 0) {
                 gather(session, body, grove, item);
+            } else if (site.requestsFinishedItems() && item.endsWith("_planks") && raw.endsWith("_log")
+                    && body.count(raw) >= GATHER_BATCH && !site.cellLocked() && !site.obstructed() && !site.alreadyBuilt()) {
+                // A full batch of reserved posts must actually return to the
+                // chest before the worker can gather the next log for boards.
+                depositToDepot(session, body, depot, raw, false, GATHER_BATCH);
             } else {
                 body.activity(body.count(raw) > 0 ? "带回原木" : "等待材料");
             }
