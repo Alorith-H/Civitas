@@ -102,6 +102,32 @@ final class SurvivalStartSmoke {
         throw new AssertionError("no proposal tab");
     }
 
+    /** Stop early in a real six-sand batch, leaving time for the integrated server to save. */
+    static boolean smeltingGlass(ServerLevel level, BuildingInstance hall) {
+        var steps = hall.type().buildSteps(hall.level);
+        if (hall.placedSteps >= steps.size() || !"minecraft:glass".equals(steps.get(hall.placedSteps).requiredItem()))
+            return false;
+        for (int i = 0; i < hall.placedSteps; i++) {
+            if (!steps.get(i).state().is(net.minecraft.world.level.block.Blocks.FURNACE)) continue;
+            var cell = TownStructures.targetFor(hall, steps.get(i));
+            if (cell == null || !level.isLoaded(cell.pos())
+                    || !(level.getBlockEntity(cell.pos()) instanceof net.minecraft.world.level.block.entity.FurnaceBlockEntity kiln))
+                continue;
+            var data = ((net.neoforged.neoforge.common.extensions.IBlockEntityExtension) kiln).getPersistentData();
+            if (!data.hasUUID("civitas_glass_site") || !hall.id.equals(data.getUUID("civitas_glass_site"))) continue;
+            var sand = kiln.getItem(0);
+            var glass = kiln.getItem(2);
+            if (!sand.is(net.minecraft.world.item.Items.SAND) || !glass.is(net.minecraft.world.item.Items.GLASS)
+                    || sand.getCount() + glass.getCount() != 6 || glass.getCount() > 2
+                    || !level.getBlockState(cell.pos()).getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT))
+                continue;
+            Civitas.LOGGER.info("SURVIVAL glass kiln={} sand={} glass={} steps={} site={}",
+                    cell.pos(), sand.getCount(), glass.getCount(), hall.placedSteps, hall.id);
+            return true;
+        }
+        return false;
+    }
+
     // Only stop on a real hall fire, with time left to save and restore its slots.
     static boolean cooking(ServerLevel level, BuildingInstance hall) {
         var plan = hall.type().buildSteps(hall.level);

@@ -11,6 +11,7 @@ import zlib
 from unittest.mock import patch
 
 import acceptance as suite
+import glass_audit as glass
 import kelp_audit as kelp
 from check_blueprints import check_layers
 
@@ -51,6 +52,74 @@ class BlueprintTests(unittest.TestCase):
         self.layers[2].pop()
         self.assertEqual(["L2 depth y=2"], self.check())
 
+
+
+class GlassTests(unittest.TestCase):
+    site = '166ae3b9-47f2-4c98-a310-1b21cb8004b6'
+    pos = 'BlockPos{x=121, y=71, z=158}'
+    load = f'Glass loaded {pos} input=6 minecraft:sand fuel=4'
+    take = f'Glass collected {pos} minecraft:glass count=6'
+
+    def furnace(self):
+        import uuid
+        marker = uuid.UUID(self.site).bytes
+        return dict(id='minecraft:furnace', x=121, y=71, z=158, BurnTime=81, CookTime=20, CookTimeTotal=200,
+                    NeoForgeData={'civitas_glass_site': [int.from_bytes(marker[i:i+4], 'big', signed=True)
+                                                        for i in range(0, 16, 4)]},
+                    Items=[dict(Slot=0, id='minecraft:sand', count=5),
+                           dict(Slot=1, id='minecraft:oak_planks', count=3),
+                           dict(Slot=2, id='minecraft:glass', count=1)])
+
+    def test_real_batch_slots_only(self):
+        e = self.furnace()
+        self.assertEqual(dict(sand=5, fuel=3, glass=1, cook=20, burn=81), glass.slots(e, self.site))
+        for changes in [dict(NeoForgeData={}), dict(id='minecraft:chest'), dict(BurnTime=42),
+                        dict(CookTime=200), dict(CookTimeTotal=100), dict(Items=e['Items'][:2]),
+                        dict(Items=e['Items'] + [e['Items'][0]]),
+                        dict(Items=[dict(e['Items'][0], count=4)] + e['Items'][1:])]:
+            with self.assertRaises(ValueError):
+                glass.slots(dict(e, **changes), self.site)
+        with self.assertRaises(ValueError):
+            glass.slots(e, '166ae3b9-47f2-4c98-a310-1b21cb8004b7')
+
+    def test_saved_batch_needs_real_load_after_progress(self):
+        e = self.furnace()
+        stop = f'SURVIVAL glass kiln={self.pos} sand=5 glass=1 steps=467 site={self.site}'
+        with tempfile.TemporaryDirectory() as tmp, patch.object(glass, 'chunk', return_value=b''), \
+                patch.object(glass, 'parse', return_value={'block_entities': [e]}):
+            world = Path(tmp)
+            (world / 'region').mkdir()
+            (world / 'region' / 'r.0.0.mca').touch()
+            log = world / 'restart.log'
+            log.write_text(f'{self.load}\n{stop}\n')
+            self.assertEqual([121, 71, 158], glass.checkpoint(world, log, self.site, 464, 467)['pos'])
+            for rows, lo, hi in [([self.load, stop], 467, 467), ([self.load, stop], 464, 468),
+                                 ([stop], 464, 467), ([self.load, stop, stop], 464, 467),
+                                 ([stop, self.load], 464, 467), ([self.load, self.load, stop], 464, 467),
+                                 ([self.load, self.take, stop], 464, 467),
+                                 ([self.load.replace('fuel=4','fuel=3'), stop], 464, 467)]:
+                log.write_text('\n'.join(rows))
+                with self.assertRaises(ValueError):
+                    glass.checkpoint(world, log, self.site, lo, hi)
+
+    def test_first_pickup_after_restart_is_same_six(self):
+        opening = dict(pos=[121, 71, 158], glass=5, sand=1)
+        self.assertEqual(6, glass.check_collection([self.take, self.load, self.take], opening)['collected'])
+        for rows in [[], [self.load, self.take], [self.take, self.take], [self.take.replace('121', '126')],
+                     [self.take.replace('count=6', 'count=5')], [self.take, self.load, self.load]]:
+            with self.assertRaises(ValueError):
+                glass.check_collection(rows, opening)
+
+    def test_glass_stop_rejects_new_supplies(self):
+        for option in (None, '--supply-lantern-iron', '--supply-rations', '--supply-flower-meal',
+                       '--check-seed-handoff', '--stop-at-campfire'):
+            argv = ['runner', '--stop-at-glass']
+            if option:
+                argv.extend(['--continue-start', 'world', option])
+            with patch.object(sys, 'argv', argv), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as exc:
+                    suite.main()
+                self.assertEqual(2, exc.exception.code)
 
 
 class KelpTests(unittest.TestCase):

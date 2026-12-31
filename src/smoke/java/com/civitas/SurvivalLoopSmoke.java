@@ -533,6 +533,14 @@ public final class SurvivalLoopSmoke {
             }
             var hall = town.buildingList().getFirst();
             if (freshStart) {
+                if (Boolean.getBoolean("civitas.stopAtGlass")) {
+                    if (minimum <= 0 || resume == null || lanternSupply != null || flowerSupply != null
+                            || rationSupply != null || seedTrial != null || Boolean.getBoolean("civitas.stopAtCampfire"))
+                        throw new AssertionError("isolated glass continuation required");
+                    if (ticks > duration) throw new AssertionError("no live glass batch after progress");
+                    if (ticks % 20 == 0 && hall.placedSteps > initial
+                            && SurvivalStartSmoke.smeltingGlass(server.overworld(), hall)) duration = ticks - 1;
+                }
                 if (Boolean.getBoolean("civitas.stopAtCampfire")) {
                     if (minimum <= 0 || resume == null || lanternSupply != null || flowerSupply != null
                             || rationSupply != null || seedTrial != null)

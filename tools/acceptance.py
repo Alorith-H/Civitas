@@ -221,6 +221,14 @@ def inspect_start(path, *, after_lantern=False):
         if not steps <= saved < total:
             raise ValueError('expected an unfinished closed charter without rollback')
         steps = saved
+    if config.get('stop_at_glass'):
+        from glass_audit import checkpoint
+        if (config.get('lantern') or config.get('stop_at_campfire') or 'start_copy' not in config
+                or 'closed' not in phases[-1] or proof.get('previous_steps', 0) <= 0):
+            raise ValueError('invalid glass checkpoint origin')
+        check = checkpoint(save, prior.parent / 'restart.log', identity.split()[1], proof['previous_steps'], steps)
+        if phases[-1].get('glass') != check:
+            raise ValueError('saved furnace differs from glass checkpoint')
     if config.get('stop_at_campfire'):
         from kelp_audit import verify_checkpoint
         closed = phases[-1].get('closed', {})
@@ -234,7 +242,9 @@ def inspect_start(path, *, after_lantern=False):
 
 def copy_start(path, game, record, *, after_lantern=False):
     """Only import a closed, verifiable charter run. Never copy fixture controls."""
-    world, save, files, result, steps, _ = inspect_start(path, after_lantern=after_lantern)
+    world, save, files, result, steps, proof = inspect_start(path, after_lantern=after_lantern)
+    if proof['config'].get('stop_at_glass'):
+        record['glass_source'] = proof['phases'][-1]['glass']
     if after_lantern:
         record.update(lantern_receipt=files[0].read_text(encoding='utf8').strip(), external_raw_iron=1)
     before = snapshot(save)
@@ -650,6 +660,8 @@ def client(folder, deadline, case, record):
     if 'start_copy' in case:
         previous, world = copy_start(case['start_copy'], game, record, after_lantern=bool(case.get('after_lantern')))
         stages = ['delivery', 'restart'] if any(case.get(k) for k in ('flower_meal', 'rations', 'lantern')) else ['restart']
+        if 'glass_source' in record and (len(stages) != 1 or case.get('seed_handoff')):
+            raise ValueError('complete the saved glass batch before any controlled delivery')
     if case['scenario'] in ('farm-field', 'farm-growth', 'farm-water', 'farm-seeds', 'gather-work', 'roadmap-queue', 'roadmap-assets'):
         stages = ['run']
     if 'accepted' in case:
@@ -695,6 +707,8 @@ def client(folder, deadline, case, record):
             jvm.append('-Dcivitas.survivalStart=true')
             if 'start_copy' in case:
                 ticks = case['ticks']
+                if case.get('stop_at_glass'):
+                    jvm.append('-Dcivitas.stopAtGlass=true')
                 if case.get('stop_at_campfire'):
                     jvm.append('-Dcivitas.stopAtCampfire=true')
                 if case.get('lantern'):
@@ -788,6 +802,17 @@ def client(folder, deadline, case, record):
                 minimum = int(progress[1])
             phase['closed'] = check_closed_charter(launch, launcher, game, folder, deadline, stage,
                                                     world.removeprefix('SurvivalLoop-'), minimum)
+            if case.get('stop_at_glass'):
+                from glass_audit import checkpoint
+                site = (game / f'loop-{previous}.txt').read_text(encoding='utf8').split()[1]
+                phase['glass'] = checkpoint(game / 'saves' / world, log, site, record['previous_steps'],
+                                            phase['closed']['steps'])
+            if 'glass_source' in record:
+                from glass_audit import check_collection
+                if phase['closed']['steps'] <= record['previous_steps']:
+                    raise ValueError('no new construction after glass reload')
+                phase['glass_collection'] = check_collection(log.read_text(encoding='utf8', errors='replace').splitlines(),
+                                                             record['glass_source'])
             if case.get('stop_at_campfire'):
                 from kelp_audit import verify_checkpoint
                 phase['cooking'] = verify_checkpoint(game / 'saves' / world, log, record['previous_steps'],
@@ -835,6 +860,8 @@ def game_config(name, args):
         if args.after_lantern:
             cfg.update(after_lantern=True, ticks=args.start_ticks or 4200,
                        condition='supplied charter, one previous raw iron, no further deliveries')
+        if args.stop_at_glass:
+            cfg.update(stop_at_glass=True, condition=cfg['condition'] + ', save during glass smelting')
         if args.stop_at_campfire:
             cfg.update(stop_at_campfire=True, condition='unassisted charter progress, save while cooking kelp')
         if args.check_seed_handoff:
@@ -883,6 +910,8 @@ def main():
     parser.add_argument('--after-lantern', action='store_true', help='retain a prior lantern delivery, no new supply')
     parser.add_argument('--start-ticks', type=int, help='server ticks in the charter copy (default 24000)')
     parser.add_argument('--start-rate', type=int, choices=[20, 120], help='charter copy TPS (default 20)')
+    parser.add_argument('--stop-at-glass', action='store_true',
+                        help='save after progress during a charter glass batch, no new deliveries')
     parser.add_argument('--stop-at-campfire', action='store_true',
                         help='save an unassisted continuation after progress while real kelp is cooking')
     parser.add_argument('--supply-lantern-iron', action='store_true',
@@ -950,6 +979,7 @@ def main():
                     args.supply_lantern_iron |= bool(cfg.get('lantern'))
                     args.after_lantern |= bool(cfg.get('after_lantern'))
                     args.check_seed_handoff |= bool(cfg.get('seed_handoff'))
+                    args.stop_at_glass |= bool(cfg.get('stop_at_glass'))
                     args.stop_at_campfire |= bool(cfg.get('stop_at_campfire'))
                     if args.start_ticks is None:
                         args.start_ticks = int(cfg['ticks'])
@@ -975,6 +1005,12 @@ def main():
                                or args.supply_lantern_iron or args.supply_rations or args.supply_flower_meal
                                or args.check_seed_handoff):
         parser.error('--after-lantern requires a separate --continue-start at 20 TPS without deliveries')
+    if args.stop_at_glass:
+        if (not args.continue_start or args.stop_at_campfire or args.supply_lantern_iron or args.supply_rations
+                or args.check_seed_handoff or args.supply_flower_meal):
+            parser.error('--stop-at-glass requires its own --continue-start without new deliveries')
+        if importlib.util.find_spec('nbtlib') is None:
+            parser.error('--stop-at-glass requires nbtlib 2.0.4 to verify the saved furnace')
     if args.stop_at_campfire and (not args.continue_start or args.supply_lantern_iron or args.supply_rations
                                   or args.check_seed_handoff or args.supply_flower_meal):
         parser.error('--stop-at-campfire requires an unassisted --continue-start')
