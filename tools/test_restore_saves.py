@@ -83,6 +83,28 @@ class CharterArchiveTests(unittest.TestCase):
                 restore_meals.restore()
             self.assertTrue(log.read_text().endswith('bread=5\n'))
 
+    @unittest.skipUnless(importlib.util.find_spec('nbtlib'), 'split comparison requires nbtlib')
+    def test_fed_632_requires_partial_receipt_and_original_starving_crew(self):
+        import restore_meals
+        with tempfile.TemporaryDirectory() as tmp, patch.object(acceptance, 'BUILD', Path(tmp)):
+            folder, hunger = restore_meals.restore(632)
+            self.assertGreaterEqual(min(hunger), 70)
+            parents = Path(tmp) / 'acceptance' / 'charter-v27'
+            with self.assertRaises(ValueError):
+                restore_meals.verify(folder, parents / '631' / 'survival-start' / 'report.json')
+            parent = parents / '632' / 'survival-start' / 'report.json'
+            with self.assertRaises(ValueError):
+                acceptance.inspect_start(folder / 'report.json', after_lantern=None)
+            log = folder / 'delivery.log'
+            text = log.read_text(encoding='utf8')
+            for old in ('RATIONS first bread=1', '请将面包×4', 'SURVIVAL ration confirmed'):
+                self.assertEqual(text.count(old), 1)
+                log.write_text(text.replace(old, ''), encoding='utf8')
+                with self.assertRaises(ValueError):
+                    restore_meals.verify(folder, parent)
+            log.write_text(text, encoding='utf8')
+            self.assertEqual(hunger, restore_meals.verify(folder, parent))
+
     @unittest.skipUnless(importlib.util.find_spec('nbtlib'), 'glass audit requires nbtlib')
     def test_replay_glass_from_shared_furnaces(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(acceptance, 'BUILD', Path(tmp)):

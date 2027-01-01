@@ -148,3 +148,14 @@ python3 -B tools/pack_save.py build/acceptance/<批次>/survival-start/report.js
 1. 工具核对上游的已发布存档和回执、原来的 1 份粗铁和后续铁粒回执（如有）、关服数据、离线测试玩家及 3 人账目，输出 `build/charter-v27-<关服步数>.tar.xz` 和 SHA-256。它不会推送或覆盖不同内容的同名文件。检查包中只有该隔离世界、必要回执、便携报告和模拟事件摘录。不要加入个人世界、原始日志或账号文件。
 2. 确认目标步数尚未登记，把新包复制到本目录，在 `tools/restore_saves.py` 的 `ADDITIONS` 增加步数和摘要，并在表中记下父档、运行时代码提交及本次新增供给。已发布包保持原样。
 3. 从干净检出恢复并执行 `python3 -B tools/test_restore_saves.py`，分别复制两份，核对上游凭据、实际工步和副本隔离。每个 agent 在独立目录运行 `--continue-start`，不直接打开共享源档。需要交换进度时再提交新的关服快照。
+
+## 632 步分批送餐对照
+
+R298 分批送餐后的独立关服副本在 `测试存档/charter-v27-632-fed.tar.xz`，SHA-256 为 `910f1789ae4fc986d598a4c837534e37b7aae296a2d5d04e165bdb5bf7f865ba`。安装 `nbtlib==2.0.4`，在仓库根目录执行下列命令。
+
+```sh
+python3 -B tools/restore_meals.py --step 632
+python3 -B tools/acceptance.py --continue-start build/acceptance/charter-v27/632/survival-start/report.json --split-hall-meals --start-rate 20 --start-ticks 1300 --workers 1
+```
+
+第一条恢复餐后对照至 `build/acceptance/632-fed/survival-start/`，只作终态核对。第二条从未供餐的 632 原档复制并重新交付。原档三人饱食度 40、0、0。按真实请求分别交 1 和 4 个面包，再次重开后关服饱食度为 71、78、76，箱中无面包。两份档的累计建材补给都为 1 粗铁和 23 铁粒，余 3 支火把。旧命令不带 `--step` 时仍恢复 631-fed。请勿把两份餐后对照用作施工源档。
