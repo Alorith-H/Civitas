@@ -57,11 +57,11 @@ class BlueprintTests(unittest.TestCase):
 
 class NuggetTests(unittest.TestCase):
     def test_only_separate_supplied_branch_at_normal_speed(self):
-        for mode, other in [('--after-nuggets', '--supply-lantern-nuggets'),
-                            ('--supply-lantern-nuggets', '--after-nuggets')]:
+        modes = ('--after-nuggets', '--supply-lantern-nuggets', '--supply-next-lantern')
+        for mode in modes:
             for argv in ([], ['--continue-start', 'prior.json', '--start-rate', '120'],
                          *(['--continue-start', 'prior.json', option] for option in (
-                             other, '--after-lantern', '--supply-lantern-iron', '--supply-rations',
+                             *(x for x in modes if x != mode), '--after-lantern', '--supply-lantern-iron', '--supply-rations',
                              '--supply-flower-meal', '--check-seed-handoff', '--stop-at-campfire', '--stop-at-glass'))):
                 with self.subTest(mode=mode, argv=argv), patch.object(sys, 'argv', ['runner', mode, *argv]), \
                         contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
@@ -94,6 +94,39 @@ class NuggetTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             check('\n'.join([rows[0], rows[2], rows[1], rows[3]]))
 
+    def test_keep_all_top_ups_and_reject_substitutions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp) / 'game'
+            game.mkdir()
+            (game.parent / 'restart.log').write_text('')
+            tokens = ['bbc8745f-f3c5-4347-8e03-7b0728149df4', 'd554f03d-4bd3-4ea4-92c2-5614972ccdbf']
+            paths = [game / f'nugget-delivery-{token}.txt' for token in tokens]
+            lines = [f'world town hall {tokens[0]} 627 1 7 2', f'world town hall {tokens[1]} 628 0 8 1']
+            for path, line in zip(paths, lines):
+                path.write_text(line)
+            proof = dict(config=dict(after_lantern=True, after_nuggets=True), previous_steps=629,
+                         phases=[dict(id='later', closed=dict(steps=650))], lantern_receipt='world town hall raw 490',
+                         nugget_receipt='\n'.join(reversed(lines)), external_iron_nuggets=15)
+
+            def check():
+                return nuggets.history(game, proof, 'world', 'town hall')
+
+            self.assertEqual(paths[::-1], check())
+            for key, bad in [('nugget_receipt', lines[0]), ('external_iron_nuggets', 8), ('previous_steps', 628)]:
+                with patch.dict(proof, {key: bad}), self.assertRaises(ValueError):
+                    check()
+            for key in ('nuggets', 'next_lantern'):
+                with patch.dict(proof['config'], {key: True}), self.assertRaises(ValueError):
+                    check()
+            for bad in ('628 0 7 1', '627 0 8 1', '630 0 8 1'):
+                paths[1].write_text(lines[1].replace('628 0 8 1', bad))
+                with self.assertRaises(ValueError):
+                    check()
+            paths[1].write_text(lines[1])
+            paths[0].unlink()
+            with self.assertRaises(ValueError):
+                check()
+
     def test_retain_or_reject_both_receipts(self):
         with tempfile.TemporaryDirectory() as tmp:
             game = Path(tmp) / 'game'
@@ -109,7 +142,7 @@ class NuggetTests(unittest.TestCase):
                          nugget_receipt=line, external_iron_nuggets=7)
             def inspect():
                 return nuggets.history(game, proof, 'world', 'town hall')
-            self.assertEqual(marker, inspect())
+            self.assertEqual([marker], inspect())
             for bad in (line.replace('627', '641'), line.replace('1 7', '1 6'), line.replace('town', 'other')):
                 marker.write_text(bad)
                 with self.assertRaises(ValueError):

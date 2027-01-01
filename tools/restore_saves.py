@@ -16,6 +16,7 @@ ADDITIONS = {
     612: 'ae40a69a200a71c088f5f1f73e0610b7d8f3e2ba44eb6f1ac821c293c84c06c8',
     627: '713e44e1f587e857d43b098751a642fa3f75edbe609aa91331895dd0c9e70aba',
     628: 'ec92c153e666146c723c580ffcb0d5fcb0e62b30306d7ebb6c63bb94ce6d9f43',
+    631: '55540178532444f60100ba260f2044f28aa36ca93959af07805a5141b9a221ca',
 }
 STEPS = (*BASE_STEPS, *ADDITIONS)
 
@@ -43,7 +44,7 @@ def check_reports(folder):
         if parent not in history or parent >= step:
             raise ValueError(f'missing earlier snapshot for {step}')
         prior, source, original, previous, _ = history[parent]
-        # First raw iron and the later nugget top-up each add exactly one receipt.
+        # The first raw iron and each later nugget delivery add exactly one receipt.
         # Every other import must carry all existing receipts byte for byte.
         inherited = receipts
         if proof['config'].get('lantern'):

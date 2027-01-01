@@ -1,4 +1,4 @@
-"""Receipts for a single requested top-up, distinct from the prior raw iron delivery."""
+"""Each controlled client can deliver one shortage. Keep earlier deliveries as immutable receipts."""
 import re
 import uuid
 
@@ -41,43 +41,70 @@ def replay(text, crew, step, held, count, torches):
         raise ValueError('wrong nugget transfer, recipe or installation')
 
 
+def read_receipts(markers):
+    lines = [path.read_text(encoding='utf8').strip() for path in markers]
+    return '\n'.join(lines), sum(int(line.split()[6]) for line in lines)
+
+
 def history(game, proof, world, identity):
+    """Return newest first, so dropping only a new receipt recovers the exact parent sequence."""
     cfg = proof['config']
     markers = list(game.glob('nugget-delivery-*.txt'))
     original, retained = bool(cfg.get('nuggets')), bool(cfg.get('after_nuggets'))
+    next_lamp = bool(cfg.get('next_lantern'))
+    if next_lamp != (original and retained):
+        raise ValueError('next lantern needs prior receipts and a fresh delivery')
     if not original and not retained:
         if (markers or 'nugget_receipt' in proof or 'external_iron_nuggets' in proof
                 or cfg.get('after_lantern') and 'NUGGETS ' in log_text(game.parent / 'restart.log')):
             raise ValueError('unexpected nugget history')
-        return None
-    if (original == retained or not cfg.get('after_lantern') or cfg.get('lantern') or len(markers) != 1
+        return []
+    if (not cfg.get('after_lantern') or cfg.get('lantern') or not markers
             or len(proof['phases']) != 1 or original and cfg.get('stop_at_glass')):
         raise ValueError('expected separate one-time nugget delivery')
     phase = proof['phases'][0]
-    marker = markers[0]
-    line = marker.read_text(encoding='utf8').strip()
-    parts = line.split()
-    if (len(parts) != 8 or parts[:3] != [world, *identity.split()] or marker.is_symlink()
-            or marker.name != f'nugget-delivery-{uuid.UUID(parts[3])}.txt'):
-        raise ValueError('foreign nugget receipt')
-    step, held, count, torches = map(int, parts[4:])
-    if (not 0 < held < 8 or held + count != 8 or torches < 0 or not 0 < step < phase['closed']['steps']
-            or step <= int(proof['lantern_receipt'].split()[4])):
-        raise ValueError('invalid nugget shortfall')
+    entries = {}
+    for marker in markers:
+        if marker.is_symlink() or not marker.is_file():
+            raise ValueError('linked nugget receipt')
+        line = marker.read_text(encoding='utf8').strip()
+        parts = line.split()
+        if (len(parts) != 8 or ' '.join(parts) != line or parts[:3] != [world, *identity.split()]
+                or marker.name != f'nugget-delivery-{uuid.UUID(parts[3])}.txt'):
+            raise ValueError('foreign nugget receipt')
+        step, held, count, torches = map(int, parts[4:])
+        if (step in entries or not 0 <= held < 8 or held + count != 8 or torches < 0
+                or not int(proof['lantern_receipt'].split()[4]) < step < phase['closed']['steps']):
+            raise ValueError('invalid or duplicate nugget shortfall')
+        entries[step] = (marker, parts[3], held, count, torches)
+
+    steps = sorted(entries, reverse=True)
+    if entries[steps[-1]][2] <= 0:
+        raise ValueError('first nugget delivery must use leftover iron')
+    old = steps[int(original):]
+    if bool(old) != retained or any(n >= proof['previous_steps'] or entries[n][1] == phase['id'] for n in old):
+        raise ValueError('unexpected or repeated prior delivery')
+    if retained:
+        line, count = read_receipts([entries[n][0] for n in old])
+        if (proof.get('nugget_receipt'), proof.get('external_iron_nuggets')) != (line, count):
+            raise ValueError('changed previous nugget receipts')
+    elif 'nugget_receipt' in proof or 'external_iron_nuggets' in proof:
+        raise ValueError('unexpected previous nugget receipts')
     text = log_text(game.parent / 'restart.log')
     if original:
-        if (phase['id'] != parts[3] or proof['previous_steps'] > step or 'nugget_receipt' in proof
-                or 'external_iron_nuggets' in proof or int(phase['result'].split()[-1].split('/')[0]) <= step):
+        step = steps[0]
+        _, token, held, count, torches = entries[step]
+        if (phase['id'] != token or proof['previous_steps'] > step
+                or int(phase['result'].split()[-1].split('/')[0]) <= step):
             raise ValueError('changed nugget origin')
         ids = (game / f'founding-{world}.txt').read_text(encoding='utf8').splitlines()[0].split()
         crew = {x.split('=')[0] for x in ids[2:]}
-        if len(crew) != 3 or ids[:2] != parts[1:3]:
+        if len(crew) != 3 or ids[:2] != identity.split():
             raise ValueError('unrelated founding crew')
         replay(text, crew, step, held, count, torches)
-    elif (proof.get('nugget_receipt') != line or proof.get('external_iron_nuggets') != count
-          or phase['id'] == parts[3] or proof['previous_steps'] <= step or 'NUGGETS ' in text):
-        raise ValueError('lost or repeated nugget delivery')
-    return marker
+    elif 'NUGGETS ' in text:
+        raise ValueError('repeated nugget delivery')
+    return [entries[n][0] for n in steps]
 
 
 def _region(world, pos):

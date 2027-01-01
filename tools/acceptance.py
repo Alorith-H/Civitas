@@ -220,9 +220,7 @@ def inspect_start(path, *, after_lantern=False, after_nuggets=False):
         if config.get('lantern'):
             prefix = f'PASS LANTERN RESTART {world} {delivery} '
     from nugget_audit import history
-    extra = history(src, proof, world, identity)
-    if extra:
-        files.insert(1, extra)
+    files[1:1] = history(src, proof, world, identity)
     if (not identity or not stop.startswith(f'PASS SURVIVAL STOP restart fixture ready {world} {identity} ')
             or not founding.startswith(identity + ' ') or not result.startswith(prefix)
             or result != phases[-1]['result'] or not (save / 'level.dat').is_file()):
@@ -266,8 +264,9 @@ def copy_start(path, game, record, *, after_lantern=False, after_nuggets=False):
     if proof['config'].get('stop_at_glass'):
         record['glass_source'] = proof['phases'][-1]['glass']
     if after_nuggets:
-        line = files[1].read_text(encoding='utf8').strip()
-        record.update(nugget_receipt=line, external_iron_nuggets=int(line.split()[6]))
+        from nugget_audit import read_receipts
+        lines, count = read_receipts(files[1:-3])
+        record.update(nugget_receipt=lines, external_iron_nuggets=count)
     if after_lantern:
         record.update(lantern_receipt=files[0].read_text(encoding='utf8').strip(), external_raw_iron=1)
     before = snapshot(save)
@@ -307,11 +306,11 @@ def audit_continuation(path, resource, audit):
     original, source, prior, previous, initial, _ = inspect_start(base / proof['config']['start_copy'],
                                                                 after_lantern=supplied,
                                                                 after_nuggets=bool(proof['config'].get('after_nuggets')))
+    inherited = receipts[:1] + receipts[2:] if proof['config'].get('nuggets') else receipts
     if (original != world or source.resolve() == dest.resolve() or source.resolve() != (base / proof['source']).resolve()
             or previous != proof['previous_result']
             or not supplied and previous.split()[3:6] != result.split()[3:6]
-            or supplied and receipts[0].read_bytes() != prior[0].read_bytes()
-            or proof['config'].get('after_nuggets') and receipts[1].read_bytes() != prior[1].read_bytes()
+            or supplied and [p.read_bytes() for p in inherited] != [p.read_bytes() for p in prior]
             or initial != proof['previous_steps'] or steps <= initial):
         raise ValueError(f'unrelated or non-progressing {resource} copy')
     if receipts[-1].read_bytes() != prior[-1].read_bytes():
@@ -764,6 +763,8 @@ def client(folder, deadline, case, record):
                     jvm.append('-Dcivitas.stopAtCampfire=true')
                 if case.get('nuggets'):
                     jvm.append('-Dcivitas.supplyNuggets=true')
+                    if case.get('next_lantern'):
+                        jvm.append('-Dcivitas.nextLantern=true')
                 if case.get('lantern'):
                     delivery = token if stage == 'delivery' else record['phases'][0]['id']
                     jvm.append('-Dcivitas.lanternDelivery=' + delivery)
@@ -917,6 +918,10 @@ def game_config(name, args):
         if args.after_nuggets:
             cfg.update(after_lantern=True, after_nuggets=True, ticks=args.start_ticks or 3200,
                        condition='supplied charter, prior raw iron and nugget deficit, no new delivery')
+        if args.supply_next_lantern:
+            cfg.update(after_lantern=True, after_nuggets=True, nuggets=True, next_lantern=True,
+                       ticks=args.start_ticks or 2400,
+                       condition='controlled charter, preserve all deliveries and supply only the next lantern deficit')
         if args.supply_lantern_nuggets:
             cfg.update(after_lantern=True, nuggets=True, ticks=args.start_ticks or 2400,
                        condition='controlled charter, previous raw iron and one requested nugget shortfall')
@@ -972,7 +977,9 @@ def main():
     parser.add_argument('--continue-shop', type=Path, action='append', default=[],
                         help='continue a PASS shop-market-ground or shop-bakery-ground report on a copy')
     parser.add_argument('--continue-start', type=Path, help='continue an accepted survival-start in a fresh copy')
-    parser.add_argument('--after-nuggets', action='store_true', help='retain both prior deliveries, no new supply')
+    parser.add_argument('--after-nuggets', action='store_true', help='retain all prior deliveries, no new supply')
+    parser.add_argument('--supply-next-lantern', action='store_true',
+                        help='retain previous nugget receipts and supply one newly requested lantern deficit')
     parser.add_argument('--supply-lantern-nuggets', action='store_true',
                         help='separate copy with previous raw iron, give only the next requested nugget deficit')
     parser.add_argument('--after-lantern', action='store_true', help='retain a prior lantern delivery, no new supply')
@@ -1048,8 +1055,9 @@ def main():
                     args.supply_flower_meal |= bool(cfg.get('flower_meal'))
                     args.supply_rations |= bool(cfg.get('rations'))
                     args.supply_lantern_iron |= bool(cfg.get('lantern'))
-                    args.supply_lantern_nuggets |= bool(cfg.get('nuggets'))
-                    args.after_nuggets |= bool(cfg.get('after_nuggets'))
+                    args.supply_next_lantern |= bool(cfg.get('next_lantern'))
+                    args.supply_lantern_nuggets |= bool(cfg.get('nuggets') and not cfg.get('next_lantern'))
+                    args.after_nuggets |= bool(cfg.get('after_nuggets') and not cfg.get('next_lantern'))
                     args.after_lantern |= bool(cfg.get('after_lantern') and not cfg.get('nuggets')
                                                and not cfg.get('after_nuggets'))
                     args.check_seed_handoff |= bool(cfg.get('seed_handoff'))
@@ -1075,9 +1083,10 @@ def main():
                 parser.error('nothing to retry')
         except (ValueError, OSError, KeyError, TypeError) as exc:
             parser.error(str(exc))
-    if (args.supply_lantern_nuggets or args.after_nuggets) and (
+    nugget_modes = sum((args.supply_lantern_nuggets, args.after_nuggets, args.supply_next_lantern))
+    if nugget_modes and (
             not args.continue_start or args.start_rate not in (None, 20)
-            or args.supply_lantern_nuggets and args.after_nuggets
+            or nugget_modes != 1
             or args.after_lantern or args.supply_lantern_iron or args.supply_rations or args.supply_flower_meal
             or args.check_seed_handoff or args.stop_at_campfire or args.stop_at_glass):
         parser.error('nugget cases require a separate normal-speed continuation')

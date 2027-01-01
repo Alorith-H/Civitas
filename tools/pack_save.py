@@ -80,7 +80,7 @@ def pack(report):
     keys = {'name', 'config', 'start', 'status', 'game', 'lantern_receipt', 'external_raw_iron',
             'nugget_receipt', 'external_iron_nuggets', 'source', 'world_id', 'previous_result', 'previous_steps', 'phases', 'seconds', 'glass_source'}
     cfg_keys = {'tags', 'timeout', 'scenario', 'rate', 'condition', 'start_copy', 'ticks',
-                'after_lantern', 'nuggets', 'after_nuggets', 'heap_mb', 'stop_at_glass'}
+                'after_lantern', 'nuggets', 'after_nuggets', 'next_lantern', 'heap_mb', 'stop_at_glass'}
     phase_keys = {'stage', 'id', 'start', 'log', 'end', 'result', 'tps', 'closed', 'glass', 'glass_collection'}
     if proof.keys() - keys or cfg.keys() - cfg_keys or phase.keys() - phase_keys:
         raise ValueError('unreviewed report fields')

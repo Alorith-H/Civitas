@@ -32,7 +32,7 @@ final class FoundingNuggetSmoke {
                 || town.treasuryYuan != 0 || town.wageExpense != 0)
             throw new AssertionError("wrong nugget site, crew or ledger");
         if (placed < 0) {
-            if (ticks > duration) throw new AssertionError("no fresh partial lantern request");
+            if (ticks > duration) throw new AssertionError("no fresh lantern request");
             var cell = TownStructures.currentBuildTarget(hall);
             if (cell == null || !"minecraft:lantern".equals(cell.itemId()) || !mayor.isAlive()) return;
             for (var event : NewTownLive.gatherNoticeEvents(level, hall.id)) {
@@ -44,7 +44,8 @@ final class FoundingNuggetSmoke {
                 var box = new BlockPos(hall.siteChestX, hall.siteChestY, hall.siteChestZ);
                 int held = FoundingLanternSmoke.stock(level, town, hall, NUGGET);
                 int missing = 8 - held;
-                if (held <= 0 || missing <= 0 || hall.save().getInt("lanternNoticeStep") != hall.placedSteps
+                if (held < 0 || held == 0 && !Boolean.getBoolean("civitas.nextLantern") || missing <= 0
+                        || hall.save().getInt("lanternNoticeStep") != hall.placedSteps
                         || level.getBlockState(cell.pos()).is(Blocks.LANTERN)
                         || !event.detail().contains("铁粒 ×" + missing + "，")
                         || !event.detail().contains("安装位置 (" + cell.pos().toShortString() + ")")
