@@ -10771,7 +10771,11 @@ public final class NewTownLive {
                 return;
             }
             if (NewTownBrain.GLASS.equals(item)) {
-                if (BuildingType.isKind(site.typeId, "town_hall") && TownStorage.foundationDepot(level, site))
+                // Hall founding glass stays on the multi-crew kiln path; a sole
+                // warehouse hauler still has to smelt sand at a real furnace or
+                // the windows dead-end with only the hunger overlay.
+                if ((BuildingType.isKind(site.typeId, "town_hall") && TownStorage.foundationDepot(level, site))
+                        || (BuildingType.isKind(site.typeId, "warehouse") && TownStorage.foundationDepot(level, site)))
                     fireMaterial(body, site, session, new LiveDepot(level, site), Items.GLASS);
                 return;
             }

@@ -487,6 +487,33 @@ public final class NewTownRegression {
         }
         assert site.placements == 1 && grove.fired == 1 : "solo hauler must furnish smooth stone";
         assert world.builder("zhou").count(stone) == 0 && depot.count(stone) == 0;
+        soleHaulerContinuesWarehouseGlass();
+    }
+
+    /** Warehouse windows bill plain glass; solo must smelt it like other fittings. */
+    private static void soleHaulerContinuesWarehouseGlass() {
+        String glass = "minecraft:glass";
+        var site = new SiteStub() {
+            @Override public String id() { return "warehouse"; }
+            @Override public String itemId() { return glass; }
+        };
+        Fixture world = new Fixture();
+        world.people.add(world.body("zhou", "civitas:hauler", 2, 64, 0));
+        FakeDepot depot = new FakeDepot(2, 64, 0);
+        var grove = new FakeGrove() {
+            int fired;
+            @Override public void furnish(NewTownBrain.Body worker, McSettleSession session, String item) {
+                assert glass.equals(item) : item;
+                fired++;
+                worker.give(item, 1);
+            }
+        };
+        for (int tick = 0; tick < 30 && !site.placed; tick++) {
+            NewTownBrain.tick(true, world.people, List.of(site), grove,
+                    world.owners, world.ledger, world.session, "dev", depot);
+        }
+        assert site.placements == 1 && grove.fired == 1 : "solo hauler must furnish warehouse glass";
+        assert world.builder("zhou").count(glass) == 0 && depot.count(glass) == 0;
     }
 
     private static void sharedCrewReservesPostsOnce() {
