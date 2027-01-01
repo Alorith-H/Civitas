@@ -10576,7 +10576,10 @@ public final class NewTownLive {
                     && recoverSeed(body, sapling.asItem())) return true;
             body.fallenSeed = null;
             if (!pine && body.count(seed) <= 1) {
-                if (timber != null) return false;
+                if (timber != null) {
+                    body.planting = null;
+                    return false;
+                }
                 // Direct log orders also need a second seed before planting the reserve.
                 for (var entry : sites) {
                     if (!(entry instanceof LiveSite active) || !log.equals(entry.itemId())) continue;
@@ -10584,6 +10587,15 @@ public final class NewTownLive {
                     if (stock.count(seed) > 0)
                         takeStock(body, active.building, session, stock, seed, 2 - body.count(seed));
                     else gatherFibre(body);
+                    return true;
+                }
+                // Warehouse spruce/oak products still need fibre when the live cell
+                // is spruce_planks (not oak_log). Empty-inv + stale planting used
+                // to loop 去补种橡树 at a far plot forever (R344).
+                body.planting = null;
+                if (town.buildings.values().stream().anyMatch(b ->
+                        BuildingType.isKind(b.typeId, "warehouse") && b.status.underWorks())) {
+                    gatherFibre(body);
                     return true;
                 }
                 return false;
@@ -10656,20 +10668,39 @@ public final class NewTownLive {
                 Civitas.LOGGER.info("Spruce nursery {} seedlings=2", body.id());
                 return true;
             }
+            // Sole-hauler warehouse builds cannot burn the tick on reserve
+            // replanting while oak/spruce products are still unpaid (R344).
+            if (!pine && town.buildings.values().stream().anyMatch(b ->
+                    BuildingType.isKind(b.typeId, "warehouse") && b.status.underWorks())) {
+                body.planting = null;
+                if (timber != null) return false;
+                gatherFibre(body);
+                return true;
+            }
             return plantTree(body, session, timber, sapling, seed, pine);
         }
 
         private boolean plantTree(LiveBody body, McSettleSession session, NewTownBrain.Pos timber,
                                   Block sapling, String seed, boolean pine) {
+            if (body.count(seed) <= 0) {
+                body.planting = null;
+                return false;
+            }
             if (body.planting == null && timber != null && origin.distSqr(new BlockPos(timber.x(), timber.y(), timber.z()))
                     <= NewTownScan.MID * NewTownScan.MID) return false;
             if (body.planting == null && now >= body.plantRetry) {
                 body.plantRetry = now + 400;
                 // Offset successive surveys so a missed clearing between rays is not lost forever.
                 int survey = body.plotSurvey++ & 31;
+                BlockPos bestPlot = null;
+                double bestScore = Double.MAX_VALUE;
+                // Cap survey to near-town rings. Radius 22+ parked the sole hauler
+                // ~80 blocks out at 208,66,174 and soft-locked warehouse (R344).
+                int maxRadius = 28;
                 for (int i = 0; i < 192; i++) {
                     double angle = (i + (survey % 8) / 8.0) * Math.PI / 16;
-                    int radius = 22 + 6 * (i / 32) + survey / 8;
+                    int radius = 8 + 3 * (i / 32) + survey / 16;
+                    if (radius > maxRadius) continue;
                     int x = origin.getX() + (int)Math.round(Math.cos(angle) * radius);
                     int z = origin.getZ() + (int)Math.round(Math.sin(angle) * radius);
                     if (!level.hasChunkAt(new BlockPos(x, origin.getY(), z))) continue;
@@ -10679,10 +10710,19 @@ public final class NewTownLive {
                                     && other.citizen.isAlive() && Math.abs(other.planting.getX() - x) <= 2
                                     && Math.abs(other.planting.getZ() - z) <= 2)
                             && body.hasReachableApproach(p)) {
-                        body.planting = p;
-                        Civitas.LOGGER.debug("Tree survey {} {} {}", survey, seed, p);
-                        break;
+                        double score = p.distSqr(origin) + 0.05D * p.distSqr(body.feet());
+                        if (score < bestScore) {
+                            bestScore = score;
+                            bestPlot = p.immutable();
+                        }
                     }
+                }
+                body.planting = bestPlot;
+                if (bestPlot != null) {
+                    // Fixed deadline from survey — do not refresh while walking, or a
+                    // stuck nav at a far reload feet-pos extends forever (R344).
+                    body.plantRetry = now + 1200L + (long) Math.sqrt(bestPlot.distSqr(body.feet())) * 10L;
+                    Civitas.LOGGER.debug("Tree survey {} {} {}", survey, seed, bestPlot);
                 }
             }
             BlockPos p = body.planting;
@@ -10691,8 +10731,10 @@ public final class NewTownLive {
                 body.activity("等待下一次巡查林地");
                 return true;
             }
-            if (now > body.plantRetry || !level.isLoaded(p) || !level.getBlockState(p).isAir()) {
+            if (now > body.plantRetry || !level.isLoaded(p) || !level.getBlockState(p).isAir()
+                    || origin.distSqr(p) > 32 * 32 || origin.distSqr(body.feet()) > 48 * 48) {
                 body.planting = null;
+                body.plantRetry = now + 800L;
                 return false;
             }
             if (!CitizenBlocks.inReach(body.citizen, p)) {
@@ -10701,7 +10743,12 @@ public final class NewTownLive {
                 return true;
             }
             body.planting = null;
-            if (!openTreePlot(p, sapling)) return false;
+            if (!openTreePlot(p, sapling)) {
+                // Leaf-crowded clearings fail only on arrival; back off before
+                // the next survey retries the same ring (R344).
+                body.plantRetry = now + 1200L;
+                return false;
+            }
             if (!NewTownBrain.consumeForSite(session, body, seed, 1, () ->
                     CitizenBlocks.place(level, body.citizen, p, sapling.defaultBlockState()))) return false;
             body.activity(pine ? "补种云杉" : "补种橡树");
