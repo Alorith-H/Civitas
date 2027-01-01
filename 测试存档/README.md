@@ -1,6 +1,6 @@
 # NEW 建厅测试存档
 
-供开发和回归使用。十六份施工快照来自同一座真实三人城镇的不同关服时点及独立分支，蓝图 v27，市政厅共 1153 步。环境为 Minecraft Java 1.21.1、NeoForge 21.1.236、Java 21。全部为云端隔离测试世界，只含固定离线测试玩家。不要用个人世界覆盖它们。
+供开发和回归使用。十七份施工快照来自同一座真实三人城镇的不同关服时点及独立分支，蓝图 v27，市政厅共 1153 步。环境为 Minecraft Java 1.21.1、NeoForge 21.1.236、Java 21。全部为云端隔离测试世界，只含固定离线测试玩家。不要用个人世界覆盖它们。
 
 ## 先恢复，再复制
 
@@ -11,7 +11,7 @@ python3 -B tools/restore_saves.py
 python3 -B tools/test_restore_saves.py
 ```
 
-恢复工具校验归档，再核对十六份报告、三人身份回执、账目和供料分支。目录位于 `build/acceptance/charter-v27/<步数>/survival-start/`。相同内容可以重复执行。如果已有本地改动，工具会报错并保留目录。先另存自己的修改再恢复。已有未修改的基础档时，复跑恢复命令只补入缺少的 561、584、612、627、628、631、632、633、634、663、666 步目录。验收器始终复制到新目录，别在原始快照上直接开服。
+恢复工具校验归档，再核对十七份报告、三人身份回执、账目和供料分支。目录位于 `build/acceptance/charter-v27/<步数>/survival-start/`。相同内容可以重复执行。如果已有本地改动，工具会报错并保留目录。先另存自己的修改再恢复。已有未修改的基础档时，复跑恢复命令只补入缺少的 561、584、612、627、628、631、632、633、634、663、666、678 步目录。验收器始终复制到新目录，别在原始快照上直接开服。
 
 | 步数 | 来源 | 场景和限制 |
 |---|---|---|
@@ -31,8 +31,9 @@ python3 -B tools/test_restore_saves.py
 | 634 | R301 | 从 633 重开，只交 8 铁粒。等同伴烤完海带后接手 1 支火把，安装 (128,73,173)，余 1 支。下一盏在 (134,73,173)，未投口粮。 |
 | 663 | R302 | 从 634 重开，只交 8 铁粒。用仅剩的 1 支火把安装 (134,73,173)，火把余 0，随后取用工地箱橡木原木续铺屋架至 663/1153。未投口粮。 |
 | 666 | R303 | 从 663 重开，无新增投料。三人取用工地箱橡木原木续铺屋架至 666/1153，园丁砍树补种并搬运材料，搬运工采海带、园丁进食。未投口粮。 |
+| 678 | R304 | 从 666 重开，无新增投料。三人取用余下 3 根橡木原木续铺至 667，随后砍树、补种并搬运材料回工地箱，续铺屋架至 678/1153（新增 10 根橡木原木、2 块圆石）。搬运工烤海带，建造工吃 2 个干海带，未投口粮。 |
 
-490 没有外部补给。494 至 627 的各份快照只继承同一次粗铁交付，无新增投料续跑须加 `--after-lantern`。628 另有一次铁粒交付，631 有两次，分别为 7 粒和 8 粒。632 有三次，累计 23 粒；633 有四次，累计 31 粒；634 有五次，累计 39 粒；663 有六次，累计 47 粒；666 无新增交付，仍为六次、累计 47 粒。663 与 666 无新增投料续跑须用 `--after-nuggets`。不要混用两条路径。十六份都未完工，镇库和已付工资为 0，拨款标记为 -1。不能把几条分支相加，也不能把 494 以后的结果写成无补给。
+490 没有外部补给。494 至 627 的各份快照只继承同一次粗铁交付，无新增投料续跑须加 `--after-lantern`。628 另有一次铁粒交付，631 有两次，分别为 7 粒和 8 粒。632 有三次，累计 23 粒；633 有四次，累计 31 粒；634 有五次，累计 39 粒；663 有六次，累计 47 粒；666 与 678 无新增交付，仍为六次、累计 47 粒。663、666 与 678 无新增投料续跑须用 `--after-nuggets`。不要混用两条路径。十七份都未完工，镇库和已付工资为 0，拨款标记为 -1。不能把几条分支相加，也不能把 494 以后的结果写成无补给。
 
 ## 复测示例
 
@@ -129,6 +130,11 @@ python3 -B tools/acceptance.py --continue-start build/acceptance/charter-v27/634
 
 663 步档承接 634 步缺粮档。仅在请求后交付 8 枚铁粒，累计 1 粗铁和 47 铁粒。工人用仅剩的 1 支火把与 8 粒铁粒制灯笼并安装到 (134,73,173)，火把余 0；随后三人取用工地箱内橡木原木续铺屋架，施工进度到 663/1153。口粮请求由 3 上调为 4 个面包，未投口粮。下一段没有新的灯笼请求，从 663 继续只观察时用第二条命令，缺料不推进要保留未通过结果。
 
+```sh
+python3 -B tools/acceptance.py --audit-nuggets build/acceptance/charter-v27/663/survival-start/report.json
+python3 -B tools/acceptance.py --continue-start build/acceptance/charter-v27/663/survival-start/report.json --after-nuggets --start-rate 20 --start-ticks 2400 --workers 1
+```
+
 ## 无新增投料续铺橡木屋架
 
 666 步档承接 663 步缺粮档，无新增交付，仍为 1 粗铁和 47 铁粒。三人取用工地箱橡木原木续铺屋架至 666/1153，园丁砍树、补种橡树并搬运材料回工地箱；搬运工两次采海带，烤熟后园丁在营火旁吃 2 个干海带，饥饿 16→61→100。口粮请求由 4 上调为 5 个面包，关服饥饿值 0、97、56，建造工仍在等口粮。本档无新增灯笼或交付，`--audit-nuggets` 不适用；从 666 继续只观察时用下方命令，缺料不推进要保留未通过结果。
@@ -137,9 +143,12 @@ python3 -B tools/acceptance.py --continue-start build/acceptance/charter-v27/634
 python3 -B tools/acceptance.py --continue-start build/acceptance/charter-v27/666/survival-start/report.json --after-nuggets --start-rate 20 --start-ticks 2400 --workers 1
 ```
 
+## 无新增投料续铺屋架至 678
+
+678 步档承接 666 步缺粮档，无新增交付，仍为 1 粗铁和 47 铁粒。三人先用余下 3 根橡木原木续铺至 667，随后园丁与搬运工砍树、补种橡木并把原木搬运回工地箱，续铺至 678/1153（新增 10 根橡木原木与 2 块圆石；工地箱余 26 块圆石，三人背包与工地箱无橡木原木）。搬运工烤海带，建造工吃 2 个干海带，饥饿 0→45→90；口粮请求为面包×3，未投口粮，关服饥饿值 82、84、43（2400 刻采样 83、85、44）。本档无新增灯笼或交付，`--audit-nuggets` 不适用；从 678 继续只观察时用下方命令，缺料不推进要保留未通过结果。
+
 ```sh
-python3 -B tools/acceptance.py --audit-nuggets build/acceptance/charter-v27/663/survival-start/report.json
-python3 -B tools/acceptance.py --continue-start build/acceptance/charter-v27/663/survival-start/report.json --after-nuggets --start-rate 20 --start-ticks 2400 --workers 1
+python3 -B tools/acceptance.py --continue-start build/acceptance/charter-v27/678/survival-start/report.json --after-nuggets --start-rate 20 --start-ticks 2400 --workers 1
 ```
 
 ## 631 步餐前和餐后对照
@@ -185,6 +194,8 @@ python3 -B tools/acceptance.py --continue-start build/acceptance/charter-v27/631
 `charter-v27-663.tar.xz` 的 SHA-256 为 `99cdaa28be108eb265e3164c29bc80853a699474aa792bb711429ac8070fb4ea`。
 
 `charter-v27-666.tar.xz` 的 SHA-256 为 `51e67b318b42ccd89ef45247edb931dc39203738b1761f7ce0e146eef147f7ed`。
+
+`charter-v27-678.tar.xz` 的 SHA-256 为 `b53771dbc3b595a84ff295d636358c6f9305a117f12e1ee9c2601e2459bfbddf`。
 
 ## 追加协作存档
 
