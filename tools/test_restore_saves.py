@@ -29,7 +29,8 @@ class CharterArchiveTests(unittest.TestCase):
                             704: (6, 47), 710: (6, 47), 719: (6, 47), 724: (6, 47), 726: (6, 47),
                             727: (7, 55), 728: (8, 63), 729: (9, 71), 740: (10, 79),
                             756: (10, 79), 772: (10, 79), 794: (10, 79), 803: (10, 79), 813: (10, 79),
-                            856: (10, 79), 924: (10, 79), 980: (10, 79)}.get(n, (0, 0))
+                            856: (10, 79), 924: (10, 79), 980: (10, 79),
+                            1084: (10, 79)}.get(n, (0, 0))
                 self.assertEqual(expected, (len(list(game.glob('nugget-delivery-*.txt'))),
                                             record.get('external_iron_nuggets', 0)))
                 if topped_up:
@@ -415,6 +416,51 @@ class CharterArchiveTests(unittest.TestCase):
             self.assertIn('hall=980/1153', log)
             self.assertIn('SURVIVAL physical v27 placed=980 desks=1', log)
             self.assertIn('TEST RATE target=120 actual=119.31955887596713 restored=20.0', log)
+            with self.assertRaisesRegex(ValueError, 'expected one original nugget handoff'):
+                acceptance.audit_nuggets(report)
+            oldest = next(marker for marker in old if marker.read_bytes().split()[4] == b'627')
+            saved = oldest.read_bytes()
+            replacement = saved.replace(b' 1 7 ', b' 2 6 ')
+            self.assertNotEqual(saved, replacement)
+            (child / 'game' / oldest.name).write_bytes(replacement)
+            proof['nugget_receipt'] = proof['nugget_receipt'].replace(saved.decode().strip(),
+                                                                      replacement.decode().strip())
+            proof['external_iron_nuggets'] = 78
+            report.write_text(json.dumps(proof))
+            with self.assertRaisesRegex(ValueError, 'broken charter history'):
+                restore_saves.check_reports(folder)
+
+    def test_spruce_roof_continues_from_980_without_delivery(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(acceptance, 'BUILD', Path(tmp)):
+            folder = restore_saves.restore()
+            prior = folder / '980' / 'survival-start'
+            child = folder / '1084' / 'survival-start'
+            report = child / 'report.json'
+            old = sorted((prior / 'game').glob('nugget-delivery-*.txt'))
+            self.assertEqual(10, len(old))
+            for marker in old:
+                self.assertEqual(marker.read_bytes(), (child / 'game' / marker.name).read_bytes())
+            proof = json.loads(report.read_text())
+            phase = proof['phases'][-1]
+            self.assertEqual((980, 1084, 1084, 79), (proof['previous_steps'],
+                                                     phase['closed']['steps'],
+                                                     int(phase['result'].rsplit(' ', 1)[1].split('/')[0]),
+                                                     proof['external_iron_nuggets']))
+            self.assertEqual(120, proof['config']['rate'])
+            self.assertEqual(120.0, phase['tps']['target'])
+            self.assertEqual(119.98606457645826, phase['tps']['actual'])
+            self.assertEqual(20.0, phase['tps']['restored'])
+            log = acceptance.log_text(child / 'restart.log')
+            self.assertNotIn('NUGGETS ', log)
+            self.assertNotIn('Fittings ', log)
+            self.assertIn('Ration gathered kelp ', log)
+            self.assertIn('Founding meal worker=', log)
+            self.assertIn('请将面包×5 放入市政厅工地箱', log)
+            self.assertIn('请将面包×6 放入市政厅工地箱', log)
+            self.assertIn('请将面包×4 放入市政厅工地箱', log)
+            self.assertIn('hall=1084/1153', log)
+            self.assertIn('SURVIVAL physical v27 placed=1084 desks=1', log)
+            self.assertIn('TEST RATE target=120 actual=119.98606457645826 restored=20.0', log)
             with self.assertRaisesRegex(ValueError, 'expected one original nugget handoff'):
                 acceptance.audit_nuggets(report)
             oldest = next(marker for marker in old if marker.read_bytes().split()[4] == b'627')
