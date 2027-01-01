@@ -17,8 +17,10 @@ EVENTS = (
     'Compost gathered kelp ', 'Ration gathered kelp ', 'Compost fed kelp ', 'Founding campfire worker=',
     'Founding meal worker=', 'Founding meal invitation ', 'Founding ration worker=',
     'Glass loaded ', 'Glass collected ', 'NEWACCESS place ', 'NEWACCESS remove ', 'NEWACCESS resume ',
-    'NUGGETS offered ', 'NUGGETS installed ', 'SURVIVAL lantern confirmed ',
+    'NUGGETS offered ', 'NUGGETS installed ', 'NUGGETS next step=', 'SURVIVAL lantern confirmed ',
+    'SURVIVAL ration request [Civitas] 开工口粮告急',
     'Fittings 1 minecraft:lantern paid=', 'Fittings 4 minecraft:torch paid=',
+    'Charcoal loaded ', 'Charcoal collected ', 'Fittings 4 minecraft:stick paid=',
     'Hall sand ', 'SURVIVAL sand break ', 'SURVIVAL sand blast ', 'TEST RATE target=',
 )
 

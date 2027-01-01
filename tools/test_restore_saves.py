@@ -24,7 +24,7 @@ class CharterArchiveTests(unittest.TestCase):
                 cfg = json.loads(report.read_text(encoding='utf8'))['config']
                 topped_up = bool(cfg.get('nuggets') or cfg.get('after_nuggets'))
                 _, name = acceptance.copy_start(report, game, record, after_lantern=n != 490, after_nuggets=topped_up)
-                expected = {628: (1, 7), 631: (2, 15)}.get(n, (0, 0))
+                expected = {628: (1, 7), 631: (2, 15), 632: (3, 23)}.get(n, (0, 0))
                 self.assertEqual(expected, (len(list(game.glob('nugget-delivery-*.txt'))),
                                             record.get('external_iron_nuggets', 0)))
                 if topped_up:
@@ -128,6 +128,26 @@ class CharterArchiveTests(unittest.TestCase):
                     restore_saves.check_reports(folder)
                 receipt.write_bytes(original)
             restore_saves.check_reports(folder)
+
+    @unittest.skipUnless(importlib.util.find_spec('nbtlib'), 'nugget audit requires nbtlib')
+    def test_make_torches_from_zero_stock_with_saved_fuel_and_sticks(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(acceptance, 'BUILD', Path(tmp)):
+            folder = restore_saves.restore() / '632' / 'survival-start'
+            report = folder / 'report.json'
+            outcome = acceptance.audit_nuggets(report)
+            self.assertEqual((631, 632, 0, 8, 8, 0, 3), tuple(outcome[k] for k in (
+                'start', 'end', 'held', 'supplied', 'used', 'torches_before', 'torches_after')))
+            self.assertEqual((134, 73, 166), outcome['target'])
+            log = folder / 'restart.log'
+            original = log.read_text(encoding='utf8')
+            # Removing a whole recipe leaves the remaining log internally consistent.
+            # The two closed worlds must still expose the missing physical inputs.
+            for drop in (('Charcoal loaded ', 'Charcoal collected '), ('Fittings 4 minecraft:stick paid=',)):
+                rows = [row for row in original.splitlines() if not any(tag in row for tag in drop)]
+                self.assertEqual(len(original.splitlines()) - len(drop), len(rows))
+                log.write_text('\n'.join(rows) + '\n', encoding='utf8')
+                with self.assertRaisesRegex(ValueError, 'saved charcoal or sticks'):
+                    acceptance.audit_nuggets(report)
 
     @unittest.skipUnless(importlib.util.find_spec('nbtlib'), 'nugget audit requires nbtlib')
     def test_next_lantern_extends_the_first_receipt_without_replacing_it(self):

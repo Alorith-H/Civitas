@@ -79,7 +79,23 @@ class NuggetTests(unittest.TestCase):
         text = '\n'.join(rows)
         check(text)
         craft = f'Fittings 4 minecraft:torch paid={{minecraft:charcoal=1, minecraft:stick=1}} maker={maker}'
-        check(text.replace(rows[1], craft + '\n' + rows[1]).replace('torches=1 replies', 'torches=5 replies'))
+        cooked = text.replace(rows[1], craft + '\n' + rows[1]).replace('torches=1 replies', 'torches=5 replies')
+        check(cooked)  # charcoal already available
+        kiln = 'BlockPos{x=121, y=71, z=158}'
+        load = f'Charcoal loaded {kiln} log=minecraft:oak_log fuel=minecraft:stick x2'
+        sticks = f'Fittings 4 minecraft:stick paid={{minecraft:oak_planks=2}} maker={maker}'
+        collect = f'Charcoal collected {kiln}'
+        burned = cooked.replace(craft, '\n'.join([load, sticks, collect, craft]))
+        check(burned)
+        check(burned.replace('stick x2', 'oak_log x1'))
+        check(burned.replace('minecraft:charcoal=1, minecraft:stick=1', 'minecraft:stick=1, minecraft:charcoal=1'))
+        for old, new in [('charcoal=1', 'charcoal=2'), ('stick=1', 'stick=0'), ('planks=2', 'planks=1'),
+                         ('stick x2', 'stick x1'), (collect, ''), (load, ''), (collect, collect.replace('121', '122')),
+                         (load, load + '\n' + load), (sticks, sticks.replace(maker, 'a'))]:
+            with self.subTest(old=old, new=new), self.assertRaises(ValueError):
+                check(burned.replace(old, new))
+        with self.assertRaises(ValueError):
+            check(burned.replace(load, 'TEMP').replace(collect, load).replace('TEMP', collect))
         with self.assertRaises(ValueError):
             check(text.replace('torches=1 replies', 'torches=5 replies'))
         for row in rows:

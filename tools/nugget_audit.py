@@ -7,6 +7,10 @@ from kelp_audit import POS, block_name, log_text
 
 OFFER = re.compile(r'NUGGETS offered step=(\d+) held=(\d+) count=(\d+) torches=(\d+) box=' + POS + ' target=' + POS + '$')
 CRAFT = re.compile(r'Fittings 1 minecraft:lantern paid=\{([^{}]*)\} maker=([a-f0-9-]+)$')
+TORCH = re.compile(r'Fittings 4 minecraft:torch paid=\{([^{}]*)\} maker=([a-f0-9-]+)$')
+CHARCOAL = re.compile(r'Charcoal loaded ' + POS + r' log=minecraft:(oak|birch)_log fuel=minecraft:(stick x2|oak_log x1)$')
+COLLECTED = re.compile(r'Charcoal collected ' + POS + '$')
+STICKS = re.compile(r'Fittings 4 minecraft:stick paid=\{minecraft:(?:oak|spruce|birch)_planks=2\} maker=([a-f0-9-]+)$')
 PLACED = re.compile(r'NUGGETS installed step=(\d+) target=' + POS + r' remaining=0 torches=(\d+) replies=1$')
 
 
@@ -26,14 +30,25 @@ def replay(text, crew, step, held, count, torches):
     opening = tuple(map(int, offer.groups()))
     closing = tuple(map(int, installed.groups()))
     position = ', '.join(map(str, opening[7:]))
-    made_torches = [i for i, row in enumerate(lines) if ' minecraft:torch paid=' in row]
+    made_torches = ' minecraft:torch paid=' in text
     if made_torches:
-        n = made_torches[0]
-        if (len(made_torches) != 1 or not start < n < paid or 'Fittings 4 minecraft:torch paid=' not in lines[n]
-                or not lines[n].endswith(' maker=' + recipe[2])):
+        n, torch = once(' minecraft:torch paid=', TORCH)
+        if (not start < n < paid or sorted(torch[1].split(', ')) != ['minecraft:charcoal=1', 'minecraft:stick=1']
+                or torch[2] != recipe[2]):
             raise ValueError('unexpected torch manufacturing')
+        if 'Charcoal loaded ' in text or 'Charcoal collected ' in text:
+            loaded, fuel = once('Charcoal loaded ', CHARCOAL)
+            taken, output = once('Charcoal collected ', COLLECTED)
+            if (not start < loaded < taken < n or fuel.groups()[:3] != output.groups()
+                    or fuel[4] == 'birch' and fuel[5] != 'stick x2'):
+                raise ValueError('wrong charcoal batch, furnace or fuel')
+        for i, line in enumerate(lines):
+            if ' minecraft:stick paid=' in line:
+                sticks = STICKS.search(line)
+                if not sticks or sticks[1] not in crew or not start < i < n:
+                    raise ValueError('wrong stick recipe or worker')
     if (not start < paid < ack < end or opening[:4] != (step, held, count, torches)
-            or closing[:4] != (step + 1, *opening[7:]) or closing[4] != torches - 1 + 4 * len(made_torches)
+            or closing[:4] != (step + 1, *opening[7:]) or closing[4] != torches - 1 + 4 * made_torches
             or f'已装好灯笼（{position}），施工进度 {step + 1}/1153' not in confirmation[1]
             or recipe[2] not in crew
             or sorted(recipe[1].split(', ')) != ['minecraft:iron_nugget=8', 'minecraft:torch=1']
@@ -166,6 +181,15 @@ def audit(source, dest, hall, crew, log):
         raise ValueError('lantern was already present or is not installed')
     before, after = (_items(world, box, crew) for world in (source, dest))
     remaining = int(closed[0][5])
+    if remaining == torches + 3:
+        # A single batch of four torches consumes one stick and one charcoal.
+        # Include the original box and every worker on both sides of the transfer.
+        burns = [match for line in lines if (match := CHARCOAL.search(line))]
+        sticks = sum(bool(STICKS.search(line)) for line in lines)
+        fuel = sum(2 for batch in burns if batch[5] == 'stick x2')
+        if (after['minecraft:charcoal'] != before['minecraft:charcoal'] + len(burns) - 1
+                or after['minecraft:stick'] != before['minecraft:stick'] + 4 * sticks - fuel - 1):
+            raise ValueError('saved charcoal or sticks differ from torch receipts')
     if (before['minecraft:iron_nugget'] != held or before['minecraft:torch'] != torches
             or after['minecraft:iron_nugget'] != 0 or after['minecraft:torch'] != remaining
             or any(stock[item] for stock in (before, after)
