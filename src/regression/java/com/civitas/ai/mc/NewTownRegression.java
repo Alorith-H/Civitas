@@ -400,7 +400,7 @@ public final class NewTownRegression {
     }
 
     private static void soleBuilderSourcesFoundation() {
-        for (String material : List.of("minecraft:gravel", NewTownBrain.COBBLE)) {
+        for (String material : List.of("minecraft:gravel", NewTownBrain.DIRT, "minecraft:sand", NewTownBrain.COBBLE)) {
             var site = new SiteStub() {
                 @Override public String itemId() { return material; }
             };
@@ -409,7 +409,7 @@ public final class NewTownRegression {
             var grove = new FakeGrove() {
                 int collected;
                 @Override public void gatherLoose(NewTownBrain.Body worker, String item) {
-                    assert "minecraft:gravel".equals(item);
+                    assert material.equals(item) : item;
                     collected++;
                     worker.give(item, 1);
                 }
@@ -432,6 +432,61 @@ public final class NewTownRegression {
             assert grove.collected == (stone ? 0 : 1) && depot.withdrawn == (stone ? 1 : 0);
             assert builder.count("minecraft:oak_log") == 2;
         }
+        soleHaulerContinuesWarehouseDirt();
+    }
+
+    /** After the last builder emigrates, a leftover hauler must still turf the warehouse. */
+    private static void soleHaulerContinuesWarehouseDirt() {
+        String dirt = NewTownBrain.DIRT;
+        var site = new SiteStub() {
+            @Override public String id() { return "warehouse"; }
+            @Override public String itemId() { return dirt; }
+        };
+        Fixture world = new Fixture();
+        world.people.add(world.body("zhou", "civitas:hauler", 2, 64, 0));
+        FakeDepot depot = new FakeDepot(2, 64, 0);
+        var grove = new FakeGrove() {
+            int collected;
+            @Override public void gatherLoose(NewTownBrain.Body worker, String item) {
+                assert dirt.equals(item) : item;
+                collected++;
+                worker.give(item, 1);
+            }
+        };
+        var hauler = world.builder("zhou");
+        for (int tick = 0; tick < 30 && !site.placed; tick++) {
+            NewTownBrain.tick(true, world.people, List.of(site), grove,
+                    world.owners, world.ledger, world.session, "dev", depot);
+        }
+        assert site.placements == 1 && grove.collected == 1 : "solo hauler must gather dirt then place";
+        assert hauler.count(dirt) == 0 && depot.count(dirt) == 0;
+        soleHaulerContinuesWarehouseSmoothStone();
+    }
+
+    /** Warehouse step after the turf strip is smooth stone; solo must fire it. */
+    private static void soleHaulerContinuesWarehouseSmoothStone() {
+        String stone = "minecraft:smooth_stone";
+        var site = new SiteStub() {
+            @Override public String id() { return "warehouse"; }
+            @Override public String itemId() { return stone; }
+        };
+        Fixture world = new Fixture();
+        world.people.add(world.body("zhou", "civitas:hauler", 2, 64, 0));
+        FakeDepot depot = new FakeDepot(2, 64, 0);
+        var grove = new FakeGrove() {
+            int fired;
+            @Override public void furnish(NewTownBrain.Body worker, McSettleSession session, String item) {
+                assert stone.equals(item) : item;
+                fired++;
+                worker.give(item, 1);
+            }
+        };
+        for (int tick = 0; tick < 30 && !site.placed; tick++) {
+            NewTownBrain.tick(true, world.people, List.of(site), grove,
+                    world.owners, world.ledger, world.session, "dev", depot);
+        }
+        assert site.placements == 1 && grove.fired == 1 : "solo hauler must furnish smooth stone";
+        assert world.builder("zhou").count(stone) == 0 && depot.count(stone) == 0;
     }
 
     private static void sharedCrewReservesPostsOnce() {
