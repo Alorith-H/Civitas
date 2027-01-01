@@ -7873,14 +7873,25 @@ public final class NewTownLive {
                     continue;
                 }
                 BlockPos stand = i == 0 ? baseStand : planned.get(i - 1).above();
-                if (!live.feet().equals(stand) || !CitizenBlocks.inReach(live.citizen, cell)) {
-                    if (phaseTicks > 500) {
+                boolean onStand = live.feet().equals(stand)
+                        || (i > 0 && live.feet().equals(planned.get(i - 1)));
+                if (!CitizenBlocks.inReach(live.citizen, cell)
+                        || (!onStand && !live.feet().equals(stand))) {
+                    // Tall warehouse columns need more than 500 ticks between
+                    // treads; 1202 stalled at feet drifting to z=141 off the
+                    // column while placing y=76/77 (R348).
+                    if (phaseTicks > 1200) {
                         beginDescend();
                         return true;
                     }
-                    live.moveToStand(stand);
-                    live.activity("搭设临时阶梯");
-                    return true;
+                    // Nudge toward the exact tread briefly; if still only
+                    // adjacent but inReach, fall through and place anyway.
+                    if (!CitizenBlocks.inReach(live.citizen, cell) || phaseTicks < 30
+                            || live.feet().distManhattan(stand) > 2) {
+                        live.moveToStand(stand);
+                        live.activity("搭设临时阶梯");
+                        return true;
+                    }
                 }
                 if (!level.getBlockState(cell).isAir()
                         || McBuildModule.playerLocked(level, cell.getX(), cell.getY(), cell.getZ())
@@ -7903,6 +7914,9 @@ public final class NewTownLive {
                 }
                 owned.add(cell);
                 remember();
+                // Fresh budget for the next tread — do not let the climb-up
+                // walk inherit the time spent placing lower cells.
+                phaseTicks = 0;
                 Civitas.LOGGER.info("NEWACCESS place cell={} item={} owned={}/{} inventory={}",
                         cell, itemId, owned.size(), planned.size(), live.count(itemId));
                 if (owned.size() >= planned.size()) {
@@ -7930,9 +7944,20 @@ public final class NewTownLive {
                         live.feet(), target, owned.size());
                 return false;
             }
-            live.moveToStand(topStand);
+            // 1-wide cobble towers often strand pathfinding one tread below the
+            // planned topStand (R348: feet stuck at y=76 for top y=78). Jump while
+            // aligned on the column instead of timing out into descend.
+            BlockPos feet = live.feet();
+            if (feet.getX() == topStand.getX() && feet.getZ() == topStand.getZ()
+                    && feet.getY() < topStand.getY()) {
+                live.citizen.getJumpControl().jump();
+                live.citizen.getMoveControl().setWantedPosition(
+                        topStand.getX() + 0.5D, topStand.getY(), topStand.getZ() + 0.5D, 0.85D);
+            } else {
+                live.moveToStand(topStand);
+            }
             live.activity("沿临时阶梯登高");
-            if (phaseTicks > 600) {
+            if (phaseTicks > 1200) {
                 beginDescend();
             }
             return true;
@@ -8083,11 +8108,13 @@ public final class NewTownLive {
                     return false;
                 }
                 if (live.citizen.onGround() && feet.getY() == expected.getY() && !feet.equals(expected)
-                        && live.canReachStand(expected)) {
+                        && live.canReachStand(expected) && phaseTicks < 80) {
                     live.moveToStand(expected);
                     live.activity("走回梯面");
                     return false;
                 }
+                // R347: soft-lock at 走回梯面@(155,75,141) while expected tread stayed
+                // unreachable in practice; after a short budget continue teardown.
                 if (!safeToRemoveStep(feet.getY(), cell.getY(), live.citizen.onGround())
                         || !CitizenBlocks.inReach(live.citizen, cell)) {
                     if (live.citizen.onGround()) {
