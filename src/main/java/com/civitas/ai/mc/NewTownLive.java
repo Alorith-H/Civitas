@@ -10530,6 +10530,13 @@ public final class NewTownLive {
             // No reachable prunable leaf: fell oak so decaying canopy drops saplings.
             if (!compost) {
                 var tree = timber(body, oak);
+                if (tree == null && body.timberMemory != null
+                        && body.timberMemory.scans() >= NewTownScan.RINGS.length) {
+                    // Local oak rings exhausted; rescan so a sole hauler is not stuck
+                    // on 附近缺橡树苗 after the first pass (R346).
+                    body.timberMemory.reset();
+                    tree = timber(body, oak);
+                }
                 if (tree != null) {
                     if (approachTimber(body, tree)) harvestLog(body, tree, oak);
                     return;
@@ -10706,18 +10713,22 @@ public final class NewTownLive {
             }
             // Sole-hauler warehouse builds cannot burn the tick on reserve
             // replanting while a real oak trunk or canopy is still available (R344).
-            // When leaf scans and timber are both empty, fall through to near-town
-            // plantTree so felt/nursery can recover instead of looping 附近缺橡树苗 (R346).
+            // Do not treat incomplete leafMemory scans as canopy — gatherFibre resets
+            // the rings whenever they fill, which starved plantTree forever (R346).
             if (!pine && town.buildings.values().stream().anyMatch(b ->
                     BuildingType.isKind(b.typeId, "warehouse") && b.status.underWorks())) {
                 if (timber != null) {
                     body.planting = null;
                     return false;
                 }
-                boolean canopyLeft = body.leafMemory.scans() < NewTownScan.RINGS.length
-                        || resource(body, "minecraft:oak_leaves", false) != null
+                boolean canopyLeft = resource(body, "minecraft:oak_leaves", false) != null
                         || timber(body, "minecraft:oak_log") != null;
-                if (canopyLeft || body.count(seed) <= 0) {
+                if (canopyLeft) {
+                    body.planting = null;
+                    gatherFibre(body);
+                    return true;
+                }
+                if (body.count(seed) <= 0) {
                     body.planting = null;
                     gatherFibre(body);
                     return true;
