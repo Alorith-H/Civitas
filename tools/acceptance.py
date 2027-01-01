@@ -986,16 +986,24 @@ def client(folder, deadline, case, record):
                     phase['warehouse_progress'] = lines[1].strip()
                 if phase['closed']['grant'] != 500000 or phase['closed']['steps'] != 1153:
                     raise ValueError('after-hall closed charter lost founding grant')
-                # When continuing a prior after-hall warehouse, long runs must advance it.
+                # When continuing a prior after-hall warehouse, long runs must advance it
+                # unless the store was already COMPLETE (then hut approval is the next gate).
                 try:
                     src_proof = json.loads(Path(case['start_copy']).read_text(encoding='utf8'))
                     prior_line = src_proof['phases'][-1].get('warehouse_progress', '')
+                    now_line = lines[1] if len(lines) > 1 else ''
                     prior_match = re.search(r'(\d+)/1225', prior_line)
-                    now_match = re.search(r'(\d+)/1225', lines[1] if len(lines) > 1 else '')
+                    now_match = re.search(r'(\d+)/1225', now_line)
+                    prior_complete = 'status=COMPLETE' in prior_line
+                    now_complete = 'status=COMPLETE' in now_line
                     if (prior_match and now_match and case.get('ticks', 0) > 2000
+                            and not (prior_complete and now_complete)
                             and int(now_match[1]) <= int(prior_match[1])):
                         raise ValueError('after-hall warehouse did not advance '
                                          + prior_match[1] + ' -> ' + now_match[1])
+                    if (prior_complete and now_complete and case.get('ticks', 0) > 2000
+                            and not re.search(r'huts=[1-9]', now_line)):
+                        raise ValueError('after-hall builder_hut not approved after warehouse complete')
                     if (prior_match and src_proof['phases'][-1].get('warehouse')
                             and phase.get('warehouse') != src_proof['phases'][-1].get('warehouse')):
                         raise ValueError('after-hall warehouse identity changed')

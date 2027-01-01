@@ -99,6 +99,8 @@ public final class SurvivalLoopSmoke {
     private boolean approveWarehouse, checkWarehouse;
     private final boolean afterHall = Boolean.getBoolean("civitas.afterHall");
     private int warehouseInitial = -1;
+    /** After-hall resume already had an operational warehouse; next step is hut approval. */
+    private boolean warehouseAlreadyComplete;
     private boolean approveHut, checkHut;
     private boolean replanHut;
     private boolean cutterCopy, cutterResume;
@@ -231,7 +233,11 @@ public final class SurvivalLoopSmoke {
                     ironGui = 4;
                 } catch (ReflectiveOperationException ex) { throw new IllegalStateException(ex); }
             }
-            if (approval == 1 && mc.player != null && mc.screen == null) {
+            if (approval == 1 && mc.screen instanceof com.civitas.client.TownScreen open) {
+                // Replan after a grade failure resets approval to 1 while the
+                // proposals tab is still open; close before reopening /civitas gui.
+                open.onClose();
+            } else if (approval == 1 && mc.player != null && mc.screen == null) {
                 mc.player.connection.sendCommand("civitas gui");
                 approval = 2;
             } else if ((approval == 2 || approval == 3) && mc.screen instanceof com.civitas.client.TownScreen screen) {
@@ -584,9 +590,34 @@ public final class SurvivalLoopSmoke {
                         var store = stores.getFirst();
                         pendingWarehouse = store.id;
                         warehouseInitial = store.placedSteps;
-                        approval = 5;
-                        Civitas.LOGGER.info("AFTER-HALL resume warehouse {} {}/{} status={}",
-                                store.id, store.placedSteps, store.totalSteps, store.status);
+                        warehouseAlreadyComplete = store.isOperational();
+                        if (warehouseAlreadyComplete) {
+                            var existingHuts = town.buildingList().stream()
+                                    .filter(b -> b.typeId.getPath().endsWith("builder_hut")).toList();
+                            if (!existingHuts.isEmpty()) {
+                                // Prior round already approved the hut; resume construction.
+                                approval = 5;
+                                Civitas.LOGGER.info("AFTER-HALL resume complete warehouse {} {}/{} with hut {} {}/{}",
+                                        store.id, store.placedSteps, store.totalSteps,
+                                        existingHuts.getFirst().id, existingHuts.getFirst().placedSteps,
+                                        existingHuts.getFirst().totalSteps);
+                            } else {
+                                // Drive the mayor GUI to approve the pending builder hut.
+                                var hut = town.proposalList().stream()
+                                        .filter(p -> p.typeId.getPath().endsWith("builder_hut"))
+                                        .findFirst().orElse(null);
+                                if (hut == null)
+                                    throw new AssertionError("expected builder_hut proposal after warehouse complete");
+                                pendingHut = hut.id;
+                                approval = 1;
+                                Civitas.LOGGER.info("AFTER-HALL resume complete warehouse {} {}/{} -> approve hut {}",
+                                        store.id, store.placedSteps, store.totalSteps, hut.id);
+                            }
+                        } else {
+                            approval = 5;
+                            Civitas.LOGGER.info("AFTER-HALL resume warehouse {} {}/{} status={}",
+                                    store.id, store.placedSteps, store.totalSteps, store.status);
+                        }
                     }
                     if (approveWarehouse && approval == 0 && ticks >= 30) {
                         var first = town.proposalList().isEmpty() ? null : town.proposalList().getFirst();
@@ -597,7 +628,30 @@ public final class SurvivalLoopSmoke {
                         Civitas.LOGGER.info("AFTER-HALL approve warehouse {} @ {},{},{}",
                                 first.id, first.originX, first.originY, first.originZ);
                     }
+                    if (approveWarehouse && approval >= 4 && approval < 5 && pendingHut != null) {
+                        var hutsNow = town.buildingList().stream()
+                                .filter(b -> b.typeId.getPath().endsWith("builder_hut")).toList();
+                        if (hutsNow.size() == 1) {
+                            approval = 5;
+                            Civitas.LOGGER.info("AFTER-HALL hut site {} {}/{} status={}",
+                                    hutsNow.getFirst().id, hutsNow.getFirst().placedSteps,
+                                    hutsNow.getFirst().totalSteps, hutsNow.getFirst().status);
+                        } else if (!town.proposals.containsKey(pendingHut)) {
+                            // Grade failure replaces the proposal with a new site
+                            // ("请查看后重新批准"); reopen the mayor GUI on the new id.
+                            var next = town.proposalList().stream()
+                                    .filter(p -> p.typeId.getPath().endsWith("builder_hut"))
+                                    .findFirst().orElse(null);
+                            if (next != null) {
+                                Civitas.LOGGER.info("AFTER-HALL hut replan {} -> {} @ {},{}",
+                                        pendingHut, next.id, next.originX, next.originZ);
+                                pendingHut = next.id;
+                                approval = 1;
+                            }
+                        }
+                    }
                     if (approveWarehouse && approval >= 4 && approval < 5
+                            && pendingHut == null
                             && !town.proposals.containsKey(pendingWarehouse) && stores.size() == 1) {
                         approval = 5;
                         if (warehouseInitial < 0) warehouseInitial = stores.getFirst().placedSteps;
@@ -630,16 +684,24 @@ public final class SurvivalLoopSmoke {
                         if (store.placedSteps < warehouseInitial)
                             throw new AssertionError("warehouse rolled back " + warehouseInitial
                                     + " -> " + store.placedSteps);
-                        if (warehouseInitial == 0 && store.placedSteps < 1 && !store.hasSiteChest)
-                            throw new AssertionError("warehouse made no real progress");
-                        // Long after-hall continuations must advance an existing site;
-                        // short 20 TPS reloads only require no rollback.
-                        if (warehouseInitial > 0 && duration > 2000
-                                && store.placedSteps <= warehouseInitial)
-                            throw new AssertionError("warehouse made no new progress "
-                                    + warehouseInitial + " -> " + store.placedSteps);
                         var huts = town.buildingList().stream()
                                 .filter(b -> b.typeId.getPath().endsWith("builder_hut")).toList();
+                        if (store.isOperational()) {
+                            // Completed warehouse: no step advance possible. When this round
+                            // resumed an already-complete store, the mayor must have approved
+                            // the builder hut (R349+).
+                            if (warehouseAlreadyComplete && huts.isEmpty())
+                                throw new AssertionError("builder_hut not approved after warehouse complete");
+                        } else {
+                            if (warehouseInitial == 0 && store.placedSteps < 1 && !store.hasSiteChest)
+                                throw new AssertionError("warehouse made no real progress");
+                            // Long after-hall continuations must advance an existing site;
+                            // short 20 TPS reloads only require no rollback.
+                            if (warehouseInitial > 0 && duration > 2000
+                                    && store.placedSteps <= warehouseInitial)
+                                throw new AssertionError("warehouse made no new progress "
+                                        + warehouseInitial + " -> " + store.placedSteps);
+                        }
                         Files.writeString(Path.of("warehouse-" + resume + ".txt"),
                                 store.id + "\n" + store.placedSteps + "/" + store.totalSteps
                                         + " status=" + store.status + " chest=" + store.hasSiteChest
