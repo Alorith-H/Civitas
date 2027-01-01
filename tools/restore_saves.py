@@ -32,6 +32,7 @@ ADDITIONS = {
     726: 'efdcf2eaaf5bf3bba0944f7bed6ec6e72a13a068928c8be2b2cac27a65292904',
     727: 'c5bae6f745e8f40496588deb16114d7acf9a2ef2b60a5c82bafa0db9c4b5f5ef',
     728: 'b0f759336c5400ae8b49d88e2a5445866d6cdc55a8b06297cbbb6f8f36f7dfc4',
+    729: 'ade170b43058973f101e02087ceebabe5ea88dfe200b4dcbf2bbc223db375e9a',
 }
 STEPS = (*BASE_STEPS, *ADDITIONS)
 

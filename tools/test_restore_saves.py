@@ -27,7 +27,7 @@ class CharterArchiveTests(unittest.TestCase):
                 expected = {628: (1, 7), 631: (2, 15), 632: (3, 23), 633: (4, 31), 634: (5, 39),
                             663: (6, 47), 666: (6, 47), 678: (6, 47), 694: (6, 47),
                             704: (6, 47), 710: (6, 47), 719: (6, 47), 724: (6, 47), 726: (6, 47),
-                            727: (7, 55), 728: (8, 63)}.get(n, (0, 0))
+                            727: (7, 55), 728: (8, 63), 729: (9, 71)}.get(n, (0, 0))
                 self.assertEqual(expected, (len(list(game.glob('nugget-delivery-*.txt'))),
                                             record.get('external_iron_nuggets', 0)))
                 if topped_up:
@@ -687,6 +687,50 @@ class CharterArchiveTests(unittest.TestCase):
             proof['nugget_receipt'] = proof['nugget_receipt'].replace(saved.decode().strip(),
                                                                       replacement.decode().strip())
             proof['external_iron_nuggets'] = 54
+            report.write_text(json.dumps(proof))
+            with self.assertRaisesRegex(ValueError, 'unrelated'):
+                acceptance.audit_nuggets(report)
+            with self.assertRaisesRegex(ValueError, 'broken charter history'):
+                restore_saves.check_reports(folder)
+
+    @unittest.skipUnless(importlib.util.find_spec('nbtlib'), 'nugget audit requires nbtlib')
+    def test_third_hanging_lantern_grower_burns_oak_log(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(acceptance, 'BUILD', Path(tmp)):
+            folder = restore_saves.restore()
+            prior = folder / '728' / 'survival-start'
+            child = folder / '729' / 'survival-start'
+            report = child / 'report.json'
+            outcome = acceptance.audit_nuggets(report)
+            self.assertEqual((728, 729, 0, 8, 8, 2, 5), tuple(outcome[k] for k in (
+                'start', 'end', 'held', 'supplied', 'used', 'torches_before', 'torches_after')))
+            self.assertEqual((129, 73, 161), outcome['target'])
+            self.assertEqual((132, 69, 176), outcome['box'])
+            old = sorted((prior / 'game').glob('nugget-delivery-*.txt'))
+            self.assertEqual(8, len(old))
+            for marker in old:
+                self.assertEqual(marker.read_bytes(), (child / 'game' / marker.name).read_bytes())
+            for marker in (child / 'game').glob('nugget-delivery-*.txt'):
+                saved = marker.read_bytes()
+                marker.unlink()
+                with self.assertRaises(ValueError):
+                    acceptance.audit_nuggets(report)
+                marker.write_bytes(saved)
+            log = acceptance.log_text(child / 'restart.log')
+            self.assertIn('Fittings 4 minecraft:torch paid={minecraft:charcoal=1, minecraft:stick=1} maker=a831ab73', log)
+            self.assertIn('Fittings 1 minecraft:lantern paid={minecraft:iron_nugget=8, minecraft:torch=1} maker=a831ab73', log)
+            self.assertIn('Charcoal loaded', log)
+            self.assertIn('Founding meal worker=bbc8745f', log)
+            # Even a coordinated change to an inherited receipt and its summary must fail the parent comparison.
+            oldest = next(marker for marker in old if marker.read_bytes().split()[4] == b'627')
+            inherited = child / 'game' / oldest.name
+            saved = oldest.read_bytes()
+            replacement = saved.replace(b' 1 7 ', b' 2 6 ')
+            self.assertNotEqual(saved, replacement)
+            inherited.write_bytes(replacement)
+            proof = json.loads(report.read_text())
+            proof['nugget_receipt'] = proof['nugget_receipt'].replace(saved.decode().strip(),
+                                                                      replacement.decode().strip())
+            proof['external_iron_nuggets'] = 62
             report.write_text(json.dumps(proof))
             with self.assertRaisesRegex(ValueError, 'unrelated'):
                 acceptance.audit_nuggets(report)
