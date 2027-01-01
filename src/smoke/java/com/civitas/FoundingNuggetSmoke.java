@@ -21,6 +21,7 @@ import net.minecraft.world.level.block.Blocks;
 final class FoundingNuggetSmoke {
     private static final String NUGGET = "minecraft:iron_nugget";
     private int placed = -1, torches, offeredAt;
+    private long installedAt = -1, nextNotice = -1;
     private BlockPos target;
     private String confirmation;
 
@@ -46,6 +47,7 @@ final class FoundingNuggetSmoke {
                 if (held <= 0 || missing <= 0 || hall.save().getInt("lanternNoticeStep") != hall.placedSteps
                         || level.getBlockState(cell.pos()).is(Blocks.LANTERN)
                         || !event.detail().contains("铁粒 ×" + missing + "，")
+                        || !event.detail().contains("安装位置 (" + cell.pos().toShortString() + ")")
                         || !event.detail().contains("工地箱 (" + box.toShortString() + ")"))
                     throw new AssertionError("incorrect nugget request");
                 placed = hall.placedSteps;
@@ -72,6 +74,34 @@ final class FoundingNuggetSmoke {
         long replies = SurvivalStartSmoke.confirmations(confirmation);
         if (replies > 1 || replies > 0 && hall.placedSteps <= placed)
             throw new AssertionError("early or repeated nugget confirmation");
+        if (hall.placedSteps == placed + 1) {
+            var next = TownStructures.currentBuildTarget(hall);
+            if (next != null && "minecraft:lantern".equals(next.itemId())) {
+                if (installedAt < 0) installedAt = level.getGameTime();
+                var box = new BlockPos(hall.siteChestX, hall.siteChestY, hall.siteChestZ);
+                for (var event : NewTownLive.gatherNoticeEvents(level, hall.id)) {
+                    if (event.tick() < installedAt || !"shortage-notice".equals(event.action())
+                            || !next.itemId().equals(event.itemId()) || !hall.id.toString().equals(event.siteId())
+                            || !SurvivalStartSmoke.receivedLantern(event.detail(), town)) continue;
+                    if (event.count() != 1 || target.equals(next.pos())
+                            || !next.pos().equals(new BlockPos(event.x(), event.y(), event.z()))
+                            || !event.detail().contains("铁粒 ×8，")
+                            || !event.detail().contains("安装位置 (" + next.pos().toShortString() + ")")
+                            || !event.detail().contains("工地箱 (" + box.toShortString() + ")")
+                            || hall.save().getInt("lanternNoticeStep") != hall.placedSteps
+                            || nextNotice >= 0 && nextNotice != event.tick())
+                        throw new AssertionError("stale or duplicate next lantern request");
+                    if (nextNotice < 0) {
+                        nextNotice = event.tick();
+                        Civitas.LOGGER.info("NUGGETS next step={} delay={} target={} missing=8",
+                                hall.placedSteps, nextNotice - installedAt, next.pos());
+                    }
+                }
+                if ((nextNotice < 0 ? level.getGameTime() : nextNotice) - installedAt > 120
+                        || ticks > duration && nextNotice < 0)
+                    throw new AssertionError("next lantern request delayed or absent");
+            }
+        }
         if (ticks <= duration) return;
         var cell = TownStructures.targetFor(hall, hall.type().buildSteps(hall.level).get(placed));
         if (ticks - offeredAt < 100 || replies != 1 || hall.placedSteps <= placed || cell == null

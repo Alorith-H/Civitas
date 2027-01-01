@@ -2969,6 +2969,8 @@ public final class TownManager {
         TownSavedData.get(level.getServer()).setDirty();
         if (target == null || !"minecraft:lantern".equals(target.itemId())
                 || !TownStructures.equivalent(level.getBlockState(target.pos()), target.state())) return;
+        // The cooldown belongs to the resolved request. A neighbouring lantern can need a different amount.
+        site.shortageReminderAt.remove("minecraft:lantern");
         Member mayor = town.members.get(town.founder);
         var player = level.getServer().getPlayerList().getPlayer(town.founder);
         if (mayor != null && mayor.role == Member.Role.FOUNDER && player != null)
@@ -3053,8 +3055,12 @@ public final class TownManager {
         String destination = site.hasSiteChest ? "其工地箱或共享仓库" : "共享仓库";
         boolean hallLantern = "minecraft:lantern".equals(itemId) && site.hasSiteChest && town.citizenCount() > 1
                 && BuildingType.isKind(site.typeId, "town_hall") && TownStorage.foundationDepot(level, site);
-        if (hallLantern)
+        if (hallLantern) {
+            var cell = TownStructures.currentBuildTarget(site);
+            if (cell != null && itemId.equals(cell.itemId()))
+                materials += "，安装位置 (" + cell.pos().toShortString() + ")";
             destination = "工地箱 (" + site.siteChestX + ", " + site.siteChestY + ", " + site.siteChestZ + ") 或共享仓库";
+        }
         if (growing) {
             boolean poppy = "minecraft:poppy".equals(itemId);
             materials = (poppy ? "虞美人" : "蒲公英") + "×" + missing
