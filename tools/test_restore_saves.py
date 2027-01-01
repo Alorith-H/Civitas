@@ -25,7 +25,8 @@ class CharterArchiveTests(unittest.TestCase):
                 topped_up = bool(cfg.get('nuggets') or cfg.get('after_nuggets'))
                 _, name = acceptance.copy_start(report, game, record, after_lantern=n != 490, after_nuggets=topped_up)
                 expected = {628: (1, 7), 631: (2, 15), 632: (3, 23), 633: (4, 31), 634: (5, 39),
-                            663: (6, 47), 666: (6, 47), 678: (6, 47), 694: (6, 47)}.get(n, (0, 0))
+                            663: (6, 47), 666: (6, 47), 678: (6, 47), 694: (6, 47),
+                            704: (6, 47)}.get(n, (0, 0))
                 self.assertEqual(expected, (len(list(game.glob('nugget-delivery-*.txt'))),
                                             record.get('external_iron_nuggets', 0)))
                 if topped_up:
@@ -393,6 +394,43 @@ class CharterArchiveTests(unittest.TestCase):
             self.assertNotIn('NUGGETS ', log)
             self.assertNotIn('Fittings ', log)
             self.assertNotIn('Founding campfire', log)
+            with self.assertRaisesRegex(ValueError, 'expected one original nugget handoff'):
+                acceptance.audit_nuggets(report)
+            # Without a fresh delivery the saved receipts must still match the parent byte for byte.
+            oldest = next(marker for marker in old if marker.read_bytes().split()[4] == b'627')
+            saved = oldest.read_bytes()
+            replacement = saved.replace(b' 1 7 ', b' 2 6 ')
+            self.assertNotEqual(saved, replacement)
+            (child / 'game' / oldest.name).write_bytes(replacement)
+            proof['nugget_receipt'] = proof['nugget_receipt'].replace(saved.decode().strip(),
+                                                                      replacement.decode().strip())
+            proof['external_iron_nuggets'] = 46
+            report.write_text(json.dumps(proof))
+            with self.assertRaisesRegex(ValueError, 'broken charter history'):
+                restore_saves.check_reports(folder)
+
+    def test_oak_roof_continues_from_694_without_delivery(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(acceptance, 'BUILD', Path(tmp)):
+            folder = restore_saves.restore()
+            prior = folder / '694' / 'survival-start'
+            child = folder / '704' / 'survival-start'
+            report = child / 'report.json'
+            old = sorted((prior / 'game').glob('nugget-delivery-*.txt'))
+            self.assertEqual(6, len(old))
+            for marker in old:
+                self.assertEqual(marker.read_bytes(), (child / 'game' / marker.name).read_bytes())
+            proof = json.loads(report.read_text())
+            phase = proof['phases'][-1]
+            self.assertEqual((694, 704, 704, 47), (proof['previous_steps'],
+                                                   phase['closed']['steps'],
+                                                   int(phase['result'].rsplit(' ', 1)[1].split('/')[0]),
+                                                   proof['external_iron_nuggets']))
+            self.assertEqual(20.00151751118535, phase['tps']['actual'])
+            log = acceptance.log_text(child / 'restart.log')
+            self.assertNotIn('NUGGETS ', log)
+            self.assertNotIn('Fittings ', log)
+            self.assertNotIn('Founding campfire', log)
+            self.assertNotIn('Charcoal ', log)
             with self.assertRaisesRegex(ValueError, 'expected one original nugget handoff'):
                 acceptance.audit_nuggets(report)
             # Without a fresh delivery the saved receipts must still match the parent byte for byte.

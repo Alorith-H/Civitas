@@ -3,6 +3,7 @@ import hashlib
 from pathlib import Path, PurePosixPath
 import tarfile
 import tempfile
+import time
 
 import acceptance
 
@@ -24,6 +25,7 @@ ADDITIONS = {
     666: '51e67b318b42ccd89ef45247edb931dc39203738b1761f7ce0e146eef147f7ed',
     678: 'b53771dbc3b595a84ff295d636358c6f9305a117f12e1ee9c2601e2459bfbddf',
     694: '4cd53d89630e08e823547f70d89a4ce42b3e60406d735ab3d11026dce819016e',
+    704: 'fc4f96f4a033636847ccee81bbcca83cd057b71094274923cc38af9cd1508868',
 }
 STEPS = (*BASE_STEPS, *ADDITIONS)
 
@@ -91,6 +93,18 @@ def contents(root):
             for p in root.rglob('*') if p.is_file()}
 
 
+def _rename(source, target):
+    # Windows scanners can hold freshly extracted files for a moment; retry the move.
+    for attempt in range(20):
+        try:
+            source.rename(target)
+            return
+        except PermissionError:
+            if attempt == 19:
+                raise
+            time.sleep(0.1)
+
+
 def restore():
     base = acceptance.BUILD / 'acceptance'
     target = base / 'charter-v27'
@@ -113,9 +127,9 @@ def restore():
             if contents(target) != expected:
                 raise ValueError(f'local changes preserved; move {target} aside to restore a fresh copy')
             for name in sorted(missing):
-                (staged / name).rename(target / name)
+                _rename(staged / name, target / name)
         else:
-            staged.rename(target)
+            _rename(staged, target)
     return target
 
 
