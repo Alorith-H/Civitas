@@ -67,6 +67,14 @@ public final class CitizenMigrationRegression {
         assert reminder.next(360, () -> 6).equals(new FoundingRations.Notice(6, true));
         assert reminder.next(6340, () -> 6) == null;
         assert reminder.next(6360, () -> 3).equals(new FoundingRations.Notice(3, false));
+        assert reminder.afterMeal(6361, 2, () -> 2) == -1; // servings still available
+        assert reminder.afterMeal(6362, 0, () -> -1) == -1; // unloaded worker
+        assert reminder.afterMeal(6363, 0, () -> 1) == 1;
+        assert reminder.next(6463, () -> 1) == null;
+        assert reminder.afterMeal(6464, 2, () -> 0) == 0;
+        assert reminder.afterMeal(6465, 0, () -> { throw new AssertionError("already acknowledged"); }) == -1;
+        assert reminder.next(6564, () -> 1).equals(new FoundingRations.Notice(1, false));
+        assert reminder.afterMeal(6565, 0, () -> 0) == 0;
         assert new FoundingRations.Reminder().next(6360, () -> 3).loaves() == 3;
     }
 

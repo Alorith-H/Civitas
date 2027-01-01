@@ -539,7 +539,10 @@ def check_rations(game, record, phase, world, delivery, log):
             or parts[0] != world or parts[3] != delivery):
         raise ValueError('foreign ration delivery')
     loaves, deadline = map(int, parts[4:])
-    meal_check = record.get('config', {}).get('hall_meals')
+    cfg = record.get('config', {})
+    meal_check = cfg.get('hall_meals')
+    split = bool(cfg.get('split_meals'))
+    first = int(split)
     kind = 'MEALS' if meal_check else 'RATIONS'
     prefix = f"PASS {kind} {phase['stage'].upper()} {world} {delivery} bread={loaves} stored=0 deadline={deadline} "
     match = re.fullmatch(re.escape(prefix) + r'day=(\d+) (\d+)/1153', phase.get('result', ''))
@@ -552,28 +555,51 @@ def check_rations(game, record, phase, world, delivery, log):
     meals = re.findall(r'Founding ration worker=(\S+) hall=(\S+) hunger=(\d+)->(\d+) remaining=(\d+)', messages)
     if phase['stage'] == 'delivery':
         if (phase['id'] != delivery or not 0 < day < deadline or len(offers) != 1
-                or tuple(map(int, offers[0][:2])) != (loaves, deadline) or int(offers[0][2]) >= day
+                or tuple(map(int, offers[0][:2])) != (loaves - first, deadline) or int(offers[0][2]) >= day
                 or len(meals) != loaves or messages.count('Founding ration worker=') != loaves
                 or messages.count('RATIONS offered bread=') != 1):
             raise ValueError('missing or repeated ration offer or meal')
         notice = messages.partition('RATIONS offered bread=')[0]
         box = ', '.join(offers[0][3:])
+        if split:
+            partial = re.findall(r'RATIONS first bread=1 requested=(\d+) deadline=(\d+) day=(\d+) '
+                                 r'box=BlockPos\{x=(-?\d+), y=(-?\d+), z=(-?\d+)\}', notice)
+            before, _, rest = notice.partition('RATIONS first bread=')
+            if (not meal_check or loaves < 2 or len(partial) != 1 or messages.count('RATIONS first bread=') != 1
+                    or tuple(map(int, partial[0][:2])) != (loaves, deadline) or partial[0][3:] != offers[0][3:]
+                    or not 0 < int(partial[0][2]) < int(offers[0][2]) or 'Founding ration worker=' in before
+                    or rest.count('Founding ration worker=') != 1
+                    or not any('SURVIVAL ration request ' in line and
+                               f'请将面包×{loaves} 放入市政厅工地箱 ({box})' in line for line in before.splitlines())):
+                raise ValueError('missing partial handoff or wrong initial request')
+            notice = rest.partition('Founding ration worker=')[2]
+            if '以下为还需补送的数量' not in notice or messages.count('SURVIVAL ration request ') != 2:
+                raise ValueError('missing or repeated remaining request')
+        elif 'RATIONS first bread=' in messages:
+            raise ValueError('unexpected partial handoff')
         if ('Founding ration worker=' in notice or not any(
-                'SURVIVAL ration request ' in line and f'请将面包×{loaves} 放入' in line
+                'SURVIVAL ration request ' in line and f'请将面包×{loaves - first} 放入' in line
                 and f'工地箱 ({box})' in line for line in notice.splitlines())):
             raise ValueError('missing or mismatched ration request')
+        if cfg.get('meal_feedback') or split:
+            last = messages.rpartition('Founding ration worker=')[2]
+            receipt = f'SURVIVAL ration confirmed [Civitas] 开工口粮已补齐，市政厅工地箱 ({box}) 还剩面包×0。'
+            if messages.count('SURVIVAL ration confirmed ') != 1 or receipt not in last:
+                raise ValueError('missing, repeated or premature meal confirmation')
         crew = (game / f'founding-{world}.txt').read_text(encoding='utf8').splitlines()[0].split()
         workers = {entry.split('=')[0] for entry in crew[2:]}
         if crew[:2] != parts[1:3] or len(workers) != 3:
             raise ValueError('foreign ration crew')
-        for left, (worker, hall, before, after, stock) in zip(range(loaves - 1, -1, -1), meals):
+        balances = [0] * first + list(range(loaves - first - 1, -1, -1))
+        for left, (worker, hall, before, after, stock) in zip(balances, meals):
             if (worker not in workers or hall != parts[2] or int(before) >= 70
                     or int(after) != min(100, int(before) + 45) or int(stock) != left):
                 raise ValueError('unbalanced ration consumption')
         record['ration_receipt'] = lines[0]
     elif (phase['id'] == delivery or record['ration_receipt'] != lines[0]
           or (day >= deadline if meal_check else day <= deadline)
-          or 'RATIONS offered bread=' in messages or 'Founding ration worker=' in messages):
+          or 'RATIONS offered bread=' in messages or 'Founding ration worker=' in messages
+          or 'SURVIVAL ration confirmed ' in messages or 'RATIONS first bread=' in messages):
         raise ValueError('replayed supply or missed emigration deadline')
     phase.update(ration_day=day, ration_steps=int(match[2]))
     return prefix
@@ -796,6 +822,8 @@ def client(folder, deadline, case, record):
                     jvm.append('-Dcivitas.rationDelivery=' + delivery)
                     if case.get('hall_meals'):
                         jvm.append('-Dcivitas.checkHallMeals=true')
+                        if case.get('split_meals'):
+                            jvm.append('-Dcivitas.splitHallMeals=true')
                 if case.get('seed_handoff'):
                     jvm.append('-Dcivitas.seedHandoff=true')
                 if case.get('flower_meal'):
@@ -964,6 +992,7 @@ def game_config(name, args):
                        condition='unassisted crop plot copy, observe real hauler seeds through compost')
         if args.check_hall_meals:
             cfg.update(after_lantern=True, after_nuggets=True, hall_meals=True, rations=True,
+                       meal_feedback=True, split_meals=args.split_hall_meals,
                        ticks=args.start_ticks or 1600,
                        condition='requested bread after iron deliveries, recover and reopen before emigration deadline')
         if args.supply_rations:
@@ -1024,6 +1053,8 @@ def main():
                         help='supply one requested raw iron and reload its furnace at 20 TPS')
     parser.add_argument('--check-hall-meals', action='store_true',
                         help='verify requested bread and immediate reload after prior nugget handoffs at 20 TPS')
+    parser.add_argument('--split-hall-meals', action='store_true',
+                        help='give one loaf first and wait for the updated request before delivering the rest')
     parser.add_argument('--supply-rations', action='store_true',
                         help='give the requested bread once in a pre-emigration copy and test the old deadline')
     parser.add_argument('--check-seed-handoff', action='store_true',
@@ -1087,6 +1118,7 @@ def main():
                     args.continue_start = Path(cfg['start_copy'])
                     args.supply_flower_meal |= bool(cfg.get('flower_meal'))
                     args.check_hall_meals |= bool(cfg.get('hall_meals'))
+                    args.split_hall_meals |= bool(cfg.get('split_meals'))
                     args.supply_rations |= bool(cfg.get('rations') and not cfg.get('hall_meals'))
                     args.supply_lantern_iron |= bool(cfg.get('lantern'))
                     args.supply_next_lantern |= bool(cfg.get('next_lantern'))
@@ -1118,6 +1150,7 @@ def main():
                 parser.error('nothing to retry')
         except (ValueError, OSError, KeyError, TypeError) as exc:
             parser.error(str(exc))
+    args.check_hall_meals |= args.split_hall_meals
     nugget_modes = sum((args.supply_lantern_nuggets, args.after_nuggets, args.supply_next_lantern))
     if args.check_hall_meals and (nugget_modes or not args.continue_start or args.start_rate not in (None, 20)
             or args.after_lantern or args.supply_lantern_iron or args.supply_rations or args.supply_flower_meal

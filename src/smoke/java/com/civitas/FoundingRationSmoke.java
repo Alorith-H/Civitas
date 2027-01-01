@@ -16,11 +16,13 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.Items;
 
-/** Hand over requested food once, then reopen past the original emigration deadline. */
+/** Hand over requested food at the chest and reopen without another delivery. */
 final class FoundingRationSmoke {
     private final String world, delivery;
     private final boolean reload;
     private final boolean meals = Boolean.getBoolean("civitas.checkHallMeals");
+    private final boolean split = Boolean.getBoolean("civitas.splitHallMeals");
+    private int requested;
     private final Path receipt;
     private int loaves;
     private long deadline;
@@ -66,16 +68,31 @@ final class FoundingRationSmoke {
         } else {
             if (ticks > duration) throw new AssertionError("no request or incomplete meals, stock=" + stock);
             if (loaves == 0) {
+                if (split && requested > 0 && stock > 0) return null;
                 if (stock != 0 || Files.exists(receipt)) throw new AssertionError("not a fresh ration delivery");
                 var box = new BlockPos(hall.siteChestX, hall.siteChestY, hall.siteChestZ);
                 int count = FoundingRations.missing(level, town);
                 if (count <= 0 || count > 6 || !SurvivalStartSmoke.requestedBread(hall, box, count)) return null;
-                deadline = town.aliveCitizens().stream().mapToLong(r -> r.lowSatisfactionSince)
-                        .filter(t -> t >= 0).min().orElseThrow() + CitizenMigration.graceTicks();
+                if (requested == 0) {
+                    deadline = town.aliveCitizens().stream().mapToLong(r -> r.lowSatisfactionSince)
+                            .filter(t -> t >= 0).min().orElseThrow() + CitizenMigration.graceTicks();
+                    if (now >= deadline) throw new AssertionError("too late for first meal");
+                    requested = count;
+                    if (split) {
+                        if (!meals || count < 2) throw new AssertionError("expected multiple requested loaves");
+                        FoundingSupplySmoke.deliver(level, player, box, Items.BREAD, 1);
+                        if (TownStorage.count(List.of(chest), "minecraft:bread") != 1)
+                            throw new AssertionError("wrong initial deposit");
+                        Civitas.LOGGER.info("RATIONS first bread=1 requested={} deadline={} day={} box={}",
+                                requested, deadline, now, box);
+                        return null;
+                    }
+                }
+                if (split && count != requested - 1) throw new AssertionError("unexpected remaining request");
                 if (now >= deadline) throw new AssertionError("too late to test prevention");
                 FoundingSupplySmoke.deliver(level, player, box, Items.BREAD, count);
                 if (TownStorage.count(List.of(chest), "minecraft:bread") != count) throw new AssertionError("wrong deposit");
-                loaves = count;
+                loaves = requested;
                 Files.writeString(receipt, identity + " " + loaves + " " + deadline, StandardOpenOption.CREATE_NEW);
                 Civitas.LOGGER.info("RATIONS offered bread={} deadline={} day={} box={}", count, deadline, now, box);
                 return null;

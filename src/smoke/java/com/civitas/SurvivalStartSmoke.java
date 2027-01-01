@@ -43,6 +43,8 @@ final class SurvivalStartSmoke {
             rationNotice = message.replaceAll("§.", "");
             Civitas.LOGGER.info("SURVIVAL ration request {}", rationNotice);
         }
+        if (message.contains("[Civitas] 开工口粮已补齐"))
+            Civitas.LOGGER.info("SURVIVAL ration confirmed {}", message.replaceAll("§.", ""));
         if (message.contains("[Civitas]") && message.contains("已种下") && message.contains("施工进度")) {
             confirmations.add(message.replaceAll("§.", ""));
             Civitas.LOGGER.info("SURVIVAL flower confirmed {}", message);

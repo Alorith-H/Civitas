@@ -1061,6 +1061,45 @@ class AcceptanceTests(unittest.TestCase):
                     check(row)
                 (game / p.name).write_text(p.stem)
 
+    def test_split_hall_meal_waits_for_revised_count_and_receipt_after_last_bite(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp)
+            log = game / 'delivery.log'
+            (game / 'ration-delivery-d.txt').write_text('w town hall d 3 500')
+            (game / 'founding-w.txt').write_text('town hall a=1 b=1 c=1')
+            stamp = dict(config={'hall_meals': True, 'split_meals': True}, previous_steps=632,
+                         previous_result='PASS SURVIVAL RESTART w town hall 632/1153')
+            stage = dict(id='d', stage='delivery',
+                         result='PASS MEALS DELIVERY w d bread=3 stored=0 deadline=500 day=320 632/1153')
+            rows = ['SURVIVAL ration request 请将面包×3 放入市政厅工地箱 (-4, 65, 10)',
+                    'RATIONS first bread=1 requested=3 deadline=500 day=101 box=BlockPos{x=-4, y=65, z=10}',
+                    'Founding ration worker=a hall=hall hunger=1->46 remaining=0',
+                    'SURVIVAL ration request 以下为还需补送的数量。请将面包×2 放入市政厅工地箱 (-4, 65, 10)',
+                    'RATIONS offered bread=2 deadline=500 day=200 box=BlockPos{x=-4, y=65, z=10}',
+                    'Founding ration worker=b hall=hall hunger=55->100 remaining=1',
+                    'Founding ration worker=a hall=hall hunger=46->91 remaining=0',
+                    'SURVIVAL ration confirmed [Civitas] 开工口粮已补齐，市政厅工地箱 (-4, 65, 10) 还剩面包×0。']
+            def check(lines):
+                log.write_text('\n'.join(lines), encoding='utf8')
+                suite.check_rations(game, stamp, stage, 'w', 'd', log)
+            check(rows)
+            for cut in range(len(rows)):
+                with self.subTest(remove=cut), self.assertRaises(ValueError):
+                    check(rows[:cut] + rows[cut + 1:])
+                with self.subTest(repeat=cut), self.assertRaises(ValueError):
+                    check(rows[:cut + 1] + rows[cut:])
+            for i, old, new in [(0, '×3', '×4'), (1, 'x=-4', 'x=-5'), (2, 'remaining=0', 'remaining=2'),
+                                (3, '×2', '×3'), (4, 'bread=2', 'bread=3'), (7, '×0', '×1')]:
+                with self.subTest(index=i), self.assertRaises(ValueError):
+                    check(rows[:i] + [rows[i].replace(old, new)] + rows[i+1:])
+            for i in (1, 2, 3, 6):
+                with self.subTest(swap=i), self.assertRaises(ValueError):
+                    check(rows[:i] + [rows[i+1], rows[i]] + rows[i+2:])
+            log.write_text(rows[-1], encoding='utf8')
+            after = dict(id='r', stage='restart', result=stage['result'].replace('DELIVERY', 'RESTART'))
+            with self.assertRaises(ValueError):
+                suite.check_rations(game, stamp, after, 'w', 'd', log)
+
     def test_rations_require_actual_consumption_before_deadline_and_reload_after(self):
         with tempfile.TemporaryDirectory() as tmp:
             game = Path(tmp)

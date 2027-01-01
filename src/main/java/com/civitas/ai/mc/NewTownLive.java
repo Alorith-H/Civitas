@@ -3298,8 +3298,10 @@ public final class NewTownLive {
         citizen.setHunger(Math.min(100, before + FOOD_RESTORE));
         citizen.setActivity("在市政厅工地箱吃面包");
         syncFoodRecord(town, citizen);
+        int remaining = TownStorage.count(stock, BakeryProduction.BREAD);
         Civitas.LOGGER.info("Founding ration worker={} hall={} hunger={}->{} remaining={}", body.id(),
-                hall.id, before, citizen.hunger(), TownStorage.count(stock, BakeryProduction.BREAD));
+                hall.id, before, citizen.hunger(), remaining);
+        FoundingRations.afterMeal(level, town, hall, remaining);
         return true;
     }
 
