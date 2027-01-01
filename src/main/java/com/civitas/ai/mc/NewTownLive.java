@@ -10400,6 +10400,45 @@ public final class NewTownLive {
                 flowers(body, session, binder, demand);
                 return;
             }
+            // White felt / oak-leaf bundles need a stick binder. Solo warehouse
+            // stalls at white_wool when the hauler already holds saplings but
+            // never crafts sticks, leaving only the hunger idle caption.
+            String stick = "minecraft:stick", oak = "minecraft:oak_planks", log = "minecraft:oak_log";
+            if ((white || leaves) && body.count(stick) == 0 && depot.count(stick) == 0) {
+                if (body.count(oak) >= 2) {
+                    if (!CitizenBlocks.inReach(body.citizen, table)) {
+                        body.approachWarehouse(table, now);
+                        body.activity("去工作台做木棍");
+                        return;
+                    }
+                    var cells = List.of(new ItemStack(Items.OAK_PLANKS), new ItemStack(Items.OAK_PLANKS));
+                    var grid = CraftingInput.of(1, 2, cells);
+                    var match = level.getRecipeManager().getRecipeFor(
+                            net.minecraft.world.item.crafting.RecipeType.CRAFTING, grid, level).orElse(null);
+                    var result = match == null ? ItemStack.EMPTY
+                            : match.value().assemble(grid, level.registryAccess());
+                    if (result.is(Items.STICK) && match.value().getRemainingItems(grid).stream().allMatch(ItemStack::isEmpty)
+                            && NewTownBrain.craftBatch(session, body, Map.of(oak, 2), stick, result.getCount())) {
+                        body.activity("用木板做木棍");
+                        Civitas.LOGGER.info("Felt sticks worker={} planks=2 sticks={}", body.id(), result.getCount());
+                    } else body.activity("检查木棍材料和背包空间");
+                    return;
+                }
+                if (body.count(log) > 0) {
+                    sawLog(body, session, log, oak);
+                    return;
+                }
+                if (depot.count(oak) > 0 && body.roomFor(oak) > 0) {
+                    takeStock(body, site, session, depot, oak, Math.min(2, depot.count(oak)));
+                    return;
+                }
+                if (depot.count(log) > 0 && body.roomFor(log) > 0) {
+                    takeStock(body, site, session, depot, log, 1);
+                    return;
+                }
+                obtainOak(body, site, session, depot);
+                return;
+            }
             String missing = body.count(seed) < seeds ? seed : leaves || wool ? (body.count(binder) == 0 ? binder : null)
                     : body.count(meal) + body.count(bone) == 0
                     ? (depot.count(meal) > 0 ? meal : bone) : null;

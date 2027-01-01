@@ -514,6 +514,33 @@ public final class NewTownRegression {
         }
         assert site.placements == 1 && grove.fired == 1 : "solo hauler must furnish warehouse glass";
         assert world.builder("zhou").count(glass) == 0 && depot.count(glass) == 0;
+        soleHaulerContinuesWarehouseWhiteWool();
+    }
+
+    /** Warehouse roof bills white felt; solo must weave it like other nursery goods. */
+    private static void soleHaulerContinuesWarehouseWhiteWool() {
+        String wool = "minecraft:white_wool";
+        var site = new SiteStub() {
+            @Override public String id() { return "warehouse"; }
+            @Override public String itemId() { return wool; }
+        };
+        Fixture world = new Fixture();
+        world.people.add(world.body("zhou", "civitas:hauler", 2, 64, 0));
+        FakeDepot depot = new FakeDepot(2, 64, 0);
+        var grove = new FakeGrove() {
+            int flowered;
+            @Override public void flowers(NewTownBrain.Body worker, McSettleSession session, String item) {
+                assert wool.equals(item) : item;
+                flowered++;
+                worker.give(item, 1);
+            }
+        };
+        for (int tick = 0; tick < 30 && !site.placed; tick++) {
+            NewTownBrain.tick(true, world.people, List.of(site), grove,
+                    world.owners, world.ledger, world.session, "dev", depot);
+        }
+        assert site.placements == 1 && grove.flowered == 1 : "solo hauler must weave warehouse white wool";
+        assert world.builder("zhou").count(wool) == 0 && depot.count(wool) == 0;
     }
 
     private static void sharedCrewReservesPostsOnce() {

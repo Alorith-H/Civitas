@@ -693,14 +693,15 @@ public final class NewTownBrain {
         if (site.alreadyBuilt() || site.obstructed() || builderBefore > 0) {
             workSite(builder, site, session);
         } else if (people.size() == 1 && site.allowsPlankCrafting() && depot.count(item) == 0
-                && (loose(item) || furniture(item) || COBBLE.equals(item)
+                && (loose(item) || furniture(item) || nursery(item) || COBBLE.equals(item)
                 || (!site.requestsFinishedItems() && GLASS.equals(item))
                 || "minecraft:oak_planks".equals(item) || item.endsWith("_log"))) {
             // Without a helper the only worker (builder or leftover hauler)
             // must also source the next material — surface dirt/sand for turf,
-            // furnace fittings such as smooth stone, warehouse window glass, and
-            // the usual foundation stones/boards. Hall solo glass still waits on
-            // the mayor chest so the multi-crew kiln contract stays intact.
+            // furnace fittings such as smooth stone, warehouse window glass,
+            // warehouse white/red felt (nursery), and the usual foundation
+            // stones/boards. Hall solo glass still waits on the mayor chest so
+            // the multi-crew kiln contract stays intact.
             if (builder.roomFor(item) < 1) builder.activity("背包已满");
             else if (COBBLE.equals(item) && (grove == null || !grove.hasMiningTool(builder)))
                 builder.activity("等待圆石，或将可用的镐交给我");
