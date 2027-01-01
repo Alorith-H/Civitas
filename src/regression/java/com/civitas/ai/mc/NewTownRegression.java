@@ -72,8 +72,9 @@ public final class NewTownRegression {
         assert NewTownBrain.stickFuel(200, 0, 64) == 0;
         entranceRepairAccounting();
         assert NewTownBrain.canPrune(false, 3, true, true);
+        assert NewTownBrain.canPrune(false, 2, true, true);
         assert !NewTownBrain.canPrune(true, 7, true, true);
-        assert !NewTownBrain.canPrune(false, 2, true, true);
+        assert !NewTownBrain.canPrune(false, 1, true, true);
         assert !NewTownBrain.canPrune(false, 4, false, true);
         assert !NewTownBrain.canPrune(false, 4, true, false);
         wildPatchKeepsNeighbours();

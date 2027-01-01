@@ -10035,7 +10035,12 @@ public final class NewTownLive {
                 body.timberStand = body.reachableApproach(pos, null);
                 if (!loose && body.timberStand == null)
                     body.timberStand = body.reachableApproach(pos, null, -5, -3);
-                body.timberUntil = now + 80 + (long) Math.sqrt(pos.distSqr(body.feet())) * 15;
+                // Canopy leaves often only have a stand on mid-trunk footing.
+                if (!loose && body.timberStand == null)
+                    body.timberStand = body.reachableApproach(pos, null, -8, 1);
+                // Give long woodland walks enough ticks; the prior sqrt*15 window
+                // expired mid-path and retargeted before any harvest (R339).
+                body.timberUntil = now + 160 + (long) Math.sqrt(pos.distSqr(body.feet())) * 25;
             }
             if (body.timberStand == null || now >= body.timberUntil) {
                 body.timberRetry.put(pos, now + 200);
@@ -10131,30 +10136,74 @@ public final class NewTownLive {
                 body.activity("等待橡树苗掉落");
                 return;
             }
+            String oak = "minecraft:oak_log";
+            // Finish an in-flight oak fell before hunting leaves again. Leaf scans
+            // otherwise retarget every tick and abort the chop (R339 thrash).
+            if (!compost && body.timberGoal != null && !body.timberRetry.containsKey(body.timberGoal)
+                    && level.isLoaded(body.timberGoal)
+                    && oak.equals(dropId(level.getBlockState(body.timberGoal)))
+                    && !McBuildModule.playerLocked(level, body.timberGoal.getX(), body.timberGoal.getY(),
+                    body.timberGoal.getZ())) {
+                var tree = new NewTownBrain.Pos(body.timberGoal.getX(), body.timberGoal.getY(), body.timberGoal.getZ());
+                if (approachTimber(body, tree)) harvestLog(body, tree, oak);
+                return;
+            }
             var node = resource(body, "minecraft:oak_leaves", false);
+            // Felt burns saplings faster than one scan pass recovers them. After
+            // the three rings are marked empty, walk the rings again — but keep
+            // timberRetry so unreachable canopy leaves stay blacklisted.
+            if (node == null && body.leafMemory.scans() >= NewTownScan.RINGS.length) {
+                body.leafMemory.reset();
+                node = resource(body, "minecraft:oak_leaves", false);
+            }
             boolean alternate = compost && node == null && body.leafMemory.scans() >= NewTownScan.RINGS.length
                     && body.roomFor("minecraft:spruce_sapling") > 0 && body.roomFor("minecraft:birch_sapling") > 0;
             if (alternate) node = resource(body, "compost-leaves", false);
-            if (node == null || body.citizen.getMainHandItem().is(Items.SHEARS)) {
-                body.activity(noSaplings);
+            if (node != null && !body.citizen.getMainHandItem().is(Items.SHEARS)) {
+                var leaf = new BlockPos(node.x(), node.y(), node.z());
+                // High canopy edges pass canPrune but have no stand within REACH.
+                if (!CitizenBlocks.inReach(body.citizen, leaf)) {
+                    var stand = body.reachableApproach(leaf, null);
+                    if (stand == null) stand = body.reachableApproach(leaf, null, -5, -3);
+                    if (stand == null) stand = body.reachableApproach(leaf, null, -8, 1);
+                    if (stand == null) {
+                        body.timberRetry.put(leaf, now + 600);
+                        node = null;
+                    }
+                }
+            }
+            if (node != null && !body.citizen.getMainHandItem().is(Items.SHEARS)) {
+                if (body.timberGoal != null && !body.timberRetry.containsKey(body.timberGoal)
+                        && prunable(body.timberGoal, alternate)) {
+                    node = new NewTownBrain.Pos(body.timberGoal.getX(), body.timberGoal.getY(), body.timberGoal.getZ());
+                }
+                if (!approachTimber(body, node)) return;
+                var p = new BlockPos(node.x(), node.y(), node.z());
+                int before = body.count(NewTownBrain.SAPLING), sticks = body.count(NewTownBrain.STICK);
+                if (!prunable(p, alternate) || p.equals(body.feet().below()) || !CitizenBlocks.destroy(level, body.citizen, p)) {
+                    body.timberRetry.put(p, now + 200);
+                    return;
+                }
+                body.activity(alternate ? "修剪云杉或白桦采苗" : "修剪橡树采苗");
+                body.pruneAfter = now + 20;
+                if (++body.pruned >= 12) {
+                    body.pruned = 0;
+                    body.pruneAfter = now + 400;
+                }
+                if (!alternate && (body.count(NewTownBrain.SAPLING) > before || body.count(NewTownBrain.STICK) > sticks))
+                    Civitas.LOGGER.info("Pruned oak worker={} pos={} saplings={}->{} sticks={}->{}", body.id(), p,
+                            before, body.count(NewTownBrain.SAPLING), sticks, body.count(NewTownBrain.STICK));
                 return;
             }
-            if (!approachTimber(body, node)) return;
-            var p = new BlockPos(node.x(), node.y(), node.z());
-            int before = body.count(NewTownBrain.SAPLING), sticks = body.count(NewTownBrain.STICK);
-            if (!prunable(p, alternate) || p.equals(body.feet().below()) || !CitizenBlocks.destroy(level, body.citizen, p)) {
-                body.timberRetry.put(p, now + 200);
-                return;
+            // No reachable prunable leaf: fell oak so decaying canopy drops saplings.
+            if (!compost) {
+                var tree = timber(body, oak);
+                if (tree != null) {
+                    if (approachTimber(body, tree)) harvestLog(body, tree, oak);
+                    return;
+                }
             }
-            body.activity(alternate ? "修剪云杉或白桦采苗" : "修剪橡树采苗");
-            body.pruneAfter = now + 20;
-            if (++body.pruned >= 12) {
-                body.pruned = 0;
-                body.pruneAfter = now + 400;
-            }
-            if (!alternate && (body.count(NewTownBrain.SAPLING) > before || body.count(NewTownBrain.STICK) > sticks))
-                Civitas.LOGGER.info("Pruned oak worker={} pos={} saplings={}->{} sticks={}->{}", body.id(), p,
-                        before, body.count(NewTownBrain.SAPLING), sticks, body.count(NewTownBrain.STICK));
+            body.activity(noSaplings);
         }
 
         /** Spruce nursery needs one birch sapling; oak leaf pruning never drops that. */

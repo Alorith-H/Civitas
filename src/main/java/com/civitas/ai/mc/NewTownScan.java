@@ -59,6 +59,18 @@ public final class NewTownScan {
             return scans;
         }
 
+        /** Drop cached misses so a later demand can walk the rings again. */
+        public void reset() {
+            wood.clear();
+            rock.clear();
+            scannedAt = Long.MIN_VALUE;
+            scans = 0;
+            woodRing = 0;
+            rockRing = 0;
+            woodHold = Long.MIN_VALUE;
+            rockHold = Long.MIN_VALUE;
+        }
+
         public Pos nearestWood(long now, int x, int y, int z, Probe probe) {
             refresh(now, x, y, z, probe);
             return nearest(wood, x, y, z);

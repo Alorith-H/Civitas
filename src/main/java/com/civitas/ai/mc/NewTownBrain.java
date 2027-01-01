@@ -1530,7 +1530,11 @@ public final class NewTownBrain {
     static final String OAK_LEAVES = "minecraft:oak_leaves", STICK = "minecraft:stick";
 
     static boolean canPrune(boolean persistent, int distance, boolean openBelow, boolean dry) {
-        return !persistent && distance >= 3 && openBelow && dry;
+        // R339: after hall saplings were spent on warehouse felt, fibre gathering
+        // found no leaf with distance>=3 and open air below inside the town
+        // radius, while plenty of distance-2 canopy edges remained. Allow the
+        // outer two rings so solo felt can keep recovering oak saplings.
+        return !persistent && distance >= 2 && openBelow && dry;
     }
 
     static boolean surplusApples(int count, int hunger) {
