@@ -1,6 +1,6 @@
 # NEW 建厅测试存档
 
-供开发和回归使用。十二份施工快照来自同一座真实三人城镇的不同关服时点及独立分支，蓝图 v27，市政厅共 1153 步。环境为 Minecraft Java 1.21.1、NeoForge 21.1.236、Java 21。全部为云端隔离测试世界，只含固定离线测试玩家。不要用个人世界覆盖它们。
+供开发和回归使用。十三份施工快照来自同一座真实三人城镇的不同关服时点及独立分支，蓝图 v27，市政厅共 1153 步。环境为 Minecraft Java 1.21.1、NeoForge 21.1.236、Java 21。全部为云端隔离测试世界，只含固定离线测试玩家。不要用个人世界覆盖它们。
 
 ## 先恢复，再复制
 
@@ -11,7 +11,7 @@ python3 -B tools/restore_saves.py
 python3 -B tools/test_restore_saves.py
 ```
 
-恢复工具校验归档，再核对十二份报告、三人身份回执、账目和供料分支。目录位于 `build/acceptance/charter-v27/<步数>/survival-start/`。相同内容可以重复执行。如果已有本地改动，工具会报错并保留目录。先另存自己的修改再恢复。已有未修改的基础档时，复跑恢复命令只补入缺少的 561、584、612、627、628、631、632 步目录。验收器始终复制到新目录，别在原始快照上直接开服。
+恢复工具校验归档，再核对十三份报告、三人身份回执、账目和供料分支。目录位于 `build/acceptance/charter-v27/<步数>/survival-start/`。相同内容可以重复执行。如果已有本地改动，工具会报错并保留目录。先另存自己的修改再恢复。已有未修改的基础档时，复跑恢复命令只补入缺少的 561、584、612、627、628、631、632、633 步目录。验收器始终复制到新目录，别在原始快照上直接开服。
 
 | 步数 | 来源 | 场景和限制 |
 |---|---|---|
@@ -27,8 +27,9 @@ python3 -B tools/test_restore_saves.py
 | 628 | R292 | 也从 612 分出。原有 1 份粗铁交付，另按通知补 7 铁粒。上一盏已装好，火把余 1 支。下一盏 (128,73,166) 仍缺 8 粒。 |
 | 631 | R294 | 从 628 重开，又在工地箱交 8 铁粒。装好 (128,73,166)，再铺两格。下一盏 (134,73,166) 缺 8 粒，工地另需 4 个面包。 |
 | 632 | R297，运行时 R296 `b36fc03` | 从 631 重开，只交 8 铁粒。火把 0→4→3，安装 (134,73,166)。下一盏在 (138,73,166)，未投口粮。 |
+| 633 | R300，运行时 R299 `8b59105` | 从 632 重开，只交 8 铁粒。用余下的 3 支火把中的 1 支安装 (138,73,166)，余 2 支。下一盏在 (128,73,173)，未投口粮。 |
 
-490 没有外部补给。494 至 627 的各份快照只继承同一次粗铁交付，无新增投料续跑须加 `--after-lantern`。628 另有一次铁粒交付，631 有两次，分别为 7 粒和 8 粒。632 有三次，累计 23 粒。这三档无新增投料续跑须用 `--after-nuggets`。不要混用两条路径。十二份都未完工，镇库和已付工资为 0，拨款标记为 -1。不能把几条分支相加，也不能把 494 以后的结果写成无补给。
+490 没有外部补给。494 至 627 的各份快照只继承同一次粗铁交付，无新增投料续跑须加 `--after-lantern`。628 另有一次铁粒交付，631 有两次，分别为 7 粒和 8 粒。632 有三次，累计 23 粒；633 有四次，累计 31 粒。这四档无新增投料续跑须用 `--after-nuggets`。不要混用两条路径。十三份都未完工，镇库和已付工资为 0，拨款标记为 -1。不能把几条分支相加，也不能把 494 以后的结果写成无补给。
 
 ## 复测示例
 
@@ -101,6 +102,16 @@ python3 -B tools/acceptance.py --continue-start build/acceptance/charter-v27/631
 python3 -B tools/acceptance.py --continue-start build/acceptance/charter-v27/632/survival-start/report.json --supply-next-lantern --start-rate 20 --start-ticks 2400 --workers 1
 ```
 
+## 第四盏灯复用余下火把
+
+633 步档承接 632 步缺粮档。仅在请求后交付 8 枚铁粒，累计 1 粗铁和 31 铁粒。工人用余下的 3 支火把中的 1 支和 8 粒铁粒制灯笼并安装到 (138,73,166)，余 2 支火把，没有重新烧炭或制棍。下一盏 (128,73,173) 仍缺 8 粒，三人仍缺 5 个面包。从 632 复跑用第二条命令，接着 633 继续并允许一次新的按需交付用第三条。只观察时将最后一条的 `--supply-next-lantern` 改为 `--after-nuggets`，缺铁不推进要保留未通过结果。
+
+```sh
+python3 -B tools/acceptance.py --audit-nuggets build/acceptance/charter-v27/633/survival-start/report.json
+python3 -B tools/acceptance.py --continue-start build/acceptance/charter-v27/632/survival-start/report.json --supply-next-lantern --start-rate 20 --start-ticks 2400 --workers 1
+python3 -B tools/acceptance.py --continue-start build/acceptance/charter-v27/633/survival-start/report.json --supply-next-lantern --start-rate 20 --start-ticks 2400 --workers 1
+```
+
 ## 631 步餐前和餐后对照
 
 保留原 631 步缺粮档。另有一份已补给的餐后对照，单独恢复到 `build/acceptance/631-fed/survival-start/`。安装 `nbtlib==2.0.4` 后运行以下命令。第一条只恢复和核对，第二条从餐前档复制并独立实测。
@@ -136,6 +147,8 @@ python3 -B tools/acceptance.py --continue-start build/acceptance/charter-v27/631
 `charter-v27.tar.xz` 的 SHA-256 为 `cb744c30a80900c1ea38e3dae34e0e539bda6a790b9081ee5e434295268330ea`。归档包含关服后的世界数据、创镇与验收回执、报告和关键事件摘录。报告中的云端路径已改为相对引用。490 的上一段 489 未打包，历史报告只作为续档入口。未包含旧备份、会话锁、账号配置、启动参数、完整客户端日志、游戏资源或模组二进制。新增快照时另建版本文件，写明来源提交和真实投料，并验证可从干净检出恢复。
 
 `charter-v27-632.tar.xz` 的 SHA-256 为 `66a462a868f1e304b4eec8f6a05be029611278f47a13e386da44fe853a9e1db8`。
+
+`charter-v27-633.tar.xz` 的 SHA-256 为 `3f1f18819526c6a6e0ae753670519c6ec306e03e5d6824fda9e3943895baa823`。
 
 ## 追加协作存档
 
