@@ -64,6 +64,25 @@ class CharterArchiveTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'unrelated'):
                 acceptance.audit_kelp(report)
 
+    @unittest.skipUnless(importlib.util.find_spec('nbtlib'), 'fed comparison requires nbtlib')
+    def test_meals_are_isolated_from_the_starving_parent(self):
+        import restore_meals
+        with tempfile.TemporaryDirectory() as tmp, patch.object(acceptance, 'BUILD', Path(tmp)):
+            folder, hunger = restore_meals.restore()
+            parent = Path(tmp) / 'acceptance' / 'charter-v27' / '631' / 'survival-start' / 'report.json'
+            self.assertEqual(631, acceptance.inspect_start(parent, after_lantern=None)[4])
+            self.assertEqual(3, len(hunger))
+            self.assertGreaterEqual(min(hunger), 70)
+            with self.assertRaises(ValueError):
+                acceptance.inspect_start(folder / 'report.json', after_lantern=None)
+            log = folder / 'restart.log'
+            log.write_text(log.read_text() + 'RATIONS offered bread=5\n')
+            with self.assertRaises(ValueError):
+                restore_meals.verify(folder, parent)
+            with self.assertRaisesRegex(ValueError, 'preserved'):
+                restore_meals.restore()
+            self.assertTrue(log.read_text().endswith('bread=5\n'))
+
     @unittest.skipUnless(importlib.util.find_spec('nbtlib'), 'glass audit requires nbtlib')
     def test_replay_glass_from_shared_furnaces(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(acceptance, 'BUILD', Path(tmp)):

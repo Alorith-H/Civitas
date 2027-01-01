@@ -1,6 +1,6 @@
 # NEW 建厅测试存档
 
-供开发和回归使用。十一份快照来自同一座真实三人城镇的不同关服时点及独立分支，蓝图 v27，市政厅共 1153 步。环境为 Minecraft Java 1.21.1、NeoForge 21.1.236、Java 21。全部为云端隔离测试世界，只含固定离线测试玩家。不要用个人世界覆盖它们。
+供开发和回归使用。十一份施工快照来自同一座真实三人城镇的不同关服时点及独立分支，蓝图 v27，市政厅共 1153 步。环境为 Minecraft Java 1.21.1、NeoForge 21.1.236、Java 21。全部为云端隔离测试世界，只含固定离线测试玩家。不要用个人世界覆盖它们。
 
 ## 先恢复，再复制
 
@@ -89,6 +89,24 @@ python3 -B tools/acceptance.py --continue-start build/acceptance/charter-v27/612
 python3 -B tools/acceptance.py --audit-nuggets build/acceptance/charter-v27/631/survival-start/report.json
 python3 -B tools/acceptance.py --continue-start build/acceptance/charter-v27/628/survival-start/report.json --supply-next-lantern --start-rate 20 --start-ticks 1900 --workers 1
 ```
+
+## 631 步餐前和餐后对照
+
+保留原 631 步缺粮档。另有一份已补给的餐后对照，单独恢复到 `build/acceptance/631-fed/survival-start/`。安装 `nbtlib==2.0.4` 后运行以下命令。第一条只恢复和核对，第二条从餐前档复制并独立实测。
+
+```sh
+python3 -B tools/restore_meals.py
+python3 -B tools/acceptance.py --continue-start build/acceptance/charter-v27/631/survival-start/report.json --check-hall-meals --start-rate 20 --start-ticks 1580 --workers 1
+```
+
+| 样本 | 三人饥饿值 | 面包交付 | 低满意度计时 |
+|---|---|---|---|
+| 631 | 56、0、15 | 0 | 三人均已开始 |
+| 631-fed | 84、75、84 | 5 个，均已食用 | 三人均已清除 |
+
+两份都曾补过 1 粗铁、15 铁粒，欠薪仍为 3250。餐后对照用于核查工地箱、存档和账目，不能作为 `--continue-start` 的无补给源。原 631 档不变。请在自己的临时目录使用副本。
+
+`charter-v27-631-fed.tar.xz` 的 SHA-256 为 `c2c8615bc6c70ac5cf0607bc56459d05245bd2051f3790907e672af7164d59dc`。
 
 ## 归档内容
 

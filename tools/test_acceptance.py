@@ -981,6 +981,70 @@ class AcceptanceTests(unittest.TestCase):
                     contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 suite.main()
 
+    def test_hall_meals_are_isolated_and_run_at_normal_speed(self):
+        base = ['--continue-start', 'prior.json']
+        for args in [[], base + ['--start-rate', '120'], *(base + [x] for x in (
+                '--after-lantern', '--after-nuggets', '--supply-lantern-iron', '--supply-lantern-nuggets',
+                '--supply-next-lantern', '--supply-rations', '--supply-flower-meal', '--check-seed-handoff',
+                '--stop-at-campfire', '--stop-at-glass'))]:
+            with self.subTest(args=args), patch.object(sys, 'argv', ['runner', '--check-hall-meals', *args]), \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                suite.main()
+
+    def test_immediate_meal_restart_is_distinct_from_migration_deadline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp)
+            log = game / 'stage.log'
+            log.write_text('')
+            line = 'w town hall d 5 177435'
+            (game / 'ration-delivery-d.txt').write_text(line)
+            stamp = dict(config={'hall_meals': True}, previous_steps=631, ration_receipt=line,
+                         previous_result='PASS SURVIVAL RESTART w town hall 631/1153')
+            stage = dict(id='r', stage='restart',
+                         result='PASS MEALS RESTART w d bread=5 stored=0 deadline=177435 day=128500 631/1153')
+            suite.check_rations(game, stamp, stage, 'w', 'd', log)
+            for old, new in [('MEALS', 'RATIONS'), ('128500', '177435'), ('128500', '177436'),
+                             ('stored=0', 'stored=1'), ('bread=5', 'bread=4')]:
+                with self.subTest(new=new), self.assertRaises(ValueError):
+                    bad = dict(stage, result=stage['result'].replace(old, new))
+                    suite.check_rations(game, stamp, bad, 'w', 'd', log)
+            stamp['config'] = {'rations': True}
+            with self.assertRaises(ValueError):
+                suite.check_rations(game, stamp, stage, 'w', 'd', log)
+
+    def test_short_meal_check_needs_same_site_all_receipts_and_fed_workers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp) / 'game'
+            game.mkdir()
+            log = game.parent / 'restart.log'
+            files = [game.parent / (name + '.txt') for name in
+                     ('lantern-delivery-a', 'nugget-delivery-b', 'nugget-delivery-c', 'result-w', 'loop-w', 'founding-w')]
+            for p in files:
+                p.write_text(p.stem)
+                (game / p.name).write_text(p.stem)
+            (game / 'ration-delivery-d.txt').write_text('w town hall d 5 177435')
+            stamp = dict(config={'start_copy': 'prior.json'}, world_id='w', source='save', previous_result='previous',
+                         previous_steps=631, phases=[dict(ration_day=127000)])
+            phase = dict(stage='restart', ration_day=128500, ration_steps=631, closed={'steps': 631})
+            row = 'MEALS verified day=128500 steps=631 remaining=0 hunger=[80, 71, 89]'
+
+            def check(text):
+                log.write_text(text)
+                with patch.object(suite, 'inspect_start', return_value=('w', 'save', files, 'previous', 631, {})):
+                    suite.check_meal_copy(game, stamp, phase, log)
+
+            check(row)
+            self.assertEqual(phase['meal_hunger'], [80, 71, 89])
+            for bad in ('', row * 2, row.replace('71,', '69,'), row.replace('631', '632'),
+                        row.replace('128500', '128499'), row + ' NUGGETS offered', row + ' SURVIVAL ration request'):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    check(bad)
+            for p in files:
+                (game / p.name).write_text('changed')
+                with self.assertRaises(ValueError):
+                    check(row)
+                (game / p.name).write_text(p.stem)
+
     def test_rations_require_actual_consumption_before_deadline_and_reload_after(self):
         with tempfile.TemporaryDirectory() as tmp:
             game = Path(tmp)

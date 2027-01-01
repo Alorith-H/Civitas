@@ -20,6 +20,7 @@ import net.minecraft.world.item.Items;
 final class FoundingRationSmoke {
     private final String world, delivery;
     private final boolean reload;
+    private final boolean meals = Boolean.getBoolean("civitas.checkHallMeals");
     private final Path receipt;
     private int loaves;
     private long deadline;
@@ -59,8 +60,8 @@ final class FoundingRationSmoke {
             }
             if (stock != 0) throw new AssertionError("bread reappeared");
             if (ticks < duration) return null;
-            if (now <= deadline || town.aliveCitizens().stream().anyMatch(r ->
-                    r.lowSatisfactionSince >= 0 && r.lowSatisfactionSince <= deadline - CitizenMigration.graceTicks()))
+            if (!meals && (now <= deadline || town.aliveCitizens().stream().anyMatch(r ->
+                    r.lowSatisfactionSince >= 0 && r.lowSatisfactionSince <= deadline - CitizenMigration.graceTicks())))
                 throw new AssertionError("did not cross original deadline with recovered crew");
         } else {
             if (ticks > duration) throw new AssertionError("no request or incomplete meals, stock=" + stock);
@@ -81,9 +82,17 @@ final class FoundingRationSmoke {
             }
             if (stock > 0 || town.aliveCitizens().stream().anyMatch(r -> r.lowSatisfactionSince >= 0)) return null;
             if (now >= deadline) throw new AssertionError("late recovery");
+            if (meals && ticks < duration) return null;
+        }
+        if (meals) {
+            if (now >= deadline || hall.placedSteps != minimum || town.aliveCitizens().stream().anyMatch(r ->
+                    r.lowSatisfactionSince >= 0 || r.wageArrears <= 0 || r.hunger < 70))
+                throw new AssertionError("expected fed original crew, still unpaid, before the migration deadline");
+            Civitas.LOGGER.info("MEALS verified day={} steps={} remaining={} hunger={}", now, minimum, stock,
+                    town.aliveCitizens().stream().map(r -> r.hunger).toList());
         }
         SurvivalStartSmoke.observe(level, town, hall);
-        return "PASS RATIONS " + (reload ? "RESTART " : "DELIVERY ") + world + " " + delivery
+        return (meals ? "PASS MEALS " : "PASS RATIONS ") + (reload ? "RESTART " : "DELIVERY ") + world + " " + delivery
                 + " bread=" + loaves + " stored=0 deadline=" + deadline + " day=" + now + " " + hall.placedSteps + "/1153";
     }
 }

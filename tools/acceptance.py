@@ -512,6 +512,26 @@ def check_lantern(game, record, phase, world, delivery, log):
     return prefix
 
 
+def check_meal_copy(game, record, phase, log):
+    """This short food check may not replace any iron receipt or advance the blocked worksite."""
+    parent = record['config']['start_copy']
+    world, save, files, result, steps, _ = inspect_start(parent, after_lantern=True, after_nuggets=True)
+    if (world != record['world_id'] or str(save) != record['source'] or result != record['previous_result']
+            or steps != record['previous_steps'] or steps != phase['closed']['steps'] or steps != phase['ration_steps']
+            or any((game / p.name).read_bytes() != p.read_bytes() for p in files)
+            or {p.name for p in game.glob('*-delivery-*.txt') if not p.name.startswith('ration-')}
+            != {p.name for p in files[:-3]} or len(list(game.glob('ration-delivery-*.txt'))) != 1):
+        raise ValueError('changed supply history or construction during meal check')
+    messages = log_text(log)
+    fed = re.findall(r'MEALS verified day=(\d+) steps=(\d+) remaining=0 hunger=\[(\d+), (\d+), (\d+)\]', messages)
+    if (len(fed) != 1 or int(fed[0][0]) != phase['ration_day'] or int(fed[0][1]) != steps
+            or any(not 70 <= int(n) <= 100 for n in fed[0][2:]) or 'NUGGETS offered' in messages
+            or 'LANTERN offered' in messages or phase['stage'] == 'restart' and (
+                phase['ration_day'] <= record['phases'][0]['ration_day'] or 'SURVIVAL ration request' in messages)):
+        raise ValueError('unverified meal recovery or replay')
+    phase['meal_hunger'] = list(map(int, fed[0][2:]))
+
+
 def check_rations(game, record, phase, world, delivery, log):
     lines = (game / f'ration-delivery-{delivery}.txt').read_text(encoding='utf8').splitlines()
     parts = lines[0].split() if len(lines) == 1 else []
@@ -519,7 +539,9 @@ def check_rations(game, record, phase, world, delivery, log):
             or parts[0] != world or parts[3] != delivery):
         raise ValueError('foreign ration delivery')
     loaves, deadline = map(int, parts[4:])
-    prefix = f"PASS RATIONS {phase['stage'].upper()} {world} {delivery} bread={loaves} stored=0 deadline={deadline} "
+    meal_check = record.get('config', {}).get('hall_meals')
+    kind = 'MEALS' if meal_check else 'RATIONS'
+    prefix = f"PASS {kind} {phase['stage'].upper()} {world} {delivery} bread={loaves} stored=0 deadline={deadline} "
     match = re.fullmatch(re.escape(prefix) + r'day=(\d+) (\d+)/1153', phase.get('result', ''))
     if not match or not 1 <= loaves <= 6 or not record['previous_steps'] <= int(match[2]) < 1153:
         raise ValueError('invalid ration receipt')
@@ -549,7 +571,8 @@ def check_rations(game, record, phase, world, delivery, log):
                     or int(after) != min(100, int(before) + 45) or int(stock) != left):
                 raise ValueError('unbalanced ration consumption')
         record['ration_receipt'] = lines[0]
-    elif (phase['id'] == delivery or record['ration_receipt'] != lines[0] or day <= deadline
+    elif (phase['id'] == delivery or record['ration_receipt'] != lines[0]
+          or (day >= deadline if meal_check else day <= deadline)
           or 'RATIONS offered bread=' in messages or 'Founding ration worker=' in messages):
         raise ValueError('replayed supply or missed emigration deadline')
     phase.update(ration_day=day, ration_steps=int(match[2]))
@@ -771,6 +794,8 @@ def client(folder, deadline, case, record):
                 if case.get('rations'):
                     delivery = token if stage == 'delivery' else record['phases'][0]['id']
                     jvm.append('-Dcivitas.rationDelivery=' + delivery)
+                    if case.get('hall_meals'):
+                        jvm.append('-Dcivitas.checkHallMeals=true')
                 if case.get('seed_handoff'):
                     jvm.append('-Dcivitas.seedHandoff=true')
                 if case.get('flower_meal'):
@@ -856,7 +881,9 @@ def client(folder, deadline, case, record):
                 minimum = int(progress[1])
             phase['closed'] = check_closed_charter(launch, launcher, game, folder, deadline, stage,
                                                     world.removeprefix('SurvivalLoop-'), minimum)
-            if case.get('nuggets') or case.get('after_nuggets'):
+            if case.get('hall_meals'):
+                check_meal_copy(game, record, phase, log)
+            elif case.get('nuggets') or case.get('after_nuggets'):
                 from nugget_audit import history
                 identity = (game / f'loop-{previous}.txt').read_text(encoding='utf8').strip()
                 history(game, record, previous, identity)
@@ -935,6 +962,10 @@ def game_config(name, args):
         if args.check_seed_handoff:
             cfg.update(seed_handoff=True, ticks=args.start_ticks or 9000, rate=args.start_rate or 120,
                        condition='unassisted crop plot copy, observe real hauler seeds through compost')
+        if args.check_hall_meals:
+            cfg.update(after_lantern=True, after_nuggets=True, hall_meals=True, rations=True,
+                       ticks=args.start_ticks or 1600,
+                       condition='requested bread after iron deliveries, recover and reopen before emigration deadline')
         if args.supply_rations:
             cfg.update(rations=True, ticks=args.start_ticks or 3200,
                        condition='controlled charter copy, requested bread once, reload past migration deadline')
@@ -991,6 +1022,8 @@ def main():
                         help='save an unassisted continuation after progress while real kelp is cooking')
     parser.add_argument('--supply-lantern-iron', action='store_true',
                         help='supply one requested raw iron and reload its furnace at 20 TPS')
+    parser.add_argument('--check-hall-meals', action='store_true',
+                        help='verify requested bread and immediate reload after prior nugget handoffs at 20 TPS')
     parser.add_argument('--supply-rations', action='store_true',
                         help='give the requested bread once in a pre-emigration copy and test the old deadline')
     parser.add_argument('--check-seed-handoff', action='store_true',
@@ -1053,11 +1086,13 @@ def main():
                 if job['name'] == 'survival-start' and 'start_copy' in cfg and not args.continue_start:
                     args.continue_start = Path(cfg['start_copy'])
                     args.supply_flower_meal |= bool(cfg.get('flower_meal'))
-                    args.supply_rations |= bool(cfg.get('rations'))
+                    args.check_hall_meals |= bool(cfg.get('hall_meals'))
+                    args.supply_rations |= bool(cfg.get('rations') and not cfg.get('hall_meals'))
                     args.supply_lantern_iron |= bool(cfg.get('lantern'))
                     args.supply_next_lantern |= bool(cfg.get('next_lantern'))
                     args.supply_lantern_nuggets |= bool(cfg.get('nuggets') and not cfg.get('next_lantern'))
-                    args.after_nuggets |= bool(cfg.get('after_nuggets') and not cfg.get('next_lantern'))
+                    args.after_nuggets |= bool(cfg.get('after_nuggets') and not cfg.get('next_lantern')
+                                              and not cfg.get('hall_meals'))
                     args.after_lantern |= bool(cfg.get('after_lantern') and not cfg.get('nuggets')
                                                and not cfg.get('after_nuggets'))
                     args.check_seed_handoff |= bool(cfg.get('seed_handoff'))
@@ -1084,6 +1119,10 @@ def main():
         except (ValueError, OSError, KeyError, TypeError) as exc:
             parser.error(str(exc))
     nugget_modes = sum((args.supply_lantern_nuggets, args.after_nuggets, args.supply_next_lantern))
+    if args.check_hall_meals and (nugget_modes or not args.continue_start or args.start_rate not in (None, 20)
+            or args.after_lantern or args.supply_lantern_iron or args.supply_rations or args.supply_flower_meal
+            or args.check_seed_handoff or args.stop_at_campfire or args.stop_at_glass):
+        parser.error('--check-hall-meals requires its own supplied normal-speed continuation')
     if nugget_modes and (
             not args.continue_start or args.start_rate not in (None, 20)
             or nugget_modes != 1
