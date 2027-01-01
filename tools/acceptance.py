@@ -248,6 +248,7 @@ def inspect_start(path, *, after_lantern=False, after_nuggets=False, after_hall=
         raise ValueError('unverified charter checkpoint')
     steps, total = map(int, result[len(prefix):].split('/'))
     initial, original_total = map(int, stop.rsplit(' ', 1)[1].split('/'))
+    warehouse_marker = None
     if after_hall:
         if (total != 1153 or original_total != total or steps != total
                 or not 0 < initial < total
@@ -258,12 +259,11 @@ def inspect_start(path, *, after_lantern=False, after_nuggets=False, after_hall=
         if closed.get('steps') != 1153 or closed.get('grant') != 500000:
             raise ValueError('expected closed completed hall with founding grant')
         if config.get('after_hall'):
-            marker = src / f'warehouse-{world}.txt'
-            if not marker.is_file() or not phases[-1].get('warehouse'):
+            warehouse_marker = src / f'warehouse-{world}.txt'
+            if not warehouse_marker.is_file() or not phases[-1].get('warehouse'):
                 raise ValueError('expected after-hall warehouse receipt on source')
-            if marker.read_text(encoding='utf8').splitlines()[0].strip() != phases[-1]['warehouse']:
+            if warehouse_marker.read_text(encoding='utf8').splitlines()[0].strip() != phases[-1]['warehouse']:
                 raise ValueError('after-hall warehouse identity mismatch')
-            files.append(marker)
     elif (total != 1153 or original_total != total or not 0 < initial <= steps < total
             or founding.splitlines()[-1] != str(initial)
             or 'start_copy' not in config and phases[0]['result'] != stop):
@@ -289,6 +289,10 @@ def inspect_start(path, *, after_lantern=False, after_nuggets=False, after_hall=
         check = verify_checkpoint(save, prior.parent / 'restart.log', proof['previous_steps'], steps)
         if phases[-1].get('cooking') != check:
             raise ValueError('saved cooking slots differ from checkpoint')
+    # Keep warehouse_marker off files so lantern/nugget slices stay stable.
+    if warehouse_marker is not None:
+        proof = dict(proof)
+        proof['_warehouse_marker'] = str(warehouse_marker)
     return world, save, files, result, steps, proof
 
 
@@ -313,6 +317,10 @@ def copy_start(path, game, record, *, after_lantern=False, after_nuggets=False, 
     shutil.copytree(save, game / 'saves' / save.name)
     for p in files:
         shutil.copyfile(p, game / p.name)
+    warehouse = proof.get('_warehouse_marker')
+    if warehouse:
+        marker = Path(warehouse)
+        shutil.copyfile(marker, game / marker.name)
     if snapshot(save) != before:
         raise ValueError('reference in use')
     record.update(source=str(save), world_id=world, previous_result=result, previous_steps=steps)
@@ -978,6 +986,21 @@ def client(folder, deadline, case, record):
                     phase['warehouse_progress'] = lines[1].strip()
                 if phase['closed']['grant'] != 500000 or phase['closed']['steps'] != 1153:
                     raise ValueError('after-hall closed charter lost founding grant')
+                # When continuing a prior after-hall warehouse, long runs must advance it.
+                try:
+                    src_proof = json.loads(Path(case['start_copy']).read_text(encoding='utf8'))
+                    prior_line = src_proof['phases'][-1].get('warehouse_progress', '')
+                    prior_match = re.search(r'(\d+)/1225', prior_line)
+                    now_match = re.search(r'(\d+)/1225', lines[1] if len(lines) > 1 else '')
+                    if (prior_match and now_match and case.get('ticks', 0) > 2000
+                            and int(now_match[1]) <= int(prior_match[1])):
+                        raise ValueError('after-hall warehouse did not advance '
+                                         + prior_match[1] + ' -> ' + now_match[1])
+                    if (prior_match and src_proof['phases'][-1].get('warehouse')
+                            and phase.get('warehouse') != src_proof['phases'][-1].get('warehouse')):
+                        raise ValueError('after-hall warehouse identity changed')
+                except (KeyError, TypeError, OSError, IndexError):
+                    pass
             if case.get('hall_meals'):
                 check_meal_copy(game, record, phase, log)
             elif case.get('nuggets') or case.get('after_nuggets'):
@@ -1041,10 +1064,11 @@ def game_config(name, args):
                    condition='unassisted survival charter copy, natural day cycle, hall must progress')
         if args.after_hall:
             rate = args.start_rate or 120
+            # Prefer a long 120 TPS sample when continuing an already-approved warehouse.
             cfg.update(after_lantern=True, after_nuggets=True, after_hall=True, rate=rate,
-                       ticks=args.start_ticks or (16000 if rate == 120 else 3200),
-                       timeout=max(cfg.get('timeout', 3000), 3600 if rate == 120 else 1800),
-                       condition='completed hall, mayor UI warehouse approval, real construction, no new delivery')
+                       ticks=args.start_ticks or (48000 if rate == 120 else 3200),
+                       timeout=max(cfg.get('timeout', 3000), 5400 if rate == 120 else 1800),
+                       condition='completed hall, mayor UI warehouse approval/resume, real construction, no new delivery')
         if args.after_nuggets:
             # No new supply: allow 120 TPS observation; default longer at 120 than the 20 TPS 3200-tick sample.
             rate = args.start_rate or 20

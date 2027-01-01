@@ -632,14 +632,26 @@ public final class SurvivalLoopSmoke {
                                     + " -> " + store.placedSteps);
                         if (warehouseInitial == 0 && store.placedSteps < 1 && !store.hasSiteChest)
                             throw new AssertionError("warehouse made no real progress");
+                        // Long after-hall continuations must advance an existing site;
+                        // short 20 TPS reloads only require no rollback.
+                        if (warehouseInitial > 0 && duration > 2000
+                                && store.placedSteps <= warehouseInitial)
+                            throw new AssertionError("warehouse made no new progress "
+                                    + warehouseInitial + " -> " + store.placedSteps);
+                        var huts = town.buildingList().stream()
+                                .filter(b -> b.typeId.getPath().endsWith("builder_hut")).toList();
                         Files.writeString(Path.of("warehouse-" + resume + ".txt"),
                                 store.id + "\n" + store.placedSteps + "/" + store.totalSteps
                                         + " status=" + store.status + " chest=" + store.hasSiteChest
                                         + " residents=" + town.citizenCount()
                                         + " emigrate=" + emigrated
-                                        + " initial=" + warehouseInitial);
-                        Civitas.LOGGER.info("AFTER-HALL PASS warehouse={} {}/{} residents={} chronicleEmigrate={}",
-                                store.id, store.placedSteps, store.totalSteps, town.citizenCount(), emigrated);
+                                        + " initial=" + warehouseInitial
+                                        + " huts=" + huts.size()
+                                        + (huts.isEmpty() ? "" : " hut=" + huts.getFirst().placedSteps
+                                        + "/" + huts.getFirst().totalSteps));
+                        Civitas.LOGGER.info("AFTER-HALL PASS warehouse={} {}/{} residents={} chronicleEmigrate={} huts={}",
+                                store.id, store.placedSteps, store.totalSteps, town.citizenCount(),
+                                emigrated, huts.size());
                     }
                 }
                 if (Boolean.getBoolean("civitas.stopAtGlass")) {
