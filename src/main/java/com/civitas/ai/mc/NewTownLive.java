@@ -10393,6 +10393,26 @@ public final class NewTownLive {
             var depot = new LiveDepot(level, site);
             String binder = wool ? NewTownBrain.feltBinder(item) : leaves ? "minecraft:stick" : meal;
             if (wool && body.count(seed) + depot.count(seed) < seeds) {
+                // R338: felt burns 4 oak saplings per batch. After pruning runs dry,
+                // the hall chest still holds founding saplings while flowers only
+                // looked at the warehouse site box, looping 附近缺橡树苗.
+                int need = seeds - body.count(seed);
+                if (need > 0 && depot.count(seed) > 0 && body.roomFor(seed) > 0) {
+                    takeStock(body, site, session, depot, seed, Math.min(need, depot.count(seed)));
+                    return;
+                }
+                var hall = town.townHall();
+                if (need > 0 && hall != null && TownStorage.foundationDepot(level, hall)
+                        && !McBuildModule.playerLocked(level, hall.siteChestX, hall.siteChestY, hall.siteChestZ)) {
+                    var hallStock = new LiveDepot(level, hall);
+                    if (hallStock.count(seed) > 0 && body.roomFor(seed) > 0) {
+                        takeStock(body, hall, session, hallStock, seed, Math.min(need, hallStock.count(seed)));
+                        return;
+                    }
+                }
+                var boxes = TownStorage.warehouseContainers(level, town);
+                if (need > 0 && body.roomFor(seed) > 0
+                        && fetchFurnitureSupply(body, session, boxes, seed, need)) return;
                 gatherFibre(body);
                 return;
             }
