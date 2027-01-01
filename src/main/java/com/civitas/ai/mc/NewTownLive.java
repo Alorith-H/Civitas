@@ -10150,12 +10150,46 @@ public final class NewTownLive {
             }
             if (pine && body.count(seed) == 0) {
                 if (now >= body.plantRetry) body.spruceRequestUntil = now + 200;
-                if (body.count(NewTownBrain.SAPLING) < 3 || body.count("minecraft:birch_sapling") < 1
-                        || body.roomFor(seed) < 2 || now < body.plantRetry) return false;
+                if (body.roomFor(seed) < 2 || now < body.plantRetry) return false;
                 var site = town.buildings.values().stream().filter(b -> b.status.underWorks()
                         && TownStorage.foundationDepot(level, b) && TownStructures.currentBuildTarget(b) != null
                         && log.equals(TownStructures.currentBuildTarget(b).itemId())).findFirst().orElse(null);
-                var table = site == null ? null : SitePlots.findWorkBlock(level, site, Blocks.CRAFTING_TABLE, 6);
+                if (site == null) return false;
+                // Solo (or any) spruce order must still gather nursery inputs. With no
+                // helper, supplySpruce never runs; hall often still holds founding oak
+                // saplings while the worker sits on 附近没有树.
+                int oakNeed = 3 - body.count(NewTownBrain.SAPLING);
+                int birchNeed = 1 - body.count("minecraft:birch_sapling");
+                if (oakNeed > 0 || birchNeed > 0) {
+                    var stock = new LiveDepot(level, site);
+                    if (oakNeed > 0 && stock.count(NewTownBrain.SAPLING) > 0) {
+                        takeStock(body, site, session, stock, NewTownBrain.SAPLING, oakNeed);
+                        return true;
+                    }
+                    if (birchNeed > 0 && stock.count("minecraft:birch_sapling") > 0) {
+                        takeStock(body, site, session, stock, "minecraft:birch_sapling", birchNeed);
+                        return true;
+                    }
+                    var hall = town.townHall();
+                    if (hall != null && TownStorage.foundationDepot(level, hall)
+                            && !McBuildModule.playerLocked(level, hall.siteChestX, hall.siteChestY, hall.siteChestZ)) {
+                        var hallStock = new LiveDepot(level, hall);
+                        if (oakNeed > 0 && hallStock.count(NewTownBrain.SAPLING) > 0) {
+                            takeStock(body, hall, session, hallStock, NewTownBrain.SAPLING, oakNeed);
+                            return true;
+                        }
+                        if (birchNeed > 0 && hallStock.count("minecraft:birch_sapling") > 0) {
+                            takeStock(body, hall, session, hallStock, "minecraft:birch_sapling", birchNeed);
+                            return true;
+                        }
+                    }
+                    if (oakNeed > 0) {
+                        gatherFibre(body);
+                        return true;
+                    }
+                    return false;
+                }
+                var table = SitePlots.findWorkBlock(level, site, Blocks.CRAFTING_TABLE, 6);
                 if (table == null) return false;
                 if (!CitizenBlocks.inReach(body.citizen, table)) {
                     body.approachWarehouse(table, now);
