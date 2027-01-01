@@ -97,6 +97,8 @@ public final class SurvivalLoopSmoke {
     private volatile int reading;
     private volatile int approval;
     private boolean approveWarehouse, checkWarehouse;
+    private final boolean afterHall = Boolean.getBoolean("civitas.afterHall");
+    private int warehouseInitial = -1;
     private boolean approveHut, checkHut;
     private boolean replanHut;
     private boolean cutterCopy, cutterResume;
@@ -446,7 +448,13 @@ public final class SurvivalLoopSmoke {
                     duration = Integer.getInteger("civitas.startTicks", duration);
                     testRate = Integer.getInteger("civitas.startRate", 20);
                     minimum = Integer.getInteger("civitas.startSteps", 0);
-                    if ((testRate != 20 && testRate != 120) || duration < 100 || duration > 48000
+                    if (afterHall) {
+                        if (minimum != 1153 || (testRate != 20 && testRate != 120)
+                                || duration < 100 || duration > 48000)
+                            throw new AssertionError("invalid after-hall charter settings");
+                        approveWarehouse = true;
+                        checkWarehouse = true;
+                    } else if ((testRate != 20 && testRate != 120) || duration < 100 || duration > 48000
                             || (testRate != 20 && minimum <= 0))
                         throw new AssertionError("invalid charter settings");
                 }
@@ -566,6 +574,74 @@ public final class SurvivalLoopSmoke {
             }
             var hall = town.buildingList().getFirst();
             if (freshStart) {
+                if (afterHall) {
+                    if (minimum != 1153 || !hall.isOperational() || hall.placedSteps != hall.totalSteps
+                            || hall.totalSteps != 1153 || town.foundingGrant != 500_000)
+                        throw new AssertionError("after-hall requires completed v27 hall");
+                    var stores = town.buildingList().stream()
+                            .filter(b -> b.typeId.toString().equals("civitas:warehouse")).toList();
+                    if (approveWarehouse && approval == 0 && ticks >= 20 && stores.size() == 1) {
+                        var store = stores.getFirst();
+                        pendingWarehouse = store.id;
+                        warehouseInitial = store.placedSteps;
+                        approval = 5;
+                        Civitas.LOGGER.info("AFTER-HALL resume warehouse {} {}/{} status={}",
+                                store.id, store.placedSteps, store.totalSteps, store.status);
+                    }
+                    if (approveWarehouse && approval == 0 && ticks >= 30) {
+                        var first = town.proposalList().isEmpty() ? null : town.proposalList().getFirst();
+                        if (first == null || !"civitas:warehouse".equals(first.typeId.toString()))
+                            throw new AssertionError("expected warehouse as first proposal");
+                        pendingWarehouse = first.id;
+                        approval = 1;
+                        Civitas.LOGGER.info("AFTER-HALL approve warehouse {} @ {},{},{}",
+                                first.id, first.originX, first.originY, first.originZ);
+                    }
+                    if (approveWarehouse && approval >= 4 && approval < 5
+                            && !town.proposals.containsKey(pendingWarehouse) && stores.size() == 1) {
+                        approval = 5;
+                        if (warehouseInitial < 0) warehouseInitial = stores.getFirst().placedSteps;
+                        Civitas.LOGGER.info("AFTER-HALL warehouse site {} {}/{} status={}",
+                                stores.getFirst().id, stores.getFirst().placedSteps,
+                                stores.getFirst().totalSteps, stores.getFirst().status);
+                    }
+                    long emigrated = town.chronicle.stream()
+                            .filter(e -> e.key.startsWith("emigrate:")).count();
+                    if (ticks % 200 == 0 || ticks > duration) {
+                        Civitas.LOGGER.info("AFTER-HALL gui={} residents={} emigrate={} proposals={} stores={}",
+                                approval, town.citizenCount(), emigrated,
+                                town.proposalList().stream().map(p -> p.typeId.toString()).toList(),
+                                stores.stream().map(b -> b.status + " " + b.placedSteps + "/" + b.totalSteps
+                                        + " chest=" + b.hasSiteChest).toList());
+                        for (var record : town.aliveCitizens())
+                            Civitas.LOGGER.info("AFTER-HALL resident {} hunger={} mood={} arrears={} job={} activity={}",
+                                    record.entityId, record.hunger, record.satisfaction, record.wageArrears,
+                                    record.jobId, record.activity);
+                    }
+                    if (ticks > duration) {
+                        SurvivalStartSmoke.verify(server.overworld(), town, hall, run, resume, testRate, true);
+                        if (stores.size() != 1 || approval < 5)
+                            throw new AssertionError("after-hall warehouse approval " + approval
+                                    + " stores=" + stores.size());
+                        var store = stores.getFirst();
+                        if (!store.status.underWorks() && !store.isOperational())
+                            throw new AssertionError("warehouse not under construction");
+                        if (warehouseInitial < 0) warehouseInitial = 0;
+                        if (store.placedSteps < warehouseInitial)
+                            throw new AssertionError("warehouse rolled back " + warehouseInitial
+                                    + " -> " + store.placedSteps);
+                        if (warehouseInitial == 0 && store.placedSteps < 1 && !store.hasSiteChest)
+                            throw new AssertionError("warehouse made no real progress");
+                        Files.writeString(Path.of("warehouse-" + resume + ".txt"),
+                                store.id + "\n" + store.placedSteps + "/" + store.totalSteps
+                                        + " status=" + store.status + " chest=" + store.hasSiteChest
+                                        + " residents=" + town.citizenCount()
+                                        + " emigrate=" + emigrated
+                                        + " initial=" + warehouseInitial);
+                        Civitas.LOGGER.info("AFTER-HALL PASS warehouse={} {}/{} residents={} chronicleEmigrate={}",
+                                store.id, store.placedSteps, store.totalSteps, town.citizenCount(), emigrated);
+                    }
+                }
                 if (Boolean.getBoolean("civitas.stopAtGlass")) {
                     if (minimum <= 0 || resume == null || lanternSupply != null || flowerSupply != null
                             || rationSupply != null || seedTrial != null || Boolean.getBoolean("civitas.stopAtCampfire"))
@@ -625,8 +701,8 @@ public final class SurvivalLoopSmoke {
                 }
                 if (ticks % 1000 == 0 || ticks == 20 || ticks > (resume == null ? 2400 : duration))
                     SurvivalStartSmoke.observe(server.overworld(), town, hall);
-                if (ticks == 20 && resume != null || resume == null && ticks > 2400
-                        || resume != null && ticks > duration) {
+                if (!afterHall && (ticks == 20 && resume != null || resume == null && ticks > 2400
+                        || resume != null && ticks > duration)) {
                     SurvivalStartSmoke.verify(server.overworld(), town, hall, run, resume, testRate);
                     // Completed halls may reload at normal speed with no further placement.
                     if (minimum > 0 && ticks > duration && hall.placedSteps <= initial

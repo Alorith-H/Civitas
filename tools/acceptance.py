@@ -144,15 +144,24 @@ def snapshot(world):
     return {p: (p.stat().st_size, p.stat().st_mtime_ns) for p in world.rglob('*') if p.is_file()}
 
 
-def lantern_history(src, proof, world, identity):
+def lantern_history(src, proof, world, identity, *, after_hall=False):
     """Verify the original delivery or a closed continuation that preserved its receipt."""
     phases = proof['phases']
     original = proof['config'].get('lantern')
     rate = proof['config'].get('rate')
+    unfinished = dict(residents=3, treasury=0, wages=0, grant=-1)
+
+    def closed_ok(phase):
+        closed = phase['closed']
+        base = {k: closed[k] for k in ('steps', 'residents', 'treasury', 'wages', 'grant')}
+        if after_hall:
+            return (base['steps'] == 1153 and base['grant'] == 500000
+                    and 1 <= base['residents'] <= 3)
+        return base == dict(steps=closed['steps'], **unfinished)
+
     # Delivery/reload stays at 20 TPS. No-new-supply after-lantern/after-nuggets may observe at 120.
     if ('start_copy' not in proof['config'] or rate not in (20, 120) or original and rate != 20
-            or any(p['closed'] != dict(steps=p['closed']['steps'], residents=3, treasury=0, wages=0, grant=-1)
-                   for p in phases)
+            or any(not closed_ok(p) for p in phases)
             or rate == 20 and any(not 19 <= p['tps']['actual'] <= 21 for p in phases)
             or rate == 120 and any(p['tps']['target'] != 120 or p['tps']['restored'] != 20 for p in phases)):
         raise ValueError('invalid supplied charter ledger or speed')
@@ -175,6 +184,12 @@ def lantern_history(src, proof, world, identity):
             check_lantern(src, proof, replay, world, parts[3], src.parent / (p['stage'] + '.log'))
             if replay['lantern_kiln'] != p['lantern_kiln']:
                 raise ValueError('changed lantern kiln')
+    elif after_hall:
+        if (proof.get('external_raw_iron') != 1
+                or not 0 < int(parts[4]) < 1153
+                or phases[-1]['closed']['steps'] != 1153
+                or 'LANTERN offered raw=' in log_text(src.parent / 'restart.log')):
+            raise ValueError('lost or repeated lantern delivery')
     elif (proof.get('lantern_receipt') != line or proof.get('external_raw_iron') != 1
           or not int(parts[4]) < proof['previous_steps'] < phases[-1]['closed']['steps']
           or 'LANTERN offered raw=' in log_text(src.parent / 'restart.log')):
@@ -182,7 +197,7 @@ def lantern_history(src, proof, world, identity):
     return markers[0], parts[3]
 
 
-def inspect_start(path, *, after_lantern=False, after_nuggets=False):
+def inspect_start(path, *, after_lantern=False, after_nuggets=False, after_hall=False):
     """Default to unassisted worlds. Only read-only replay may infer the supply history."""
     prior = Path(path).resolve(strict=True)
     base = (BUILD / 'acceptance').resolve()
@@ -202,7 +217,9 @@ def inspect_start(path, *, after_lantern=False, after_nuggets=False):
             or topped_up and not config.get('after_lantern')
             or supplied and (config.get('stop_at_campfire') or config.get('lantern') and config.get('after_lantern'))
             or config['scenario'] != 'survival-loop' or 'source' in config
-            or [p['stage'] for p in phases] != stages):
+            or [p['stage'] for p in phases] != stages
+            or after_hall and (not supplied or not topped_up
+                               or config.get('stop_at_glass') or config.get('stop_at_campfire'))):
         raise ValueError('expected an accepted charter world')
     src = prior.parent / 'game'
     if (any(any(src.glob(f'{name}-*.txt')) for name in ('flower-delivery', 'seed-handoff', 'ration-delivery'))
@@ -219,7 +236,7 @@ def inspect_start(path, *, after_lantern=False, after_nuggets=False):
     result = (src / f'result-{token}.txt').read_text(encoding='utf8').splitlines()[0]
     prefix = f'PASS SURVIVAL RESTART {world} {identity} '
     if supplied:
-        marker, delivery = lantern_history(src, proof, world, identity)
+        marker, delivery = lantern_history(src, proof, world, identity, after_hall=after_hall)
         files.insert(0, marker)
         if config.get('lantern'):
             prefix = f'PASS LANTERN RESTART {world} {delivery} '
@@ -231,11 +248,27 @@ def inspect_start(path, *, after_lantern=False, after_nuggets=False):
         raise ValueError('unverified charter checkpoint')
     steps, total = map(int, result[len(prefix):].split('/'))
     initial, original_total = map(int, stop.rsplit(' ', 1)[1].split('/'))
-    if (total != 1153 or original_total != total or not 0 < initial <= steps < total
+    if after_hall:
+        if (total != 1153 or original_total != total or steps != total
+                or not 0 < initial < total
+                or founding.splitlines()[-1] != str(initial)
+                or 'start_copy' not in config):
+            raise ValueError('expected matching v27 completed hall receipts')
+        closed = phases[-1].get('closed', {})
+        if closed.get('steps') != 1153 or closed.get('grant') != 500000:
+            raise ValueError('expected closed completed hall with founding grant')
+        if config.get('after_hall'):
+            marker = src / f'warehouse-{world}.txt'
+            if not marker.is_file() or not phases[-1].get('warehouse'):
+                raise ValueError('expected after-hall warehouse receipt on source')
+            if marker.read_text(encoding='utf8').splitlines()[0].strip() != phases[-1]['warehouse']:
+                raise ValueError('after-hall warehouse identity mismatch')
+            files.append(marker)
+    elif (total != 1153 or original_total != total or not 0 < initial <= steps < total
             or founding.splitlines()[-1] != str(initial)
             or 'start_copy' not in config and phases[0]['result'] != stop):
         raise ValueError('expected matching v27 founding and unfinished hall receipts')
-    if 'closed' in phases[-1]:
+    if not after_hall and 'closed' in phases[-1]:
         saved = phases[-1]['closed']['steps']
         if not steps <= saved < total:
             raise ValueError('expected an unfinished closed charter without rollback')
@@ -259,12 +292,15 @@ def inspect_start(path, *, after_lantern=False, after_nuggets=False):
     return world, save, files, result, steps, proof
 
 
-def copy_start(path, game, record, *, after_lantern=False, after_nuggets=False):
+def copy_start(path, game, record, *, after_lantern=False, after_nuggets=False, after_hall=False):
     """Only import a closed, verifiable charter run. Never copy fixture controls."""
     if after_lantern is None or after_nuggets and not after_lantern:
         raise ValueError('copy requires explicit supply history')
+    if after_hall and not (after_lantern and after_nuggets):
+        raise ValueError('after-hall requires prior lantern and nugget history')
     world, save, files, result, steps, proof = inspect_start(path, after_lantern=after_lantern,
-                                                             after_nuggets=after_nuggets)
+                                                             after_nuggets=after_nuggets,
+                                                             after_hall=after_hall)
     if proof['config'].get('stop_at_glass'):
         record['glass_source'] = proof['phases'][-1]['glass']
     if after_nuggets:
@@ -676,10 +712,12 @@ def check_flower_receipt(game, record, phase, world, delivery):
     return expected
 
 
-def check_closed_charter(launch, launcher, game, folder, deadline, stage, world, minimum):
+def check_closed_charter(launch, launcher, game, folder, deadline, stage, world, minimum, *, after_hall=False):
     """Require a separate read of the final on-disk town after the client has exited."""
     cp = str((launcher / 'mods/civitas.jar').resolve()) + os.pathsep + launch['auditCp']
     args = ['-Xmx256m', '-cp', cp, 'com.civitas.FoundingSaveAudit', world, str(minimum)]
+    if after_hall:
+        args.append('after-hall')
     log = folder / (stage + '-audit.log')
     command = argfile(folder / (stage + '-audit.args'), args, 'mbcs' if os.name == 'nt' else 'utf8')
     try:
@@ -690,16 +728,24 @@ def check_closed_charter(launch, launcher, game, folder, deadline, stage, world,
             raise ValueError('closed charter: ' + error[1]) from exc
         raise
     lines = [line for line in log_text(log).splitlines() if line.startswith('CHARTER SAVED ')]
+    residents = r'(1|2|3)' if after_hall else r'(3)'
     match = re.fullmatch(r'CHARTER SAVED ' + re.escape(world)
-                         + r' steps=(\d+) residents=(3) treasury=(\d+) wages=(\d+) grant=(-1|500000)',
+                         + r' steps=(\d+) residents=' + residents
+                         + r' treasury=(\d+) wages=(\d+) grant=(-1|500000)'
+                         + (r'(?: ledger=(\d+))?' if after_hall else r''),
                          lines[0]) if len(lines) == 1 else None
     if not match:
         raise ValueError('missing or ambiguous closed charter audit')
-    steps, residents, treasury, wages, grant = map(int, match.groups())
+    groups = match.groups()
+    steps, residents, treasury, wages, grant = map(int, groups[:5])
     if (not minimum <= steps <= 1153 or grant != (500000 if steps == 1153 else -1)
-            or treasury + wages != max(0, grant)):
+            or (not after_hall and treasury + wages != max(0, grant))
+            or after_hall and (steps != 1153 or grant != 500000)):
         raise ValueError('inconsistent closed charter audit')
-    return dict(steps=steps, residents=residents, treasury=treasury, wages=wages, grant=grant)
+    closed = dict(steps=steps, residents=residents, treasury=treasury, wages=wages, grant=grant)
+    if after_hall and groups[5] is not None:
+        closed['ledger'] = int(groups[5])
+    return closed
 
 
 def client(folder, deadline, case, record):
@@ -761,7 +807,8 @@ def client(folder, deadline, case, record):
     if 'start_copy' in case:
         previous, world = copy_start(case['start_copy'], game, record,
                                      after_lantern=bool(case.get('after_lantern')),
-                                     after_nuggets=bool(case.get('after_nuggets')))
+                                     after_nuggets=bool(case.get('after_nuggets')),
+                                     after_hall=bool(case.get('after_hall')))
         stages = ['delivery', 'restart'] if any(case.get(k) for k in ('flower_meal', 'rations', 'lantern')) else ['restart']
         if 'glass_source' in record and (len(stages) != 1 or case.get('seed_handoff') or case.get('nuggets')):
             raise ValueError('complete the saved glass batch before any controlled delivery')
@@ -837,6 +884,8 @@ def client(folder, deadline, case, record):
                         ticks = 1200
                 jvm += [f"-Dcivitas.startTicks={ticks}", f"-Dcivitas.startRate={case['rate']}",
                         f"-Dcivitas.startSteps={record['previous_steps']}"]
+                if case.get('after_hall'):
+                    jvm.append('-Dcivitas.afterHall=true')
         if 'shop_copy' in case:
             jvm.append('-Dcivitas.shopFloor=' + record['world_id'])
         if previous:
@@ -913,7 +962,22 @@ def client(folder, deadline, case, record):
                     raise ValueError('missing or rolled-back charter progress')
                 minimum = int(progress[1])
             phase['closed'] = check_closed_charter(launch, launcher, game, folder, deadline, stage,
-                                                    world.removeprefix('SurvivalLoop-'), minimum)
+                                                    world.removeprefix('SurvivalLoop-'), minimum,
+                                                    after_hall=bool(case.get('after_hall')))
+            if case.get('after_hall'):
+                marker = game / f'warehouse-{previous}.txt'
+                if not marker.is_file():
+                    raise ValueError('missing after-hall warehouse receipt')
+                lines = marker.read_text(encoding='utf8').splitlines()
+                if not lines or not re.fullmatch(
+                        r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}',
+                        lines[0].strip()):
+                    raise ValueError('invalid after-hall warehouse identity')
+                phase['warehouse'] = lines[0].strip()
+                if len(lines) > 1:
+                    phase['warehouse_progress'] = lines[1].strip()
+                if phase['closed']['grant'] != 500000 or phase['closed']['steps'] != 1153:
+                    raise ValueError('after-hall closed charter lost founding grant')
             if case.get('hall_meals'):
                 check_meal_copy(game, record, phase, log)
             elif case.get('nuggets') or case.get('after_nuggets'):
@@ -975,6 +1039,12 @@ def game_config(name, args):
         cfg.update(start_copy=str(args.continue_start.resolve()), rate=args.start_rate or 20,
                    ticks=args.start_ticks or 24000, timeout=3000,
                    condition='unassisted survival charter copy, natural day cycle, hall must progress')
+        if args.after_hall:
+            rate = args.start_rate or 120
+            cfg.update(after_lantern=True, after_nuggets=True, after_hall=True, rate=rate,
+                       ticks=args.start_ticks or (16000 if rate == 120 else 3200),
+                       timeout=max(cfg.get('timeout', 3000), 3600 if rate == 120 else 1800),
+                       condition='completed hall, mayor UI warehouse approval, real construction, no new delivery')
         if args.after_nuggets:
             # No new supply: allow 120 TPS observation; default longer at 120 than the 20 TPS 3200-tick sample.
             rate = args.start_rate or 20
@@ -1047,6 +1117,8 @@ def main():
     parser.add_argument('--continue-shop', type=Path, action='append', default=[],
                         help='continue a PASS shop-market-ground or shop-bakery-ground report on a copy')
     parser.add_argument('--continue-start', type=Path, help='continue an accepted survival-start in a fresh copy')
+    parser.add_argument('--after-hall', action='store_true',
+                        help='continue a completed 1153/1153 hall: mayor UI warehouse approval and real construction')
     parser.add_argument('--after-nuggets', action='store_true', help='retain all prior deliveries, no new supply')
     parser.add_argument('--supply-next-lantern', action='store_true',
                         help='retain previous nugget receipts and supply one newly requested lantern deficit')
@@ -1133,10 +1205,11 @@ def main():
                     args.supply_lantern_iron |= bool(cfg.get('lantern'))
                     args.supply_next_lantern |= bool(cfg.get('next_lantern'))
                     args.supply_lantern_nuggets |= bool(cfg.get('nuggets') and not cfg.get('next_lantern'))
+                    args.after_hall |= bool(cfg.get('after_hall'))
                     args.after_nuggets |= bool(cfg.get('after_nuggets') and not cfg.get('next_lantern')
-                                              and not cfg.get('hall_meals'))
+                                              and not cfg.get('hall_meals') and not cfg.get('after_hall'))
                     args.after_lantern |= bool(cfg.get('after_lantern') and not cfg.get('nuggets')
-                                               and not cfg.get('after_nuggets'))
+                                               and not cfg.get('after_nuggets') and not cfg.get('after_hall'))
                     args.check_seed_handoff |= bool(cfg.get('seed_handoff'))
                     args.stop_at_glass |= bool(cfg.get('stop_at_glass'))
                     args.stop_at_campfire |= bool(cfg.get('stop_at_campfire'))
@@ -1163,15 +1236,22 @@ def main():
     args.check_hall_meals |= args.split_hall_meals
     nugget_modes = sum((args.supply_lantern_nuggets, args.after_nuggets, args.supply_next_lantern))
     nugget_deliveries = args.supply_lantern_nuggets or args.supply_next_lantern
+    if args.after_hall and (
+            not args.continue_start
+            or args.start_rate not in (None, 20, 120)
+            or nugget_modes or args.after_lantern or args.supply_lantern_iron or args.supply_rations
+            or args.supply_flower_meal or args.check_seed_handoff or args.check_hall_meals
+            or args.stop_at_campfire or args.stop_at_glass):
+        parser.error('--after-hall requires its own completed-hall --continue-start without deliveries')
     if args.check_hall_meals and (nugget_modes or not args.continue_start or args.start_rate not in (None, 20)
             or args.after_lantern or args.supply_lantern_iron or args.supply_rations or args.supply_flower_meal
-            or args.check_seed_handoff or args.stop_at_campfire or args.stop_at_glass):
+            or args.check_seed_handoff or args.stop_at_campfire or args.stop_at_glass or args.after_hall):
         parser.error('--check-hall-meals requires its own supplied normal-speed continuation')
     if nugget_modes and (
             not args.continue_start
             or nugget_modes != 1
             or args.after_lantern or args.supply_lantern_iron or args.supply_rations or args.supply_flower_meal
-            or args.check_seed_handoff or args.stop_at_campfire or args.stop_at_glass):
+            or args.check_seed_handoff or args.stop_at_campfire or args.stop_at_glass or args.after_hall):
         parser.error('nugget cases require a separate continuation without other supply modes')
     if nugget_deliveries and args.start_rate not in (None, 20):
         parser.error('nugget deliveries require a separate normal-speed continuation')
@@ -1179,7 +1259,7 @@ def main():
         parser.error('--after-nuggets allows only 20 or 120 TPS')
     if args.after_lantern and (not args.continue_start or args.start_rate not in (None, 20, 120) or args.stop_at_campfire
                                or args.supply_lantern_iron or args.supply_rations or args.supply_flower_meal
-                               or args.check_seed_handoff):
+                               or args.check_seed_handoff or args.after_hall):
         parser.error('--after-lantern requires a separate --continue-start without deliveries')
     if args.stop_at_glass:
         if (not args.continue_start or args.stop_at_campfire or args.supply_lantern_iron or args.supply_rations

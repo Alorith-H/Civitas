@@ -184,20 +184,31 @@ final class SurvivalStartSmoke {
 
     static void verify(ServerLevel level, Town town, BuildingInstance hall, String run, String resume, int rate)
             throws IOException {
+        verify(level, town, hall, run, resume, rate, false);
+    }
+
+    static void verify(ServerLevel level, Town town, BuildingInstance hall, String run, String resume, int rate,
+                       boolean afterHall) throws IOException {
         boolean complete = hall.isOperational();
+        int living = town.citizenCount();
+        long money = com.civitas.town.CitizenMigration.moneyLedger(town);
         if (level.getServer().tickRateManager().tickrate() != rate
                 || !level.getGameRules().getBoolean(GameRules.RULE_DAYLIGHT)
                 || level.getGameRules().getInt(GameRules.RULE_RANDOMTICKING) != 3
-                || town.citizenCount() != 3 || town.buildings.size() != 1
+                || (!afterHall && (living != 3 || town.buildings.size() != 1))
+                || (afterHall && (living < 1 || living > 3 || town.buildings.isEmpty() || !complete))
                 || !complete && (!town.proposals.isEmpty() || !hall.hasSiteChest)
                 || hall.history.stream().filter(h -> h.event.equals("completed")).count() != (complete ? 1 : 0)
                 || complete && hall.placedSteps != hall.totalSteps
                 || town.foundingGrant != (complete ? 500_000 : -1)
-                || town.treasuryYuan + town.wageExpense != Math.max(0, town.foundingGrant)
+                || (!afterHall && town.treasuryYuan + town.wageExpense != Math.max(0, town.foundingGrant))
                 || town.autoApprove || hall.placedSteps <= 0 || hall.placedSteps > hall.totalSteps
                 || hall.blueprintVersion != 27 || hall.level != 1 || hall.totalSteps != 1153
                 || hall.type().buildSteps(1).size() != hall.totalSteps)
-            throw new AssertionError("expected real hall construction at " + rate + " TPS, steps=" + hall.placedSteps);
+            throw new AssertionError("expected real hall construction at " + rate + " TPS, steps=" + hall.placedSteps
+                    + " residents=" + living + " buildings=" + town.buildings.size()
+                    + " treasury=" + town.treasuryYuan + " wages=" + town.wageExpense
+                    + " ledger=" + money);
         // Never certify a resumed prefix from a cursor or just the first
         // floor block. Check the actual rotated cells without placing anything.
         var steps = hall.type().buildSteps(1);
@@ -217,10 +228,12 @@ final class SurvivalStartSmoke {
                 hall.placedSteps, desks);
         verifyFlowerNotices(level, town, hall);
         var identity = new StringBuilder(town.id + " " + hall.id);
+        var present = new java.util.HashMap<java.util.UUID, Integer>();
         for (var resident : town.aliveCitizens()) {
             if (!(level.getEntity(resident.entityId) instanceof CitizenEntity citizen)
                     || citizen.savings() != resident.savings || resident.savings <= 0
                     || !resident.openingGranted) throw new AssertionError("worker balance");
+            present.put(resident.entityId, resident.savings);
             identity.append(" ").append(resident.entityId).append("=").append(resident.savings);
         }
         Path receipt = Path.of("founding-" + (resume == null ? run : resume) + ".txt");
@@ -228,19 +241,50 @@ final class SurvivalStartSmoke {
         else {
             var lines = Files.readAllLines(receipt);
             String[] original = lines.getFirst().split(" ");
-            String[] current = identity.toString().split(" ");
-            if (original.length != current.length || !original[0].equals(current[0])
-                    || !original[1].equals(current[1]) || Integer.parseInt(lines.getLast()) > hall.placedSteps)
-                throw new AssertionError("lost progress or changed crew/initial funds");
-            long credited = 0;
+            if (original.length < 5 || !original[0].equals(town.id.toString())
+                    || !original[1].equals(hall.id.toString())
+                    || Integer.parseInt(lines.getLast()) > hall.placedSteps)
+                throw new AssertionError("lost progress or changed founding identity");
+            var founding = new java.util.HashMap<java.util.UUID, Integer>();
             for (int i = 2; i < original.length; i++) {
-                String[] a = original[i].split("="), b = current[i].split("=");
-                int increase = Integer.parseInt(b[1]) - Integer.parseInt(a[1]);
-                if (!a[0].equals(b[0]) || increase < 0) throw new AssertionError("crew balance changed");
-                credited += increase;
+                String[] entry = original[i].split("=");
+                if (entry.length != 2 || founding.put(java.util.UUID.fromString(entry[0]),
+                        Integer.parseInt(entry[1])) != null)
+                    throw new AssertionError("invalid founding crew");
             }
-            if (credited != town.wageExpense) throw new AssertionError("wage mismatch " + credited);
+            if (!afterHall) {
+                String[] current = identity.toString().split(" ");
+                if (original.length != current.length)
+                    throw new AssertionError("lost progress or changed crew/initial funds");
+                long credited = 0;
+                for (int i = 2; i < original.length; i++) {
+                    String[] a = original[i].split("="), b = current[i].split("=");
+                    int increase = Integer.parseInt(b[1]) - Integer.parseInt(a[1]);
+                    if (!a[0].equals(b[0]) || increase < 0) throw new AssertionError("crew balance changed");
+                    credited += increase;
+                }
+                if (credited != town.wageExpense) throw new AssertionError("wage mismatch " + credited);
+            } else {
+                long foundingSavings = 0;
+                for (int opened : founding.values()) foundingSavings += opened;
+                long credited = 0;
+                for (var entry : present.entrySet()) {
+                    Integer before = founding.remove(entry.getKey());
+                    if (before == null || entry.getValue() < before)
+                        throw new AssertionError("after-hall crew or savings changed");
+                    credited += entry.getValue() - before;
+                }
+                if (credited > town.wageExpense)
+                    throw new AssertionError("after-hall wage mismatch " + credited);
+                // Emigration credits personal savings into the treasury, so
+                // treasury+wages may exceed the founding grant; the conserved
+                // quantity is treasury + living savings.
+                if (money != town.foundingGrant + foundingSavings)
+                    throw new AssertionError("after-hall money ledger " + money
+                            + " expected " + (town.foundingGrant + foundingSavings));
+            }
         }
-        Civitas.LOGGER.info("SURVIVAL verified {} steps={}/{}", identity, hall.placedSteps, hall.totalSteps);
+        Civitas.LOGGER.info("SURVIVAL verified {} steps={}/{} afterHall={} ledger={}", identity,
+                hall.placedSteps, hall.totalSteps, afterHall, money);
     }
 }
