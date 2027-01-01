@@ -37,6 +37,7 @@ public final class BuildingInstance {
     public final Map<String, Integer> paidMaterials = new LinkedHashMap<>();
     // Transient so reopening a world can remind the mayor about unresolved shortages.
     final Map<String, Long> shortageReminderAt = new LinkedHashMap<>();
+    final FoundingRations.Reminder rationReminder = new FoundingRations.Reminder();
     int flowerNoticeStep = -1;
     // A lantern can still be in the furnace when the founding world is closed.
     int lanternNoticeStep = -1;

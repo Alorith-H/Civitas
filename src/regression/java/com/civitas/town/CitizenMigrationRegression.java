@@ -51,6 +51,23 @@ public final class CitizenMigrationRegression {
         eraRequirements();
         charterGrant();
         foundingRations();
+        risingRationDemand();
+    }
+
+    private static void risingRationDemand() {
+        var reminder = new FoundingRations.Reminder();
+        assert reminder.next(100, () -> 4).equals(new FoundingRations.Notice(4, false));
+        assert reminder.next(100, () -> { throw new AssertionError("duplicate check"); }) == null;
+        assert reminder.next(199, () -> 5) == null;
+        assert reminder.next(200, () -> 5).equals(new FoundingRations.Notice(5, true));
+        assert reminder.next(300, () -> 0) == null;
+        assert reminder.next(320, () -> 4) == null;
+        assert reminder.next(340, () -> 5) == null;
+        assert reminder.next(359, () -> { throw new AssertionError("early rescan"); }) == null;
+        assert reminder.next(360, () -> 6).equals(new FoundingRations.Notice(6, true));
+        assert reminder.next(6340, () -> 6) == null;
+        assert reminder.next(6360, () -> 3).equals(new FoundingRations.Notice(3, false));
+        assert new FoundingRations.Reminder().next(6360, () -> 3).loaves() == 3;
     }
 
     private static void foundingRations() {

@@ -5,10 +5,32 @@ import com.civitas.entity.CitizenBlocks;
 import com.civitas.entity.CitizenEntity;
 import net.minecraft.server.level.ServerLevel;
 
+import java.util.function.IntSupplier;
+
 /** Voluntary food deliveries to the original, unfinished charter hall only. */
 public final class FoundingRations {
     public static final int RESTORE = 45;
-    private static final String REMINDER = "civitas:founding_rations";
+
+    record Notice(int loaves, boolean increased) {}
+
+    /** One transient reminder per hall, shared by all hungry workers. */
+    static final class Reminder {
+        private long checkAt, repeatAt;
+        private int announced;
+
+        Notice next(long now, IntSupplier demand) {
+            if (now < checkAt) return null;
+            // Do not scan every backpack once per waiting worker per tick.
+            checkAt = now + 20;
+            int needed = demand.getAsInt();
+            boolean inWindow = now < repeatAt;
+            if (needed <= 0 || inWindow && needed <= announced) return null;
+            announced = needed;
+            repeatAt = now + 6000;
+            checkAt = now + 100;
+            return new Notice(needed, inWindow);
+        }
+    }
 
     private FoundingRations() {}
 
@@ -51,15 +73,15 @@ public final class FoundingRations {
 
     public static void request(ServerLevel level, Town town, BuildingInstance site) {
         long now = level.getGameTime();
-        if (now < site.shortageReminderAt.getOrDefault(REMINDER, 0L) || town.founder == null) return;
+        if (town.founder == null || now < site.rationReminder.checkAt) return;
         Member member = town.members.get(town.founder);
         if (member == null || member.role != Member.Role.FOUNDER) return;
         var mayor = level.getServer().getPlayerList().getPlayer(town.founder);
         if (mayor == null) return;
-        int missing = missing(level, town);
-        if (missing <= 0) return;
-        site.shortageReminderAt.put(REMINDER, now + 6000L);
-        TownManager.msg(mayor, "§e[Civitas] 开工口粮告急，工人因欠薪和缺粮面临迁出。请将面包×" + missing
+        var notice = site.rationReminder.next(now, () -> missing(level, town));
+        if (notice == null) return;
+        String reason = notice.increased() ? "缺口已增加，以下为当前所需总数。" : "工人因欠薪和缺粮面临迁出。";
+        TownManager.msg(mayor, "§e[Civitas] 开工口粮告急，" + reason + "请将面包×" + notice.loaves()
                 + " 放入" + site.typeName() + "工地箱 (" + site.siteChestX + ", " + site.siteChestY + ", "
                 + site.siteChestZ + ")，工人会到箱旁用餐。");
     }
