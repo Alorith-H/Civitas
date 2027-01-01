@@ -10097,6 +10097,41 @@ public final class NewTownLive {
                         before, body.count(NewTownBrain.SAPLING), sticks, body.count(NewTownBrain.STICK));
         }
 
+        /** Spruce nursery needs one birch sapling; oak leaf pruning never drops that. */
+        private void gatherBirchFibre(LiveBody body) {
+            String birch = "minecraft:birch_sapling";
+            if (body.roomFor(birch) == 0) {
+                body.activity("采苗缺背包空间");
+                return;
+            }
+            if (recoverSeed(body, Items.BIRCH_SAPLING)) return;
+            if (now < body.pruneAfter) {
+                body.activity("等待白桦树苗掉落");
+                return;
+            }
+            var node = resource(body, "compost-leaves", false);
+            if (node == null || body.citizen.getMainHandItem().is(Items.SHEARS)) {
+                body.activity("附近缺白桦树苗");
+                return;
+            }
+            if (!approachTimber(body, node)) return;
+            var p = new BlockPos(node.x(), node.y(), node.z());
+            int before = body.count(birch);
+            if (!prunable(p, true) || p.equals(body.feet().below()) || !CitizenBlocks.destroy(level, body.citizen, p)) {
+                body.timberRetry.put(p, now + 200);
+                return;
+            }
+            body.activity("修剪白桦或云杉采苗");
+            body.pruneAfter = now + 20;
+            if (++body.pruned >= 12) {
+                body.pruned = 0;
+                body.pruneAfter = now + 400;
+            }
+            if (body.count(birch) > before)
+                Civitas.LOGGER.info("Pruned birch worker={} pos={} saplings={}->{}",
+                        body.id(), p, before, body.count(birch));
+        }
+
         private boolean openTreePlot(BlockPos p, Block sapling) {
             if (!level.isLoaded(p) || !level.getBlockState(p).isAir()
                     || !surface(p.below(), NewTownBrain.DIRT) || !level.canSeeSky(p)
@@ -10150,7 +10185,13 @@ public final class NewTownLive {
             }
             if (pine && body.count(seed) == 0) {
                 if (now >= body.plantRetry) body.spruceRequestUntil = now + 200;
-                if (body.roomFor(seed) < 2 || now < body.plantRetry) return false;
+                if (body.roomFor(seed) < 2) return false;
+                // Shared plantRetry covers oak and spruce. While cooling down,
+                // keep renewTimber claimed so gather does not print 附近没有树.
+                if (now < body.plantRetry) {
+                    body.activity("等待苗木生长或补种冷却");
+                    return true;
+                }
                 var site = town.buildings.values().stream().filter(b -> b.status.underWorks()
                         && TownStorage.foundationDepot(level, b) && TownStructures.currentBuildTarget(b) != null
                         && log.equals(TownStructures.currentBuildTarget(b).itemId())).findFirst().orElse(null);
@@ -10187,7 +10228,9 @@ public final class NewTownLive {
                         gatherFibre(body);
                         return true;
                     }
-                    return false;
+                    // Birch is not recovered by oak leaf pruning; forage birch/spruce leaves.
+                    gatherBirchFibre(body);
+                    return true;
                 }
                 var table = SitePlots.findWorkBlock(level, site, Blocks.CRAFTING_TABLE, 6);
                 if (table == null) return false;
