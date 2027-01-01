@@ -8976,10 +8976,49 @@ public final class NewTownLive {
             // createPath never reaches a stand beside the build cell.
             if ((fieldRoof || warehouseWorks) && live.count(target.itemId()) > 0 && !building.contains(live.feet())
                     && live.feet().distSqr(target.pos()) > 14 * 14) {
+                BlockPos feet = live.feet();
+                int localTop = TownStructures.terrainTop(level, feet.getX(), feet.getZ());
+                String heading = fieldRoof ? "携料前往农场入口" : "携料前往仓库入口";
+                // R334: after a grove haul the sole hauler can finish a tick
+                // stranded inside birch canopy. Far-carry then claimed every
+                // tick with 携料前往仓库入口 while PathNavigation never left
+                // the leaf voxels, freezing warehouse place progress.
+                if (feet.getY() > localTop + 2
+                        || (!live.citizen.onGround() && !live.citizen.isInWater() && !live.citizen.isInLava())) {
+                    BlockPos below = feet.below();
+                    if (level.isLoaded(below) && level.getBlockState(below).is(BlockTags.LEAVES)
+                            && CitizenBlocks.inReach(live.citizen, below)
+                            && CitizenBlocks.destroy(level, live.citizen, below)) {
+                        live.activity(warehouseWorks ? "砍开树冠下仓库" : "砍开树冠回农场");
+                        return true;
+                    }
+                    for (var around : new BlockPos[] { feet, feet.north(), feet.south(), feet.east(), feet.west() }) {
+                        if (!level.isLoaded(around) || !level.getBlockState(around).is(BlockTags.LEAVES)) continue;
+                        if (CitizenBlocks.inReach(live.citizen, around)
+                                && CitizenBlocks.destroy(level, live.citizen, around)) {
+                            live.activity(warehouseWorks ? "砍开树冠下仓库" : "砍开树冠回农场");
+                            return true;
+                        }
+                    }
+                    BlockPos groundHere = new BlockPos(feet.getX(), Math.max(localTop, level.getMinBuildHeight()),
+                            feet.getZ());
+                    live.moveTo(groundHere.getX(), groundHere.getY() + 1, groundHere.getZ());
+                    live.activity(warehouseWorks ? "从树冠下到地面" : "从树冠下到农场地面");
+                    return true;
+                }
                 BlockPos gate = SitePlots.outsideEntrance(building);
-                if (level.isLoaded(gate) && live.feet().distSqr(gate) > 6 * 6) {
+                if (level.isLoaded(gate) && feet.distSqr(gate) > 6 * 6) {
+                    // Same softlock without canopy: keep claiming heading while
+                    // feet never move. Release after ~5s so workSite / dig-out
+                    // can try another stand.
+                    if (wait.lastApproach == null || feet.distSqr(wait.lastApproach) > 4) {
+                        wait.lastApproach = feet.immutable();
+                        wait.lastProgress = now;
+                    } else if (now - wait.lastProgress >= 100) {
+                        wait.lastProgress = now;
+                        return false;
+                    }
                     var nav = live.citizen.getNavigation();
-                    String heading = fieldRoof ? "携料前往农场入口" : "携料前往仓库入口";
                     if (!nav.isDone() && nav.getTargetPos() != null && nav.getTargetPos().distSqr(gate) < 36) {
                         live.activity(heading);
                         return true;
