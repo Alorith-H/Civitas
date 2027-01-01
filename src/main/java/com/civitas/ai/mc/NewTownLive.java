@@ -8441,6 +8441,11 @@ public final class NewTownLive {
         }
 
         @Override
+        public boolean lanternBatchPending() {
+            return lanternKilnBusy(level, building, false);
+        }
+
+        @Override
         public boolean glassInKiln() {
             var kiln = pendingGlass(level, building, building.id);
             return kiln != null && (kiln.getItem(0).is(Items.SAND) || kiln.getItem(2).is(Items.GLASS));

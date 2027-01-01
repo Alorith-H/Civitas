@@ -41,6 +41,8 @@ public final class SurvivalLoopSmoke {
     private final boolean freshStart = Boolean.getBoolean("civitas.survivalStart");
     private final FoundingSeedSmoke seedTrial = Boolean.getBoolean("civitas.seedHandoff") ? new FoundingSeedSmoke() : null;
     private final FoundingRationSmoke rationSupply = FoundingRationSmoke.create(run, resume, freshStart);
+    private final FoundingNuggetSmoke nuggetSupply = Boolean.getBoolean("civitas.supplyNuggets")
+            ? new FoundingNuggetSmoke() : null;
     private final FoundingLanternSmoke lanternSupply = FoundingLanternSmoke.create(run, resume, freshStart);
     private final FoundingSupplySmoke flowerSupply = FoundingSupplySmoke.create(run, resume, freshStart);
     private boolean started;
@@ -579,6 +581,13 @@ public final class SurvivalLoopSmoke {
                     if (ticks > duration) throw new AssertionError("no cooking checkpoint after progress");
                     if (ticks % 20 == 0 && hall.placedSteps > initial
                             && SurvivalStartSmoke.cooking(server.overworld(), hall)) duration = ticks - 1;
+                }
+                if (nuggetSupply != null) {
+                    if (minimum <= 0 || resume == null || testRate != 20 || lanternSupply != null
+                            || rationSupply != null || flowerSupply != null || seedTrial != null
+                            || Boolean.getBoolean("civitas.stopAtGlass") || Boolean.getBoolean("civitas.stopAtCampfire"))
+                        throw new AssertionError("isolated nugget continuation required");
+                    nuggetSupply.tick(server.overworld(), player, town, hall, resume, run, ticks, duration);
                 }
                 if (lanternSupply != null) {
                     if (rationSupply != null || flowerSupply != null || seedTrial != null || testRate != 20)

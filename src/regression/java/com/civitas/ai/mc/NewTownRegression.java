@@ -88,6 +88,7 @@ public final class NewTownRegression {
         charterLanternRetainsRawIronCarrier();
         charterLanternReceivesIronFromNonMaker();
         charterLanternUsesOnlyMissingNuggets();
+        charterLanternSharesOneTorch();
         oakWaitIsLocalToActiveSearch();
         surplusNeedsPhysicalPickup();
         var turf = Fixture.founded();
@@ -789,6 +790,54 @@ public final class NewTownRegression {
         world.builder("zhou").give("minecraft:iron_ingot", 1);
         tick.run();
         assert calls.equals(List.of("su", "zhou")) && carrier.count("minecraft:raw_iron") == 1;
+    }
+
+    private static void charterLanternSharesOneTorch() {
+        String torch = "minecraft:torch", nugget = "minecraft:iron_nugget";
+        for (String mode : List.of("builder", "other", "stock", "pending", "blocked", "locked",
+                "supplied", "incomplete", "already", "other-site", "no-torch")) {
+            var world = Fixture.founded();
+            var depot = new FakeDepot(1, 64, 0);
+            var site = new SiteStub() {
+                @Override public String itemId() { return NewTownBrain.LANTERN; }
+                @Override public boolean requestsFinishedItems() { return !mode.equals("other-site"); }
+                @Override public boolean lanternBatchPending() { return mode.equals("pending"); }
+                @Override public boolean cellLocked() { return mode.equals("locked"); }
+                @Override public boolean obstructed() { return mode.equals("blocked"); }
+            };
+            for (var b : world.people) ((Fixture.FakeBody) b).depotReach = true;
+            var donor = world.builder(mode.equals("other") ? "su" : "lin");
+            var maker = world.builder("zhou");
+            maker.give(nugget, mode.equals("incomplete") ? 7 : 8);
+            if (!mode.equals("no-torch")) donor.give(torch, 2);
+            if (mode.equals("already")) maker.give(torch, 1);
+            if (mode.equals("supplied")) depot.stock.put(NewTownBrain.LANTERN, 1);
+            if (mode.equals("stock")) depot.stock.put(torch, 2);
+            var calls = new ArrayList<String>();
+            var grove = new FakeGrove() {
+                @Override public void furnish(NewTownBrain.Body worker, McSettleSession session, String item) {
+                    calls.add(worker.id());
+                }
+            };
+            Runnable tick = () -> NewTownBrain.tick(true, world.people, List.of(site), grove,
+                    world.owners, world.ledger, world.session, "dev", depot);
+            tick.run();
+            if (mode.equals("builder") || mode.equals("other")) {
+                assert donor.count(torch) == 1 && depot.count(torch) == 1 && maker.count(torch) == 0 : mode;
+                assert calls.isEmpty();
+                tick.run();
+                assert donor.count(torch) == 1 && depot.count(torch) == 0 && maker.count(torch) == 1;
+                tick.run();
+                assert calls.equals(List.of("zhou")) && depot.deposited == 1 && depot.withdrawn == 1;
+                assert world.session.service().backpack(maker.id()).quantity(torch) == 1;
+                assert world.session.service().backpack(donor.id()).quantity(torch) == 1;
+            } else if (mode.equals("stock")) {
+                assert donor.count(torch) == 2 && depot.count(torch) == 1 && maker.count(torch) == 1;
+            } else {
+                assert depot.count(torch) == 0 && donor.count(torch) == (mode.equals("no-torch") ? 0 : 2) : mode;
+                if (mode.equals("pending") || mode.equals("no-torch")) assert calls.equals(List.of("zhou"));
+            }
+        }
     }
 
     private static void charterLanternUsesOnlyMissingNuggets() {

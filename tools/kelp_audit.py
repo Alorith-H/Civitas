@@ -121,7 +121,7 @@ def parse(data):
     try:
         import nbtlib
     except ImportError as exc:
-        raise ValueError('kelp save checks require nbtlib 2.0.4') from exc
+        raise ValueError('save checks require nbtlib 2.0.4') from exc
     return nbtlib.File.parse(io.BytesIO(data))
 
 
@@ -205,6 +205,17 @@ def inventory(world, hall, parse):
     return crew, dried, fires
 
 
+def block_name(states, x, y, z):
+    """Read one Java 1.21.1 paletted section, including negative world coordinates."""
+    palette = states['palette']
+    if len(palette) == 1:
+        return palette[0]['Name']
+    bits = max(4, (len(palette) - 1).bit_length())
+    word, slot = divmod(x % 16 + 16 * (z % 16) + 256 * (y % 16), 64 // bits)
+    index = (int(states['data'][word]) >> (slot * bits)) & ((1 << bits) - 1)
+    return palette[index]['Name']
+
+
 def check_roots(source, dest, cuts, parse):
     @functools.lru_cache(maxsize=16)
     def sections(world, cx, cz):
@@ -215,13 +226,7 @@ def check_roots(source, dest, cuts, parse):
 
     def plant(world, x, y, z):
         states = sections(world, x // 16, z // 16)[y // 16]
-        palette = states['palette']
-        if len(palette) == 1:
-            return palette[0]['Name'] in STEMS
-        bits = max(4, (len(palette) - 1).bit_length())
-        word, slot = divmod(x % 16 + 16 * (z % 16) + 256 * (y % 16), 64 // bits)
-        index = (int(states['data'][word]) >> (slot * bits)) & ((1 << bits) - 1)
-        return palette[index]['Name'] in STEMS
+        return block_name(states, x, y, z) in STEMS
 
     for (x, z), height in cuts.items():
         # A naturally regrown tip can be higher than the original one.

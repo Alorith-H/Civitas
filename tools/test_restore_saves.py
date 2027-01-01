@@ -21,7 +21,17 @@ class CharterArchiveTests(unittest.TestCase):
                 report = folder / str(n) / 'survival-start' / 'report.json'
                 game = Path(tmp) / str(n) / 'game'
                 record = {}
-                _, name = acceptance.copy_start(report, game, record, after_lantern=n != 490)
+                cfg = json.loads(report.read_text(encoding='utf8'))['config']
+                topped_up = bool(cfg.get('nuggets') or cfg.get('after_nuggets'))
+                _, name = acceptance.copy_start(report, game, record, after_lantern=n != 490, after_nuggets=topped_up)
+                self.assertEqual(int(topped_up), len(list(game.glob('nugget-delivery-*.txt'))))
+                if topped_up:
+                    self.assertGreater(record['external_iron_nuggets'], 0)
+                    with self.assertRaises(ValueError):
+                        acceptance.inspect_start(report, after_lantern=True)
+                else:
+                    with self.assertRaises(ValueError):
+                        acceptance.inspect_start(report, after_lantern=True, after_nuggets=True)
                 self.assertEqual(n, record['previous_steps'])
                 self.assertEqual(int(n != 490), record.get('external_raw_iron', 0))
                 self.assertEqual(int(n != 490), len(list(game.glob('lantern-delivery-*.txt'))))
@@ -76,6 +86,27 @@ class CharterArchiveTests(unittest.TestCase):
             log.write_bytes(log.read_bytes().replace(b'glass count=6', b'glass count=5'))
             with self.assertRaisesRegex(ValueError, 'unexpected glass batch'):
                 replay(612)
+
+    @unittest.skipUnless(importlib.util.find_spec('nbtlib'), 'nugget audit requires nbtlib')
+    def test_real_nugget_replay_requires_prior_iron_and_both_receipts(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(acceptance, 'BUILD', Path(tmp)):
+            folder = restore_saves.restore()
+            report = folder / '628' / 'survival-start' / 'report.json'
+            outcome = acceptance.audit_nuggets(report)
+            self.assertEqual((612, 628, 1, 7, 8, 2, 1), tuple(outcome[k] for k in (
+                'start', 'end', 'held', 'supplied', 'used', 'torches_before', 'torches_after')))
+            self.assertEqual((124, 73, 166), outcome['target'])
+            self.assertEqual((132, 69, 176), outcome['box'])
+            with self.assertRaises(ValueError):
+                acceptance.audit_nuggets(folder / '627' / 'survival-start' / 'report.json')
+            for pattern in ('lantern-delivery-*.txt', 'nugget-delivery-*.txt'):
+                receipt, = (report.parent / 'game').glob(pattern)
+                original = receipt.read_bytes()
+                receipt.write_bytes(original.replace(b' 627 ', b' 626 ') if 'nugget-' in pattern else b'')
+                with self.assertRaises(ValueError):
+                    restore_saves.check_reports(folder)
+                receipt.write_bytes(original)
+            restore_saves.check_reports(folder)
 
     @unittest.skipUnless(importlib.util.find_spec('nbtlib'), 'export requires nbtlib')
     def test_stage_only_shared_test_data(self):

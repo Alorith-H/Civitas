@@ -1,0 +1,148 @@
+"""Receipts for a single requested top-up, distinct from the prior raw iron delivery."""
+import re
+import uuid
+
+from kelp_audit import POS, block_name, log_text
+
+
+OFFER = re.compile(r'NUGGETS offered step=(\d+) held=(\d+) count=(\d+) torches=(\d+) box=' + POS + ' target=' + POS + '$')
+CRAFT = re.compile(r'Fittings 1 minecraft:lantern paid=\{([^{}]*)\} maker=([a-f0-9-]+)$')
+PLACED = re.compile(r'NUGGETS installed step=(\d+) target=' + POS + r' remaining=0 torches=(\d+) replies=1$')
+
+
+def replay(text, crew, step, held, count, torches):
+    """Join one real chest transfer, one vanilla recipe, the confirmation and the physical check."""
+    def once(label, pattern):
+        hits = [(n, pattern.search(row)) for n, row in enumerate(lines) if label in row]
+        if len(hits) != 1 or not hits[0][1]:
+            raise ValueError('missing or repeated ' + label)
+        return hits[0]
+
+    lines = text.splitlines()
+    start, offer = once('NUGGETS offered ', OFFER)
+    paid, recipe = once(' minecraft:lantern paid=', CRAFT)
+    ack, confirmation = once('SURVIVAL lantern confirmed ', re.compile(r'SURVIVAL lantern confirmed (.+)$'))
+    end, installed = once('NUGGETS installed ', PLACED)
+    opening = tuple(map(int, offer.groups()))
+    closing = tuple(map(int, installed.groups()))
+    position = ', '.join(map(str, opening[7:]))
+    made_torches = [i for i, row in enumerate(lines) if ' minecraft:torch paid=' in row]
+    if made_torches:
+        n = made_torches[0]
+        if (len(made_torches) != 1 or not start < n < paid or 'Fittings 4 minecraft:torch paid=' not in lines[n]
+                or not lines[n].endswith(' maker=' + recipe[2])):
+            raise ValueError('unexpected torch manufacturing')
+    if (not start < paid < ack < end or opening[:4] != (step, held, count, torches)
+            or closing[:4] != (step + 1, *opening[7:]) or closing[4] != torches - 1 + 4 * len(made_torches)
+            or f'已装好灯笼（{position}），施工进度 {step + 1}/1153' not in confirmation[1]
+            or recipe[2] not in crew
+            or sorted(recipe[1].split(', ')) != ['minecraft:iron_nugget=8', 'minecraft:torch=1']
+            or any(tag in text for tag in ('Iron loaded ', 'Iron collected ', ' minecraft:iron_nugget paid='))):
+        raise ValueError('wrong nugget transfer, recipe or installation')
+
+
+def history(game, proof, world, identity):
+    cfg = proof['config']
+    markers = list(game.glob('nugget-delivery-*.txt'))
+    original, retained = bool(cfg.get('nuggets')), bool(cfg.get('after_nuggets'))
+    if not original and not retained:
+        if (markers or 'nugget_receipt' in proof or 'external_iron_nuggets' in proof
+                or cfg.get('after_lantern') and 'NUGGETS ' in log_text(game.parent / 'restart.log')):
+            raise ValueError('unexpected nugget history')
+        return None
+    if (original == retained or not cfg.get('after_lantern') or cfg.get('lantern') or len(markers) != 1
+            or len(proof['phases']) != 1 or original and cfg.get('stop_at_glass')):
+        raise ValueError('expected separate one-time nugget delivery')
+    phase = proof['phases'][0]
+    marker = markers[0]
+    line = marker.read_text(encoding='utf8').strip()
+    parts = line.split()
+    if (len(parts) != 8 or parts[:3] != [world, *identity.split()] or marker.is_symlink()
+            or marker.name != f'nugget-delivery-{uuid.UUID(parts[3])}.txt'):
+        raise ValueError('foreign nugget receipt')
+    step, held, count, torches = map(int, parts[4:])
+    if (not 0 < held < 8 or held + count != 8 or torches < 0 or not 0 < step < phase['closed']['steps']
+            or step <= int(proof['lantern_receipt'].split()[4])):
+        raise ValueError('invalid nugget shortfall')
+    text = log_text(game.parent / 'restart.log')
+    if original:
+        if (phase['id'] != parts[3] or proof['previous_steps'] > step or 'nugget_receipt' in proof
+                or 'external_iron_nuggets' in proof or int(phase['result'].split()[-1].split('/')[0]) <= step):
+            raise ValueError('changed nugget origin')
+        ids = (game / f'founding-{world}.txt').read_text(encoding='utf8').splitlines()[0].split()
+        crew = {x.split('=')[0] for x in ids[2:]}
+        if len(crew) != 3 or ids[:2] != parts[1:3]:
+            raise ValueError('unrelated founding crew')
+        replay(text, crew, step, held, count, torches)
+    elif (proof.get('nugget_receipt') != line or proof.get('external_iron_nuggets') != count
+          or phase['id'] == parts[3] or proof['previous_steps'] <= step or 'NUGGETS ' in text):
+        raise ValueError('lost or repeated nugget delivery')
+    return marker
+
+
+def _region(world, pos):
+    from kelp_audit import chunk, parse
+    x, _, z = pos
+    with (world / 'region' / f'r.{x // 512}.{z // 512}.mca').open('rb') as stream:
+        data = chunk(stream, x // 16 % 32 + 32 * (z // 16 % 32))
+    if not data:
+        raise ValueError('missing lantern region')
+    return parse(data)
+
+
+def _block(world, pos):
+    x, y, z = pos
+    section, = [s for s in _region(world, pos)['sections'] if s['Y'] == y // 16]
+    return block_name(section['block_states'], x, y, z)
+
+
+def _items(world, box, crew):
+    from collections import Counter
+    from kelp_audit import chunk, parse
+
+    chest, = [e for e in _region(world, box)['block_entities']
+              if e['id'] == 'minecraft:chest' and tuple(map(int, (e['x'], e['y'], e['z']))) == box]
+    stacks = list(chest.get('Items', []))
+    seen = set()
+    for path in (world / 'entities').glob('*.mca'):
+        with path.open('rb') as stream:
+            for i in range(1024):
+                raw = chunk(stream, i)
+                if b'civitas:citizen' not in raw:
+                    continue
+                for entry in parse(raw)['Entities']:
+                    if entry['id'] != 'civitas:citizen':
+                        continue
+                    key = str(uuid.UUID(bytes=b''.join(int(n).to_bytes(4, 'big', signed=True) for n in entry['UUID'])))
+                    if key not in crew or key in seen:
+                        raise ValueError('unexpected or duplicate lantern worker')
+                    seen.add(key)
+                    stacks.extend(entry.get('inventory', []))
+    if seen != crew:
+        raise ValueError('missing lantern worker')
+    counts = Counter()
+    for stack in stacks:
+        counts[str(stack['id'])] += int(stack.get('count', 1))
+    return counts
+
+
+def audit(source, dest, hall, crew, log):
+    """Reconcile physical stock and the target block on both sides of an isolated top-up."""
+    lines = log_text(log).splitlines()
+    offers = [match for line in lines if (match := OFFER.search(line))]
+    closed = [match for line in lines if (match := PLACED.search(line))]
+    if len(offers) != 1 or len(closed) != 1:
+        raise ValueError('expected one original nugget handoff')
+    step, held, count, torches, x, y, z, tx, ty, tz = map(int, offers[0].groups())
+    box, pos = (x, y, z), (tx, ty, tz)
+    if _block(source, pos) == 'minecraft:lantern' or _block(dest, pos) != 'minecraft:lantern':
+        raise ValueError('lantern was already present or is not installed')
+    before, after = (_items(world, box, crew) for world in (source, dest))
+    remaining = int(closed[0][5])
+    if (before['minecraft:iron_nugget'] != held or before['minecraft:torch'] != torches
+            or after['minecraft:iron_nugget'] != 0 or after['minecraft:torch'] != remaining
+            or any(stock[item] for stock in (before, after)
+                   for item in ('minecraft:raw_iron', 'minecraft:iron_ingot', 'minecraft:lantern'))):
+        raise ValueError('saved stock differs from lantern receipts')
+    return dict(step=step, target=pos, box=box, held=held, supplied=count, used=8,
+                torches_before=torches, torches_after=remaining)

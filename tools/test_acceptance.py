@@ -13,6 +13,7 @@ from unittest.mock import patch
 import acceptance as suite
 import glass_audit as glass
 import kelp_audit as kelp
+import nugget_audit as nuggets
 from check_blueprints import check_layers
 
 
@@ -52,6 +53,74 @@ class BlueprintTests(unittest.TestCase):
         self.layers[2].pop()
         self.assertEqual(["L2 depth y=2"], self.check())
 
+
+
+class NuggetTests(unittest.TestCase):
+    def test_only_separate_supplied_branch_at_normal_speed(self):
+        for mode, other in [('--after-nuggets', '--supply-lantern-nuggets'),
+                            ('--supply-lantern-nuggets', '--after-nuggets')]:
+            for argv in ([], ['--continue-start', 'prior.json', '--start-rate', '120'],
+                         *(['--continue-start', 'prior.json', option] for option in (
+                             other, '--after-lantern', '--supply-lantern-iron', '--supply-rations',
+                             '--supply-flower-meal', '--check-seed-handoff', '--stop-at-campfire', '--stop-at-glass'))):
+                with self.subTest(mode=mode, argv=argv), patch.object(sys, 'argv', ['runner', mode, *argv]), \
+                        contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                    suite.main()
+
+    def test_one_exact_chest_transfer_one_recipe_and_matching_lantern(self):
+        maker = 'bbc8745f-f3c5-4347-8e03-7b0728149df4'
+        pos = 'BlockPos{x=124, y=73, z=166}'
+        rows = [f'NUGGETS offered step=627 held=1 count=7 torches=2 box=BlockPos{{x=132, y=69, z=176}} target={pos}',
+                f'Fittings 1 minecraft:lantern paid={{minecraft:torch=1, minecraft:iron_nugget=8}} maker={maker}',
+                'SURVIVAL lantern confirmed [Civitas] 市政厅已装好灯笼（124, 73, 166），施工进度 628/1153。',
+                f'NUGGETS installed step=628 target={pos} remaining=0 torches=1 replies=1']
+        def check(text):
+            nuggets.replay(text, {maker}, 627, 1, 7, 2)
+        text = '\n'.join(rows)
+        check(text)
+        craft = f'Fittings 4 minecraft:torch paid={{minecraft:charcoal=1, minecraft:stick=1}} maker={maker}'
+        check(text.replace(rows[1], craft + '\n' + rows[1]).replace('torches=1 replies', 'torches=5 replies'))
+        with self.assertRaises(ValueError):
+            check(text.replace('torches=1 replies', 'torches=5 replies'))
+        for row in rows:
+            for bad in (text.replace(row, ''), text + '\n' + row):
+                with self.assertRaises(ValueError):
+                    check(bad)
+        for old, new in [('held=1', 'held=0'), ('count=7', 'count=8'), ('nugget=8', 'nugget=7'),
+                         ('torch=1', 'torch=2'), ('124, 73', '125, 73'), ('step=628', 'step=629'),
+                         ('remaining=0', 'remaining=1'), ('torches=1 replies', 'torches=0 replies'), (maker, 'a')]:
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                check(text.replace(old, new))
+        with self.assertRaises(ValueError):
+            check('\n'.join([rows[0], rows[2], rows[1], rows[3]]))
+
+    def test_retain_or_reject_both_receipts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp) / 'game'
+            game.mkdir()
+            token = 'bbc8745f-f3c5-4347-8e03-7b0728149df4'
+            marker = game / f'nugget-delivery-{token}.txt'
+            line = f'world town hall {token} 627 1 7 2'
+            marker.write_text(line)
+            log = game.parent / 'restart.log'
+            log.write_text('')
+            proof = dict(config=dict(after_lantern=True, after_nuggets=True), previous_steps=640,
+                         phases=[dict(id='later', closed=dict(steps=657))], lantern_receipt='world town hall raw 490',
+                         nugget_receipt=line, external_iron_nuggets=7)
+            def inspect():
+                return nuggets.history(game, proof, 'world', 'town hall')
+            self.assertEqual(marker, inspect())
+            for bad in (line.replace('627', '641'), line.replace('1 7', '1 6'), line.replace('town', 'other')):
+                marker.write_text(bad)
+                with self.assertRaises(ValueError):
+                    inspect()
+            marker.write_text(line)
+            log.write_text('NUGGETS offered step=643')
+            with self.assertRaises(ValueError):
+                inspect()
+            proof['config'].clear()
+            with self.assertRaises(ValueError):
+                inspect()
 
 
 class GlassTests(unittest.TestCase):
@@ -1007,8 +1076,9 @@ class AcceptanceTests(unittest.TestCase):
                             ticks=3200, flower_meal=True)
                 world = '368ba758-e7e0-408e-9456-53a80da5b3c2'
 
-                def fake_copy(path, game, stamp, *, after_lantern):
+                def fake_copy(path, game, stamp, *, after_lantern, after_nuggets):
                     self.assertFalse(after_lantern)
+                    self.assertFalse(after_nuggets)
                     save = game / 'saves' / ('SurvivalLoop-' + world)
                     save.mkdir(parents=True)
                     (save / 'level.dat').touch()

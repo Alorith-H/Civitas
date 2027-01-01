@@ -15,6 +15,7 @@ ADDITIONS = {
     584: 'bdbcfb1b26f1e49882d8608c70a262fd1ef55cdc435750ef699493376bc747f8',
     612: 'ae40a69a200a71c088f5f1f73e0610b7d8f3e2ba44eb6f1ac821c293c84c06c8',
     627: '713e44e1f587e857d43b098751a642fa3f75edbe609aa91331895dd0c9e70aba',
+    628: 'ec92c153e666146c723c580ffcb0d5fcb0e62b30306d7ebb6c63bb94ce6d9f43',
 }
 STEPS = (*BASE_STEPS, *ADDITIONS)
 
@@ -24,7 +25,9 @@ def check_reports(folder):
     history = {}
     for steps in STEPS:
         report = folder / str(steps) / 'survival-start' / 'report.json'
-        world, save, files, result, saved, proof = acceptance.inspect_start(report, after_lantern=steps != 490)
+        world, save, files, result, saved, proof = acceptance.inspect_start(report, after_lantern=None)
+        if bool(proof['config'].get('after_lantern') or proof['config'].get('lantern')) != (steps != 490):
+            raise ValueError(f'wrong supply history at {steps}')
         identities.add(world)
         phase = proof['phases'][-1]
         ledger = dict(steps=steps, residents=3, treasury=0, wages=0, grant=-1)
@@ -40,12 +43,18 @@ def check_reports(folder):
         if parent not in history or parent >= step:
             raise ValueError(f'missing earlier snapshot for {step}')
         prior, source, original, previous, _ = history[parent]
+        # First raw iron and the later nugget top-up each add exactly one receipt.
+        # Every other import must carry all existing receipts byte for byte.
+        inherited = receipts
+        if proof['config'].get('lantern'):
+            inherited = receipts[1:]
+        elif proof['config'].get('nuggets'):
+            inherited = receipts[:1] + receipts[2:]
         if (proof['config']['start_copy'] != f'../../{parent}/survival-start/report.json'
                 or proof['source'] != f'../../{parent}/survival-start/game/saves/{source.name}'
                 or (report.parent / proof['config']['start_copy']).resolve() != prior.resolve()
-                or proof['previous_result'] != previous or receipts[-3:] != original[-3:]
-                or (parent == 490) != bool(proof['config'].get('lantern'))
-                or (parent != 490 and receipts[0] != original[0])):
+                or proof['previous_result'] != previous or inherited != original
+                or (parent == 490) != bool(proof['config'].get('lantern'))):
             raise ValueError(f'broken charter history at {step}')
     if len(identities) != 1:
         raise ValueError('unrelated charter saves')

@@ -167,6 +167,9 @@ public final class NewTownBrain {
 
         default boolean lanternInKiln() { return false; }
 
+        /** Do not abandon a reserved charcoal batch to fetch a newly available torch. */
+        default boolean lanternBatchPending() { return lanternInKiln(); }
+
         default boolean waitingOnPlayer() {
             return false;
         }
@@ -616,15 +619,21 @@ public final class NewTownBrain {
                             .thenComparingInt(b -> b.count("minecraft:iron_ingot") * 9 + b.count("minecraft:iron_nugget"))
                             .thenComparing(Body::id)).orElse(null);
             if (cutter != null && builderBefore == 0 && depot.count(item) == 0 && !site.alreadyBuilt()
-                    && !site.cellLocked() && !site.obstructed() && people.stream().noneMatch(b -> b.count(item) > 0)
-                    && cutter.count("minecraft:iron_nugget") < 8 && cutter.count("minecraft:iron_ingot") == 0
-                    && !site.lanternInKiln()) {
-                if (supplyBatch(session, people, cutter, depot, "minecraft:iron_nugget", 8 - cutter.count("minecraft:iron_nugget"))
-                        || supplyBatch(session, people, cutter, depot, "minecraft:iron_ingot", 1)) return;
-                // The assigned builder and a worker with a full bag can both
-                // donate iron even though neither can be the current maker.
-                if (site.requestsFinishedItems() && cutter.count("minecraft:raw_iron") == 0
-                        && supplyBatch(session, people, cutter, depot, "minecraft:raw_iron", 1)) return;
+                    && !site.cellLocked() && !site.obstructed() && people.stream().noneMatch(b -> b.count(item) > 0)) {
+                int nuggets = cutter.count("minecraft:iron_nugget");
+                if (nuggets >= 8) {
+                    // The maker may have all the iron while a builder has the torches.
+                    // Route exactly one through the real chest before harvesting more fuel.
+                    if (site.requestsFinishedItems() && cutter.count("minecraft:torch") == 0
+                            && !site.lanternBatchPending()
+                            && supplyBatch(session, people, cutter, depot, "minecraft:torch", 1)) return;
+                } else if (cutter.count("minecraft:iron_ingot") == 0 && !site.lanternInKiln()) {
+                    if (supplyBatch(session, people, cutter, depot, "minecraft:iron_nugget", 8 - nuggets)
+                            || supplyBatch(session, people, cutter, depot, "minecraft:iron_ingot", 1)) return;
+                    // A non-maker can still donate raw iron.
+                    if (site.requestsFinishedItems() && cutter.count("minecraft:raw_iron") == 0
+                            && supplyBatch(session, people, cutter, depot, "minecraft:raw_iron", 1)) return;
+                }
             }
         }
         if (ANVIL.equals(item)) cutter = people.stream().filter(b -> b != builder && b.roomFor(item) > 0)

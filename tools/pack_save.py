@@ -17,6 +17,8 @@ EVENTS = (
     'Compost gathered kelp ', 'Ration gathered kelp ', 'Compost fed kelp ', 'Founding campfire worker=',
     'Founding meal worker=', 'Founding meal invitation ', 'Founding ration worker=',
     'Glass loaded ', 'Glass collected ', 'NEWACCESS place ', 'NEWACCESS remove ', 'NEWACCESS resume ',
+    'NUGGETS offered ', 'NUGGETS installed ', 'SURVIVAL lantern confirmed ',
+    'Fittings 1 minecraft:lantern paid=', 'Fittings 4 minecraft:torch paid=',
     'Hall sand ', 'SURVIVAL sand break ', 'SURVIVAL sand blast ', 'TEST RATE target=',
 )
 
@@ -41,7 +43,7 @@ def verify_world(save, identity, step):
 def pack(report):
     report = report.resolve(strict=True)
     folder = report.parent
-    world, save, receipts, result, step, proof = acceptance.inspect_start(report, after_lantern=True)
+    world, save, receipts, result, step, proof = acceptance.inspect_start(report, after_lantern=None)
     cfg, phase = proof['config'], proof['phases'][-1]
     parent = proof['previous_steps']
     if (not cfg.get('after_lantern') or parent not in restore_saves.STEPS or step <= parent
@@ -49,17 +51,21 @@ def pack(report):
         raise ValueError('expected a closed continuation of a shared supplied save')
     root = restore_saves.restore()
     prior = root / str(parent) / 'survival-start' / 'report.json'
-    origin, source, markers, previous, _, _ = acceptance.inspect_start(prior, after_lantern=True)
+    origin, source, markers, previous, _, _ = acceptance.inspect_start(
+        prior, after_lantern=True, after_nuggets=bool(cfg.get('after_nuggets')))
+    inherited = receipts[:1] + receipts[2:] if cfg.get('nuggets') else receipts
     if (origin != world or previous != proof['previous_result'] or save.resolve() == source.resolve()
             or (folder / cfg['start_copy']).resolve() != prior.resolve()
             or (folder / proof['source']).resolve() != source.resolve()
-            or any(a.read_bytes() != b.read_bytes() for a, b in zip(receipts, markers, strict=True))):
+            or any(a.read_bytes() != b.read_bytes() for a, b in zip(inherited, markers, strict=True))):
         raise ValueError('not a continuation of this shared checkpoint')
     if any(p.is_symlink() for p in (folder / 'game', save.parent, save, *save.rglob('*'), *receipts,
                                      folder / 'restart.log')):
         raise ValueError('linked game files cannot be shared')
     before = acceptance.snapshot(save)
     verify_world(save, receipts[-2].read_text(encoding='utf8').strip(), step)
+    if cfg.get('nuggets'):
+        acceptance.audit_nuggets(report)
 
     # Only simulation events and receipts are portable. No client options, launcher or raw logs.
     lines = [line for line in acceptance.log_text(folder / 'restart.log').splitlines()
@@ -72,9 +78,9 @@ def pack(report):
     # Preserve the fields used by the runner. A future new field must be reviewed
     # before inclusion, even if it carries no recognizable local path.
     keys = {'name', 'config', 'start', 'status', 'game', 'lantern_receipt', 'external_raw_iron',
-            'source', 'world_id', 'previous_result', 'previous_steps', 'phases', 'seconds', 'glass_source'}
+            'nugget_receipt', 'external_iron_nuggets', 'source', 'world_id', 'previous_result', 'previous_steps', 'phases', 'seconds', 'glass_source'}
     cfg_keys = {'tags', 'timeout', 'scenario', 'rate', 'condition', 'start_copy', 'ticks',
-                'after_lantern', 'heap_mb', 'stop_at_glass'}
+                'after_lantern', 'nuggets', 'after_nuggets', 'heap_mb', 'stop_at_glass'}
     phase_keys = {'stage', 'id', 'start', 'log', 'end', 'result', 'tps', 'closed', 'glass', 'glass_collection'}
     if proof.keys() - keys or cfg.keys() - cfg_keys or phase.keys() - phase_keys:
         raise ValueError('unreviewed report fields')

@@ -178,7 +178,7 @@ def lantern_history(src, proof, world, identity):
     return markers[0], parts[3]
 
 
-def inspect_start(path, *, after_lantern=False):
+def inspect_start(path, *, after_lantern=False, after_nuggets=False):
     """Default to unassisted worlds. Only read-only replay may infer the supply history."""
     prior = Path(path).resolve(strict=True)
     base = (BUILD / 'acceptance').resolve()
@@ -188,12 +188,14 @@ def inspect_start(path, *, after_lantern=False):
     phases = proof['phases']
     config = proof['config']
     supplied = bool(config.get('lantern') or config.get('after_lantern'))
+    topped_up = bool(config.get('nuggets') or config.get('after_nuggets'))
     stages = ['restart'] if 'start_copy' in config else ['stop', 'restart']
     if config.get('lantern'):
         stages = ['delivery', 'restart']
     if (proof['status'] != 'PASS' or proof['name'] != 'survival-start' or config.get('flower_meal')
             or config.get('seed_handoff') or config.get('rations')
-            or after_lantern is not None and supplied != after_lantern
+            or after_lantern is not None and (supplied != after_lantern or topped_up != after_nuggets)
+            or topped_up and not config.get('after_lantern')
             or supplied and (config.get('stop_at_campfire') or config.get('lantern') and config.get('after_lantern'))
             or config['scenario'] != 'survival-loop' or 'source' in config
             or [p['stage'] for p in phases] != stages):
@@ -217,6 +219,10 @@ def inspect_start(path, *, after_lantern=False):
         files.insert(0, marker)
         if config.get('lantern'):
             prefix = f'PASS LANTERN RESTART {world} {delivery} '
+    from nugget_audit import history
+    extra = history(src, proof, world, identity)
+    if extra:
+        files.insert(1, extra)
     if (not identity or not stop.startswith(f'PASS SURVIVAL STOP restart fixture ready {world} {identity} ')
             or not founding.startswith(identity + ' ') or not result.startswith(prefix)
             or result != phases[-1]['result'] or not (save / 'level.dat').is_file()):
@@ -251,11 +257,17 @@ def inspect_start(path, *, after_lantern=False):
     return world, save, files, result, steps, proof
 
 
-def copy_start(path, game, record, *, after_lantern=False):
+def copy_start(path, game, record, *, after_lantern=False, after_nuggets=False):
     """Only import a closed, verifiable charter run. Never copy fixture controls."""
-    world, save, files, result, steps, proof = inspect_start(path, after_lantern=after_lantern)
+    if after_lantern is None or after_nuggets and not after_lantern:
+        raise ValueError('copy requires explicit supply history')
+    world, save, files, result, steps, proof = inspect_start(path, after_lantern=after_lantern,
+                                                             after_nuggets=after_nuggets)
     if proof['config'].get('stop_at_glass'):
         record['glass_source'] = proof['phases'][-1]['glass']
+    if after_nuggets:
+        line = files[1].read_text(encoding='utf8').strip()
+        record.update(nugget_receipt=line, external_iron_nuggets=int(line.split()[6]))
     if after_lantern:
         record.update(lantern_receipt=files[0].read_text(encoding='utf8').strip(), external_raw_iron=1)
     before = snapshot(save)
@@ -278,6 +290,11 @@ def audit_glass(path):
     return audit_continuation(path, 'glass', audit)
 
 
+def audit_nuggets(path):
+    from nugget_audit import audit
+    return audit_continuation(path, 'nuggets', audit)
+
+
 def audit_continuation(path, resource, audit):
     """Verify the same charter, crew and supply history for read-only continuation audits."""
     world, dest, receipts, result, steps, proof = inspect_start(path, after_lantern=None)
@@ -288,11 +305,13 @@ def audit_continuation(path, resource, audit):
     # link from a local run still resolves as-is. inspect_start checks containment.
     base = path.resolve().parent
     original, source, prior, previous, initial, _ = inspect_start(base / proof['config']['start_copy'],
-                                                                after_lantern=supplied)
+                                                                after_lantern=supplied,
+                                                                after_nuggets=bool(proof['config'].get('after_nuggets')))
     if (original != world or source.resolve() == dest.resolve() or source.resolve() != (base / proof['source']).resolve()
             or previous != proof['previous_result']
             or not supplied and previous.split()[3:6] != result.split()[3:6]
             or supplied and receipts[0].read_bytes() != prior[0].read_bytes()
+            or proof['config'].get('after_nuggets') and receipts[1].read_bytes() != prior[1].read_bytes()
             or initial != proof['previous_steps'] or steps <= initial):
         raise ValueError(f'unrelated or non-progressing {resource} copy')
     if receipts[-1].read_bytes() != prior[-1].read_bytes():
@@ -688,9 +707,11 @@ def client(folder, deadline, case, record):
     if 'shop_copy' in case:
         world = copy_shop(case['shop_copy'], case['scenario'].split('-')[1], game, record)
     if 'start_copy' in case:
-        previous, world = copy_start(case['start_copy'], game, record, after_lantern=bool(case.get('after_lantern')))
+        previous, world = copy_start(case['start_copy'], game, record,
+                                     after_lantern=bool(case.get('after_lantern')),
+                                     after_nuggets=bool(case.get('after_nuggets')))
         stages = ['delivery', 'restart'] if any(case.get(k) for k in ('flower_meal', 'rations', 'lantern')) else ['restart']
-        if 'glass_source' in record and (len(stages) != 1 or case.get('seed_handoff')):
+        if 'glass_source' in record and (len(stages) != 1 or case.get('seed_handoff') or case.get('nuggets')):
             raise ValueError('complete the saved glass batch before any controlled delivery')
     if case['scenario'] in ('farm-field', 'farm-growth', 'farm-water', 'farm-seeds', 'gather-work', 'roadmap-queue', 'roadmap-assets'):
         stages = ['run']
@@ -741,6 +762,8 @@ def client(folder, deadline, case, record):
                     jvm.append('-Dcivitas.stopAtGlass=true')
                 if case.get('stop_at_campfire'):
                     jvm.append('-Dcivitas.stopAtCampfire=true')
+                if case.get('nuggets'):
+                    jvm.append('-Dcivitas.supplyNuggets=true')
                 if case.get('lantern'):
                     delivery = token if stage == 'delivery' else record['phases'][0]['id']
                     jvm.append('-Dcivitas.lanternDelivery=' + delivery)
@@ -832,6 +855,10 @@ def client(folder, deadline, case, record):
                 minimum = int(progress[1])
             phase['closed'] = check_closed_charter(launch, launcher, game, folder, deadline, stage,
                                                     world.removeprefix('SurvivalLoop-'), minimum)
+            if case.get('nuggets') or case.get('after_nuggets'):
+                from nugget_audit import history
+                identity = (game / f'loop-{previous}.txt').read_text(encoding='utf8').strip()
+                history(game, record, previous, identity)
             if case.get('stop_at_glass'):
                 from glass_audit import checkpoint
                 site = (game / f'loop-{previous}.txt').read_text(encoding='utf8').split()[1]
@@ -887,6 +914,12 @@ def game_config(name, args):
         cfg.update(start_copy=str(args.continue_start.resolve()), rate=args.start_rate or 20,
                    ticks=args.start_ticks or 24000, timeout=3000,
                    condition='unassisted survival charter copy, natural day cycle, hall must progress')
+        if args.after_nuggets:
+            cfg.update(after_lantern=True, after_nuggets=True, ticks=args.start_ticks or 3200,
+                       condition='supplied charter, prior raw iron and nugget deficit, no new delivery')
+        if args.supply_lantern_nuggets:
+            cfg.update(after_lantern=True, nuggets=True, ticks=args.start_ticks or 2400,
+                       condition='controlled charter, previous raw iron and one requested nugget shortfall')
         if args.after_lantern:
             cfg.update(after_lantern=True, ticks=args.start_ticks or 4200,
                        condition='supplied charter, one previous raw iron, no further deliveries')
@@ -929,6 +962,7 @@ def game_config(name, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--list', action='store_true')
+    parser.add_argument('--audit-nuggets', type=Path, help='read-only replay of a requested nugget handoff')
     parser.add_argument('--audit-glass', type=Path, help='verify prior furnace slots and first pickup after restart')
     parser.add_argument('--audit-kelp', type=Path, help='read-only replay of a closed kelp continuation')
     parser.add_argument('--case', action='append', choices=CASES, default=[])
@@ -938,6 +972,9 @@ def main():
     parser.add_argument('--continue-shop', type=Path, action='append', default=[],
                         help='continue a PASS shop-market-ground or shop-bakery-ground report on a copy')
     parser.add_argument('--continue-start', type=Path, help='continue an accepted survival-start in a fresh copy')
+    parser.add_argument('--after-nuggets', action='store_true', help='retain both prior deliveries, no new supply')
+    parser.add_argument('--supply-lantern-nuggets', action='store_true',
+                        help='separate copy with previous raw iron, give only the next requested nugget deficit')
     parser.add_argument('--after-lantern', action='store_true', help='retain a prior lantern delivery, no new supply')
     parser.add_argument('--start-ticks', type=int, help='server ticks in the charter copy (default 24000)')
     parser.add_argument('--start-rate', type=int, choices=[20, 120], help='charter copy TPS (default 20)')
@@ -964,7 +1001,7 @@ def main():
     parser.add_argument('--workers', type=int, choices=[1, 2], default=2)
     parser.add_argument('--timeout', type=int, help='override individual client timeout in seconds')
     args = parser.parse_args()
-    for name, audit in (('audit_kelp', audit_kelp), ('audit_glass', audit_glass)):
+    for name, audit in (('audit_kelp', audit_kelp), ('audit_glass', audit_glass), ('audit_nuggets', audit_nuggets)):
         path = getattr(args, name)
         if path is None:
             continue
@@ -1011,7 +1048,10 @@ def main():
                     args.supply_flower_meal |= bool(cfg.get('flower_meal'))
                     args.supply_rations |= bool(cfg.get('rations'))
                     args.supply_lantern_iron |= bool(cfg.get('lantern'))
-                    args.after_lantern |= bool(cfg.get('after_lantern'))
+                    args.supply_lantern_nuggets |= bool(cfg.get('nuggets'))
+                    args.after_nuggets |= bool(cfg.get('after_nuggets'))
+                    args.after_lantern |= bool(cfg.get('after_lantern') and not cfg.get('nuggets')
+                                               and not cfg.get('after_nuggets'))
                     args.check_seed_handoff |= bool(cfg.get('seed_handoff'))
                     args.stop_at_glass |= bool(cfg.get('stop_at_glass'))
                     args.stop_at_campfire |= bool(cfg.get('stop_at_campfire'))
@@ -1035,6 +1075,12 @@ def main():
                 parser.error('nothing to retry')
         except (ValueError, OSError, KeyError, TypeError) as exc:
             parser.error(str(exc))
+    if (args.supply_lantern_nuggets or args.after_nuggets) and (
+            not args.continue_start or args.start_rate not in (None, 20)
+            or args.supply_lantern_nuggets and args.after_nuggets
+            or args.after_lantern or args.supply_lantern_iron or args.supply_rations or args.supply_flower_meal
+            or args.check_seed_handoff or args.stop_at_campfire or args.stop_at_glass):
+        parser.error('nugget cases require a separate normal-speed continuation')
     if args.after_lantern and (not args.continue_start or args.start_rate not in (None, 20) or args.stop_at_campfire
                                or args.supply_lantern_iron or args.supply_rations or args.supply_flower_meal
                                or args.check_seed_handoff):

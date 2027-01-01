@@ -149,7 +149,7 @@ final class FoundingLanternSmoke {
         baseTorches = torches;
     }
 
-    private static int stock(ServerLevel level, Town town, BuildingInstance hall, String item) {
+    static int stock(ServerLevel level, Town town, BuildingInstance hall, String item) {
         int total = TownStorage.count(TownStorage.siteAndWarehouse(level, town, hall), item);
         for (var record : town.aliveCitizens()) {
             if (!(level.getEntity(record.entityId) instanceof CitizenEntity worker)) throw new AssertionError("crew");
@@ -158,7 +158,7 @@ final class FoundingLanternSmoke {
         return total;
     }
 
-    private static void verifyStock(ServerLevel level, Town town, BuildingInstance hall, int nuggets) {
+    static void verifyStock(ServerLevel level, Town town, BuildingInstance hall, int nuggets) {
         for (String item : List.of("minecraft:raw_iron", "minecraft:iron_ingot", "minecraft:iron_nugget", "minecraft:lantern")) {
             int total = stock(level, town, hall, item);
             if (total != (item.equals("minecraft:iron_nugget") ? nuggets : 0)) throw new AssertionError(item + "=" + total);
