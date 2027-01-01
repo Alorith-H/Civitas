@@ -34,6 +34,7 @@ import com.civitas.town.TownManager;
 import com.civitas.town.TownSavedData;
 import com.civitas.town.TownStorage;
 import com.civitas.town.TownStructures;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -734,7 +735,7 @@ public final class NewTownLive {
                 }
             }
             // Finish harvesting the marked seed nursery even after the flower order advances.
-            if (sitePeople.size() > 1) {
+            if (sitePeople.size() > 1 && !sites.isEmpty()) {
                 String lanternOrder = sites.getFirst() instanceof LiveSite first ? first.itemId() : null;
                 for (var hut : town.buildings.values()) {
                     if (!BuildingType.isKind(hut.typeId, "builder_hut")) continue;
@@ -2859,8 +2860,16 @@ public final class NewTownLive {
         var opening = town.foundingGrant < 0
                 && FoundingRations.portions(town.citizens.get(citizen.getUUID()), citizen.hunger()) > 0
                 ? FoundingRations.site(town) : null;
-        if (citizen.hunger() >= HUNGER_EAT_THRESHOLD && opening == null
-                || "civitas:hauler".equals(body.job()) && body.count(BakeryProduction.BREAD) > 0) {
+        if (citizen.hunger() >= HUNGER_EAT_THRESHOLD && opening == null) {
+            body.foodWait = null;
+            body.seekingMeal = false;
+            return false;
+        }
+        // Delivery loaves keep a hauler on the market route, but founding
+        // backpack bread must still be eaten or ridge work starves while the
+        // crew waits on kelp after a reload (1119 spruce-plank stall).
+        if ("civitas:hauler".equals(body.job()) && body.count(BakeryProduction.BREAD) > 0
+                && opening == null) {
             body.foodWait = null;
             body.seekingMeal = false;
             return false;
@@ -6890,7 +6899,15 @@ public final class NewTownLive {
     static boolean jumpSpace(BlockPos base, List<BlockPos> steps, java.util.function.Predicate<BlockPos> open) {
         BlockPos stand = base;
         for (BlockPos step : steps) {
-            if (!open.test(stand.above(2))) return false;
+            // Only the first same-Y placement beside the launch stand skips packed
+            // headroom in the stand column. Later same-Y steps are ordinary climbs.
+            boolean firstBeside = stand.equals(base) && step.getY() == base.getY()
+                    && (step.getX() != base.getX() || step.getZ() != base.getZ());
+            if (firstBeside) {
+                if (!open.test(step.above(2))) return false;
+            } else if (!open.test(stand.above(2))) {
+                return false;
+            }
             stand = step.above();
         }
         return true;
@@ -6949,7 +6966,7 @@ public final class NewTownLive {
      * player-edited block.</p>
      */
     private static final class StepAccess implements SiteAccess {
-        private static final int MAX_STEPS = 7;
+        private static final int MAX_STEPS = 10;
         private static final String PLANK = "minecraft:oak_planks";
         private static final String COBBLE = "minecraft:cobblestone";
         private static final String DIRT = "minecraft:dirt";
@@ -6981,7 +6998,16 @@ public final class NewTownLive {
             this.owned = new ArrayList<>(normalizeAccessOwned(this.planned, owned));
             this.itemId = itemId;
             this.block = blockFor(itemId);
-            this.topStand = this.planned.getLast().above().immutable();
+            // Late ridge: the cell above the last temporary step is often already
+            // solid spruce deck. Stand ON that deck instead of inside it.
+            BlockPos aboveLast = this.planned.getLast().above();
+            if (!passableStandCell(level, aboveLast)
+                    && floorSupports(level, aboveLast.above())
+                    && McNavPassage.canStand(level, aboveLast.above())) {
+                this.topStand = aboveLast.above().immutable();
+            } else {
+                this.topStand = aboveLast.immutable();
+            }
             this.phase = phase;
         }
 
@@ -7028,8 +7054,11 @@ public final class NewTownLive {
                 for (int dx = -MAX_STEPS; dx <= MAX_STEPS; dx++) {
                     for (int dz = -MAX_STEPS; dz <= MAX_STEPS; dz++) {
                         BlockPos base = new BlockPos(target.getX() + dx, y, target.getZ() + dz);
-                        if (!building.contains(base) || !McNavPassage.canStand(level, base)
-                                || blueprint.contains(base) || blueprint.contains(base.above())
+                        // Standing under a still-empty blueprint cell is fine; the
+                        // current target and its foot cell must stay clear.
+                        if (!(building.contains(base) || nearFootprint(building, base, 2))
+                                || !McNavPassage.canStand(level, base)
+                                || base.equals(target) || base.above().equals(target)
                                 || occupiedByOther(level, live.citizen.getUUID(), base)
                                 || !floorSupports(level, base) || !passableStandCell(level, base.above(2))) {
                             continue;
@@ -7063,7 +7092,7 @@ public final class NewTownLive {
                 if (!base.equals(feet) && !live.canReachStand(base)) {
                     continue;
                 }
-                if (checkedBases >= 36) {
+                if (checkedBases >= 160) {
                     break;
                 }
                 checkedBases++;
@@ -7074,7 +7103,16 @@ public final class NewTownLive {
                     item = materialFor(targetItem, cobble, dirt, planks, n);
                     if (item == null) break;
                     chain = findChain(level, live, building, blueprint, target, base, n);
+                    if (chain == null) chain = underTargetChain(level, live, building, blueprint, target, base, n);
+                    if (chain == null) chain = airColumnChain(level, live, building, blueprint, target, base, n);
                     if (chain != null) break;
+                }
+                if (chain == null) {
+                    int bridgeNeed = Math.min(MAX_STEPS, Math.max(rise, rise + 2));
+                    item = materialFor(targetItem, cobble, dirt, planks, bridgeNeed);
+                    if (item != null) {
+                        chain = skirtDeckChain(level, live, building, blueprint, target, base, bridgeNeed);
+                    }
                 }
                 if (chain == null) {
                     continue;
@@ -7091,8 +7129,10 @@ public final class NewTownLive {
                             chain, List.of(), Phase.FETCH);
                 }
             }
-            if (best == null) Civitas.LOGGER.debug("Roof miss {} bases={} checked={}", target, bases.size(), checkedBases);
-            if (best != null) {
+            if (best == null) {
+                Civitas.LOGGER.info("Roof miss {} bases={} checked={} cobble={} dirt={} planks={} feet={}",
+                        target, bases.size(), checkedBases, cobble, dirt, planks, feet);
+            } else {
                 Civitas.LOGGER.info("NEWACCESS plan target={} base={} top={} item={} cells={}",
                         best.target, best.baseStand, best.topStand, best.itemId, best.planned);
             }
@@ -7122,7 +7162,8 @@ public final class NewTownLive {
             boolean active = saved.target().equals(currentTarget) && currentState != null
                     && !TownStructures.equivalent(level.getBlockState(saved.target()), currentState);
             Phase phase;
-            if (!active || !jumpSpace(saved.baseStand(), planned, p -> passableStandCell(level, p))) {
+            if (!active || !jumpSpace(saved.baseStand(), planned,
+                    p -> planned.contains(p) || passableStandCell(level, p))) {
                 phase = Phase.DESCEND;
             } else if (owned.size() < planned.size()) {
                 phase = owned.equals(planned.subList(0, owned.size())) ? Phase.BUILD : Phase.DESCEND;
@@ -7152,32 +7193,318 @@ public final class NewTownLive {
                     base, new ArrayList<>(), new HashSet<>(), ordered);
         }
 
+        /**
+         * Climb a side column beside the work cell. Late ridge decks leave the
+         * cell under the next spruce face solid, so the stair either tops out at
+         * target Y in open air or ends one below and stands ON the existing deck.
+         */
+        private static List<BlockPos> underTargetChain(ServerLevel level, LiveBody live, BuildingInstance building,
+                                                        Set<BlockPos> blueprint, BlockPos target, BlockPos base,
+                                                        int steps) {
+            int rise = target.getY() - base.getY();
+            // Normal: base.Y + steps == target.Y (stand in air at target Y).
+            // Deck:   base.Y + steps + 1 == target.Y (stand ON solid at target Y - 1).
+            boolean deckEnd = steps == rise - 1;
+            if (steps < 1 || !(steps == rise || deckEnd)) return null;
+            List<int[]> dirs = List.of(new int[]{1, 0}, new int[]{-1, 0}, new int[]{0, 1}, new int[]{0, -1});
+            for (int[] dir : dirs) {
+                BlockPos first = new BlockPos(target.getX() + dir[0], base.getY(), target.getZ() + dir[1]);
+                // Never place the first temporary block in the stand cell itself.
+                if (first.equals(base)) continue;
+                if (Math.abs(first.getX() - base.getX()) + Math.abs(first.getZ() - base.getZ()) != 1
+                        || first.getY() != base.getY()) continue;
+                List<BlockPos> chain = new ArrayList<>(steps);
+                boolean ok = true;
+                for (int d = 0; d < steps; d++) {
+                    BlockPos cell = new BlockPos(target.getX() + dir[0], base.getY() + d, target.getZ() + dir[1]);
+                    boolean finalDeck = deckEnd && d == steps - 1;
+                    if (!validStepCell(level, live, building, blueprint, target, cell, finalDeck)) {
+                        ok = false;
+                        break;
+                    }
+                    if (!finalDeck && d + 1 < steps && d + 3 < steps
+                            && !passableStandCell(level, cell.above(3))) {
+                        ok = false;
+                        break;
+                    }
+                    chain.add(cell);
+                }
+                if (!ok || chain.size() != steps) continue;
+                BlockPos top = deckTopStand(level, chain.getLast(), deckEnd);
+                if (top == null || top.equals(target) || top.getY() != target.getY()
+                        || !top.atY(target.getY()).closerThan(target, 1.1D)
+                        || !jumpSpace(base, chain, p -> passableStandCell(level, p))) continue;
+                if (!CitizenBlocks.couldReach(top, target, 0.6D)
+                        || !CitizenBlocks.clearSight(level, top, target, live.citizen)) continue;
+                return chain;
+            }
+            return null;
+        }
+
+        private static BlockPos deckTopStand(ServerLevel level, BlockPos lastStep, boolean deckEnd) {
+            BlockPos above = lastStep.above();
+            if (deckEnd) {
+                BlockPos stand = above.above();
+                return floorSupports(level, stand) && McNavPassage.canStand(level, stand) ? stand : null;
+            }
+            return passableStandCell(level, above) && passableStandCell(level, above.above()) ? above : null;
+        }
+
+        /**
+         * Build a full-height temporary tower in a clear air column within two
+         * blocks of the target. Used when the adjacent ridge deck is already
+         * solid: climbing under that deck leaves no headroom, so the worker
+         * tops out beside the deck and walks onto it during WORKING.
+         */
+        private static List<BlockPos> airColumnChain(ServerLevel level, LiveBody live, BuildingInstance building,
+                                                      Set<BlockPos> blueprint, BlockPos target, BlockPos base,
+                                                      int steps) {
+            if (steps < 2 || base.getY() + steps != target.getY()) return null;
+            for (int dx = -2; dx <= 2; dx++) {
+                for (int dz = -2; dz <= 2; dz++) {
+                    if (dx == 0 && dz == 0) continue;
+                    if (Math.abs(dx) + Math.abs(dz) > 2) continue;
+                    int cx = target.getX() + dx;
+                    int cz = target.getZ() + dz;
+                    BlockPos first = new BlockPos(cx, base.getY(), cz);
+                    if (first.equals(base)
+                            || Math.abs(first.getX() - base.getX()) + Math.abs(first.getZ() - base.getZ()) != 1
+                            || first.getY() != base.getY()) {
+                        continue;
+                    }
+                    List<BlockPos> chain = new ArrayList<>(steps);
+                    boolean ok = true;
+                    for (int d = 0; d < steps; d++) {
+                        BlockPos cell = new BlockPos(cx, base.getY() + d, cz);
+                        if (!validStepCell(level, live, building, blueprint, target, cell)
+                                || (d + 1 < steps && d + 3 < steps
+                                && !passableStandCell(level, cell.above(3)))) {
+                            ok = false;
+                            break;
+                        }
+                        chain.add(cell);
+                    }
+                    if (!ok || chain.size() != steps) continue;
+                    BlockPos top = chain.getLast().above();
+                    if (top.equals(target) || top.getY() != target.getY()
+                            || !passableStandCell(level, top) || !passableStandCell(level, top.above())
+                            || !jumpSpace(base, chain, p -> passableStandCell(level, p))) continue;
+                    if (!CitizenBlocks.couldReach(top, target, 0.6D)
+                            || !CitizenBlocks.clearSight(level, top, target, live.citizen)) continue;
+                    return chain;
+                }
+            }
+            return null;
+        }
+
+        /**
+         * Packed ridge rescue: climb a clear skirt column outside the finished
+         * deck, then place a short temporary bridge onto walkable roof stands.
+         * WORKING pathfinding finishes the last few deck cells.
+         */
+        private static List<BlockPos> skirtDeckChain(ServerLevel level, LiveBody live, BuildingInstance building,
+                                                      Set<BlockPos> blueprint, BlockPos target, BlockPos base,
+                                                      int budget) {
+            if (budget < 3 || target.getY() - base.getY() < 3) return null;
+            List<BlockPos> decks = new ArrayList<>();
+            for (var pos : BlockPos.betweenClosed(target.offset(-3, 0, -3), target.offset(3, 0, 3))) {
+                if (pos.equals(target) || !McNavPassage.canStand(level, pos)
+                        || !CitizenBlocks.couldReach(pos, target, 0.6D)
+                        || !CitizenBlocks.clearSight(level, pos, target, live.citizen)) continue;
+                decks.add(pos.immutable());
+            }
+            if (decks.isEmpty()) return null;
+            decks.sort(Comparator.comparingDouble(p -> p.distSqr(target)));
+            int[] footprint = building.footprint();
+            List<BlockPos> skirts = new ArrayList<>();
+            int minX = building.originX - 2;
+            int maxX = building.originX + footprint[0] + 1;
+            int minZ = building.originZ - 2;
+            int maxZ = building.originZ + footprint[1] + 1;
+            for (int x = minX; x <= maxX; x++) {
+                for (int z : new int[]{building.originZ - 1, building.originZ - 2,
+                        building.originZ + footprint[1], building.originZ + footprint[1] + 1}) {
+                    skirts.add(new BlockPos(x, base.getY(), z));
+                }
+            }
+            for (int z = minZ; z <= maxZ; z++) {
+                for (int x : new int[]{building.originX - 1, building.originX - 2,
+                        building.originX + footprint[0], building.originX + footprint[0] + 1}) {
+                    skirts.add(new BlockPos(x, base.getY(), z));
+                }
+            }
+            skirts.sort(Comparator.comparingDouble(p -> p.distSqr(base) + 0.25D * p.distSqr(target)));
+            for (BlockPos skirtFoot : skirts) {
+                if (!(building.contains(skirtFoot) || nearFootprint(building, skirtFoot, 2))) continue;
+                if (Math.abs(skirtFoot.getX() - base.getX()) + Math.abs(skirtFoot.getZ() - base.getZ()) != 1
+                        || skirtFoot.getY() != base.getY() || skirtFoot.equals(base)) continue;
+                int rise = target.getY() - base.getY();
+                if (rise < 2 || rise > budget) continue;
+                // Confirm the skirt column is clear air up through the stand.
+                boolean clear = true;
+                for (int y = base.getY(); y <= target.getY() + 1; y++) {
+                    BlockPos air = new BlockPos(skirtFoot.getX(), y, skirtFoot.getZ());
+                    if (!passableStandCell(level, air)) {
+                        clear = false;
+                        break;
+                    }
+                }
+                if (!clear) continue;
+                // Neighbor column for zigzag climbing (also clear).
+                BlockPos neighbor = null;
+                for (int[] dir : List.of(new int[]{1, 0}, new int[]{-1, 0}, new int[]{0, 1}, new int[]{0, -1})) {
+                    BlockPos cand = skirtFoot.offset(dir[0], 0, dir[1]);
+                    if (cand.equals(base)) continue;
+                    if (!(building.contains(cand) || nearFootprint(building, cand, 2))) continue;
+                    boolean nClear = true;
+                    for (int y = base.getY(); y <= target.getY(); y++) {
+                        if (!passableStandCell(level, cand.atY(y))) {
+                            nClear = false;
+                            break;
+                        }
+                    }
+                    if (nClear) {
+                        neighbor = cand;
+                        break;
+                    }
+                }
+                if (neighbor == null) continue;
+                List<BlockPos> chain = new ArrayList<>();
+                BlockPos cursor = skirtFoot;
+                BlockPos alt = neighbor;
+                for (int d = 0; d < rise; d++) {
+                    BlockPos cell = new BlockPos(cursor.getX(), base.getY() + d, cursor.getZ());
+                    if (!validStepCell(level, live, building, blueprint, target, cell)
+                            || (d + 1 < rise && d + 3 < rise && !passableStandCell(level, cell.above(3)))) {
+                        chain = null;
+                        break;
+                    }
+                    chain.add(cell);
+                    // Swap columns each rise so BUILD never stands inside the next cell.
+                    BlockPos swap = cursor;
+                    cursor = alt;
+                    alt = swap;
+                }
+                if (chain == null || chain.size() != rise) continue;
+                BlockPos top = chain.getLast().above();
+                if (!passableStandCell(level, top) || !passableStandCell(level, top.above())) continue;
+                // Bridge toward a deck stand with temporary floors at targetY-1.
+                BlockPos bridgeAt = top;
+                boolean linked = deckLinked(bridgeAt, decks, level);
+                int guard = 0;
+                while (!linked && chain.size() < budget && guard++ < 6) {
+                    BlockPos bestNext = null;
+                    double best = Double.MAX_VALUE;
+                    for (int[] dir : List.of(new int[]{1, 0}, new int[]{-1, 0}, new int[]{0, 1}, new int[]{0, -1})) {
+                        BlockPos floor = bridgeAt.offset(dir[0], -1, dir[1]);
+                        BlockPos stand = floor.above();
+                        if (stand.equals(target) || chain.contains(floor)
+                                || !validStepCell(level, live, building, blueprint, target, floor)
+                                || !passableStandCell(level, stand) || !passableStandCell(level, stand.above())) {
+                            continue;
+                        }
+                        double score = decks.stream().mapToDouble(d -> d.distSqr(stand)).min().orElse(1.0e9);
+                        if (score < best) {
+                            best = score;
+                            bestNext = floor;
+                        }
+                    }
+                    // Also allow stepping onto an already-solid deck floor without placing.
+                    BlockPos stepped = null;
+                    for (int[] dir : List.of(new int[]{1, 0}, new int[]{-1, 0}, new int[]{0, 1}, new int[]{0, -1})) {
+                        BlockPos stand = bridgeAt.offset(dir[0], 0, dir[1]);
+                        if (!McNavPassage.canStand(level, stand)) continue;
+                        if (deckLinked(stand, decks, level)) {
+                            stepped = stand;
+                            break;
+                        }
+                    }
+                    if (stepped != null) {
+                        linked = true;
+                        bridgeAt = stepped;
+                        break;
+                    }
+                    if (bestNext == null) break;
+                    chain.add(bestNext);
+                    bridgeAt = bestNext.above();
+                    linked = deckLinked(bridgeAt, decks, level);
+                }
+                if (!linked || !jumpSpace(base, chain, p -> passableStandCell(level, p))) continue;
+                return chain;
+            }
+            return null;
+        }
+
+        private static boolean deckLinked(BlockPos stand, List<BlockPos> decks, ServerLevel level) {
+            for (BlockPos deck : decks) {
+                if (deck.distManhattan(stand) <= 1 || deck.equals(stand)) return true;
+            }
+            return deckWalkReaches(level, stand, decks, 8);
+        }
+
+        private static boolean deckWalkReaches(ServerLevel level, BlockPos start, List<BlockPos> goals, int limit) {
+            Set<BlockPos> goalSet = new HashSet<>(goals);
+            ArrayDeque<BlockPos> q = new ArrayDeque<>();
+            HashSet<BlockPos> seen = new HashSet<>();
+            q.add(start);
+            seen.add(start);
+            int steps = 0;
+            while (!q.isEmpty() && steps++ < limit * 8) {
+                BlockPos at = q.removeFirst();
+                if (goalSet.contains(at)) return true;
+                if (seen.size() > limit * 4) break;
+                for (var dir : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+                    BlockPos n = at.relative(dir);
+                    if (!seen.add(n) || !McNavPassage.canStand(level, n)) continue;
+                    q.add(n);
+                }
+            }
+            return false;
+        }
+
         private static List<BlockPos> findChainStep(ServerLevel level, LiveBody live, BuildingInstance building,
                                                      Set<BlockPos> blueprint, BlockPos target, BlockPos base,
                                                      int steps, int depth, BlockPos previous,
                                                      List<BlockPos> chain, Set<BlockPos> used,
                                                      List<int[]> dirs) {
             if (depth == steps) {
-                BlockPos top = chain.getLast().above();
-                if (top.equals(target) || top.above().equals(target)
-                        || !jumpSpace(base, chain, p -> passableStandCell(level, p))
-                        || !passableStandCell(level, top) || !passableStandCell(level, top.above())) {
+                BlockPos aboveLast = chain.getLast().above();
+                BlockPos top = passableStandCell(level, aboveLast) ? aboveLast : null;
+                BlockPos deckStand = null;
+                if (top == null && floorSupports(level, aboveLast.above())
+                        && McNavPassage.canStand(level, aboveLast.above())) {
+                    deckStand = aboveLast.above();
+                    top = deckStand;
+                }
+                // Standing in the work cell is never valid. Standing directly under
+                // it is required on a nearly finished ridge: neighbouring roof cells
+                // are already solid, so the only open top is the air below the target.
+                if (top == null || top.equals(target)
+                        || !jumpSpace(base, chain, p -> passableStandCell(level, p))) {
                     return null;
                 }
-                if ((!CitizenBlocks.couldReach(top, target, 0.6D)
-                        || !CitizenBlocks.clearSight(level, top, target, live.citizen))
-                        && !roofLanding(level, building, top, target)) {
-                    return null;
+                if (deckStand == null) {
+                    if (!passableStandCell(level, top)
+                            || (!top.above().equals(target) && !passableStandCell(level, top.above()))) {
+                        return null;
+                    }
                 }
-                return new ArrayList<>(chain);
+                if (top.above().equals(target)
+                        || CitizenBlocks.couldReach(top, target, 0.6D)
+                        && CitizenBlocks.clearSight(level, top, target, live.citizen)
+                        || roofLanding(level, building, top, target)) {
+                    return new ArrayList<>(chain);
+                }
+                return null;
             }
             int y = base.getY() + depth;
+            boolean deckFinal = depth + 1 == steps && target.getY() - base.getY() == steps + 1;
             for (int[] dir : dirs) {
                 BlockPos cell = new BlockPos(previous.getX() + dir[0], y, previous.getZ() + dir[1]);
                 // Height fixes the depth. Check launch clearance locally so failed
                 // suffixes can be shared by all routes reaching this cell.
-                if (!used.add(cell) || !validStepCell(level, live, building, blueprint, cell)
-                        || depth + 1 < steps && !passableStandCell(level, cell.above(3))) {
+                if (!used.add(cell) || !validStepCell(level, live, building, blueprint, target, cell, deckFinal)
+                        || (!deckFinal && depth + 1 < steps && !passableStandCell(level, cell.above(3)))) {
                     continue;
                 }
                 chain.add(cell);
@@ -7192,7 +7519,9 @@ public final class NewTownLive {
         }
 
         private static boolean roofLanding(ServerLevel level, BuildingInstance building, BlockPos top, BlockPos target) {
-            if (target.getY() - building.originY < 8 || top.getY() < target.getY() - 1) return false;
+            // Ridge courses sit at origin+7 on the charter hall; keep the helper
+            // available there instead of only on taller warehouse roofs.
+            if (target.getY() - building.originY < 7 || top.getY() < target.getY() - 1) return false;
             for (var direction : net.minecraft.core.Direction.Plane.HORIZONTAL) {
                 var landing = top.relative(direction);
                 if (!building.contains(landing) || !level.isLoaded(landing)
@@ -7206,18 +7535,40 @@ public final class NewTownLive {
         }
 
         private static boolean validStepCell(ServerLevel level, LiveBody live, BuildingInstance building,
-                                             Set<BlockPos> blueprint, BlockPos cell) {
-            if (!level.hasChunkAt(cell) || !(building.contains(cell) || aboveSitePost(building.ringPosts, cell))
+                                             Set<BlockPos> blueprint, BlockPos target, BlockPos cell) {
+            return validStepCell(level, live, building, blueprint, target, cell, false);
+        }
+
+        private static boolean validStepCell(ServerLevel level, LiveBody live, BuildingInstance building,
+                                             Set<BlockPos> blueprint, BlockPos target, BlockPos cell,
+                                             boolean deckFinal) {
+            // Late ridge work packs the interior. Allow a one-block skirt outside
+            // the footprint so temporary stairs can climb past a finished deck.
+            if (!level.hasChunkAt(cell) || !(building.contains(cell) || aboveSitePost(building.ringPosts, cell)
+                    || nearFootprint(building, cell, 2))
                     || !level.getBlockState(cell).isAir()
-                    || blueprint.contains(cell)
+                    || cell.equals(target)
                     || McBuildModule.playerLocked(level, cell.getX(), cell.getY(), cell.getZ())
                     || occupiedByOther(level, live.citizen.getUUID(), cell)) {
                 return false;
             }
-            // The worker may temporarily stand in a future blueprint cell
-            // while building an earlier step. Those cells are still air in
-            // the world and are released as soon as the access is removed.
+            if (deckFinal) {
+                // Final step sits under an already-solid deck; body clearance is
+                // checked on the stand above that deck, not through the floor.
+                BlockPos stand = cell.above().above();
+                return floorSupports(level, stand) && McNavPassage.canStand(level, stand);
+            }
             return passableStandCell(level, cell.above()) && passableStandCell(level, cell.above(2));
+        }
+
+        private static boolean nearFootprint(BuildingInstance building, BlockPos cell, int margin) {
+            int[] size = building.footprint();
+            return cell.getX() >= building.originX - margin
+                    && cell.getZ() >= building.originZ - margin
+                    && cell.getX() < building.originX + size[0] + margin
+                    && cell.getZ() < building.originZ + size[1] + margin
+                    && cell.getY() >= building.originY
+                    && cell.getY() <= building.originY + 16;
         }
 
         private static boolean passableStandCell(ServerLevel level, BlockPos pos) {
@@ -7329,7 +7680,11 @@ public final class NewTownLive {
         }
 
         private boolean build(LiveBody live) {
-            if (!jumpSpace(baseStand, planned, p -> passableStandCell(level, p))) {
+            // Upper stair cells intentionally occupy headroom above lower ones.
+            // Treat the planned column as open so placing step 3 does not make
+            // jumpSpace fail on step 0's above(2).
+            if (!jumpSpace(baseStand, planned,
+                    p -> planned.contains(p) || owned.contains(p) || passableStandCell(level, p))) {
                 beginDescend();
                 return true;
             }
@@ -7424,8 +7779,16 @@ public final class NewTownLive {
                 return true;
             }
             if (!CitizenBlocks.inReach(live.citizen, target)) {
-                if (phaseTicks > 250 || !allOwnedPresent()) {
+                if (!allOwnedPresent() || phaseTicks > 600) {
                     beginDescend();
+                    return true;
+                }
+                // Stay planted on the planned top stand before hunting alternate
+                // roof approaches. Leaving early made the builder path back to
+                // ground and abort towers that were only one tick from placing.
+                if (!live.feet().equals(topStand)) {
+                    live.moveToStand(topStand);
+                    live.activity("回到上层施工位");
                     return true;
                 }
                 if (phaseTicks % 10 == 1) {
@@ -8682,24 +9045,39 @@ public final class NewTownLive {
                 return false;
             }
             BlockPos feet = live.citizen.blockPosition();
-            boolean near = Math.abs(feet.getX() - target.pos().getX()) <= 4
-                    && Math.abs(feet.getY() - target.pos().getY()) <= 5
-                    && Math.abs(feet.getZ() - target.pos().getZ()) <= 4;
+            // Ground under a roof cell sits more than 5 blocks below the work
+            // face. The old ±5 box never counted that stand as "near", so a
+            // successful path probe starved StepAccess forever while the builder
+            // looped on 赶往工地 for spruce/oak ridge cells (e.g. y=77 from y=71).
+            int rise = target.pos().getY() - feet.getY();
+            boolean highRoof = target.pos().getY() >= building.originY + 4;
+            boolean nearHoriz = Math.abs(feet.getX() - target.pos().getX()) <= 6
+                    && Math.abs(feet.getZ() - target.pos().getZ()) <= 6;
+            boolean inYard = building.contains(feet) || building.contains(feet.below());
+            boolean near = nearHoriz && (Math.abs(feet.getY() - target.pos().getY()) <= 5
+                    || highRoof && rise >= 3 && rise <= StepAccess.MAX_STEPS + 2)
+                    || highRoof && inYard && nearHoriz;
             if (near) {
                 wait.nearTicks++;
             } else {
                 wait.nearTicks = 0;
             }
             boolean approach = live.hasReachableApproach(target.pos());
-            if (approach && wait.nearTicks < 120) {
+            // Once the carrier is in the yard under a high, out-of-reach cell, do
+            // not keep deferring to a ground approach that can never grant inReach.
+            boolean needsTower = highRoof && rise >= 3 && (nearHoriz || inYard || wait.nearTicks >= 40);
+            if (approach && wait.nearTicks < 120 && !needsTower) {
                 return false;
             }
             String needed = target.itemId();
             if (needed == null || needed.isBlank() || live.citizen.countItem(needed) <= 0) {
+                if (needsTower && requestsFinishedItems() && now % 100 == 0)
+                    Civitas.LOGGER.info("Hall roof access wait item target={} feet={} rise={} held=0",
+                            target.pos(), feet, rise);
                 return false;
             }
             SiteAccess planned = null;
-            if (!approach && wait.nearTicks < 120 && target.pos().getY() >= building.originY + 3) {
+            if (!approach && !needsTower && wait.nearTicks < 120 && target.pos().getY() >= building.originY + 3) {
                 BlockPos lower = live.reachableApproach(target.pos(), null, -5, -3);
                 if (lower != null && !wait.triedBeamStands.contains(lower)) {
                     if (target.pos().getY() >= building.originY + 4 && requestsFinishedItems())
@@ -8722,10 +9100,68 @@ public final class NewTownLive {
                 }
             }
             if (planned == null) {
+                if (needsTower && requestsFinishedItems())
+                    Civitas.LOGGER.info("Hall roof access plan target={} feet={} rise={} near={} cobble={}/{}",
+                            target.pos(), feet, rise, nearHoriz,
+                            live.count(StepAccess.COBBLE), depot == null ? -1 : depot.count(StepAccess.COBBLE));
                 planned = StepAccess.plan(level, live, building, target.pos(), depot);
                 if (planned == null && fieldRoof && depot == null) {
                     depot = new WarehouseDepot(level, town);
                     planned = StepAccess.plan(level, live, building, target.pos(), depot);
+                }
+                if (planned == null && needsTower && requestsFinishedItems()) {
+                    // Late ridge: y=76 is already solid spruce, so temporary
+                    // stair cells cannot be placed. Walk the finished deck.
+                    BlockPos goal = target.pos();
+                    List<BlockPos> ledges = new ArrayList<>();
+                    // Same-Y adjacent air above the finished deck is the usual
+                    // ridge stand; also keep the under-deck pockets.
+                    for (var pos : BlockPos.betweenClosed(goal.offset(-4, -3, -4), goal.offset(4, 0, 4))) {
+                        if (pos.equals(goal) || !level.isLoaded(pos) || !McNavPassage.canStand(level, pos)
+                                || !CitizenBlocks.couldReach(pos, goal, 0.6D)
+                                || !CitizenBlocks.clearSight(level, pos, goal, live.citizen)) continue;
+                        ledges.add(pos.immutable());
+                    }
+                    ledges.sort(Comparator.comparingDouble((BlockPos p) -> p.distSqr(goal))
+                            .thenComparingDouble(p -> p.distSqr(feet)));
+                    for (BlockPos ledge : ledges) {
+                        if (!ledge.equals(feet) && !live.canReachStand(ledge)) continue;
+                        live.moveToStand(ledge);
+                        live.activity("沿已铺屋面接近屋脊");
+                        Civitas.LOGGER.info("Hall roof ledge target={} via={} from={}", goal, ledge, feet);
+                        wait.retryUntil = now + 20L;
+                        return true;
+                    }
+                    // Packed ridge: walk to a clear north/south skirt pad so
+                    // StepAccess can plan a skirt tower + deck bridge.
+                    int[] fp = building.footprint();
+                    BlockPos bestPad = null;
+                    double bestPadScore = Double.MAX_VALUE;
+                    for (int x = building.originX - 1; x <= building.originX + fp[0]; x++) {
+                        for (int z : new int[]{building.originZ - 1, building.originZ + fp[1]}) {
+                            BlockPos pad = new BlockPos(x, building.originY + 1, z);
+                            if (!McNavPassage.canStand(level, pad)) {
+                                pad = new BlockPos(x, building.originY, z);
+                                if (!McNavPassage.canStand(level, pad)) continue;
+                            }
+                            if (!pad.equals(feet) && !live.canReachStand(pad)) continue;
+                            double score = pad.distSqr(feet) + 0.15D * pad.distSqr(goal);
+                            if (score < bestPadScore) {
+                                bestPadScore = score;
+                                bestPad = pad.immutable();
+                            }
+                        }
+                    }
+                    if (bestPad != null && !bestPad.equals(feet)) {
+                        live.moveToStand(bestPad);
+                        live.activity("绕到屋脊登高点");
+                        Civitas.LOGGER.info("Hall roof skirt-pad target={} via={} from={}", goal, bestPad, feet);
+                        wait.retryUntil = now + 20L;
+                        return true;
+                    }
+                    Civitas.LOGGER.info("Hall roof access miss target={} feet={} cobble={}/{} ledges={}",
+                            target.pos(), feet, live.count(StepAccess.COBBLE),
+                            depot == null ? -1 : depot.count(StepAccess.COBBLE), ledges.size());
                 }
             }
             // An isolated founder cannot fetch an unstocked tower. Request

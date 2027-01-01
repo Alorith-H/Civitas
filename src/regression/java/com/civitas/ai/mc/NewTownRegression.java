@@ -128,7 +128,10 @@ public final class NewTownRegression {
         accessOwnershipNormalizesAndDeduplicates();
         var base = new BlockPos(121,72,158);
         var stairs = List.of(base.south(), base.south(2).above());
-        assert !NewTownLive.jumpSpace(base, stairs, p -> !p.equals(base.above(2)));
+        // Same-Y first placement beside the worker ignores packed headroom in the
+        // stand column; it still needs clearance above the step cell itself.
+        assert NewTownLive.jumpSpace(base, stairs, p -> !p.equals(base.above(2)));
+        assert !NewTownLive.jumpSpace(base, stairs, p -> !p.equals(base.south().above(2)));
         assert !NewTownLive.jumpSpace(base, stairs, p -> !p.equals(base.south().above(3)));
         assert NewTownLive.jumpSpace(base, stairs, p -> !p.equals(base.above(3)));
         var edge = base.east().below();

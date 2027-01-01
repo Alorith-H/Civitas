@@ -628,7 +628,9 @@ public final class SurvivalLoopSmoke {
                 if (ticks == 20 && resume != null || resume == null && ticks > 2400
                         || resume != null && ticks > duration) {
                     SurvivalStartSmoke.verify(server.overworld(), town, hall, run, resume, testRate);
-                    if (minimum > 0 && ticks > duration && hall.placedSteps <= initial)
+                    // Completed halls may reload at normal speed with no further placement.
+                    if (minimum > 0 && ticks > duration && hall.placedSteps <= initial
+                            && !hall.isOperational())
                         throw new AssertionError("no new hall work " + initial + " -> " + hall.placedSteps);
                 }
             }

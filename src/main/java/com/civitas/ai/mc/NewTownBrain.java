@@ -703,6 +703,13 @@ public final class NewTownBrain {
             else gather(session, builder, grove, item);
             return;
         } else if (people.size() == 1 && site.requestsFinishedItems() && depot.count(item) == 0) {
+            // Solo (others food-busy) must still tint spruce boards; waiting on
+            // the mayor for ridge planks deadlocks 1119→1153 after kelp meals.
+            if (("minecraft:spruce_planks".equals(item) || "minecraft:spruce_slab".equals(item)
+                    || "minecraft:spruce_log".equals(item)) && grove != null) {
+                gather(session, builder, grove, item);
+                return;
+            }
             builder.activity("等待工地箱补入 " + item.substring(item.indexOf(':') + 1));
             return;
         }
