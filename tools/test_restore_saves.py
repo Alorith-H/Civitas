@@ -27,7 +27,8 @@ class CharterArchiveTests(unittest.TestCase):
                 expected = {628: (1, 7), 631: (2, 15), 632: (3, 23), 633: (4, 31), 634: (5, 39),
                             663: (6, 47), 666: (6, 47), 678: (6, 47), 694: (6, 47),
                             704: (6, 47), 710: (6, 47), 719: (6, 47), 724: (6, 47), 726: (6, 47),
-                            727: (7, 55), 728: (8, 63), 729: (9, 71), 740: (10, 79)}.get(n, (0, 0))
+                            727: (7, 55), 728: (8, 63), 729: (9, 71), 740: (10, 79),
+                            756: (10, 79)}.get(n, (0, 0))
                 self.assertEqual(expected, (len(list(game.glob('nugget-delivery-*.txt'))),
                                             record.get('external_iron_nuggets', 0)))
                 if topped_up:
@@ -603,6 +604,48 @@ class CharterArchiveTests(unittest.TestCase):
             proof['nugget_receipt'] = proof['nugget_receipt'].replace(saved.decode().strip(),
                                                                       replacement.decode().strip())
             proof['external_iron_nuggets'] = 46
+            report.write_text(json.dumps(proof))
+            with self.assertRaisesRegex(ValueError, 'broken charter history'):
+                restore_saves.check_reports(folder)
+
+    def test_spruce_roof_continues_from_740_without_delivery(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(acceptance, 'BUILD', Path(tmp)):
+            folder = restore_saves.restore()
+            prior = folder / '740' / 'survival-start'
+            child = folder / '756' / 'survival-start'
+            report = child / 'report.json'
+            old = sorted((prior / 'game').glob('nugget-delivery-*.txt'))
+            self.assertEqual(10, len(old))
+            for marker in old:
+                self.assertEqual(marker.read_bytes(), (child / 'game' / marker.name).read_bytes())
+            proof = json.loads(report.read_text())
+            phase = proof['phases'][-1]
+            self.assertEqual((740, 756, 756, 79), (proof['previous_steps'],
+                                                   phase['closed']['steps'],
+                                                   int(phase['result'].rsplit(' ', 1)[1].split('/')[0]),
+                                                   proof['external_iron_nuggets']))
+            self.assertEqual(20.00222383397265, phase['tps']['actual'])
+            log = acceptance.log_text(child / 'restart.log')
+            self.assertNotIn('NUGGETS ', log)
+            self.assertNotIn('Fittings ', log)
+            self.assertIn('请将面包×4 放入市政厅工地箱', log)
+            self.assertIn('请将面包×5 放入市政厅工地箱', log)
+            self.assertIn('Charcoal loaded', log)
+            self.assertIn('Founding campfire worker=bbc8745f', log)
+            self.assertIn('Founding meal worker=a831ab73', log)
+            self.assertIn('hunger=45->90 remaining=0', log)
+            self.assertIn('SURVIVAL physical v27 placed=756 desks=1', log)
+            with self.assertRaisesRegex(ValueError, 'expected one original nugget handoff'):
+                acceptance.audit_nuggets(report)
+            # Without a fresh delivery the saved receipts must still match the parent byte for byte.
+            oldest = next(marker for marker in old if marker.read_bytes().split()[4] == b'627')
+            saved = oldest.read_bytes()
+            replacement = saved.replace(b' 1 7 ', b' 2 6 ')
+            self.assertNotEqual(saved, replacement)
+            (child / 'game' / oldest.name).write_bytes(replacement)
+            proof['nugget_receipt'] = proof['nugget_receipt'].replace(saved.decode().strip(),
+                                                                      replacement.decode().strip())
+            proof['external_iron_nuggets'] = 78
             report.write_text(json.dumps(proof))
             with self.assertRaisesRegex(ValueError, 'broken charter history'):
                 restore_saves.check_reports(folder)
