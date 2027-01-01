@@ -28,7 +28,7 @@ class CharterArchiveTests(unittest.TestCase):
                             663: (6, 47), 666: (6, 47), 678: (6, 47), 694: (6, 47),
                             704: (6, 47), 710: (6, 47), 719: (6, 47), 724: (6, 47), 726: (6, 47),
                             727: (7, 55), 728: (8, 63), 729: (9, 71), 740: (10, 79),
-                            756: (10, 79)}.get(n, (0, 0))
+                            756: (10, 79), 772: (10, 79)}.get(n, (0, 0))
                 self.assertEqual(expected, (len(list(game.glob('nugget-delivery-*.txt'))),
                                             record.get('external_iron_nuggets', 0)))
                 if topped_up:
@@ -635,6 +635,51 @@ class CharterArchiveTests(unittest.TestCase):
             self.assertIn('Founding meal worker=a831ab73', log)
             self.assertIn('hunger=45->90 remaining=0', log)
             self.assertIn('SURVIVAL physical v27 placed=756 desks=1', log)
+            with self.assertRaisesRegex(ValueError, 'expected one original nugget handoff'):
+                acceptance.audit_nuggets(report)
+            # Without a fresh delivery the saved receipts must still match the parent byte for byte.
+            oldest = next(marker for marker in old if marker.read_bytes().split()[4] == b'627')
+            saved = oldest.read_bytes()
+            replacement = saved.replace(b' 1 7 ', b' 2 6 ')
+            self.assertNotEqual(saved, replacement)
+            (child / 'game' / oldest.name).write_bytes(replacement)
+            proof['nugget_receipt'] = proof['nugget_receipt'].replace(saved.decode().strip(),
+                                                                      replacement.decode().strip())
+            proof['external_iron_nuggets'] = 78
+            report.write_text(json.dumps(proof))
+            with self.assertRaisesRegex(ValueError, 'broken charter history'):
+                restore_saves.check_reports(folder)
+
+    def test_spruce_roof_continues_from_756_without_delivery(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(acceptance, 'BUILD', Path(tmp)):
+            folder = restore_saves.restore()
+            prior = folder / '756' / 'survival-start'
+            child = folder / '772' / 'survival-start'
+            report = child / 'report.json'
+            old = sorted((prior / 'game').glob('nugget-delivery-*.txt'))
+            self.assertEqual(10, len(old))
+            for marker in old:
+                self.assertEqual(marker.read_bytes(), (child / 'game' / marker.name).read_bytes())
+            proof = json.loads(report.read_text())
+            phase = proof['phases'][-1]
+            self.assertEqual((756, 772, 772, 79), (proof['previous_steps'],
+                                                   phase['closed']['steps'],
+                                                   int(phase['result'].rsplit(' ', 1)[1].split('/')[0]),
+                                                   proof['external_iron_nuggets']))
+            self.assertEqual(20.003733565388067, phase['tps']['actual'])
+            log = acceptance.log_text(child / 'restart.log')
+            self.assertNotIn('NUGGETS ', log)
+            self.assertNotIn('Fittings ', log)
+            self.assertNotIn('Planted ', log)
+            self.assertIn('请将面包×3 放入市政厅工地箱', log)
+            self.assertIn('Charcoal loaded', log)
+            self.assertIn('Charcoal collected', log)
+            self.assertIn('Founding campfire worker=bbc8745f', log)
+            self.assertIn('Founding meal invitation cook=bbc8745f-f3c5-4347-8e03-7b0728149df4 diner=b5b25650-2834-4402-b844-5bcaddc5cdfd since=152450 placed=2', log)
+            self.assertIn('Founding meal worker=b5b25650', log)
+            self.assertIn('hunger=0->45 remaining=0', log)
+            self.assertIn('hunger=45->90 remaining=0', log)
+            self.assertIn('SURVIVAL physical v27 placed=772 desks=1', log)
             with self.assertRaisesRegex(ValueError, 'expected one original nugget handoff'):
                 acceptance.audit_nuggets(report)
             # Without a fresh delivery the saved receipts must still match the parent byte for byte.
