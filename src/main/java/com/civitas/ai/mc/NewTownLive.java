@@ -6227,11 +6227,20 @@ public final class NewTownLive {
                     }
                 }
                 if (approach == null) {
-                    BlockPos column = new BlockPos(work.getX(), feet().getY(), work.getZ());
+                    // Prefer the work floor / local surface when the cell sits
+                    // above the worker. Aiming at feet Y drives the path into
+                    // solid ground under an unfinished warehouse wall and the
+                    // carrier thrash-loops 赶往工地 without ever climbing.
+                    int columnY = feet().getY();
+                    if (work.getY() > columnY + 1) {
+                        int surface = TownStructures.terrainTop(level, work.getX(), work.getZ());
+                        columnY = Math.max(columnY, Math.min(work.getY(), Math.max(surface, work.getY() - 1)));
+                    }
+                    BlockPos column = new BlockPos(work.getX(), columnY, work.getZ());
                     if (!column.equals(feet())) {
                         approach = reachableApproach(column, null, -2, 3, true);
                         if (approach == null) {
-                            citizen.getNavigation().moveTo(work.getX() + 0.5D, feet().getY(), work.getZ() + 0.5D, 0.5D);
+                            citizen.getNavigation().moveTo(work.getX() + 0.5D, columnY, work.getZ() + 0.5D, 0.5D);
                             failedMoveWork = work.immutable();
                             failedMoveUntil = now + 20L;
                             return;
@@ -8957,25 +8966,37 @@ public final class NewTownLive {
             // the jump. Retry from an exposed face, including at close range.
             boolean fieldRoof = BuildingType.isKind(building.typeId, "farm") && building.status.underWorks()
                     && target.pos().getY() >= building.originY + 4;
+            boolean warehouseWorks = BuildingType.isKind(building.typeId, "warehouse")
+                    && building.status.underWorks();
             // Far from a high target, changing between upper and lower stands
             // on every path probe can send the worker around a nearby building
             // in both directions. Finish a single approach to the farm first.
-            if (fieldRoof && live.count(target.itemId()) > 0 && !building.contains(live.feet())
+            // The same far-carry trap hits warehouse walls: a sole hauler who
+            // already holds spruce_log keeps looping 赶往工地 in the grove while
+            // createPath never reaches a stand beside the build cell.
+            if ((fieldRoof || warehouseWorks) && live.count(target.itemId()) > 0 && !building.contains(live.feet())
                     && live.feet().distSqr(target.pos()) > 14 * 14) {
                 BlockPos gate = SitePlots.outsideEntrance(building);
                 if (level.isLoaded(gate) && live.feet().distSqr(gate) > 6 * 6) {
                     var nav = live.citizen.getNavigation();
+                    String heading = fieldRoof ? "携料前往农场入口" : "携料前往仓库入口";
                     if (!nav.isDone() && nav.getTargetPos() != null && nav.getTargetPos().distSqr(gate) < 36) {
-                        live.activity("携料前往农场入口");
+                        live.activity(heading);
                         return true;
                     }
                     var ground = gate.atY(TownStructures.terrainTop(level, gate.getX(), gate.getZ()));
                     var via = live.reachableApproach(ground, null, -2, 3, true);
                     if (via != null) {
                         live.moveToStand(via);
-                        live.activity("携料前往农场入口");
+                        live.activity(heading);
                         return true;
                     }
+                    // Partial path may still be missing through dense timber.
+                    // Point navigation at the yard gate so Brain.workSite does
+                    // not thrash on a feet-Y column under the unfinished wall.
+                    live.moveTo(ground.getX(), ground.getY(), ground.getZ());
+                    live.activity(heading);
+                    return true;
                 }
             }
             if ((residentialSite(building) && building.status == BuildingStatus.CONSTRUCTION || fieldRoof)
