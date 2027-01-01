@@ -7944,23 +7944,59 @@ public final class NewTownLive {
                 return true;
             }
             if (!CitizenBlocks.inReach(live.citizen, target)) {
-                if (!allOwnedPresent() || phaseTicks > 600) {
+                if (!allOwnedPresent()) {
                     beginDescend();
                     return true;
                 }
-                // Stay planted on the planned top stand before hunting alternate
-                // roof approaches. Leaving early made the builder path back to
-                // ground and abort towers that were only one tick from placing.
-                if (!live.feet().equals(topStand)) {
+                // Stay planted on the planned top stand briefly before hunting
+                // alternate roof approaches. Leaving early made the builder path
+                // back to ground and abort towers that were only one tick from placing.
+                if (!live.feet().equals(topStand) && phaseTicks < 40) {
                     live.moveToStand(topStand);
                     live.activity("回到上层施工位");
                     return true;
                 }
-                if (phaseTicks % 10 == 1) {
+                // StepAccess often tops out on a skirt pad several cells from a
+                // packed ridge cell (R345: top 165,77,144 vs target 158,77,144).
+                // reachableApproach alone cannot path the finished spruce deck;
+                // walk clearSight roof ledges toward the work cell first.
+                if (phaseTicks % 8 == 1) {
+                    BlockPos feet = live.feet();
+                    BlockPos best = null;
+                    double bestScore = Double.MAX_VALUE;
+                    for (var pos : BlockPos.betweenClosed(target.offset(-5, -2, -5), target.offset(5, 1, 5))) {
+                        if (pos.equals(target) || !level.isLoaded(pos) || !McNavPassage.canStand(level, pos)
+                                || !CitizenBlocks.couldReach(pos, target, 0.6D)
+                                || !CitizenBlocks.clearSight(level, pos, target, live.citizen)) continue;
+                        double score = pos.distSqr(target) + 0.15D * pos.distSqr(feet);
+                        if (score < bestScore) {
+                            bestScore = score;
+                            best = pos.immutable();
+                        }
+                    }
+                    if (best != null && !best.equals(feet)) {
+                        // Refresh budget while closing on the ridge.
+                        if (best.distSqr(target) + 1.0D < feet.distSqr(target)) {
+                            phaseTicks = Math.min(phaseTicks, 200);
+                        }
+                        live.moveToStand(best);
+                        live.activity("沿屋面接近屋脊");
+                        Civitas.LOGGER.info("NEWACCESS ridge via={} feet={} target={}", best, feet, target);
+                        return true;
+                    }
                     var stand = live.reachableApproach(target);
-                    if (stand != null && stand.getY() >= topStand.getY()) live.moveToStand(stand);
+                    if (stand != null && stand.getY() >= topStand.getY() - 1) {
+                        live.moveToStand(stand);
+                        live.activity("沿屋面接近屋脊");
+                        return true;
+                    }
+                } else {
+                    live.activity("沿屋面接近屋脊");
                 }
-                live.activity("沿屋面接近屋脊");
+                if (phaseTicks > 1200) {
+                    beginDescend();
+                    return true;
+                }
                 return true;
             }
             // Let the ordinary NEW construction step run from the real upper
@@ -10669,13 +10705,23 @@ public final class NewTownLive {
                 return true;
             }
             // Sole-hauler warehouse builds cannot burn the tick on reserve
-            // replanting while oak/spruce products are still unpaid (R344).
+            // replanting while a real oak trunk or canopy is still available (R344).
+            // When leaf scans and timber are both empty, fall through to near-town
+            // plantTree so felt/nursery can recover instead of looping 附近缺橡树苗 (R346).
             if (!pine && town.buildings.values().stream().anyMatch(b ->
                     BuildingType.isKind(b.typeId, "warehouse") && b.status.underWorks())) {
-                body.planting = null;
-                if (timber != null) return false;
-                gatherFibre(body);
-                return true;
+                if (timber != null) {
+                    body.planting = null;
+                    return false;
+                }
+                boolean canopyLeft = body.leafMemory.scans() < NewTownScan.RINGS.length
+                        || resource(body, "minecraft:oak_leaves", false) != null
+                        || timber(body, "minecraft:oak_log") != null;
+                if (canopyLeft || body.count(seed) <= 0) {
+                    body.planting = null;
+                    gatherFibre(body);
+                    return true;
+                }
             }
             return plantTree(body, session, timber, sapling, seed, pine);
         }
@@ -10806,6 +10852,10 @@ public final class NewTownLive {
                 if (need > 0 && body.roomFor(seed) > 0
                         && fetchFurnitureSupply(body, session, boxes, seed, need)) return;
                 gatherFibre(body);
+                // Local canopy exhausted: plant a near-town reserve with the last
+                // held saplings so felt batches can resume (R346).
+                if (body.count(seed) > 0 && body.count(seed) < seeds
+                        && plantTree(body, session, null, Blocks.OAK_SAPLING, seed, false)) return;
                 return;
             }
             if (NewTownBrain.RED_WOOL.equals(item) && body.count(binder) == 0 && depot.count(binder) == 0) {
