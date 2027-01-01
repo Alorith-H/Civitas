@@ -89,6 +89,7 @@ public final class NewTownRegression {
         charterLanternReceivesIronFromNonMaker();
         charterLanternUsesOnlyMissingNuggets();
         charterLanternSharesOneTorch();
+        charterLanternWaitsForPeerTorch();
         oakWaitIsLocalToActiveSearch();
         surplusNeedsPhysicalPickup();
         var turf = Fixture.founded();
@@ -838,6 +839,20 @@ public final class NewTownRegression {
                 if (mode.equals("pending") || mode.equals("no-torch")) assert calls.equals(List.of("zhou"));
             }
         }
+    }
+
+    private static void charterLanternWaitsForPeerTorch() {
+        assert NewTownLive.holdGrowerForLantern(NewTownBrain.LANTERN, true, false);
+        assert NewTownLive.holdGrowerForLantern(NewTownBrain.LANTERN, false, true);
+        assert NewTownLive.holdGrowerForLantern(NewTownBrain.LANTERN, true, true);
+        assert !NewTownLive.holdGrowerForLantern(NewTownBrain.LANTERN, false, false);
+        assert !NewTownLive.holdGrowerForLantern("minecraft:torch", true, true);
+        assert !NewTownLive.holdGrowerForLantern("minecraft:iron_ingot", true, false);
+        assert !NewTownLive.holdGrowerForLantern(null, true, true);
+        assert NewTownLive.waitForLanternTorch(false, true);
+        assert !NewTownLive.waitForLanternTorch(true, true);
+        assert !NewTownLive.waitForLanternTorch(false, false);
+        assert !NewTownLive.waitForLanternTorch(true, false);
     }
 
     private static void charterLanternUsesOnlyMissingNuggets() {

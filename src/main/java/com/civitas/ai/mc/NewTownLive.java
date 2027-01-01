@@ -735,11 +735,14 @@ public final class NewTownLive {
             }
             // Finish harvesting the marked seed nursery even after the flower order advances.
             if (sitePeople.size() > 1) {
+                String lanternOrder = sites.getFirst() instanceof LiveSite first ? first.itemId() : null;
                 for (var hut : town.buildings.values()) {
                     if (!BuildingType.isKind(hut.typeId, "builder_hut")) continue;
                     sitePeople = new ArrayList<>(sitePeople);
                     for (var person : sitePeople) {
                         if (person instanceof LiveBody gardener && gardener.count(SEEDS) < 4
+                                && !holdGrowerForLantern(lanternOrder, NewTownBrain.lanternIron(gardener) > 0,
+                                        gardener.count("minecraft:torch") > 0)
                                 && grove.seedPlot(gardener, session, hut, null)) {
                             sitePeople.remove(person);
                             workPeople.remove(person);
@@ -3195,6 +3198,16 @@ public final class NewTownLive {
     /** The hauler still has to finish this lantern: its iron, a kiln batch, or the finished lantern itself. */
     static boolean lanternHandoffInHand(int ingots, int nuggets, int rawIron, boolean canSmeltRaw, boolean pendingKiln) {
         return ingots > 0 || nuggets >= 8 || rawIron > 0 && canSmeltRaw || pendingKiln;
+    }
+
+    /** A grower carrying lantern iron or a torch belongs to the lantern handoff, not the field. */
+    static boolean holdGrowerForLantern(String item, boolean hasIron, boolean hasTorch) {
+        return NewTownBrain.LANTERN.equals(item) && (hasIron || hasTorch);
+    }
+
+    /** Wait for a neighbour's torch to reach the depot instead of burning fresh charcoal for one. */
+    static boolean waitForLanternTorch(boolean hasTorch, boolean peerCarriesTorch) {
+        return !hasTorch && peerCarriesTorch;
     }
 
     /**
@@ -10489,7 +10502,9 @@ public final class NewTownLive {
             // This grove is rebuilt for this tick's crew. Keep the actual planter
             // visible to the composter even while it is occupied at the field.
             foundingPlanter = gardener;
-            if (now < gardener.gardenRetry || gardener.count(site.itemId()) > 0) return null;
+            if (now < gardener.gardenRetry || gardener.count(site.itemId()) > 0
+                    || holdGrowerForLantern(site.itemId(), NewTownBrain.lanternIron(gardener) > 0,
+                            gardener.count("minecraft:torch") > 0)) return null;
             var hall = site.building;
             var plots = plotData(gardener).getLongArray("civitas_seed_plot_" + hall.id);
             if (plots.length == 0 && gardener.count(SEEDS) < 4) {
@@ -10947,6 +10962,19 @@ public final class NewTownLive {
             return hasIron && NewTownBrain.lanternIron(self) == 0 ? "等待同伴交接灯笼铁料" : null;
         }
 
+        /** Another resident still carries a torch that can come through the hall depot. */
+        private boolean lanternTorchElsewhere(LiveBody self) {
+            Map<UUID, LiveBody> bodies = BODIES.get(level);
+            if (bodies == null) return false;
+            for (LiveBody other : bodies.values()) {
+                if (other == self || other.citizen == null || !other.citizen.isAlive()) continue;
+                if (!town.id.toString().equals(other.townKey) || !town.id.equals(other.citizen.townId())
+                        || level.getEntity(other.citizen.getUUID()) != other.citizen) continue;
+                if (other.count("minecraft:torch") > 0) return true;
+            }
+            return false;
+        }
+
         private void fittings(LiveBody body, BuildingInstance site, BlockPos table, McSettleSession session, String item) {
 
             if (NewTownBrain.LANTERN.equals(item)) {
@@ -10987,6 +11015,12 @@ public final class NewTownLive {
                     item = nugget;
                 } else if (body.count(torch) == 0) {
                     if (fetchFurnitureSupply(body, session, boxes, torch, 1)) return;
+                    // A diner or planter keeps its torch until it is back on the crew;
+                    // wait for that handoff instead of burning fresh charcoal for one.
+                    if (waitForLanternTorch(body.count("minecraft:torch") == 0, lanternTorchElsewhere(body))) {
+                        body.activity("等待同伴交接火把");
+                        return;
+                    }
                     item = torch;
                 }
             }
