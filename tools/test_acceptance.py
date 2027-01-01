@@ -57,9 +57,12 @@ class BlueprintTests(unittest.TestCase):
 
 class NuggetTests(unittest.TestCase):
     def test_only_separate_supplied_branch_at_normal_speed(self):
-        modes = ('--after-nuggets', '--supply-lantern-nuggets', '--supply-next-lantern')
+        # Deliveries stay at 20 TPS; no-new-supply --after-nuggets may use 120 TPS observation.
+        deliveries = ('--supply-lantern-nuggets', '--supply-next-lantern')
+        modes = ('--after-nuggets',) + deliveries
         for mode in modes:
-            for argv in ([], ['--continue-start', 'prior.json', '--start-rate', '120'],
+            rate120 = [] if mode == '--after-nuggets' else [['--continue-start', 'prior.json', '--start-rate', '120']]
+            for argv in ([], *rate120,
                          *(['--continue-start', 'prior.json', option] for option in (
                              *(x for x in modes if x != mode), '--after-lantern', '--supply-lantern-iron', '--supply-rations',
                              '--supply-flower-meal', '--check-seed-handoff', '--stop-at-campfire', '--stop-at-glass'))):
@@ -863,7 +866,8 @@ class AcceptanceTests(unittest.TestCase):
                 suite.client(root / 'survival-start', time.monotonic() + 30, case, record)
 
     def test_after_lantern_cannot_enable_another_delivery(self):
-        for flags in ([], ['--continue-start', 'prior.json', '--start-rate', '120'],
+        # Observation may use 120 TPS; combining after-lantern with other supply modes still fails.
+        for flags in ([],
                       *(['--continue-start', 'prior.json', flag] for flag in (
                           '--supply-lantern-iron', '--supply-rations', '--supply-flower-meal',
                           '--check-seed-handoff', '--stop-at-campfire'))):

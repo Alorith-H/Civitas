@@ -148,9 +148,13 @@ def lantern_history(src, proof, world, identity):
     """Verify the original delivery or a closed continuation that preserved its receipt."""
     phases = proof['phases']
     original = proof['config'].get('lantern')
-    if ('start_copy' not in proof['config'] or proof['config']['rate'] != 20
+    rate = proof['config'].get('rate')
+    # Delivery/reload stays at 20 TPS. No-new-supply after-lantern/after-nuggets may observe at 120.
+    if ('start_copy' not in proof['config'] or rate not in (20, 120) or original and rate != 20
             or any(p['closed'] != dict(steps=p['closed']['steps'], residents=3, treasury=0, wages=0, grant=-1)
-                   or not 19 <= p['tps']['actual'] <= 21 for p in phases)):
+                   for p in phases)
+            or rate == 20 and any(not 19 <= p['tps']['actual'] <= 21 for p in phases)
+            or rate == 120 and any(p['tps']['target'] != 120 or p['tps']['restored'] != 20 for p in phases)):
         raise ValueError('invalid supplied charter ledger or speed')
     markers = list(src.glob('lantern-delivery-*.txt'))
     if len(markers) != 1:
@@ -881,7 +885,8 @@ def client(folder, deadline, case, record):
             raise ValueError(phase.get('result', 'missing TPS restoration'))
         if shop and stage == 'restart' and not 19 <= phase['tps']['actual'] <= 21:
             raise ValueError('shop restart outside normal speed')
-        if case.get('after_lantern') and not 19 <= phase['tps']['actual'] <= 21:
+        # Supplied no-new-delivery continues may run at 120 TPS; only enforce the 19–21 band at normal speed.
+        if case.get('after_lantern') and case.get('rate', 20) == 20 and not 19 <= phase['tps']['actual'] <= 21:
             raise ValueError('supplied charter restart outside normal speed')
         if not phase.get('result', '').startswith(expected):
             raise ValueError(phase.get('result', 'missing result'))
@@ -971,7 +976,10 @@ def game_config(name, args):
                    ticks=args.start_ticks or 24000, timeout=3000,
                    condition='unassisted survival charter copy, natural day cycle, hall must progress')
         if args.after_nuggets:
-            cfg.update(after_lantern=True, after_nuggets=True, ticks=args.start_ticks or 3200,
+            # No new supply: allow 120 TPS observation; default longer at 120 than the 20 TPS 3200-tick sample.
+            rate = args.start_rate or 20
+            cfg.update(after_lantern=True, after_nuggets=True,
+                       ticks=args.start_ticks or (12000 if rate == 120 else 3200),
                        condition='supplied charter, prior raw iron and nugget deficit, no new delivery')
         if args.supply_next_lantern:
             cfg.update(after_lantern=True, after_nuggets=True, nuggets=True, next_lantern=True,
@@ -981,7 +989,9 @@ def game_config(name, args):
             cfg.update(after_lantern=True, nuggets=True, ticks=args.start_ticks or 2400,
                        condition='controlled charter, previous raw iron and one requested nugget shortfall')
         if args.after_lantern:
-            cfg.update(after_lantern=True, ticks=args.start_ticks or 4200,
+            rate = args.start_rate or 20
+            cfg.update(after_lantern=True,
+                       ticks=args.start_ticks or (12000 if rate == 120 else 4200),
                        condition='supplied charter, one previous raw iron, no further deliveries')
         if args.stop_at_glass:
             cfg.update(stop_at_glass=True, condition=cfg['condition'] + ', save during glass smelting')
@@ -1152,20 +1162,25 @@ def main():
             parser.error(str(exc))
     args.check_hall_meals |= args.split_hall_meals
     nugget_modes = sum((args.supply_lantern_nuggets, args.after_nuggets, args.supply_next_lantern))
+    nugget_deliveries = args.supply_lantern_nuggets or args.supply_next_lantern
     if args.check_hall_meals and (nugget_modes or not args.continue_start or args.start_rate not in (None, 20)
             or args.after_lantern or args.supply_lantern_iron or args.supply_rations or args.supply_flower_meal
             or args.check_seed_handoff or args.stop_at_campfire or args.stop_at_glass):
         parser.error('--check-hall-meals requires its own supplied normal-speed continuation')
     if nugget_modes and (
-            not args.continue_start or args.start_rate not in (None, 20)
+            not args.continue_start
             or nugget_modes != 1
             or args.after_lantern or args.supply_lantern_iron or args.supply_rations or args.supply_flower_meal
             or args.check_seed_handoff or args.stop_at_campfire or args.stop_at_glass):
-        parser.error('nugget cases require a separate normal-speed continuation')
-    if args.after_lantern and (not args.continue_start or args.start_rate not in (None, 20) or args.stop_at_campfire
+        parser.error('nugget cases require a separate continuation without other supply modes')
+    if nugget_deliveries and args.start_rate not in (None, 20):
+        parser.error('nugget deliveries require a separate normal-speed continuation')
+    if args.after_nuggets and args.start_rate not in (None, 20, 120):
+        parser.error('--after-nuggets allows only 20 or 120 TPS')
+    if args.after_lantern and (not args.continue_start or args.start_rate not in (None, 20, 120) or args.stop_at_campfire
                                or args.supply_lantern_iron or args.supply_rations or args.supply_flower_meal
                                or args.check_seed_handoff):
-        parser.error('--after-lantern requires a separate --continue-start at 20 TPS without deliveries')
+        parser.error('--after-lantern requires a separate --continue-start without deliveries')
     if args.stop_at_glass:
         if (not args.continue_start or args.stop_at_campfire or args.supply_lantern_iron or args.supply_rations
                 or args.check_seed_handoff or args.supply_flower_meal):

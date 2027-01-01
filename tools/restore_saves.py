@@ -39,6 +39,7 @@ ADDITIONS = {
     794: '60abb02169dac7d4693d9a924985cf32253ae4466dbaa5dd392aed0102c4e4ee',
     803: 'cf44eb832d3e4849100eb87baf77ad727892eac13e6d4fc73e7d6ec8b1ff6d52',
     813: 'ffdd15a632e440ee88dcd183b7095caf70c82c4b477f570f2cbb1f96116afef3',
+    856: '09153907ccae7a76ca15bdfeefa490fec1b3f343e06949fb6558f9341fd072f2',
 }
 STEPS = (*BASE_STEPS, *ADDITIONS)
 
@@ -54,7 +55,16 @@ def check_reports(folder):
         identities.add(world)
         phase = proof['phases'][-1]
         ledger = dict(steps=steps, residents=3, treasury=0, wages=0, grant=-1)
-        if saved != steps or phase['closed'] != ledger or not 19 <= phase['tps']['actual'] <= 21:
+        rate = proof['config'].get('rate', 20)
+        # Delivery/reload archives stay near 20 TPS. No-new-supply continues may record 120.
+        if rate == 20:
+            speed_ok = 19 <= phase['tps']['actual'] <= 21
+        elif rate == 120:
+            speed_ok = (phase['tps'].get('target') == 120
+                        and phase['tps'].get('restored') == 20)
+        else:
+            speed_ok = False
+        if saved != steps or phase['closed'] != ledger or not speed_ok:
             raise ValueError(f'wrong charter state at {steps}')
         history[steps] = (report, save, tuple(f.read_bytes() for f in files), result, proof)
     # The original 490 checkpoint predates this bundle. All other snapshots
