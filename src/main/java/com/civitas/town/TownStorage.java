@@ -287,6 +287,27 @@ public final class TownStorage {
         Civitas.LOGGER.info("Migrated legacy numeric stock into real warehouse chests for town {}", town.name);
     }
 
+    /** Grain is a bakery input. Count only real, unreserved food a resident can eat. */
+    public static boolean readyMeal(ItemStack stack) {
+        return com.civitas.entity.CitizenBlocks.edible(stack) && !isReserved(stack)
+                && com.civitas.data.CivitasData.rules().isFood(BuiltInRegistries.ITEM.getKey(stack.getItem()).toString());
+    }
+
+    public static int mealSlot(Container box) {
+        for (int i = 0; i < box.getContainerSize(); i++) {
+            if (readyMeal(box.getItem(i))) return i;
+        }
+        return -1;
+    }
+
+    public static ItemStack takeMeal(Container box) {
+        int slot = mealSlot(box);
+        if (slot < 0) return ItemStack.EMPTY;
+        ItemStack meal = box.removeItem(slot, 1);
+        if (!meal.isEmpty()) box.setChanged();
+        return meal;
+    }
+
     public static int count(List<Container> containers, String itemId) {
         ResourceLocation id = ResourceLocation.tryParse(itemId);
         Item item = id == null ? null : BuiltInRegistries.ITEM.get(id);

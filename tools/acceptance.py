@@ -787,6 +787,7 @@ def client(folder, deadline, case, record):
             'farm-water': ('FARM-WATER', 'LumberAi-'),
             'farm-growth': ('FARM-GROWTH', 'LumberAi-'),
             'farm-market': ('FARM-MARKET', 'LumberAi-'),
+            'farm-relief': ('FARM-RELIEF', 'LumberAi-'),
             'farm-site': ('FARM-SITE', 'LumberAi-'),
             'farm-field': ('FARM-FIELD', 'LumberAi-'),
             'farm': ('FARM', 'LumberAi-'),
@@ -924,7 +925,7 @@ def client(folder, deadline, case, record):
             if snapshot(original) != initial:
                 raise ValueError('R237 source world changed')
             expected += previous + ' R237 copies=4 skipped=0'
-        if (survival or shop) and stage == 'restart':
+        if (survival or shop or case['scenario'] == 'farm-relief') and stage == 'restart':
             expected += previous + ' '
         if case.get('rations'):
             expected = check_rations(game, record, phase, previous, delivery, log)

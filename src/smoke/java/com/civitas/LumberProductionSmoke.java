@@ -155,7 +155,8 @@ public final class LumberProductionSmoke {
             || "farm-market".equals(scenario)) ? new FarmGrowthSmoke() : null;
     private final FarmFieldSmoke field = "farm-field".equals(scenario) ? new FarmFieldSmoke() : null;
     private final FarmProductionSmoke farmProbe = "farm".equals(scenario) ? new FarmProductionSmoke() : null;
-    private final boolean toolScenario = "farm-site".equals(scenario) || seeds != null || growth != null || field != null || farmProbe != null || "lumber-production".equals(scenario)
+    private final FarmReliefSmoke relief = "farm-relief".equals(scenario) ? new FarmReliefSmoke() : null;
+    private final boolean toolScenario = relief != null || "farm-site".equals(scenario) || seeds != null || growth != null || field != null || farmProbe != null || "lumber-production".equals(scenario)
             || "lumber-tool".equals(scenario) || "lumber-tool-short".equals(scenario)
             || "lumber-tool-blocked".equals(scenario) || replantScenario || layoutProbe || "lumber-yard".equals(scenario);
     private final boolean shortMaterial = "lumber-tool-short".equals(scenario);
@@ -373,6 +374,8 @@ public final class LumberProductionSmoke {
                     new WorldOptions(42L, false, false), access -> {
                         var dimensions = access.registryOrThrow(Registries.WORLD_PRESET).getOrThrow(WorldPresets.FLAT)
                                 .createWorldDimensions();
+                        if (relief != null) return dimensions.replaceOverworldGenerator(access,
+                                FarmReliefSmoke.forest(access.registryOrThrow(Registries.BIOME)));
                         return seeds == null && growth == null && field == null && farmProbe == null ? dimensions : dimensions.replaceOverworldGenerator(access,
                                 FarmProductionSmoke.flat(access.registryOrThrow(Registries.BIOME)));
                     }, title);
@@ -422,6 +425,21 @@ public final class LumberProductionSmoke {
         ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
         try {
             ticks++;
+            if (relief != null) {
+                if (ticks < 20) return;
+                if (resume != null) {
+                    if (ticks < 40) return;
+                    town = TownSavedData.get(server).findTownOfPlayer(player.getUUID());
+                    String result = relief.reopen(level, town, resume);
+                    if (result != null) finish(result);
+                } else if (town == null) {
+                    if (relief.gather(level, player, ticks)) setup(level, server, player);
+                } else {
+                    String result = relief.tick(level, town, run);
+                    if (result != null) finish(result);
+                }
+                return;
+            }
             if (seeds != null && ticks > 20) {
                 String result = seeds.tick(level, town, ticks, this::note);
                 if (result != null) freezeAndFinish(server, result);
@@ -537,6 +555,13 @@ public final class LumberProductionSmoke {
 
         warehouse = placeCompleted(level, town, "warehouse",
                 town.center.getX() - 42, town.center.getZ() - 8);
+        if (relief != null) {
+            var modes = CivitasAiSavedData.getIfPresent(server);
+            check(modes != null && modes.defaultMode() == ControlMode.NEW && modes.townMode(town.id) == ControlMode.NEW
+                    && CivitasAiRuntime.get(level).drivesThisLevel(), "expected NEW");
+            relief.bind(level, town, player);
+            return;
+        }
         if ("farm-site".equals(scenario)) {
             var modes = CivitasAiSavedData.getIfPresent(server);
             check(modes != null && modes.defaultMode() == ControlMode.NEW && modes.townMode(town.id) == ControlMode.NEW

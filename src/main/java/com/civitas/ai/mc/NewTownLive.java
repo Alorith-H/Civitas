@@ -610,7 +610,10 @@ public final class NewTownLive {
             for (CitizenEntity citizen : citizens) {
                 if (com.civitas.town.BreadMeal.locked(town, citizen.getUUID())) continue;
                 if (town.id.equals(citizen.townId()) && citizen.isAlive()) {
-                    if (citizen.tickNewHunger()) syncFoodRecord(town, citizen);
+                    if (citizen.tickNewHunger()) {
+                        syncFoodRecord(town, citizen);
+                        com.civitas.town.TownManager.markDirty(level);
+                    }
                     LiveBody body = bodies.get(citizen.getUUID());
                     if (body == null || body.citizen != citizen || !townKey.equals(body.townKey)) {
                         body = new LiveBody(level, runtime, citizen, townKey);
@@ -2916,11 +2919,11 @@ public final class NewTownLive {
         BuildingInstance market = town.market();
         if (market == null || !market.isOperational() || market.status != BuildingStatus.COMPLETE
                 || !town.dimension.equals(level.dimension())) {
-            return body.waitForFood(town, "饥饿：等待运营市场");
+            return reliefOrWait(level, town, body, "饥饿：等待运营市场");
         }
         List<Container> marketContainers = TownStorage.marketContainers(level, town);
         if (marketContainers.isEmpty()) {
-            return body.waitForFood(town, "饥饿：等待市场食物");
+            return reliefOrWait(level, town, body, "饥饿：等待市场食物");
         }
         String chosen = null;
         int chosenPrice = 0;
@@ -2944,7 +2947,7 @@ public final class NewTownLive {
             }
         }
         if (chosen == null) {
-            return body.waitForFood(town, cheapestStockedPrice == Integer.MAX_VALUE
+            return reliefOrWait(level, town, body, cheapestStockedPrice == Integer.MAX_VALUE
                     ? "饥饿：等待市场食物"
                     : "饥饿：缺钱买食物（需 " + cheapestStockedPrice + " 元，只有 " + funds + " 元）");
         }
@@ -2970,7 +2973,7 @@ public final class NewTownLive {
             }
         }
         if (sourceContainer == null) {
-            return body.waitForFood(town, "饥饿：等待可达的市场容器");
+            return reliefOrWait(level, town, body, "饥饿：等待可达的市场容器");
         }
         if (!CitizenBlocks.inReach(citizen, sourcePos)) {
             body.seekingMeal = true;
@@ -2991,6 +2994,40 @@ public final class NewTownLive {
             return true;
         }
         return body.waitForFood(town, "饥饿：市场交易失败，等待重试");
+    }
+
+    /** Only after the paid market path found no usable offer. Re-evaluate every retry. */
+    private static boolean reliefOrWait(ServerLevel level, Town town, LiveBody body, String reason) {
+        var citizen = body.citizen;
+        if (!town.reliefEnabled || MarketManager.funds(citizen) >= 4 || !level.dimension().equals(town.dimension))
+            return body.waitForFood(town, reason);
+        BlockPos target = null;
+        for (Container box : TownStorage.warehouseContainers(level, town)) {
+            if (!(box instanceof BlockEntity block) || TownStorage.mealSlot(box) < 0) continue;
+            BlockPos pos = block.getBlockPos();
+            if (CitizenBlocks.inReach(citizen, pos)) {
+                if (TownStorage.containerAt(level, pos) != box) continue;
+                ItemStack meal = TownStorage.takeMeal(box);
+                if (meal.isEmpty()) continue;
+                int before = citizen.hunger();
+                citizen.setHunger(Math.min(100, before + FOOD_RESTORE));
+                citizen.setActivity("在仓库吃救济口粮：" + meal.getHoverName().getString());
+                syncFoodRecord(town, citizen);
+                com.civitas.town.TownManager.markDirty(level);
+                Civitas.LOGGER.info("Warehouse meal worker={} item={} box={} hunger={}->{}", body.id(),
+                        itemId(meal.getItem()), pos, before, citizen.hunger());
+                return true;
+            }
+            if ((target == null || pos.distSqr(body.feet()) < target.distSqr(body.feet()))
+                    && containerExposed(body, pos) && body.canReachWorkCached(pos, level.getGameTime(), REACH_CACHE_TICKS))
+                target = pos;
+        }
+        if (target == null) return body.waitForFood(town, reason + "，仓库暂无可取的救济口粮");
+        body.seekingMeal = true;
+        body.approachWarehouse(target, level.getGameTime());
+        citizen.setActivity("去仓库领取救济口粮");
+        syncFoodRecord(town, citizen);
+        return true;
     }
 
     /** Give the waiting diner the first chance to pick up the actual drop. Never lock or move it. */

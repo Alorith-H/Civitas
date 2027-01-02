@@ -2686,26 +2686,23 @@ public final class TownManager {
         }
         ServerLevel level = player.serverLevel();
         ItemStack food = ItemStack.EMPTY;
-        for (String candidate : CivitasData.rules().foods()) {
-            food = TownStorage.extract(TownStorage.warehouseContainers(level, town), candidate, 1);
-            if (!food.isEmpty()) {
-                break;
-            }
-            food = TownStorage.extract(TownStorage.marketContainers(level, town), candidate, 1);
-            if (!food.isEmpty()) {
-                break;
-            }
+        List<Container> boxes = new ArrayList<>(TownStorage.warehouseContainers(level, town));
+        boxes.addAll(TownStorage.marketContainers(level, town));
+        for (Container box : boxes) {
+            food = TownStorage.takeMeal(box);
+            if (!food.isEmpty()) break;
         }
         if (food.isEmpty()) {
             msg(player, "§c仓库和市场里都没有食物。");
             return;
         }
+        String name = food.getHoverName().getString();
         if (!player.getInventory().add(food)) {
             player.drop(food, false);
         }
-        player.getFoodData().eat(4, 0.4F);
+        // Claiming transfers the serving. Only the vanilla eating action restores hunger.
         markDirty(level);
-        msg(player, "§a从仓库领取了真实口粮：" + food.getHoverName().getString() + "。");
+        msg(player, "§a已领取口粮：" + name + "。食用后恢复饥饿值。");
     }
 
     private static void depositFood(ServerPlayer player, Town town, ServerLevel level) {
@@ -2919,8 +2916,13 @@ public final class TownManager {
         int count = 0;
         List<Container> containers = new ArrayList<>(TownStorage.warehouseContainers(level, town));
         containers.addAll(TownStorage.marketContainers(level, town));
-        for (String food : CivitasData.rules().foods()) {
-            count += TownStorage.count(containers, food);
+        var seen = new java.util.HashSet<BlockPos>();
+        for (Container box : containers) {
+            if (box instanceof net.minecraft.world.level.block.entity.BlockEntity block && !seen.add(block.getBlockPos())) continue;
+            for (int slot = 0; slot < box.getContainerSize(); slot++) {
+                ItemStack stack = box.getItem(slot);
+                if (TownStorage.readyMeal(stack)) count += stack.getCount();
+            }
         }
         return count;
     }

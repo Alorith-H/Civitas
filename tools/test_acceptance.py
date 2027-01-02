@@ -1456,24 +1456,29 @@ class AcceptanceTests(unittest.TestCase):
                 self.assertEqual(['stop', 'restart'], [p['stage'] for p in record['phases']])
 
     def test_farm_site_is_a_fresh_run_and_rejects_a_harvest_receipt(self):
+        for name in ('farm-site', 'farm-relief'):
+            with self.subTest(case=name):
+                self.check_fresh_farm(name)
+
+    def check_fresh_farm(self, name):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / 'prepare/mods').mkdir(parents=True)
             launch = dict(java='java', args=['--gameDir', 'unused'], jvm=[], cp='cp', main='main')
             (root / 'prepare/launch.json').write_text(json.dumps(launch), encoding='utf8')
-            case = dict(suite.CASES['farm-site'], heap_mb=1280)
+            case = dict(suite.CASES[name], heap_mb=1280)
             record = {}
 
             def fake_client(cmd, log, deadline, game):
                 token = record['phases'][-1]['id']
                 args = Path(cmd[1][1:]).read_text(encoding='utf8')
-                self.assertIn('-Dcivitas.smokeScenario=farm-site', args)
+                self.assertIn(f'-Dcivitas.smokeScenario={name}', args)
                 self.assertNotIn('-Dcivitas.resume=', args)
                 (game / f'result-{token}.txt').write_text('PASS FARM-FIELD RUN plots=56')
 
             with patch.object(suite, 'run', fake_client), self.assertRaisesRegex(ValueError, 'FARM-FIELD'):
-                suite.client(root / 'farm-site', time.monotonic() + 30, case, record)
-            self.assertEqual(['run'], [row['stage'] for row in record['phases']])
+                suite.client(root / name, time.monotonic() + 30, case, record)
+            self.assertEqual(['run' if name == 'farm-site' else 'stop'], [row['stage'] for row in record['phases']])
 
     def test_farm_cycle_rejects_wrong_restart_receipt(self):
         with tempfile.TemporaryDirectory() as tmp:

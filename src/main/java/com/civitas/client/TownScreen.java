@@ -1001,7 +1001,7 @@ public final class TownScreen extends Screen {
 
     private void renderOverview(GuiGraphics g, int mx, int my) {
         int x = left + 10, y = top + 66;
-        String[] labels = {"入住床位", "食物储备", "仓库物品", "城镇金库"};
+        String[] labels = {"入住床位", "即食储备", "仓库物品", "城镇金库"};
         String[] values = {snapshot.getInt("bedsUsed") + " / " + snapshot.getInt("housingCapacity"),
                 "" + snapshot.getInt("food"), "" + snapshot.getInt("stockTotal"),
                 snapshot.getBoolean("member") ? snapshot.getInt("treasuryYuan") + " 元" : "仅成员可见"};
@@ -1142,6 +1142,9 @@ public final class TownScreen extends Screen {
                 : !snapshot.getBoolean("migrationEnabled") ? "迁入已关闭，镇长可在权限页修改城镇法令。"
                 : snapshot.getBoolean("migrationFull") ? "已达到迁入人口上限。"
                 : snapshot.getBoolean("migrationToday") ? "今日已有新市民迁入，明日再检查。"
+                : snapshot.getInt("food") < snapshot.getInt("migrationFood")
+                ? "还缺 " + (snapshot.getInt("migrationFood") - snapshot.getInt("food"))
+                    + " 份即食口粮。可存入面包或苹果，小麦需先烘焙。"
                 : "每日最多迁入一人。空床已扣除玩家和现有市民所需床位。";
         g.drawString(font, fit(detail, 414), x + 7, y + 36, MUTED, false);
     }
