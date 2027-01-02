@@ -10815,8 +10815,13 @@ public final class NewTownLive {
                 body.activity("等待下一次巡查林地");
                 return true;
             }
+            // A worker far from town (e.g. after felling a distant tree) must walk back
+            // to the near-town plot instead of dropping it. Aborting on
+            // origin.distSqr(body.feet()) > 48*48 cleared planting right after every
+            // survey and soft-locked the warehouse at 358/1225 (R350); the fixed
+            // survey deadline above still bounds the walk.
             if (now > body.plantRetry || !level.isLoaded(p) || !level.getBlockState(p).isAir()
-                    || origin.distSqr(p) > 32 * 32 || origin.distSqr(body.feet()) > 48 * 48) {
+                    || origin.distSqr(p) > 32 * 32) {
                 body.planting = null;
                 body.plantRetry = now + 800L;
                 return false;
