@@ -3538,6 +3538,8 @@ public final class TownManager {
                 tag.putInt("eraTreasury", next.treasury());
             }
             tag.putInt("migrationBeds", CitizenMigration.spareBeds(town));
+            tag.putString("migrationHint", CitizenMigration.guidance(CitizenMigration.citizenBeds(town),
+                    town.citizenCount(), tag.getInt("food"), tag.getInt("averageSatisfaction")));
             tag.putInt("migrationFood", CitizenMigration.foodNeed(town.citizenCount()));
             tag.putInt("migrationMood", CitizenMigration.IMMIGRATION_SATISFACTION);
             tag.putBoolean("migrationEnabled", town.immigrationEnabled);

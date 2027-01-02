@@ -1130,22 +1130,18 @@ public final class TownScreen extends Screen {
                 : era + " → " + next + "   人口 " + snapshot.getInt("population") + "/"
                 + snapshot.getInt("eraPopulation") + "   金库 " + snapshot.getInt("treasuryYuan")
                 + "/" + snapshot.getInt("eraTreasury") + " 元";
+        int grant = snapshot.getInt("pendingGrant");
+        if (!snapshot.getBoolean("hallReady")) progress = era + "   市政厅完工后开始规划并检查晋级"
+                + (grant > 0 ? "，一次性拨款 " + grant + " 元" : "");
         g.drawString(font, fit(progress, 414), x + 7, y + 6, GOLD, false);
         String migration = "迁入条件   空床 " + snapshot.getInt("migrationBeds") + "/1"
-                + "   食物 " + snapshot.getInt("food") + "/" + snapshot.getInt("migrationFood")
+                + "   即食 " + snapshot.getInt("food") + "/" + snapshot.getInt("migrationFood")
                 + "   满意度 " + snapshot.getInt("averageSatisfaction") + "/" + snapshot.getInt("migrationMood");
         g.drawString(font, fit(migration, 414), x + 7, y + 21, TEXT, false);
-        int grant = snapshot.getInt("pendingGrant");
-        String detail = !snapshot.getBoolean("hallReady") && grant > 0
-                ? "首座市政厅完工后一次性拨款 " + grant + " 元，并开始规划。"
-                : !snapshot.getBoolean("hallReady") ? "市政厅完工后开始规划，并检查城镇晋级条件。"
-                : !snapshot.getBoolean("migrationEnabled") ? "迁入已关闭，镇长可在权限页修改城镇法令。"
+        String detail = !snapshot.getBoolean("migrationEnabled") ? "迁入已关闭，镇长可在权限页修改城镇法令。"
                 : snapshot.getBoolean("migrationFull") ? "已达到迁入人口上限。"
                 : snapshot.getBoolean("migrationToday") ? "今日已有新市民迁入，明日再检查。"
-                : snapshot.getInt("food") < snapshot.getInt("migrationFood")
-                ? "还缺 " + (snapshot.getInt("migrationFood") - snapshot.getInt("food"))
-                    + " 份即食口粮。可存入面包或苹果，小麦需先烘焙。"
-                : "每日最多迁入一人。空床已扣除玩家和现有市民所需床位。";
+                : snapshot.getString("migrationHint");
         g.drawString(font, fit(detail, 414), x + 7, y + 36, MUTED, false);
     }
 

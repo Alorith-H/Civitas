@@ -38,6 +38,9 @@ public final class CitizenMigrationRegression {
         assert !CitizenMigration.immigrationEligible(true, 80, 5, 4, 7, -1L, 3L);
         assert CitizenMigration.foodAvailable(8, 4);
         assert !CitizenMigration.foodAvailable(7, 4);
+        String needs = CitizenMigration.guidance(1, 3, 2, 65);
+        assert needs.contains("增建 3 床") && needs.contains("补 4 份") && needs.contains("提高 5 点");
+        assert CitizenMigration.guidance(4, 3, 6, 70).contains("已满足");
         assert CitizenMigration.foodNeed(1) == 4;
         assert CitizenMigration.foodNeed(4) == 8;
         assert !CitizenMigration.immigrationEligible(false, 90, 8, 3, 20, -1L, 1L);

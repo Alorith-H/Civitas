@@ -1455,6 +1455,19 @@ class AcceptanceTests(unittest.TestCase):
                     suite.client(root / scenario, time.monotonic() + 30, case, record)
                 self.assertEqual(['stop', 'restart'], [p['stage'] for p in record['phases']])
 
+    def test_arrival_rejects_unverified_archive_before_launch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'prepare/mods').mkdir(parents=True)
+            (root / 'prepare/launch.json').write_text('{}', encoding='utf8')
+            archive = root / '测试存档/R361/farm-chain.zip'
+            archive.parent.mkdir(parents=True)
+            archive.write_bytes(b'wrong-world')
+            with patch.object(suite, 'ROOT', root), patch.object(suite, 'run') as launch:
+                with self.assertRaisesRegex(ValueError, 'wrong R361 archive'):
+                    suite.client(root / 'farm-arrival', time.monotonic() + 30, suite.CASES['farm-arrival'], {})
+                launch.assert_not_called()
+
     def test_farm_site_is_a_fresh_run_and_rejects_a_harvest_receipt(self):
         for name in ('farm-site', 'farm-relief', 'farm-chain'):
             with self.subTest(case=name):

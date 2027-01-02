@@ -157,7 +157,8 @@ public final class LumberProductionSmoke {
     private final FarmProductionSmoke farmProbe = "farm".equals(scenario) ? new FarmProductionSmoke() : null;
     private final FarmReliefSmoke relief = "farm-relief".equals(scenario) ? new FarmReliefSmoke() : null;
     private final FarmChainSmoke chain = "farm-chain".equals(scenario) ? new FarmChainSmoke() : null;
-    private final boolean toolScenario = chain != null || relief != null || "farm-site".equals(scenario) || seeds != null || growth != null || field != null || farmProbe != null || "lumber-production".equals(scenario)
+    private final FarmArrivalSmoke arrival = "farm-arrival".equals(scenario) ? new FarmArrivalSmoke() : null;
+    private final boolean toolScenario = arrival != null || chain != null || relief != null || "farm-site".equals(scenario) || seeds != null || growth != null || field != null || farmProbe != null || "lumber-production".equals(scenario)
             || "lumber-tool".equals(scenario) || "lumber-tool-short".equals(scenario)
             || "lumber-tool-blocked".equals(scenario) || replantScenario || layoutProbe || "lumber-yard".equals(scenario);
     private final boolean shortMaterial = "lumber-tool-short".equals(scenario);
@@ -426,6 +427,13 @@ public final class LumberProductionSmoke {
         ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
         try {
             ticks++;
+            if (arrival != null) {
+                if (ticks < 30) return;
+                town = TownSavedData.get(server).findTownOfPlayer(player.getUUID());
+                String result = arrival.tick(level, player, town, ticks, this::placeCompleted, this::note);
+                if (result != null) finish(result);
+                return;
+            }
             if (relief != null) {
                 if (ticks < 20) return;
                 if (resume != null) {

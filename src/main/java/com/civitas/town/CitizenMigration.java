@@ -72,6 +72,18 @@ public final class CitizenMigration {
         return Math.max(0, citizenBeds(town) - town.citizenCount());
     }
 
+    /** Use the same resident capacity (after player occupancy) as the actual arrival check. */
+    public static String guidance(int citizenBeds, int living, int food, int mood) {
+        var needs = new java.util.ArrayList<String>();
+        if (!spareHousing(citizenBeds, living)) needs.add("增建 " + (living + 1 - citizenBeds) + " 床");
+        if (!foodAvailable(food, living)) needs.add("补 " + (foodNeed(living) - food) + " 份即食口粮");
+        if (mood < IMMIGRATION_SATISFACTION) needs.add("满意度提高 " + (IMMIGRATION_SATISFACTION - mood) + " 点");
+        if (needs.isEmpty()) return "迁入条件已满足，等待城镇检查。";
+        String tip = !foodAvailable(food, living) ? "。可存面包、苹果，小麦需烘焙。"
+                : mood < IMMIGRATION_SATISFACTION ? "。检查住房、供餐和欠薪。" : "。玩家已占床位不计入空床。";
+        return String.join("，", needs) + tip;
+    }
+
     public static boolean immigrationEligible(boolean enabled, int averageSatisfaction, int housingCapacity,
                                               int livingCitizens, int foodCount, long lastImmigrationDay,
                                               long today) {

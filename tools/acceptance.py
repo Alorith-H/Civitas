@@ -788,6 +788,7 @@ def client(folder, deadline, case, record):
             'farm-growth': ('FARM-GROWTH', 'LumberAi-'),
             'farm-market': ('FARM-MARKET', 'LumberAi-'),
             'farm-relief': ('FARM-RELIEF', 'LumberAi-'),
+            'farm-arrival': ('FARM-ARRIVAL', 'LumberAi-'),
             'farm-chain': ('FARM-CHAIN', 'LumberAi-'),
             'farm-site': ('FARM-SITE', 'LumberAi-'),
             'farm-field': ('FARM-FIELD', 'LumberAi-'),
@@ -823,6 +824,17 @@ def client(folder, deadline, case, record):
         stages = ['delivery', 'restart'] if any(case.get(k) for k in ('flower_meal', 'rations', 'lantern')) else ['restart']
         if 'glass_source' in record and (len(stages) != 1 or case.get('seed_handoff') or case.get('nuggets')):
             raise ValueError('complete the saved glass batch before any controlled delivery')
+    if case['scenario'] == 'farm-arrival':
+        import hashlib
+        import zipfile
+        archive = ROOT / '测试存档/R361/farm-chain.zip'
+        if hashlib.sha256(archive.read_bytes()).hexdigest() != 'c6e73ca76f1c4232857d5c8b33cae2eac6a936575af16a8d12052029ac364fde':
+            raise ValueError('wrong R361 archive')
+        with zipfile.ZipFile(archive) as source:
+            source.extractall(game)
+        previous = 'e4b4673f-07bc-406a-a8da-c8de6f47575c'
+        world = world_prefix + previous
+        stages = ['run']
     if case['scenario'] in ('farm-chain', 'farm-site', 'farm-field', 'farm-growth', 'farm-water', 'farm-seeds', 'gather-work', 'roadmap-queue', 'roadmap-assets'):
         stages = ['run']
     if 'accepted' in case:
