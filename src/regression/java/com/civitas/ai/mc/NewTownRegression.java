@@ -515,7 +515,44 @@ public final class NewTownRegression {
         }
         assert site.placements == 1 && grove.fired == 1 : "solo hauler must furnish warehouse glass";
         assert world.builder("zhou").count(glass) == 0 && depot.count(glass) == 0;
+        warehouseCrewSmeltsWindowGlass();
         soleHaulerContinuesWarehouseWhiteWool();
+    }
+
+    /** With two workers the warehouse glass goes through the shared kiln route, not raw gather. */
+    private static void warehouseCrewSmeltsWindowGlass() {
+        String glass = "minecraft:glass";
+        var site = new SiteStub() {
+            @Override public String id() { return "warehouse"; }
+            @Override public String itemId() { return glass; }
+            @Override public boolean smeltsGlassBatch() { return true; }
+        };
+        Fixture world = new Fixture();
+        world.people.add(world.body("lin", "builder", 0, 64, 0));
+        world.people.add(world.body("zhou", "civitas:hauler", 2, 64, 0));
+        var depot = new FakeDepot(1, 64, 0);
+        var calls = new ArrayList<String>();
+        var grove = new FakeGrove() {
+            @Override public void furnish(NewTownBrain.Body body, McSettleSession session, String item) {
+                assert glass.equals(item) : item;
+                calls.add(body.id());
+            }
+        };
+        var helper = world.builder("zhou");
+        var builder = world.builder("lin");
+        for (var b : world.people) ((Fixture.FakeBody) b).depotReach = true;
+        Runnable tick = () -> NewTownBrain.tick(true, world.people, List.of(site), grove,
+                world.owners, world.ledger, world.session, "dev", depot);
+        tick.run();
+        assert calls.equals(List.of("zhou")) && !site.placed && depot.deposited == 0
+                : "warehouse helper must fire the window batch: " + calls + " " + builder.activity;
+        assert !builder.activity.contains("工地箱待补材料") : builder.activity;
+        helper.give(glass, 6);
+        for (int i = 0; i < 6 && !site.placed; i++) tick.run();
+        assert site.placements == 1 && calls.size() == 1 && depot.deposited == 6
+                : "warehouse glass must pass through the site chest";
+        assert depot.withdrawn == 6 && builder.count(glass) == 5;
+        assert depot.count(glass) == 0 && helper.count(glass) == 0;
     }
 
     /** Warehouse roof bills white felt; solo must weave it like other nursery goods. */

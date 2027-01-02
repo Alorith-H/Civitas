@@ -9042,6 +9042,14 @@ public final class NewTownLive {
         }
 
         @Override
+        public boolean smeltsGlassBatch() {
+            return (BuildingType.isKind(building.typeId, "town_hall")
+                    || BuildingType.isKind(building.typeId, "warehouse"))
+                    && allowsPlankCrafting() && building.buildTasks.isEmpty()
+                    && TownStorage.foundationDepot(level, building);
+        }
+
+        @Override
         public boolean lanternInKiln() {
             return requestsFinishedItems() && lanternKiln(level, town, building, true) != null;
         }
@@ -9053,7 +9061,10 @@ public final class NewTownLive {
 
         @Override
         public boolean glassInKiln() {
-            var kiln = pendingGlass(level, building, building.id);
+            // Glass is always fired in the hall's furnaces, even when the
+            // window belongs to a warehouse; look for this site's batch there.
+            var hall = town.townHall();
+            var kiln = pendingGlass(level, hall != null ? hall : building, building.id);
             return kiln != null && (kiln.getItem(0).is(Items.SAND) || kiln.getItem(2).is(Items.GLASS));
         }
 
@@ -10641,12 +10652,17 @@ public final class NewTownLive {
             if (!(raw instanceof LiveBody body) || town.lumberCamp() != null
                     || body.timberMemory == null || body.timberMemory.scans() < NewTownScan.RINGS.length) return false;
             if (pine) body.spruceRequestUntil = 0;
-            if (pine && timber != null) return false;
+            // A floating top left by an earlier harvest has no reachable stand. It must
+            // not veto the nursery: R354 cycled 等待下一次巡查林地/改找可达树木 for 48000
+            // ticks while four spruce tops hovered out of reach and open plots stayed empty.
+            BlockPos timberPos = timber == null ? null : new BlockPos(timber.x(), timber.y(), timber.z());
+            boolean timberReachable = timber != null && (!pine || body.hasReachableApproach(timberPos));
+            if (pine && timberReachable) return false;
             if (timber == null && body.count(seed) == 0 && body.roomFor(seed) > 0
                     && recoverSeed(body, sapling.asItem())) return true;
             body.fallenSeed = null;
             if (!pine && body.count(seed) <= 1) {
-                if (timber != null) {
+                if (timberReachable) {
                     body.planting = null;
                     return false;
                 }
@@ -10744,7 +10760,7 @@ public final class NewTownLive {
             // the rings whenever they fill, which starved plantTree forever (R346).
             if (!pine && town.buildings.values().stream().anyMatch(b ->
                     BuildingType.isKind(b.typeId, "warehouse") && b.status.underWorks())) {
-                if (timber != null) {
+                if (timberReachable) {
                     body.planting = null;
                     return false;
                 }
@@ -10761,16 +10777,17 @@ public final class NewTownLive {
                     return true;
                 }
             }
-            return plantTree(body, session, timber, sapling, seed, pine);
+            return plantTree(body, session, timber, sapling, seed, pine, timberReachable);
         }
 
         private boolean plantTree(LiveBody body, McSettleSession session, NewTownBrain.Pos timber,
-                                  Block sapling, String seed, boolean pine) {
+                                  Block sapling, String seed, boolean pine, boolean timberReachable) {
             if (body.count(seed) <= 0) {
                 body.planting = null;
                 return false;
             }
-            if (body.planting == null && timber != null && origin.distSqr(new BlockPos(timber.x(), timber.y(), timber.z()))
+            if (body.planting == null && timberReachable
+                    && origin.distSqr(new BlockPos(timber.x(), timber.y(), timber.z()))
                     <= NewTownScan.MID * NewTownScan.MID) return false;
             if (body.planting == null && now >= body.plantRetry) {
                 body.plantRetry = now + 400;
@@ -10780,24 +10797,31 @@ public final class NewTownLive {
                 double bestScore = Double.MAX_VALUE;
                 // Cap survey to near-town rings. Radius 22+ parked the sole hauler
                 // ~80 blocks out at 208,66,174 and soft-locked warehouse (R344).
-                int maxRadius = 28;
-                for (int i = 0; i < 192; i++) {
-                    double angle = (i + (survey % 8) / 8.0) * Math.PI / 16;
-                    int radius = 8 + 3 * (i / 32) + survey / 16;
-                    if (radius > maxRadius) continue;
-                    int x = origin.getX() + (int)Math.round(Math.cos(angle) * radius);
-                    int z = origin.getZ() + (int)Math.round(Math.sin(angle) * radius);
-                    if (!level.hasChunkAt(new BlockPos(x, origin.getY(), z))) continue;
-                    BlockPos p = new BlockPos(x, TownStructures.surfaceY(level, x, z), z);
-                    if (openTreePlot(p, sapling) && BODIES.getOrDefault(level, Map.of()).values().stream()
-                            .noneMatch(other -> other.planting != null && now <= other.plantRetry
-                                    && other.citizen.isAlive() && Math.abs(other.planting.getX() - x) <= 2
-                                    && Math.abs(other.planting.getZ() - z) <= 2)
-                            && body.hasReachableApproach(p)) {
-                        double score = p.distSqr(origin) + 0.05D * p.distSqr(body.feet());
-                        if (score < bestScore) {
-                            bestScore = score;
-                            bestPlot = p.immutable();
+                // R354: the 32-ray x 8..24 grid never reached the nearest open grass
+                // plots (eucl 25.6+ at 134,66,196 / 138,66,196), so the spruce nursery
+                // surveyed 32 times and planted nothing while floating tops blocked it.
+                // Cover 8..32 every 2 blocks with 64 rays; the 8-way jitter still
+                // sweeps every gap between rays across successive surveys.
+                int maxRadius = 32;
+                for (int ring = 0; ring < 13; ring++) {
+                    int radius = 8 + ring * 2;
+                    if (radius > maxRadius) break;
+                    for (int ray = 0; ray < 64; ray++) {
+                        double angle = (ray + (survey & 7) / 8.0) * (Math.PI * 2.0 / 64.0);
+                        int x = origin.getX() + (int)Math.round(Math.cos(angle) * radius);
+                        int z = origin.getZ() + (int)Math.round(Math.sin(angle) * radius);
+                        if (!level.hasChunkAt(new BlockPos(x, origin.getY(), z))) continue;
+                        BlockPos p = new BlockPos(x, TownStructures.surfaceY(level, x, z), z);
+                        if (openTreePlot(p, sapling) && BODIES.getOrDefault(level, Map.of()).values().stream()
+                                .noneMatch(other -> other.planting != null && now <= other.plantRetry
+                                        && other.citizen.isAlive() && Math.abs(other.planting.getX() - x) <= 2
+                                        && Math.abs(other.planting.getZ() - z) <= 2)
+                                && body.hasReachableApproach(p)) {
+                            double score = p.distSqr(origin) + 0.05D * p.distSqr(body.feet());
+                            if (score < bestScore) {
+                                bestScore = score;
+                                bestPlot = p.immutable();
+                            }
                         }
                     }
                 }
@@ -10811,7 +10835,7 @@ public final class NewTownLive {
             }
             BlockPos p = body.planting;
             if (p == null) {
-                if (timber != null) return false;
+                if (timberReachable) return false;
                 body.activity("等待下一次巡查林地");
                 return true;
             }
@@ -10898,7 +10922,7 @@ public final class NewTownLive {
                 // Local canopy exhausted: plant a near-town reserve with the last
                 // held saplings so felt batches can resume (R346).
                 if (body.count(seed) > 0 && body.count(seed) < seeds
-                        && plantTree(body, session, null, Blocks.OAK_SAPLING, seed, false)) return;
+                        && plantTree(body, session, null, Blocks.OAK_SAPLING, seed, false, false)) return;
                 return;
             }
             if (NewTownBrain.RED_WOOL.equals(item) && body.count(binder) == 0 && depot.count(binder) == 0) {
@@ -11929,7 +11953,7 @@ public final class NewTownLive {
                             && (body.planting != null || now >= body.plantRetry
                             && body.leafMemory.scans() >= NewTownScan.RINGS.length
                             && resource(body, "minecraft:oak_leaves", false) == null)
-                            && plantTree(body, session, null, Blocks.OAK_SAPLING, seed, false)) return;
+                            && plantTree(body, session, null, Blocks.OAK_SAPLING, seed, false, false)) return;
                     gatherFibre(body, pot);
                 }
                 else if (!recoverSeed(body, Items.OAK_SAPLING)) body.activity("工地堆肥待补橡树苗或骨粉");

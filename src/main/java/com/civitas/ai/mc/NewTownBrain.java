@@ -163,6 +163,13 @@ public final class NewTownBrain {
 
         default boolean requestsFinishedItems() { return false; }
 
+        /**
+         * A finished warehouse window is smelted from sand just like the hall's
+         * own glass. With one worker the order is handled solo; with a helper
+         * the crew must share the real kiln instead of asking for raw glass.
+         */
+        default boolean smeltsGlassBatch() { return requestsFinishedItems(); }
+
         default boolean glassInKiln() { return false; }
 
         default boolean lanternInKiln() { return false; }
@@ -521,8 +528,9 @@ public final class NewTownBrain {
         String item = site.itemId();
         int builderBefore = builder.count(item);
         // A whole window block is a furnace product. Only the original hall
-        // depot has this supply route. Keep solo orders and warehouse jobs intact.
-        if (GLASS.equals(item) && people.size() > 1 && grove != null && site.requestsFinishedItems()
+        // depot and a warehouse with its own foundation chest have this supply
+        // route. Keep solo orders on their single-worker path.
+        if (GLASS.equals(item) && people.size() > 1 && grove != null && site.smeltsGlassBatch()
                 && !site.cellLocked() && !site.alreadyBuilt() && !site.obstructed()
                 && depot.count(item) == 0 && people.stream().noneMatch(b -> b.count(item) > 0)
                 && site.surplus(item) == null) {
