@@ -788,6 +788,7 @@ def client(folder, deadline, case, record):
             'farm-growth': ('FARM-GROWTH', 'LumberAi-'),
             'farm-market': ('FARM-MARKET', 'LumberAi-'),
             'farm-relief': ('FARM-RELIEF', 'LumberAi-'),
+            'farm-reopen': ('FARM-REOPEN', 'LumberAi-'),
             'farm-arrival': ('FARM-ARRIVAL', 'LumberAi-'),
             'farm-chain': ('FARM-CHAIN', 'LumberAi-'),
             'farm-site': ('FARM-SITE', 'LumberAi-'),
@@ -824,12 +825,16 @@ def client(folder, deadline, case, record):
         stages = ['delivery', 'restart'] if any(case.get(k) for k in ('flower_meal', 'rations', 'lantern')) else ['restart']
         if 'glass_source' in record and (len(stages) != 1 or case.get('seed_handoff') or case.get('nuggets')):
             raise ValueError('complete the saved glass batch before any controlled delivery')
-    if case['scenario'] == 'farm-arrival':
+    if case['scenario'] in ('farm-arrival', 'farm-reopen'):
         import hashlib
         import zipfile
         archive = ROOT / '测试存档/R361/farm-chain.zip'
-        if hashlib.sha256(archive.read_bytes()).hexdigest() != 'c6e73ca76f1c4232857d5c8b33cae2eac6a936575af16a8d12052029ac364fde':
-            raise ValueError('wrong R361 archive')
+        digest = 'c6e73ca76f1c4232857d5c8b33cae2eac6a936575af16a8d12052029ac364fde'
+        if case['scenario'] == 'farm-reopen':
+            archive = ROOT / '测试存档/R362/arrival.zip'
+            digest = 'aadbaa543f4bfa3eb4afdccc1a7b45b482cb231463518f35667d4fb8b520793b'
+        if hashlib.sha256(archive.read_bytes()).hexdigest() != digest:
+            raise ValueError(f'wrong {archive.parent.name} archive')
         with zipfile.ZipFile(archive) as source:
             source.extractall(game)
         previous = 'e4b4673f-07bc-406a-a8da-c8de6f47575c'

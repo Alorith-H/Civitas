@@ -28,6 +28,7 @@
   "farm-water": {"tags":["game","supply"], "timeout":240, "scenario":"farm-water", "rate":120, "condition":"flat fixture, withhold water, supply one bucket on mayor request, verify return"},
   "farm-growth": {"tags":["game","growth"], "timeout":3060, "scenario":"farm-growth", "rate":120, "condition":"creative flat fixture, blueprint stock in warehouse, actual construction, default random ticks, natural growth"},
   "farm-relief": {"tags":["game","food"], "timeout":420, "scenario":"farm-relief", "condition":"NEW decorated forest, survival apple, empty warehouse, controlled hunger and cash"},
+  "farm-reopen": {"tags":["game","food"], "timeout":240, "scenario":"farm-reopen", "condition":"R362 isolated four-person copy, 20 TPS, observe only"},
   "farm-arrival": {"tags":["game","food"], "timeout":390, "scenario":"farm-arrival", "condition":"R361 isolated copy; add housing only, automatic first migration"},
   "farm-chain": {"tags":["game","food"], "timeout":420, "scenario":"farm-chain", "condition":"NEW empty facilities, accelerated crop random ticks until ripening, first grain delivery through paid meal"},
   "farm-site": {"tags":["game","site"], "timeout":420, "scenario":"farm-site", "condition":"NEW flat, prerequisite hall and empty warehouse, original approval invalidated then reviewed"},
