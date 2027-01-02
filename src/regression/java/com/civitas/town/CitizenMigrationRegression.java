@@ -22,6 +22,10 @@ public final class CitizenMigrationRegression {
             for (int i = 0; i < width * width; i++) visited.set(Planner.fieldIndex(i, width));
             assert visited.cardinality() == width * width && visited.length() == width * width;
         }
+        assert BakeryProduction.allowGrainRun(true, false, true);
+        assert BakeryProduction.allowGrainRun(false, true, true);
+        assert !BakeryProduction.allowGrainRun(false, false, true);
+        assert !BakeryProduction.allowGrainRun(false, true, false);
         assert TownManager.canStaffFarm(2, 0, 2, true, true);
         assert !TownManager.canStaffFarm(2, 0, 1, true, true);
         assert !TownManager.canStaffFarm(2, 1, 3, true, true);

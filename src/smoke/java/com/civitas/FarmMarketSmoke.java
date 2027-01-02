@@ -39,6 +39,13 @@ final class FarmMarketSmoke {
     }
 
     void setup(ServerLevel level, Town town, Place place, Consumer<String> log) throws IOException {
+        setup(level, town, place, log, null);
+    }
+
+    private BuildingInstance fresh;
+
+    void setup(ServerLevel level, Town town, Place place, Consumer<String> log, BuildingInstance fresh) throws IOException {
+        this.fresh = fresh;
         this.place = place;
         for (var record : town.aliveCitizens()) {
             if (!(level.getEntity(record.entityId) instanceof CitizenEntity e)) continue;
@@ -61,7 +68,7 @@ final class FarmMarketSmoke {
             return;
         }
         check(town.market() == null && town.firstCompletedKind("bakery") == null, "unexpected shops");
-        check(previousStock >= 56 && customer.countItem(BREAD) == 0 && carrier.countItem(BREAD) == 0,
+        check((fresh == null ? previousStock >= 56 : previousStock == 0 && previousCargo == 0) && customer.countItem(BREAD) == 0 && carrier.countItem(BREAD) == 0,
                 "expected unprocessed harvest");
         funds = MarketManager.funds(customer);
         check(funds > 0, "customer has no existing funds");
@@ -93,6 +100,11 @@ final class FarmMarketSmoke {
             }
         } else {
             if (!picked && previousStock - stock == 3 && cargo - previousCargo == 3) {
+                if (fresh != null) {
+                    int pending = TownStorage.count(TownStorage.containersOf(level, fresh), WHEAT);
+                    check(pending > 0, "first batch did not precede farm backlog");
+                    log.accept("CHAIN priority while farm holds " + pending);
+                }
                 picked = true;
                 log.accept("MEAL warehouse " + previousStock + "->" + stock + " carrier=" + cargo);
             }

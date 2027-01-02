@@ -1456,7 +1456,7 @@ class AcceptanceTests(unittest.TestCase):
                 self.assertEqual(['stop', 'restart'], [p['stage'] for p in record['phases']])
 
     def test_farm_site_is_a_fresh_run_and_rejects_a_harvest_receipt(self):
-        for name in ('farm-site', 'farm-relief'):
+        for name in ('farm-site', 'farm-relief', 'farm-chain'):
             with self.subTest(case=name):
                 self.check_fresh_farm(name)
 
@@ -1478,7 +1478,7 @@ class AcceptanceTests(unittest.TestCase):
 
             with patch.object(suite, 'run', fake_client), self.assertRaisesRegex(ValueError, 'FARM-FIELD'):
                 suite.client(root / name, time.monotonic() + 30, case, record)
-            self.assertEqual(['run' if name == 'farm-site' else 'stop'], [row['stage'] for row in record['phases']])
+            self.assertEqual(['stop' if name == 'farm-relief' else 'run'], [row['stage'] for row in record['phases']])
 
     def test_farm_cycle_rejects_wrong_restart_receipt(self):
         with tempfile.TemporaryDirectory() as tmp:

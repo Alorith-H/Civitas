@@ -3796,10 +3796,12 @@ public final class NewTownLive {
 
     private static void assignFarmWork(ServerLevel level, Town town, List<NewTownBrain.Body> crew,
                                        McSettleSession session, boolean idleSites) {
-        if (crew.isEmpty() || town.jobSlots("civitas:farmer") < 1) return;
+        if (crew.isEmpty()) return;
         var farms = town.buildings.values().stream().filter(b -> b.isOperational()
                 && BuildingType.isKind(b.typeId, "farm")).toList();
-        if (farms.isEmpty()) return;
+        // A stocked warehouse can supply a bakery while a farm is offline.
+        var bakery = town.firstCompletedKind("bakery");
+        if (farms.isEmpty() && bakery == null) return;
         long now = level.getGameTime();
         int index = 0;
         boolean hauling = false;
@@ -3807,12 +3809,14 @@ public final class NewTownLive {
             if (!(it.next() instanceof LiveBody body)) continue;
             boolean farmer = "civitas:farmer".equals(body.job());
             if (farmer) {
-                if (index >= town.jobSlots("civitas:farmer")) continue;
+                if (farms.isEmpty() || index >= town.jobSlots("civitas:farmer")) continue;
             } else {
                 if (!"civitas:hauler".equals(body.job())) continue;
                 var board = logisticsBoard(level, town.id, false);
                 if (board != null && board.route(body.id()) != null) continue;
-                if (body.count(WHEAT) == 0 && (!idleSites || hauling)) continue;
+                if (body.count(WHEAT) == 0 && hauling) continue;
+                if (!idleSites && body.count(WHEAT) == 0 && !body.farmTrip
+                        && (bakery == null || !body.citizen.inventory().isEmpty() || now < body.nextFarmTick)) continue;
             }
             if (farmer || body.count(WHEAT) > 0 || body.farmTrip) it.remove();
             if (now < body.nextFarmTick) {
@@ -3836,6 +3840,17 @@ public final class NewTownLive {
             } else {
                 boolean assigned = body.farmTrip;
                 body.farmTrip = false;
+                // During a shortage dispatch one unclaimed carrier to the oven before
+                // draining every farm barrel. Never interrupt an existing site route.
+                boolean urgent = bakery != null && bakeryDemand(level, town, bakery) > 0
+                        && !com.civitas.town.CitizenMigration.foodAvailable(
+                                TownManager.foodCount(level, town), town.citizenCount());
+                if (!BakeryProduction.allowGrainRun(idleSites, urgent, body.citizen.inventory().isEmpty())) continue;
+                if (urgent && collectBakeryWheat(level, town, body, session, now)) {
+                    if (!assigned) it.remove();
+                    hauling = body.farmTrip = true;
+                    continue;
+                }
                 for (var farm : farms) {
                     var boxes = farmBoxes(level, farm);
                     var source = findWarehouseSource(body, boxes, WHEAT);
@@ -3851,7 +3866,7 @@ public final class NewTownLive {
                     fetchCrop(level, body, session, source, WHEAT, 64);
                     break;
                 }
-                if (!body.farmTrip && collectBakeryWheat(level, town, body, session, now)) {
+                if (!urgent && !body.farmTrip && collectBakeryWheat(level, town, body, session, now)) {
                     if (!assigned) it.remove();
                     hauling = body.farmTrip = true;
                 }

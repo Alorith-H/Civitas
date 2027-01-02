@@ -26,6 +26,11 @@ import java.util.concurrent.ConcurrentHashMap;
  * missing, the input lacks wheat, or the output has no unreserved room.
  */
 public final class BakeryProduction {
+    /** An active site keeps its carriers except for an empty-handed emergency grain run. */
+    public static boolean allowGrainRun(boolean idleSites, boolean urgent, boolean empty) {
+        return idleSites || urgent && empty;
+    }
+
     public static final String WHEAT = "minecraft:wheat";
     public static final String BREAD = "minecraft:bread";
     public static final int WHEAT_PER_BREAD = 3;
