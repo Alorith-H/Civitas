@@ -1232,9 +1232,10 @@ class AcceptanceTests(unittest.TestCase):
                             ticks=3200, flower_meal=True)
                 world = '368ba758-e7e0-408e-9456-53a80da5b3c2'
 
-                def fake_copy(path, game, stamp, *, after_lantern, after_nuggets):
+                def fake_copy(path, game, stamp, *, after_lantern, after_nuggets, after_hall=False):
                     self.assertFalse(after_lantern)
                     self.assertFalse(after_nuggets)
+                    self.assertFalse(after_hall)
                     save = game / 'saves' / ('SurvivalLoop-' + world)
                     save.mkdir(parents=True)
                     (save / 'level.dat').touch()
