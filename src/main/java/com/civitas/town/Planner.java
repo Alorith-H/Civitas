@@ -28,7 +28,7 @@ public final class Planner {
         var heights = new java.util.HashMap<Long, Integer>();
         long started = System.nanoTime();
         RandomSource random = level.getRandom();
-        boolean field = BuildingType.isKind(type.id(), "farm");
+        if (BuildingType.isKind(type.id(), "farm")) return findField(level, town, type, reason, heights);
         // Denser rings and angles so outer-ring gaps still get tried.
         for (int distance = min; distance <= max; distance += 2) {
             int steps = 12 + Math.min(24, distance);
@@ -51,14 +51,12 @@ public final class Planner {
                     if (!TownStructures.insideTerritory(town, type, originX, originZ, useFacing)) {
                         continue;
                     }
-                    if (!field && !TownStructures.surfaceFits(level, type, originX, null, originZ, useFacing,
+                    if (!TownStructures.surfaceFits(level, type, originX, null, originZ, useFacing,
                             rules.flatnessTolerance())) continue;
-                    int originY = field
-                            ? TownStructures.farmFloor(level, type, originX, originZ, useFacing, heights)
-                            : TownStructures.resolveFloorY(level, type, originX, originZ, useFacing,
+                    int originY = TownStructures.resolveFloorY(level, type, originX, originZ, useFacing,
                                 TownStructures.groundY(level, cx, cz), heights);
                     if (originY == Integer.MIN_VALUE) continue;
-                    if (!field && !TownStructures.flatEnough(level, type, originX, originY, originZ, useFacing,
+                    if (!TownStructures.flatEnough(level, type, originX, originY, originZ, useFacing,
                             rules.flatnessTolerance())) continue;
                     if (!TownStructures.siteClear(town, type, originX, originY, originZ, useFacing)) {
                         continue;
@@ -80,9 +78,67 @@ public final class Planner {
             return null;
         }
         candidates.sort(Comparator.comparingDouble(c -> c.score));
-        Candidate best = candidates.stream().filter(c -> field || TownStructures.gradeable(level, type, c.x, c.z, c.facing))
+        Candidate best = candidates.stream().filter(c -> TownStructures.gradeable(level, type, c.x, c.z, c.facing))
                 .findFirst().orElse(null);
         if (best == null) return null;
+        Proposal proposal = new Proposal(UUID.randomUUID(), type.id(), best.x, best.y, best.z,
+                best.facing, reason, level.getGameTime());
+        proposal.materials.putAll(type.buildMaterials());
+        return proposal;
+    }
+
+    // Each row of the scan is a shifted permutation of all x coordinates.
+    // Spread successive samples across the territory, including narrow gaps between rings.
+    static int fieldIndex(int cursor, int width) {
+        int x = cursor % width;
+        int z = (cursor / width + x * 17) % width;
+        return z * width + x;
+    }
+
+    private static Proposal findField(ServerLevel level, Town town, BuildingType type, String reason,
+                                      java.util.Map<Long, Integer> heights) {
+        int width = 2 * town.radius + 1;
+        int total = width * width;
+        int start = town.farmSearchCursor % total;
+        int end = Math.min(total, start + 384);
+        town.farmSearchCursor = end % total;
+        boolean allowed = false, loaded = false, dry = false;
+        Candidate best = null;
+        int options = 0;
+        for (int i = start; i < end && options < 8; i++) {
+            int index = fieldIndex(i, width);
+            int x = town.center.getX() + index % width - town.radius;
+            int z = town.center.getZ() + index / width - town.radius;
+            if (!DistrictManager.policyAllows(town, type, DistrictManager.findDistrict(town, x, z))) continue;
+            int facing = facingStreet(town, x, z, type);
+            for (int turn = 0; turn < 4; turn++) {
+                int f = (facing + turn) & 3;
+                int[] size = type.rotateSize(f);
+                int ox = x - size[0] / 2, oz = z - size[1] / 2;
+                if (!TownStructures.insideTerritory(town, type, ox, oz, f)) continue;
+                allowed = true;
+                if (!level.hasChunksAt(ox, oz, ox + size[0] - 1, oz + size[1] - 1)) continue;
+                loaded = true;
+                int y = TownStructures.farmFloor(level, type, ox, oz, f, heights);
+                if (y == Integer.MIN_VALUE) continue;
+                dry = true;
+                if (!TownStructures.siteClear(town, type, ox, y, oz, f)) continue;
+                int distance = (int) Math.hypot(x - town.center.getX(), z - town.center.getZ());
+                double score = zoneScore(town, type, x, z, distance);
+                if (town.warehouse() != null)
+                    score += Math.sqrt(town.warehouse().corePos().distSqr(new BlockPos(x, y, z))) * 0.15;
+                if (best == null || score < best.score) best = new Candidate(ox, y, oz, f, score);
+                options++;
+                break;
+            }
+        }
+        if (best == null) {
+            town.farmSearchHint = "农场本批未选中，" + (!allowed ? "检查生产分区与边界"
+                    : !loaded ? "请靠近地块加载区块" : !dry ? "请留干燥缓坡，清除障碍"
+                    : "请避开入口和建筑，留足间距") + "，将继续找地";
+            return null;
+        }
+        town.farmSearchHint = "";
         Proposal proposal = new Proposal(UUID.randomUUID(), type.id(), best.x, best.y, best.z,
                 best.facing, reason, level.getGameTime());
         proposal.materials.putAll(type.buildMaterials());

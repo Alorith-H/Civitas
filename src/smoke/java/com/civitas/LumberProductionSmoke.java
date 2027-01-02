@@ -155,7 +155,7 @@ public final class LumberProductionSmoke {
             || "farm-market".equals(scenario)) ? new FarmGrowthSmoke() : null;
     private final FarmFieldSmoke field = "farm-field".equals(scenario) ? new FarmFieldSmoke() : null;
     private final FarmProductionSmoke farmProbe = "farm".equals(scenario) ? new FarmProductionSmoke() : null;
-    private final boolean toolScenario = seeds != null || growth != null || field != null || farmProbe != null || "lumber-production".equals(scenario)
+    private final boolean toolScenario = "farm-site".equals(scenario) || seeds != null || growth != null || field != null || farmProbe != null || "lumber-production".equals(scenario)
             || "lumber-tool".equals(scenario) || "lumber-tool-short".equals(scenario)
             || "lumber-tool-blocked".equals(scenario) || replantScenario || layoutProbe || "lumber-yard".equals(scenario);
     private final boolean shortMaterial = "lumber-tool-short".equals(scenario);
@@ -537,6 +537,15 @@ public final class LumberProductionSmoke {
 
         warehouse = placeCompleted(level, town, "warehouse",
                 town.center.getX() - 42, town.center.getZ() - 8);
+        if ("farm-site".equals(scenario)) {
+            var modes = CivitasAiSavedData.getIfPresent(server);
+            check(modes != null && modes.defaultMode() == ControlMode.NEW && modes.townMode(town.id) == ControlMode.NEW
+                    && CivitasAiRuntime.get(level).drivesThisLevel(), "farm-site requires NEW");
+            placeCompleted(level, town, "town_hall", hall.originX, hall.originZ);
+            com.civitas.town.FarmSiteSmoke.run(level, town, player);
+            finish("PASS FARM-SITE RUN NEW changed=true approvals=1 food=0 charged=0");
+            return;
+        }
         if (seeds != null) {
             seeds.setup(level, town);
             return;

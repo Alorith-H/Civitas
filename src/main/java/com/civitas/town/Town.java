@@ -39,6 +39,9 @@ public final class Town {
     public long lastScoutNote;
     /** Next overview open starts on this tab; -1 means the default overview tab. Not saved. */
     public int guiTab = -1;
+    transient int farmSearchCursor;
+    public boolean findingFarmSite() { return !farmSearchHint.isEmpty(); }
+    transient String farmSearchHint = "";
     public String plannerStatus = "尚未规划";
     public long lastPlanTick;
     public long lastMigrationTick;

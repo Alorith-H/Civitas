@@ -7,12 +7,11 @@ import com.civitas.town.BuildingInstance;
 import com.civitas.town.BuildingStatus;
 import com.civitas.town.Town;
 import com.civitas.town.TownEconomy;
-import com.civitas.town.TownStorage;
+import com.civitas.town.TownManager;
+import com.civitas.town.CitizenMigration;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.Container;
 
-import java.util.List;
 
 /** Era- and district-aware wrapper over core town planning priorities. */
 public final class CityPlanner {
@@ -31,6 +30,12 @@ public final class CityPlanner {
         }
         DistrictManager.ensureDefaultDistricts(town);
         Era era = EraManager.getEra(town);
+        if (!town.findingFarmSite() && town.firstCompletedKind("warehouse") != null && town.firstCompletedKind("farm") == null
+                && !pendingOrBuilding(town, "farm")
+                && !CitizenMigration.foodAvailable(TownManager.foodCount(level, town), town.citizenCount())) {
+            BuildingType field = resolve(town, "farm");
+            if (field != null) return field;
+        }
         if (era.rank() >= Era.TRADITIONAL.rank() && town.firstCompletedKind("farm") != null
                 && town.firstCompletedKind("warehouse") != null) {
             // The same haulers take warehouse wheat to the bakery and sell the bread at market.
@@ -83,7 +88,7 @@ public final class CityPlanner {
             BuildingType lodging = firstMissing(town, "inn");
             if (lodging != null) return lodging;
         }
-        if (foodCount(level, town) < Math.max(4, town.citizenCount() * rules.foodReservePerCitizen())
+        if (TownManager.foodCount(level, town) < Math.max(4, town.citizenCount() * rules.foodReservePerCitizen())
                 && !pendingOrBuilding(town, "farm")) {
             BuildingType farm = resolve(town, "farm");
             if (farm != null) return farm;
@@ -115,29 +120,6 @@ public final class CityPlanner {
             }
         }
         return false;
-    }
-
-    private static int foodCount(ServerLevel level, Town town) {
-        int count = town.foodCount();
-        List<Container> warehouse = TownStorage.warehouseContainers(level, town);
-        for (String food : CivitasData.rules().foods()) {
-            for (Container container : warehouse) {
-                count += countItem(container, food);
-            }
-        }
-        return count;
-    }
-
-    private static int countItem(Container container, String itemId) {
-        int total = 0;
-        for (int slot = 0; slot < container.getContainerSize(); slot++) {
-            var stack = container.getItem(slot);
-            if (!stack.isEmpty() && itemId.equals(net.minecraft.core.registries.BuiltInRegistries.ITEM
-                    .getKey(stack.getItem()).toString())) {
-                total += stack.getCount();
-            }
-        }
-        return total;
     }
 
     public static int planningPriority(Town town, BuildingType type) {

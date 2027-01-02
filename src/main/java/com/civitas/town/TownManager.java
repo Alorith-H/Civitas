@@ -1207,7 +1207,7 @@ public final class TownManager {
         }
     }
 
-    private static void maybePlan(ServerLevel level, Town town) {
+    static void maybePlan(ServerLevel level, Town town) {
         PlanningRules rules = CivitasData.rules();
         if (town.firstCompletedKind("town_hall") == null) {
             town.plannerStatus = "市政厅尚未建成，暂不提出其他建筑";
@@ -1227,6 +1227,8 @@ public final class TownManager {
         }
 
         BuildingType target = com.civitas.city.CityPlanner.nextNeed(level, town);
+        // Give other needs one planning turn after a failed farm search.
+        town.farmSearchHint = "";
         String reason = town.plannerStatus;
         if (target == null) {
             town.plannerStatus = "当前需求已满足，等待人口或物资变化";
@@ -1243,6 +1245,10 @@ public final class TownManager {
 
         Proposal proposal = Planner.propose(level, town, target, reason);
         if (proposal == null) {
+            if (BuildingType.isKind(target.id(), "farm")) {
+                town.plannerStatus = town.farmSearchHint;
+                return;
+            }
             town.plannerStatus = "找不到合法地块；请清理周边或换缓坡地形";
             Civitas.LOGGER.warn("Planner failed to find a site for {} in town {}", target.id(), town.name);
             return;
@@ -1467,25 +1473,30 @@ public final class TownManager {
         reassignFarmers(level, town);
     }
 
-    /** After the farm is operational and no site is under works, fill farmer posts from surplus builders. */
+    /** In a shortage keep one operational farm staffed without taking the last builder. */
+    static boolean canStaffFarm(int slots, int farmers, int builders, boolean busy, boolean shortFood) {
+        return slots > farmers && builders > 1 && (!busy || farmers == 0 && shortFood);
+    }
+
     private static void reassignFarmers(ServerLevel level, Town town) {
         int slots = town.jobSlots("civitas:farmer");
         int farmers = town.workers("civitas:farmer");
         // A missing hut still gives builders hiring priority, but is not a real
         // work order. An idle second builder can tend an already finished farm.
-        if (slots <= farmers || hasPendingConstruction(town)) {
-            return;
-        }
+        boolean busy = hasPendingConstruction(town);
+        if (slots <= farmers || town.npcWorkers("civitas:builder") <= 1) return;
+        boolean shortFood = busy && !CitizenMigration.foodAvailable(foodCount(level, town), town.citizenCount());
         for (CitizenRecord record : town.aliveCitizens()) {
-            if (farmers >= slots) {
+            if (!canStaffFarm(slots, farmers, town.npcWorkers("civitas:builder"), busy, shortFood)) {
                 break;
             }
-            if (!"civitas:builder".equals(record.jobId) || town.npcWorkers("civitas:builder") <= 1) {
+            if (!"civitas:builder".equals(record.jobId)) {
                 continue;
             }
+            CitizenEntity entity = getCitizen(level, record.entityId);
+            if (busy && (entity == null || !entity.inventory().isEmpty())) continue;
             record.jobId = "civitas:farmer";
             farmers++;
-            CitizenEntity entity = getCitizen(level, record.entityId);
             if (entity != null) {
                 entity.setJobId(record.jobId);
                 entity.setActivity("接取工作：农夫");
@@ -1550,7 +1561,9 @@ public final class TownManager {
         }
         // A pending preview is not permission to build. Policy can change
         // between planning and the player's click (or the automatic approval).
-        if (!proposalAllowed(town, proposal, type)) {
+        boolean field = BuildingType.isKind(type.id(), "farm");
+        boolean allowed = proposalAllowed(town, proposal, type);
+        if (!allowed && (!field || actor == null || automated)) {
             if (actor != null) msg(actor, "§e城镇等级或城区政策不允许在此建造 " + type.name()
                     + "。原提案保留，未扣款。");
             return false;
@@ -1566,10 +1579,17 @@ public final class TownManager {
         }
         TownStructures.removePreview(level, proposal);
         // Revalidate before charging land. An approval never follows a change of address.
-        if (BuildingType.isKind(type.id(), "farm")
-                ? proposal.originY != TownStructures.farmFloor(level, type, proposal.originX, proposal.originZ,
-                    proposal.facing, new java.util.HashMap<>())
-                : !TownStructures.gradeable(level, type, proposal.originX, proposal.originZ, proposal.facing)) {
+        boolean valid;
+        if (field) {
+            town.proposals.remove(proposal.id);
+            try {
+                valid = allowed && TownStructures.siteUsable(level, town, type, proposal.originX, proposal.originY,
+                        proposal.originZ, proposal.facing);
+            } finally {
+                town.proposals.put(proposal.id, proposal);
+            }
+        } else valid = TownStructures.gradeable(level, type, proposal.originX, proposal.originZ, proposal.facing);
+        if (!valid) {
             Proposal next = null;
             if (!automated && actor != null) {
                 town.proposals.remove(proposal.id);
@@ -1581,14 +1601,19 @@ public final class TownManager {
                 }
             }
             if (next != null) {
-                next.createdTick = proposal.createdTick;
+                // A new farm site gets a fresh review period even with auto approval enabled.
+                if (!field) next.createdTick = proposal.createdTick;
                 town.proposals.put(next.id, next);
                 TownStructures.placePreview(level, next);
                 markDirty(level);
-                msg(actor, "§e原地块无法整平，未扣款。新选址 " + next.originX + ", " + next.originZ + "，请查看后重新批准。");
+                if (field) town.plannerStatus = "农场已改址，待重新批准 " + next.originX + "," + next.originZ;
+                msg(actor, (field ? "§e农场地块已失效，未扣款。新选址 " : "§e原地块无法整平，未扣款。新选址 ") + next.originX + ", " + next.originZ + "，请查看后重新批准。");
             } else {
                 TownStructures.placePreview(level, proposal);
-                if (actor != null) msg(actor, "§c地块过陡，暂无合适新址。原提案保留，未扣款。");
+                if (field && actor != null) {
+                    town.plannerStatus = town.farmSearchHint.replace("将继续找地", "再点批准可继续找地");
+                    msg(actor, "§e" + town.plannerStatus + "。原提案保留，未扣款。");
+                } else if (actor != null) msg(actor, "§c地块过陡，暂无合适新址。原提案保留，未扣款。");
             }
             return false;
         }

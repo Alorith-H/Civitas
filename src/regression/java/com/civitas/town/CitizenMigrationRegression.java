@@ -17,6 +17,17 @@ public final class CitizenMigrationRegression {
     }
 
     public static void run() {
+        for (int width : new int[]{17, 65, 129, 257}) {
+            var visited = new java.util.BitSet();
+            for (int i = 0; i < width * width; i++) visited.set(Planner.fieldIndex(i, width));
+            assert visited.cardinality() == width * width && visited.length() == width * width;
+        }
+        assert TownManager.canStaffFarm(2, 0, 2, true, true);
+        assert !TownManager.canStaffFarm(2, 0, 1, true, true);
+        assert !TownManager.canStaffFarm(2, 1, 3, true, true);
+        assert !TownManager.canStaffFarm(1, 0, 2, true, false);
+        assert !TownManager.canStaffFarm(0, 0, 2, false, true);
+        assert TownManager.canStaffFarm(2, 1, 2, false, false);
         assert CitizenMigration.immigrationEligible(true, 70, 5, 4, 8, -1L, 3L);
         assert !CitizenMigration.immigrationEligible(true, 69, 5, 4, 8, -1L, 3L);
         assert !CitizenMigration.immigrationEligible(true, 80, 4, 4, 8, -1L, 3L);

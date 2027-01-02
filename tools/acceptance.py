@@ -787,6 +787,7 @@ def client(folder, deadline, case, record):
             'farm-water': ('FARM-WATER', 'LumberAi-'),
             'farm-growth': ('FARM-GROWTH', 'LumberAi-'),
             'farm-market': ('FARM-MARKET', 'LumberAi-'),
+            'farm-site': ('FARM-SITE', 'LumberAi-'),
             'farm-field': ('FARM-FIELD', 'LumberAi-'),
             'farm': ('FARM', 'LumberAi-'),
         }[case['scenario']]
@@ -820,7 +821,7 @@ def client(folder, deadline, case, record):
         stages = ['delivery', 'restart'] if any(case.get(k) for k in ('flower_meal', 'rations', 'lantern')) else ['restart']
         if 'glass_source' in record and (len(stages) != 1 or case.get('seed_handoff') or case.get('nuggets')):
             raise ValueError('complete the saved glass batch before any controlled delivery')
-    if case['scenario'] in ('farm-field', 'farm-growth', 'farm-water', 'farm-seeds', 'gather-work', 'roadmap-queue', 'roadmap-assets'):
+    if case['scenario'] in ('farm-site', 'farm-field', 'farm-growth', 'farm-water', 'farm-seeds', 'gather-work', 'roadmap-queue', 'roadmap-assets'):
         stages = ['run']
     if 'accepted' in case:
         previous, world = copy_growth(case['accepted'], game, record, completed=True)
