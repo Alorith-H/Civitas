@@ -697,6 +697,23 @@ public final class NewTownBrain {
                     }
                 }
             }
+            // A red felt batch needs a poppy, and a poppy needs bone meal. A
+            // gardener holding only the four saplings cannot feed the site
+            // composter for the surplus bone meal, so route a bone or bone meal
+            // from a helper through the site chest before the gardener gives up.
+            if (maker != null && (bed || RED_WOOL.equals(item))
+                    && maker.count(POPPY) + depot.count(POPPY) == 0
+                    && maker.count("minecraft:bone_meal") + maker.count("minecraft:bone")
+                    + depot.count("minecraft:bone_meal") + depot.count("minecraft:bone") == 0) {
+                for (String bone : List.of("minecraft:bone_meal", "minecraft:bone")) {
+                    for (Body donor : people) {
+                        if (donor != maker && donor.count(bone) > 0) {
+                            depositToDepot(session, donor, depot, bone, false, 1);
+                            return;
+                        }
+                    }
+                }
+            }
         }
         if (site.alreadyBuilt() || site.obstructed() || builderBefore > 0) {
             workSite(builder, site, session);

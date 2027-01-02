@@ -152,6 +152,7 @@ public final class NewTownRegression {
         accessSavedDataRoundTrip();
         depotReachSkipsLongWalk();
         woolTransferOnlyOnDemand();
+        redFeltBorrowsBoneForPoppy();
         flowerCompostUsesRealSurplus(NewTownBrain.POPPY);
         flowerCompostUsesRealSurplus("minecraft:dandelion");
         leafBundlesShareOnlyMissingSticks();
@@ -1920,6 +1921,58 @@ public final class NewTownRegression {
         tick.run();
         assert donor.count(NewTownBrain.POPPY) == 1 && depot.count(NewTownBrain.POPPY) == 1;
         assert depot.deposited == 1 && maker.count(NewTownBrain.SAPLING) == 4 && !wool.placed;
+    }
+
+    private static void redFeltBorrowsBoneForPoppy() {
+        // Stalled warehouse at step 625: the gardener held only four saplings and no
+        // poppy, bone or bone meal; the builder carried a bone that never moved.
+        var world = Fixture.founded();
+        var depot = new FakeDepot(1, 64, 0);
+        var donor = world.builder("lin");
+        var maker = world.builder("su");
+        String bone = "minecraft:bone", meal = "minecraft:bone_meal", sapling = NewTownBrain.SAPLING;
+        donor.x = 10;
+        donor.give(bone, 1);
+        maker.give(sapling, 4);
+        var wool = new SiteStub() {
+            @Override public String itemId() { return NewTownBrain.RED_WOOL; }
+        };
+        Runnable tick = () -> NewTownBrain.tick(true, world.people, List.of(wool), world.grove,
+                world.owners, world.ledger, world.session, "dev", depot);
+        tick.run();
+        assert donor.count(bone) == 1 && depot.deposited == 0;
+        tick.run();
+        assert donor.count(bone) == 0 && depot.count(bone) == 1 && depot.deposited == 1;
+        tick.run();
+        assert depot.deposited == 1 && depot.count(bone) == 1;
+        assert NewTownBrain.fetchExactFromDepot(world.session, maker, depot, bone, 1) == 1;
+        assert maker.take(bone, 1);
+        tick.run();
+        assert depot.deposited == 1;
+        maker.give(meal, 3);
+        tick.run();
+        assert depot.deposited == 1;
+        assert maker.take(meal, 3);
+        donor.give(bone, 1);
+        donor.give(meal, 1);
+        tick.run();
+        assert donor.count(meal) == 0 && donor.count(bone) == 1;
+        assert depot.count(meal) == 1 && depot.deposited == 2;
+        // White felt binds with a stick: a helper's bone must not be borrowed.
+        var whiteWorld = Fixture.founded();
+        var whiteDepot = new FakeDepot(1, 64, 0);
+        var whiteDonor = whiteWorld.builder("lin");
+        var whiteMaker = whiteWorld.builder("su");
+        whiteDonor.give(bone, 1);
+        whiteMaker.give(sapling, 4);
+        var white = new SiteStub() {
+            @Override public String itemId() { return "minecraft:white_wool"; }
+        };
+        Runnable whiteTick = () -> NewTownBrain.tick(true, whiteWorld.people, List.of(white), whiteWorld.grove,
+                whiteWorld.owners, whiteWorld.ledger, whiteWorld.session, "dev", whiteDepot);
+        whiteTick.run();
+        whiteTick.run();
+        assert whiteDonor.count(bone) == 1 && whiteDepot.deposited == 0;
     }
 
     private static void depotReachSkipsLongWalk() {
